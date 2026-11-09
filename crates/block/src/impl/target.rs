@@ -14,7 +14,7 @@ pub static TARGET: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         FlammableComponent { catch_chance: 0, destroy_chance: 15 },
         MineableComponent::hardness(0.5),
         SupportComponent::ALL,

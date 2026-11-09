@@ -23,7 +23,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },

@@ -17,7 +17,7 @@ pub static LADDER: BlockDefinition = const_block! {
     components: [
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.4),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 1.0, 0.0)),

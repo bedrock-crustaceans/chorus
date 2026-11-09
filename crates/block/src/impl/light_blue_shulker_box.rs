@@ -13,7 +13,7 @@ pub static LIGHT_BLUE_SHULKER_BOX: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 102, g: 153, b: 216, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
     ],

@@ -19,7 +19,7 @@ pub static LIGHT_BLOCK_4: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 4 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
         CollisionBoxComponent::enabled(false),

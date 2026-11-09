@@ -2,6 +2,8 @@ use crate::block_definition::BlockDefinition;
 use crate::block_permutation::BlockPermutation;
 use crate::component::block_component::BlockComponent;
 use crate::component::block_components::BlockComponents;
+use crate::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
+use crate::component::light_emission_component::{DEFAULT_LIGHT_EMISSION, LightEmissionComponent};
 use crate::r#impl::DEFINITIONS;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use atomicow::CowArc;
@@ -144,6 +146,20 @@ impl BlockRegistry {
         self.components.get(&hash)
     }
 
+    pub fn light_dampening(&self, hash: i32) -> i32 {
+        self.components
+            .get(&hash)
+            .and_then(|components| components.get::<LightDampeningComponent>())
+            .map_or(DEFAULT_LIGHT_DAMPENING, |component| component.dampening)
+    }
+
+    pub fn light_emission(&self, hash: i32) -> i32 {
+        self.components
+            .get(&hash)
+            .and_then(|components| components.get::<LightEmissionComponent>())
+            .map_or(DEFAULT_LIGHT_EMISSION, |component| component.emission)
+    }
+
     pub fn get_permutation(&self, hash: i32) -> Option<&BlockPermutation> {
         self.permutations.get(&hash)
     }
@@ -257,6 +273,56 @@ mod tests {
         let mut registry = BlockRegistry::new();
         registry.register(BlockDefinition::new("not an identifier", [], [], []));
         assert!(registry.get_all_block_ids().is_empty());
+    }
+
+    #[test]
+    fn light_dampening_follows_the_block_definitions() {
+        let registry = registry();
+        let dampening = |identifier: &str| registry.light_dampening(registry.get_block_id(identifier).unwrap());
+        assert_eq!(dampening(block_id::STONE), 15);
+        assert_eq!(dampening(block_id::AIR), 0);
+        assert_eq!(dampening(block_id::GLASS), 0);
+        assert_eq!(dampening(block_id::GLASS_PANE), 0);
+        assert_eq!(dampening(block_id::WATER), 2);
+        assert_eq!(dampening(block_id::OAK_LEAVES), 1);
+        assert_eq!(dampening(block_id::TORCH), 0);
+        assert_eq!(dampening("minecraft:oak_slab"), 15);
+        assert_eq!(dampening("minecraft:barrier"), 0);
+        assert_eq!(registry.light_dampening(12345), DEFAULT_LIGHT_DAMPENING);
+    }
+
+    #[test]
+    fn light_emission_follows_the_block_definitions() {
+        let registry = registry();
+        let emission = |identifier: &str| registry.light_emission(registry.get_block_id(identifier).unwrap());
+        assert_eq!(emission(block_id::TORCH), 14);
+        assert_eq!(emission(block_id::LAVA), 15);
+        assert_eq!(emission("minecraft:glowstone"), 15);
+        assert_eq!(emission(block_id::LIT_FURNACE), 13);
+        assert_eq!(emission(block_id::FURNACE), 0);
+        assert_eq!(emission(block_id::STONE), 0);
+        assert_eq!(emission(block_id::AIR), 0);
+        assert_eq!(emission("minecraft:soul_fire"), 10);
+        assert_eq!(emission("minecraft:red_mushroom"), 0);
+        assert_eq!(emission(block_id::LIGHT_BLOCK_15), 15);
+        assert_eq!(registry.light_emission(12345), DEFAULT_LIGHT_EMISSION);
+    }
+
+    #[test]
+    fn state_dependent_emission_is_resolved_per_permutation() {
+        let registry = registry();
+        let emission = |identifier: &str, states: &[(&str, BlockState)]| registry.light_emission(registry.get_block_id_with_states(identifier, states).unwrap());
+        assert_eq!(emission(block_id::CANDLE, &[("candles", 1.into()), ("lit", true.into())]), 6);
+        assert_eq!(emission(block_id::CANDLE, &[("candles", 3.into()), ("lit", true.into())]), 12);
+        assert_eq!(emission(block_id::CANDLE, &[("candles", 2.into()), ("lit", false.into())]), 0);
+        assert_eq!(emission("minecraft:light_gray_candle", &[("candles", 0.into()), ("lit", true.into())]), 3);
+        assert_eq!(emission("minecraft:white_candle_cake", &[("lit", true.into())]), 3);
+        assert_eq!(emission("minecraft:white_candle_cake", &[("lit", false.into())]), 0);
+        assert_eq!(emission(block_id::RESPAWN_ANCHOR, &[("respawn_anchor_charge", 0.into())]), 0);
+        assert_eq!(emission(block_id::RESPAWN_ANCHOR, &[("respawn_anchor_charge", 3.into())]), 11);
+        assert_eq!(emission(block_id::RESPAWN_ANCHOR, &[("respawn_anchor_charge", 4.into())]), 15);
+        assert_eq!(emission("minecraft:campfire", &[("extinguished", true.into())]), 0);
+        assert_eq!(emission("minecraft:campfire", &[("extinguished", false.into())]), 15);
     }
 
     #[test]

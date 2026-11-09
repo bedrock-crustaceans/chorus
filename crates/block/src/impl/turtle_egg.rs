@@ -16,7 +16,7 @@ pub static TURTLE_EGG: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.5625, 0.4375, 0.5625)),

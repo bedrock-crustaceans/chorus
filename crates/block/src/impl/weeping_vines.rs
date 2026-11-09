@@ -21,7 +21,7 @@ pub static WEEPING_VINES: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.25, 0.0, 0.25), size: Vec3::new(0.5, 0.9375, 0.5), enabled: false },

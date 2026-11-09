@@ -16,7 +16,7 @@ pub static ENCHANTING_TABLE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         LightEmissionComponent { emission: 7 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.75, 1.0)),
     ],

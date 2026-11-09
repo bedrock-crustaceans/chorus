@@ -14,7 +14,7 @@ pub static MUDDY_MANGROVE_ROOTS: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.7),
         SupportComponent::ALL,
     ],

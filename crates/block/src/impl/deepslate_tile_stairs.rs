@@ -16,7 +16,7 @@ pub static DEEPSLATE_TILE_STAIRS: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 100, g: 100, b: 100, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(3.5),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 1.0)),
         liquid::CONTAINS_WATER,

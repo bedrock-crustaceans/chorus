@@ -18,7 +18,7 @@ pub static PURPLE_CARPET: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.1),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0625, 1.0)),

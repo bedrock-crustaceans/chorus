@@ -23,7 +23,7 @@ pub static FIREFLY_BUSH: BlockDefinition = const_block! {
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 2 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),

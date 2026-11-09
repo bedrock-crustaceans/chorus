@@ -17,7 +17,7 @@ pub static STICKY_PISTON: BlockDefinition = const_block! {
         SolidComponent { solid: true },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.5),
         liquid::CONTAINS_WATER,
         SupportComponent::ALL,

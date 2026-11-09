@@ -15,7 +15,7 @@ pub static TUFF_BRICK_SLAB: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 57, g: 41, b: 35, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.5),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0)),
     ],

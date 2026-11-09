@@ -14,7 +14,7 @@ pub static STICKY_PISTON_ARM_COLLISION: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),
         MoveableComponent { movement: Movement::None, sticky: false },
     ],

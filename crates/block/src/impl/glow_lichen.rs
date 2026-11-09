@@ -21,7 +21,7 @@ pub static GLOW_LICHEN: BlockDefinition = const_block! {
         MapColorComponent { r: 127, g: 167, b: 150, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 7 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },

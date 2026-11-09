@@ -20,7 +20,7 @@ pub static SHORT_DRY_GRASS: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },

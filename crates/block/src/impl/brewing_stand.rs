@@ -18,7 +18,7 @@ pub static BREWING_STAND: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 1 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         CollisionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 0.875, 0.125)),
         liquid::CONTAINS_WATER,

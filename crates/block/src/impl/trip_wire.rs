@@ -17,7 +17,7 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.5, 1.0), enabled: false },
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,

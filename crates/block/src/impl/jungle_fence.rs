@@ -17,7 +17,7 @@ pub static JUNGLE_FENCE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },
         MineableComponent::hardness(2.0),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.5, 1.0)),

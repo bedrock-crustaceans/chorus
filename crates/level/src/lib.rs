@@ -5,6 +5,7 @@ pub mod chunk_state;
 pub mod dimension_definition;
 pub mod dimension_type;
 pub mod generator;
+pub mod heightmap;
 pub mod level;
 pub mod palette;
 pub mod player_data;

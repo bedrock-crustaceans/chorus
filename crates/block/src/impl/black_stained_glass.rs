@@ -13,7 +13,7 @@ pub static BLACK_STAINED_GLASS: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

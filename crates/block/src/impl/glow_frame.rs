@@ -17,7 +17,7 @@ pub static GLOW_FRAME: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.25),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.125, 0.125, 0.125), size: Vec3::new(0.75, 0.75, 0.75), enabled: false },

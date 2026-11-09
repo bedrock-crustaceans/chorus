@@ -20,7 +20,7 @@ pub static UNDERWATER_TORCH: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 14 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),

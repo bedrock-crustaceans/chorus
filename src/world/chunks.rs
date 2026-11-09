@@ -2,7 +2,9 @@ use crate::core::config::NetworkConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
+use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
+use crate::level::heightmap::{self, SubChunkHeights};
 use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
@@ -16,7 +18,7 @@ use bedrock::protocol::v662::types::{ActorRuntimeID, BlockPos, ChunkPos};
 use bedrock::protocol::v712::packets::ChangeDimensionPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2168::types::SubChunkPos;
-use bedrock::protocol::v2193::packets::{HeightMapDataType, SubChunkDataEntry, SubChunkPacket, SubChunkRequestResult};
+use bedrock::protocol::v2193::packets::{HeightMapData, HeightMapDataType, SubChunkDataEntry, SubChunkPacket, SubChunkRequestResult};
 use bedrock::protocol::v2225::packets::LevelChunkPacket;
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::MessageReader;
@@ -24,7 +26,6 @@ use bevy_ecs::prelude::{Local, Query, Resource};
 use bevy_ecs::system::{In, Res};
 use bevy_tasks::ComputeTaskPool;
 use chorus_core::schedule::{Budget, Scheduler, Wake};
-use chorus_level::chunk::Chunk;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -576,6 +577,20 @@ fn resolve_sub_chunk_position(center: (i32, i32, i32), offset: (i32, i32, i32)) 
     Some((x, y, z))
 }
 
+fn sub_chunk_height_map(chunk: &Chunk, sub_y: i8) -> (HeightMapDataType, Option<HeightMapData>) {
+    match heightmap::for_sub_chunk(chunk.heights(), chunk.min_y(), sub_y) {
+        SubChunkHeights::TooHigh => (HeightMapDataType::AllTooHigh, None),
+        SubChunkHeights::TooLow => (HeightMapDataType::AllTooLow, None),
+        SubChunkHeights::Data(values) => {
+            let mut runs = [[0i8; HeightMapData::RUN_LENGTH]; HeightMapData::RUN_COUNT];
+            for (run, row) in runs.iter_mut().zip(values.as_chunks::<{ HeightMapData::RUN_LENGTH }>().0) {
+                *run = *row;
+            }
+            (HeightMapDataType::HasData, Some(HeightMapData { runs }))
+        }
+    }
+}
+
 pub fn handle_sub_chunk_request(
     mut reader: MessageReader<PacketReceivedMessage>,
     mut query: Query<(&mut Session, Option<&mut ClientBlobCache>, &ChunkView)>,
@@ -605,19 +620,23 @@ pub fn handle_sub_chunk_request(
         let mut entries = Vec::with_capacity(packet.sub_chunk_pos_offsets.len().min(MAX_SUB_CHUNKS_PER_REQUEST));
 
         for offset in packet.sub_chunk_pos_offsets.iter().take(MAX_SUB_CHUNKS_PER_REQUEST) {
+            let mut height_map = (HeightMapDataType::NoData, None);
             let (result, raw_data) = match resolve_sub_chunk_position(packet.center_pos, (offset.offset_x as i32, offset.offset_y as i32, offset.offset_z as i32)) {
                 None => (SubChunkRequestResult::IndexOutOfBounds, None),
                 Some((cx, cy, cz)) => match dim.get_chunk(cx, cz) {
                     None => (SubChunkRequestResult::LevelChunkDoesntExist, None),
-                    Some(chunk) => match chunk.get_sub_chunk(cy) {
-                        None => (SubChunkRequestResult::IndexOutOfBounds, None),
-                        Some(sc) if sc.is_all_air() => (SubChunkRequestResult::SuccessAllAir, None),
-                        Some(sc) => {
-                            let mut data = sc.serialize_network(cy);
-                            data.extend(chunk.serialize_block_entities(Some(cy)));
-                            (SubChunkRequestResult::Success, Some(data))
+                    Some(chunk) => {
+                        height_map = sub_chunk_height_map(chunk, cy);
+                        match chunk.get_sub_chunk(cy) {
+                            None => (SubChunkRequestResult::IndexOutOfBounds, None),
+                            Some(sc) if sc.is_all_air() => (SubChunkRequestResult::SuccessAllAir, None),
+                            Some(sc) => {
+                                let mut data = sc.serialize_network(cy);
+                                data.extend(chunk.serialize_block_entities(Some(cy)));
+                                (SubChunkRequestResult::Success, Some(data))
+                            }
                         }
-                    },
+                    }
                 },
             };
 
@@ -638,10 +657,10 @@ pub fn handle_sub_chunk_request(
                 sub_chunk_pos_offset: offset.clone(),
                 sub_chunk_request_result: result,
                 serialized_sub_chunk,
-                height_map_data_type: HeightMapDataType::NoData,
-                height_map_data: None,
-                render_height_map_data_type: HeightMapDataType::NoData,
-                render_height_map_data: None,
+                height_map_data_type: height_map.0.clone(),
+                height_map_data: height_map.1.clone(),
+                render_height_map_data_type: height_map.0,
+                render_height_map_data: height_map.1,
                 blob_id,
             });
         }

@@ -12,11 +12,11 @@ pub static ELEMENT_3: BlockDefinition = const_block! {
     states: [],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

@@ -16,7 +16,7 @@ pub static CAVE_VINES: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,
     ],

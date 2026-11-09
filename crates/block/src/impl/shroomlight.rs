@@ -15,7 +15,7 @@ pub static SHROOMLIGHT: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.0),
         SupportComponent::ALL,
     ],

@@ -16,7 +16,7 @@ pub static FROSTED_ICE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
         FrictionComponent { friction: 0.98 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 2 },
         MineableComponent::hardness(0.5),
         SupportComponent::ALL,
     ],

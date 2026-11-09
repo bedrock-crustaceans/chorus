@@ -19,7 +19,7 @@ pub static RESIN_CLUMP: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 159, g: 82, b: 36, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },

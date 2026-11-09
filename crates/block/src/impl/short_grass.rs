@@ -23,7 +23,7 @@ pub static SHORT_GRASS: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         FlammableComponent { catch_chance: 60, destroy_chance: 100 },
         MineableComponent::hardness(0.0),

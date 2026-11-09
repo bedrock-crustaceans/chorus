@@ -20,7 +20,7 @@ pub static NETHER_WART: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),

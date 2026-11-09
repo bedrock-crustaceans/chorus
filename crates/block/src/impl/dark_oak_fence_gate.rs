@@ -16,7 +16,7 @@ pub static DARK_OAK_FENCE_GATE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 102, g: 76, b: 51, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },
         MineableComponent::hardness(2.0),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.375), Vec3::new(1.0, 1.0, 0.25)),

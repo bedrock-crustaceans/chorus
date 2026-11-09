@@ -18,7 +18,7 @@ pub static PINK_WOOL_STAIRS: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 242, g: 127, b: 165, a: 255 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.8),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 1.0)),
         liquid::CONTAINS_WATER,

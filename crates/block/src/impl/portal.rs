@@ -18,7 +18,7 @@ pub static PORTAL: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 11 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
     ],

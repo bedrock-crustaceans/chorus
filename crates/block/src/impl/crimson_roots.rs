@@ -20,7 +20,7 @@ pub static CRIMSON_ROOTS: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 5, destroy_chance: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },

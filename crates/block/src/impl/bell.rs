@@ -16,7 +16,7 @@ pub static BELL: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 250, g: 238, b: 77, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.0),
         CollisionBoxComponent::new(Vec3::new(0.25, 0.25, 0.25), Vec3::new(0.5, 0.75, 0.5)),
         liquid::CONTAINS_WATER,

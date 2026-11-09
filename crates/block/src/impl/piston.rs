@@ -16,7 +16,7 @@ pub static PISTON: BlockDefinition = const_block! {
         SolidComponent { solid: true },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.5),
         SupportComponent::ALL,
     ],

@@ -13,7 +13,7 @@ pub static PURPLE_SHULKER_BOX: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
     ],

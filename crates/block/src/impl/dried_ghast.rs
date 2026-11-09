@@ -14,8 +14,8 @@ pub static DRIED_GHAST: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 76, g: 76, b: 76, a: 255 },
-        LightDampeningComponent { dampening: 1 },
         CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.625, 0.625, 0.625)),
+        LightDampeningComponent { dampening: 0 },
     ],
     permutations: [],
 };

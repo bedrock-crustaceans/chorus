@@ -19,7 +19,7 @@ pub static END_PORTAL: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.75, 1.0)),

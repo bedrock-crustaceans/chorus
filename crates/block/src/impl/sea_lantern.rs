@@ -12,10 +12,10 @@ pub static SEA_LANTERN: BlockDefinition = const_block! {
     identifier: block_id::SEA_LANTERN,
     states: [],
     components: [
-        TransparentComponent { transparent: true },
+        TransparentComponent { transparent: false },
         MapColorComponent { r: 255, g: 252, b: 245, a: 255 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

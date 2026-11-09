@@ -15,7 +15,7 @@ pub static GLOWSTONE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

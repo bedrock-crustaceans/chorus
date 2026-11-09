@@ -19,7 +19,7 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 60, destroy_chance: 60 },
         MineableComponent::hardness(0.5),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.875, 0.0), Vec3::new(1.0, 0.125, 1.0)),

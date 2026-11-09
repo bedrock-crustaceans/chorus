@@ -1,24 +1,15 @@
 use super::{RandomTickBehavior, TickContext};
 use crate::block_id;
-use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
 use glam::IVec3;
 
 const SPREAD_DOWN: i32 = 3;
 const SPREAD_UP: i32 = 1;
+const SMOTHER_DAMPENING: i32 = 15;
 
 #[derive(Debug)]
 pub struct GrassSpreadTick {
     pub bare: &'static str,
-}
-
-fn lets_light_through(identifier: &str, plant: bool) -> bool {
-    plant
-        || identifier == block_id::AIR
-        || identifier == block_id::WATER
-        || identifier == block_id::FLOWING_WATER
-        || identifier == block_id::SNOW_LAYER
-        || identifier.ends_with("_leaves")
-        || identifier.contains("glass")
 }
 
 impl RandomTickBehavior for GrassSpreadTick {
@@ -26,15 +17,12 @@ impl RandomTickBehavior for GrassSpreadTick {
         let above = context.pos + IVec3::Y;
         let Some(above_block) = context.world.get_block(above, 0) else { return };
         let registry = context.world.registry();
-        let Some(covering) = registry.get_permutation(above_block).map(|permutation| permutation.get_identifier()) else {
-            return;
-        };
         let Some(dirt) = registry.get_block_id(self.bare) else { return };
-        let covered_by_plant = registry
-            .component::<BlockMechanicComponent>(above_block)
-            .is_some_and(|component| component.mechanic == BlockMechanic::SupportedPlant);
+        let dampening = registry
+            .component::<LightDampeningComponent>(above_block)
+            .map_or(DEFAULT_LIGHT_DAMPENING, |component| component.dampening);
         let (pos, grass) = (context.pos, context.block);
-        if !lets_light_through(covering, covered_by_plant) {
+        if dampening >= SMOTHER_DAMPENING {
             context.world.set_block(pos, 0, dirt);
             return;
         }

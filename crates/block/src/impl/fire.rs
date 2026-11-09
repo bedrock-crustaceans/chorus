@@ -22,7 +22,7 @@ pub static FIRE: BlockDefinition = const_block! {
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },

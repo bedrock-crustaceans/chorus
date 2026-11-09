@@ -67,6 +67,10 @@ impl SubChunk {
         &self.biomes
     }
 
+    pub fn air_id(&self) -> i32 {
+        self.air_id
+    }
+
     pub fn is_all_air(&self) -> bool {
         self.blocks.iter().all(|p| p.is_all(self.air_id))
     }

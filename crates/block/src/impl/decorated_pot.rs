@@ -18,7 +18,7 @@ pub static DECORATED_POT: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 142, g: 60, b: 46, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         liquid::CONTAINS_WATER,

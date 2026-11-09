@@ -12,7 +12,7 @@ pub static IRON_BARS: BlockDefinition = const_block! {
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         liquid::CONTAINS_WATER,
     ],

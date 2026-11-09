@@ -16,7 +16,7 @@ pub static CHORUS_PLANT: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.4),
         MoveableComponent { movement: Movement::Break, sticky: false },
         liquid::BROKEN_BY_WATER_AND_LAVA,

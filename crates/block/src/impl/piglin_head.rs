@@ -17,7 +17,7 @@ pub static PIGLIN_HEAD: BlockDefinition = const_block! {
     components: [
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.25, 0.0, 0.25), Vec3::new(0.5, 0.5, 0.5)),

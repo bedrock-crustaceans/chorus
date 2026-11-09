@@ -13,7 +13,7 @@ pub static PURPLE_STAINED_GLASS: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

@@ -14,7 +14,7 @@ pub static CAKE: BlockDefinition = const_block! {
     states: [BITE_COUNTER],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0625), Vec3::new(0.9375, 0.5, 0.875)),

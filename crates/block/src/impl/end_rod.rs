@@ -17,7 +17,7 @@ pub static END_ROD: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         LightEmissionComponent { emission: 14 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         CollisionBoxComponent::new(Vec3::new(0.4, 0.0, 0.4), Vec3::new(0.2, 1.0, 0.2)),
         liquid::BROKEN_BY_WATER,

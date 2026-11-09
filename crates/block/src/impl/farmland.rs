@@ -17,7 +17,7 @@ pub static FARMLAND: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.9375, 1.0)),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.6),
         SupportComponent::ALL,
     ],

@@ -20,7 +20,7 @@ pub static CHEST: BlockDefinition = const_block! {
         InventoryComponent::chest(),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.5),
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.9475, 0.875)),
         liquid::CONTAINS_WATER,

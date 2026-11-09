@@ -13,8 +13,8 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
     components: [
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        LightDampeningComponent { dampening: 0 },
     ],
     permutations: [],
 };

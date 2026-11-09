@@ -21,7 +21,7 @@ pub static BROWN_MUSHROOM: BlockDefinition = const_block! {
         MapColorComponent { r: 102, g: 76, b: 51, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 1 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),

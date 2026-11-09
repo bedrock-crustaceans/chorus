@@ -11,7 +11,7 @@ pub static HARD_CYAN_STAINED_GLASS_PANE: BlockDefinition = const_block! {
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
     ],
     permutations: [],

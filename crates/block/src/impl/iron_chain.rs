@@ -14,7 +14,7 @@ pub static IRON_CHAIN: BlockDefinition = const_block! {
     states: [PILLAR_AXIS],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         CollisionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 1.0, 0.125)),
         liquid::CONTAINS_WATER,

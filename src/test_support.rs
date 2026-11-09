@@ -171,6 +171,7 @@ fn insert_flat_level(mut commands: Commands, blocks: Res<BlockRegistry>) {
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     let id = |name: &str| blocks.get_block_id(name).expect(name);
 
+    crate::level::heightmap::install(&blocks);
     let mut level = Level::in_memory("test", 0);
     level.spawn = IVec3::new(0, GROUND_TOP + 1, 0);
     let dimension = level.insert_dimension(
@@ -4107,5 +4108,78 @@ mod tests {
         assert!(saved_furnace(&server).is_none());
         assert!(server.world().get::<crate::world::furnace::OpenFurnace>(bob.entity).is_none());
         assert!(bob.drain(&mut server).iter().any(|packet| matches!(packet, BedrockProtocol::ContainerClosePacket(_))));
+    }
+
+    fn request_sub_chunk(server: &mut TestServer, client: &FakeClient, sub_y: i32) -> bedrock::protocol::v2193::packets::SubChunkDataEntry<BedrockProtocol> {
+        use bedrock::protocol::v662::types::SubChunkPosOffset;
+        client.send(
+            server,
+            BedrockProtocol::SubChunkRequestPacket(
+                bedrock::protocol::v1001::packets::SubChunkRequestPacket {
+                    dimension_type: 0,
+                    sub_chunk_pos_offsets: vec![SubChunkPosOffset {
+                        offset_x: 0,
+                        offset_y: 0,
+                        offset_z: 0,
+                    }],
+                    center_pos: (0, sub_y, 0),
+                }
+                .into(),
+            ),
+        );
+        server.tick(1);
+        client
+            .drain(server)
+            .into_iter()
+            .find_map(|packet| match packet {
+                BedrockProtocol::SubChunkPacket(packet) => packet.sub_chunk_data.into_iter().next(),
+                _ => None,
+            })
+            .expect("sub chunk response")
+    }
+
+    #[test]
+    fn sub_chunk_response_carries_heightmaps() {
+        use bedrock::protocol::v2193::packets::HeightMapDataType;
+        let mut server = TestServer::new();
+        server.world_mut().resource_mut::<NetworkConfig>().chunks.subchunks = true;
+        let client = server.connect("Alice");
+        let ground = i32::from(server.level().dimension(0).unwrap().get_chunk(0, 0).unwrap().height(0, 0)) - 64;
+        let ground_sub = (ground - 1).div_euclid(16);
+
+        let at_ground = request_sub_chunk(&mut server, &client, ground_sub);
+        assert_eq!(at_ground.height_map_data_type, HeightMapDataType::HasData);
+        let expected = ((ground - 1) - ground_sub * 16) as i8;
+        assert!(at_ground.height_map_data.unwrap().runs.iter().flatten().all(|value| *value == expected));
+
+        let above = request_sub_chunk(&mut server, &client, ground_sub + 1);
+        assert_eq!(above.height_map_data_type, HeightMapDataType::AllTooLow);
+        assert!(above.height_map_data.is_none());
+
+        let below = request_sub_chunk(&mut server, &client, ground_sub - 1);
+        assert_eq!(below.height_map_data_type, HeightMapDataType::AllTooHigh);
+    }
+
+    #[test]
+    fn sub_chunk_heightmap_follows_block_edits() {
+        use bedrock::protocol::v2193::packets::HeightMapDataType;
+        let mut server = TestServer::new();
+        server.world_mut().resource_mut::<NetworkConfig>().chunks.subchunks = true;
+        let client = server.connect("Alice");
+        let stone = server.block_id("minecraft:stone");
+        let air = server.block_id("minecraft:air");
+        let top = i32::from(server.level().dimension(0).unwrap().get_chunk(0, 0).unwrap().height(0, 0)) - 64;
+        let sub = top.div_euclid(16);
+
+        server.world_mut().resource_mut::<Level>().dimension_mut(0).unwrap().set_block(3, top + 2, 5, 0, stone);
+        let raised = request_sub_chunk(&mut server, &client, sub);
+        assert_eq!(raised.height_map_data_type, HeightMapDataType::HasData);
+        let runs = raised.height_map_data.unwrap().runs;
+        assert_eq!(runs[5][3], (top + 2 - sub * 16) as i8);
+        assert_eq!(runs[0][0], (top - 1 - sub * 16) as i8);
+
+        server.world_mut().resource_mut::<Level>().dimension_mut(0).unwrap().set_block(3, top + 2, 5, 0, air);
+        let lowered = request_sub_chunk(&mut server, &client, sub);
+        assert_eq!(lowered.height_map_data.unwrap().runs[5][3], (top - 1 - sub * 16) as i8);
     }
 }

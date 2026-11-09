@@ -23,7 +23,7 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },

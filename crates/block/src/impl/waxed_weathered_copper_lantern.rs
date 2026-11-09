@@ -18,7 +18,7 @@ pub static WAXED_WEATHERED_COPPER_LANTERN: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 15 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.3125, 0.0625, 0.3125), Vec3::new(0.375, 0.4375, 0.375)),

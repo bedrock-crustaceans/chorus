@@ -13,7 +13,7 @@ pub static HARD_PINK_STAINED_GLASS: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 242, g: 127, b: 165, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
     ],

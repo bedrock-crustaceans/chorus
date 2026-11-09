@@ -20,23 +20,27 @@ pub static BLACK_CANDLE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.1),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
     ],
     permutations: [
         const_permutation! {
-            condition: |it| it["candles"] == 1,
+            condition: |it| it["lit"] == true && it["candles"] == 0,
             components: [LightEmissionComponent { emission: 3 }]
         },
         const_permutation! {
-            condition: |it| it["candles"] == 2,
+            condition: |it| it["lit"] == true && it["candles"] == 1,
             components: [LightEmissionComponent { emission: 6 }]
         },
         const_permutation! {
-            condition: |it| it["candles"] == 3,
+            condition: |it| it["lit"] == true && it["candles"] == 2,
             components: [LightEmissionComponent { emission: 9 }]
+        },
+        const_permutation! {
+            condition: |it| it["lit"] == true && it["candles"] == 3,
+            components: [LightEmissionComponent { emission: 12 }]
         },
     ],
 };

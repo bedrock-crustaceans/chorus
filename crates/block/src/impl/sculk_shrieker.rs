@@ -14,7 +14,7 @@ pub static SCULK_SHRIEKER: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 13, g: 18, b: 23, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::None, sticky: false },
     ],

@@ -17,7 +17,7 @@ pub static HOPPER: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.25, 0.0), Vec3::new(1.0, 0.75, 1.0)),
         liquid::CONTAINS_WATER,

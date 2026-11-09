@@ -27,7 +27,11 @@ pub static RESPAWN_ANCHOR: BlockDefinition = const_block! {
             components: [LightEmissionComponent { emission: 7 }]
         },
         const_permutation! {
-            condition: |it| (it["respawn_anchor_charge"] == 3) || (it["respawn_anchor_charge"] == 4),
+            condition: |it| it["respawn_anchor_charge"] == 3,
+            components: [LightEmissionComponent { emission: 11 }]
+        },
+        const_permutation! {
+            condition: |it| it["respawn_anchor_charge"] == 4,
             components: [LightEmissionComponent { emission: 15 }]
         },
     ],

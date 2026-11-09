@@ -17,7 +17,7 @@ pub static LIGHT_BLOCK_0: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
         CollisionBoxComponent::enabled(false),

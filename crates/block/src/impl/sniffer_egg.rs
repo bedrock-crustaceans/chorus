@@ -14,8 +14,8 @@ pub static SNIFFER_EGG: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
-        LightDampeningComponent { dampening: 1 },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.125), Vec3::new(0.875, 0.9375, 0.75)),
+        LightDampeningComponent { dampening: 0 },
     ],
     permutations: [],
 };

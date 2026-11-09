@@ -299,6 +299,7 @@ impl LevelStorage {
                 default_block_ids.entry(permutation.get_identifier().to_owned()).or_insert(id);
             }
         }
+        crate::heightmap::install(registry);
 
         Ok(Self {
             path,
@@ -539,7 +540,7 @@ impl LevelStorage {
         }
 
         let mut data_3d = Vec::with_capacity(512 + chunk.sub_chunk_count() * 8);
-        for height in self.heightmap(chunk) {
+        for height in chunk.heights() {
             data_3d.extend(height.to_le_bytes());
         }
         for sub_chunk in chunk.sub_chunks() {
@@ -627,22 +628,6 @@ impl LevelStorage {
         Ok(Arc::clone(cell.get_or_init(|| bytes.into())))
     }
 
-    fn heightmap(&self, chunk: &Chunk) -> [i16; 256] {
-        let min_y = chunk.min_sub_chunk_y() as i32 * 16;
-        let top = (chunk.highest_non_air_sub_chunk_y_relative() as i32 + 1) * 16 - 1;
-        let mut heights = [0i16; 256];
-        for z in 0..16u8 {
-            for x in 0..16u8 {
-                let mut y = top;
-                while y >= min_y && chunk.get_block(x, y, z, 0).is_none_or(|block| block == self.air_id) {
-                    y -= 1;
-                }
-                heights[((z as usize) << 4) | x as usize] = (y + 1 - min_y) as i16;
-            }
-        }
-        heights
-    }
-
     pub fn load_chunk(&self, dimension: DimensionType, definition: DimensionDefinition, x: i32, z: i32) -> StorageResult<Option<Chunk>> {
         let id = dimension.id();
         if self.get(&key(id, x, z, TAG_VERSION, None))?.is_none() {
@@ -651,7 +636,8 @@ impl LevelStorage {
 
         let min = definition.min_sub_chunk_y();
         let count = definition.sub_chunk_count();
-        let biomes = match self.get(&key(id, x, z, TAG_DATA_3D, None))? {
+        let data_3d = self.get(&key(id, x, z, TAG_DATA_3D, None))?;
+        let biomes = match data_3d {
             Some(data) => decode_biomes(&data, count)?,
             None => vec![[PLAINS; 4096]; count],
         };
@@ -1225,6 +1211,24 @@ mod tests {
             .unwrap()
             .expect("chunk was saved");
         assert_same(&loaded, &original);
+    }
+
+    #[test]
+    fn heightmaps_round_trip_and_invalid_ones_are_recomputed() {
+        let world = TempWorld::new("heights");
+        let registry = registry();
+        let air = registry.get_block_id("minecraft:air").unwrap();
+        let stone = registry.get_block_id("minecraft:stone").unwrap();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+
+        let mut original = Chunk::new(0, 0, -4, 24, air, 1);
+        original.set_block(3, 40, 9, 0, stone);
+        storage.save_chunk(DimensionType::Overworld, &original, 0).unwrap();
+        storage.flush_blocking().unwrap();
+
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
+        assert_eq!(loaded.height(3, 9), 105);
+        assert_eq!(loaded.heights(), original.heights());
     }
 
     #[test]

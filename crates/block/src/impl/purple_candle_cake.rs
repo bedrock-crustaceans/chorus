@@ -2,6 +2,7 @@ use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
+use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
@@ -14,7 +15,7 @@ pub static PURPLE_CANDLE_CAKE: BlockDefinition = const_block! {
     states: [LIT],
     components: [
         TransparentComponent { transparent: true },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.0625), Vec3::new(0.75, 0.5, 0.875)),
@@ -23,6 +24,10 @@ pub static PURPLE_CANDLE_CAKE: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["lit"] == false,
             components: [CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875))]
+        },
+        const_permutation! {
+            condition: |it| it["lit"] == true,
+            components: [LightEmissionComponent { emission: 3 }]
         },
     ],
 };

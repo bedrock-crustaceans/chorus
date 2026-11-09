@@ -18,7 +18,7 @@ pub static WAXED_OXIDIZED_COPPER_GRATE: BlockDefinition = const_block! {
         SolidComponent { solid: true },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 22, g: 126, b: 134, a: 255 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::Both, sticky: false },
         CollisionBoxComponent::enabled(true),

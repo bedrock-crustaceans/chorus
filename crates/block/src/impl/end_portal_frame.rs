@@ -18,7 +18,7 @@ pub static END_PORTAL_FRAME: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 102, g: 127, b: 51, a: 255 },
         LightEmissionComponent { emission: 1 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
     ],

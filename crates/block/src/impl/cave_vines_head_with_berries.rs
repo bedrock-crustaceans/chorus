@@ -18,7 +18,7 @@ pub static CAVE_VINES_HEAD_WITH_BERRIES: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         LightEmissionComponent { emission: 14 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,
     ],

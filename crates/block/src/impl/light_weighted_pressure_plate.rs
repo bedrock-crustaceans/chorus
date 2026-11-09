@@ -18,7 +18,7 @@ pub static LIGHT_WEIGHTED_PRESSURE_PLATE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 250, g: 238, b: 77, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.0625, 0.0, 0.0625), size: Vec3::new(0.875, 0.25, 0.875), enabled: false },

@@ -15,7 +15,7 @@ pub static AMETHYST_CLUSTER: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
         LightEmissionComponent { emission: 5 },
-        LightDampeningComponent { dampening: 1 },
+        LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),
     ],
     permutations: [],
