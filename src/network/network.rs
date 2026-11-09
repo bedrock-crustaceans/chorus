@@ -5,9 +5,8 @@ use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
 use crate::network::handler::PacketHandlers;
 use crate::network::handler::form::FormResponseMessage;
-use crate::network::handler::inventory::{InventoryCloseMessage, InventoryOpenMessage, ItemDropMessage, PlayerItemHeldMessage};
-use crate::network::handler::login::{PlayerLoginMessage, PlayerPreLoginMessage};
-use crate::network::handler::play::{PlayerJoinedMessage, PlayerMoveMessage, PlayerQuitMessage, QuitAnnounced};
+use crate::network::handler::inventory::InventoryMessage;
+use crate::network::handler::play::{PlayerConnectionMessage, PlayerInputMessage, QuitAnnounced};
 use crate::network::handler::resource::ResourcePackResponseMessage;
 use crate::network::session::state::SessionState;
 use crate::network::session::{Batch, Session};
@@ -29,34 +28,43 @@ impl Plugin for Network {
             app.add_plugins(NetworkPlugin);
         }
 
-        app.add_plugins((PacketHandlers, crate::world::WorldPlugin, crate::actor::ActorPlugin, crate::chat::ChatPlugin))
-            .add_systems(PostUpdate, Network::flush.in_set(NetworkSet::Flush))
-            .add_systems(Tick, Network::sample_bandwidth.in_set(TickSet::Last))
-            .add_message::<PlayerJoinedMessage>()
-            .add_message::<PlayerQuitMessage>()
-            .add_message::<PlayerLoginMessage>()
-            .add_message::<PlayerPreLoginMessage>()
-            .add_message::<PlayerMoveMessage>()
-            .add_message::<ResourcePackResponseMessage>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_message::<BlockBreakMessage>()
-            .add_message::<BlockPlaceMessage>()
-            .add_message::<ItemTakenMessage>()
-            .add_message::<InventoryOpenMessage>()
-            .add_message::<InventoryCloseMessage>()
-            .add_message::<PlayerItemHeldMessage>()
-            .add_message::<ItemDropMessage>()
-            .add_message::<FormResponseMessage>()
-            .add_message::<PlayerChatMessage>()
-            .add_message::<CommandPreprocessMessage>()
-            .add_message::<CommandRequestedMessage>()
-            .add_message::<BroadcastMessage>()
-            .add_message::<LevelEventMessage>()
-            .add_message::<LevelSoundMessage>();
+        Network::add_game(app);
+
+        app.add_systems(PostUpdate, Network::flush.in_set(NetworkSet::Flush))
+            .add_systems(Tick, Network::sample_bandwidth.in_set(TickSet::Last));
     }
 }
 
 impl Network {
+    pub(crate) fn add_game(app: &mut App) {
+        app.add_plugins((
+            PacketHandlers,
+            crate::world::WorldPlugin,
+            crate::actor::ActorPlugin,
+            crate::chat::ChatPlugin,
+            crate::player::health::HealthPlugin,
+            crate::player::fall::FallPlugin,
+            crate::player::hunger::HungerPlugin,
+            crate::player::food::FoodPlugin,
+        ))
+        .add_message::<PlayerInputMessage>()
+        .add_message::<PlayerConnectionMessage>()
+        .add_message::<ResourcePackResponseMessage>()
+        .add_message::<BlockUpdatedMessage>()
+        .add_message::<BlockBreakMessage>()
+        .add_message::<BlockPlaceMessage>()
+        .add_message::<ItemTakenMessage>()
+        .add_message::<InventoryMessage>()
+        .add_message::<FormResponseMessage>()
+        .add_message::<ResourcePackResponseMessage>()
+        .add_message::<PlayerChatMessage>()
+        .add_message::<CommandPreprocessMessage>()
+        .add_message::<CommandRequestedMessage>()
+        .add_message::<BroadcastMessage>()
+        .add_message::<LevelEventMessage>()
+        .add_message::<LevelSoundMessage>();
+    }
+
     fn sample_bandwidth(mut tracker: ResMut<BandwidthTracker>, state: Res<ServerState>) {
         tracker.sample(state.tick());
     }

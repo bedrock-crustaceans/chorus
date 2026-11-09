@@ -129,14 +129,14 @@ fn accept(
 
     for event in lan_events.read() {
         match event {
-            NetherServerEvent::SessionConnected(id) => state.connect(&mut commands, session_id(LAN, id), &options),
+            NetherServerEvent::SessionConnected(id) => state.connect(&mut commands, session_id(LAN, id), &options, &network.limits),
             NetherServerEvent::SessionDisconnected(id) => state.disconnect(&mut commands, &mut sessions, &session_id(LAN, id)),
         }
     }
 
     for event in http_events.read() {
         match event {
-            NetherHttpServerEvent::SessionConnected(id) => state.connect(&mut commands, session_id(HTTP, id), &options),
+            NetherHttpServerEvent::SessionConnected(id) => state.connect(&mut commands, session_id(HTTP, id), &options, &network.limits),
             NetherHttpServerEvent::SessionDisconnected(id) => state.disconnect(&mut commands, &mut sessions, &session_id(HTTP, id)),
         }
     }
@@ -164,13 +164,14 @@ fn receive(
     }
 
     let max_batch_size = network.max_batch_size;
+    let now = std::time::Instant::now();
     for (id, data) in received {
         bandwidth.counters().add_received(data.len() as u64);
 
         let Some(entity) = state.entity(&id) else { continue };
         let Ok(mut session) = sessions.get_mut(entity) else { continue };
 
-        for packet in session.decode(data.into_vec(), max_batch_size) {
+        for packet in session.receive(data.into_vec(), max_batch_size, now) {
             packets.write(PacketReceivedMessage { entity, packet });
         }
     }

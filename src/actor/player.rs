@@ -4,7 +4,7 @@ use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::network::BedrockProtocol;
-use crate::network::handler::play::{PlayerJoinedMessage, PlayerQuitMessage};
+use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
@@ -44,17 +44,18 @@ fn list_packet(entries: Vec<PlayerListEntry<BedrockProtocol>>) -> BedrockProtoco
 }
 
 pub fn handle_player_joins(
-    mut joins: MessageReader<PlayerJoinedMessage>,
+    mut joins: MessageReader<PlayerConnectionMessage>,
     players: Query<(Entity, &PlayerIdentity, &ActorId, &PlayerAppearance)>,
     mut sessions: Query<&mut Session>,
     mut commands: Commands,
 ) {
-    for join in joins.read() {
-        let Ok((_, identity, actor, appearance)) = players.get(join.entity) else { continue };
-        commands.entity(join.entity).insert(Viewers::default());
+    for message in joins.read() {
+        let PlayerConnectionMessage::Joined { entity, .. } = message else { continue };
+        let Ok((_, identity, actor, appearance)) = players.get(*entity) else { continue };
+        commands.entity(*entity).insert(Viewers::default());
         let joined = list_packet(vec![list_entry(identity, actor, appearance)]);
         for (other, ..) in &players {
-            if other != join.entity
+            if other != *entity
                 && let Ok(mut session) = sessions.get_mut(other)
                 && session.get_state() == SessionState::Play
             {
@@ -63,10 +64,10 @@ pub fn handle_player_joins(
         }
         let others = players
             .iter()
-            .filter(|(other, ..)| *other != join.entity)
+            .filter(|(other, ..)| *other != *entity)
             .map(|(_, identity, actor, appearance)| list_entry(identity, actor, appearance))
             .collect();
-        if let Ok(mut session) = sessions.get_mut(join.entity) {
+        if let Ok(mut session) = sessions.get_mut(*entity) {
             session.send(list_packet(others));
         }
     }
@@ -151,13 +152,14 @@ pub fn broadcast_gamemode_changes(changed: Query<(&ActorId, &Gamemode, &Viewers)
 }
 
 pub fn handle_player_quits(
-    mut quits: MessageReader<PlayerQuitMessage>,
+    mut quits: MessageReader<PlayerConnectionMessage>,
     leaving: Query<(&ActorId, &PlayerAppearance, Option<&Viewers>)>,
     players: Query<Entity, With<PlayerIdentity>>,
     mut sessions: Query<&mut Session>,
 ) {
-    for quit in quits.read() {
-        let Ok((actor, appearance, viewers)) = leaving.get(quit.entity) else { continue };
+    for message in quits.read() {
+        let PlayerConnectionMessage::Quit { entity, .. } = message else { continue };
+        let Ok((actor, appearance, viewers)) = leaving.get(*entity) else { continue };
         if let Some(viewers) = viewers {
             let remove = BedrockProtocol::RemoveActorPacket(
                 RemoveActorPacket {
@@ -169,7 +171,7 @@ pub fn handle_player_quits(
         }
         let unlisted = list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]);
         for player in &players {
-            if player != quit.entity
+            if player != *entity
                 && let Ok(mut session) = sessions.get_mut(player)
                 && session.get_state() == SessionState::Play
             {

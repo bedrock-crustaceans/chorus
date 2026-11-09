@@ -3,9 +3,11 @@ use crate::core::config::{AppConfigExt, Interval};
 use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
 use crate::level::level::{PollGenerationTask, ReleaseGenerationTask};
+use crate::level::world_state::WorldState;
 use crate::registry::block_registry::BlockRegistry;
 use crate::resource::ResourcePacks;
 use bevy_app::{App, Plugin, Startup, Update};
+use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Res, ResMut, SystemSet, World};
 use chorus_core::schedule::{Priority, Scheduler, Tick, TickSet};
 use chorus_level::generator::dimension::Dimension;
@@ -50,6 +52,7 @@ impl Plugin for Registry {
             (
                 BlockRegistry::init,
                 CommandRegistry::init,
+                crate::command::permission::init_permissions,
                 ResourcePacks::load,
                 ItemRegistry::init,
                 open_level.in_set(LevelStartup::Open),
@@ -58,7 +61,7 @@ impl Plugin for Registry {
         )
         .configure_sets(Startup, (LevelStartup::Open, LevelStartup::Dimensions, LevelStartup::Defaults).chain().after(BlockRegistry::init))
         .add_systems(Update, Level::queue_poll_generation)
-        .add_systems(Tick, (autosave, compact_level).in_set(TickSet::Last));
+        .add_systems(Tick, (sync_world_state, autosave, compact_level).chain().in_set(TickSet::Last));
     }
 }
 
@@ -86,6 +89,7 @@ fn autosave(world: &mut World, mut last: Local<Option<Instant>>) {
         return;
     }
     crate::actor::storage::save_all_actors(world);
+    crate::player::persistence::save_players(world);
     if let Some(mut level) = world.get_resource_mut::<Level>()
         && level.unsaved_count() > 0
     {
@@ -102,7 +106,14 @@ pub fn open_level(mut commands: Commands, registry: Res<BlockRegistry>, settings
     level.set_retention_budget(settings.retention_budget);
     level.set_lookahead(settings.lookahead);
     level.set_chunk_cache(settings.chunk_cache);
+    commands.insert_resource(*level.world_state());
     commands.insert_resource(level);
+}
+
+fn sync_world_state(state: Res<WorldState>, mut level: ResMut<Level>) {
+    if state.is_changed() {
+        level.set_world_state(*state);
+    }
 }
 
 pub fn add_default_dimensions(mut level: ResMut<Level>, registry: Res<BlockRegistry>, worldgen: Res<WorldgenConfig>, mut server_state: ResMut<crate::server::ServerState>) {

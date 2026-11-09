@@ -10,7 +10,43 @@ use std::time::Duration;
 #[serde(default, deny_unknown_fields)]
 pub struct PermissionConfig {
     pub default: PermissionLevel,
-    pub players: std::collections::BTreeMap<String, PermissionLevel>,
+    pub players: std::collections::BTreeMap<String, PlayerPermission>,
+    pub groups: std::collections::BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum PlayerPermission {
+    Level(PermissionLevel),
+    Detailed(PlayerPermissionDetails),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayerPermissionDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<PermissionLevel>,
+    pub groups: Vec<String>,
+    pub nodes: Vec<String>,
+}
+
+impl PlayerPermission {
+    pub fn level(&self) -> Option<PermissionLevel> {
+        match self {
+            Self::Level(level) => Some(*level),
+            Self::Detailed(details) => details.level,
+        }
+    }
+
+    pub fn subject(&self) -> Option<crate::permission_nodes::Subject> {
+        match self {
+            Self::Level(_) => None,
+            Self::Detailed(details) => Some(crate::permission_nodes::Subject {
+                nodes: details.nodes.clone(),
+                groups: details.groups.clone(),
+            }),
+        }
+    }
 }
 
 impl Default for PermissionConfig {
@@ -18,6 +54,7 @@ impl Default for PermissionConfig {
         Self {
             default: PermissionLevel::Member,
             players: Default::default(),
+            groups: Default::default(),
         }
     }
 }
@@ -27,7 +64,26 @@ impl PermissionConfig {
         self.players
             .iter()
             .find(|(player, _)| player.eq_ignore_ascii_case(name) || (!xuid.is_empty() && *player == xuid))
-            .map_or(self.default, |(_, level)| *level)
+            .and_then(|(_, permission)| permission.level())
+            .unwrap_or(self.default)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct MovementConfig {
+    pub enabled: bool,
+    pub max_violations: u32,
+    pub burst_blocks: f32,
+}
+
+impl Default for MovementConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_violations: 20,
+            burst_blocks: 10.0,
+        }
     }
 }
 
@@ -39,6 +95,7 @@ pub struct ServerConfig {
     pub max_players: i32,
     pub authentication: bool,
     pub threads: Threads,
+    pub movement: MovementConfig,
 }
 
 impl Default for ServerConfig {
@@ -49,6 +106,7 @@ impl Default for ServerConfig {
             max_players: 20,
             authentication: true,
             threads: Threads::default(),
+            movement: MovementConfig::default(),
         }
     }
 }
@@ -63,6 +121,7 @@ pub struct NetworkConfig {
     pub zlib: ZLibConfig,
     pub snappy: SnappyConfig,
     pub chunks: NetworkChunksConfig,
+    pub limits: NetworkLimitsConfig,
 }
 
 impl Default for NetworkConfig {
@@ -75,6 +134,59 @@ impl Default for NetworkConfig {
             zlib: ZLibConfig::default(),
             snappy: SnappyConfig::default(),
             chunks: NetworkChunksConfig::default(),
+            limits: NetworkLimitsConfig::default(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BudgetConfig {
+    pub packets_per_second: u32,
+    pub packet_burst: u32,
+    pub bytes_per_second: u32,
+    pub byte_burst: u32,
+}
+
+impl BudgetConfig {
+    pub const fn new(packets_per_second: u32, packet_burst: u32, bytes_per_second: u32, byte_burst: u32) -> Self {
+        Self {
+            packets_per_second,
+            packet_burst,
+            bytes_per_second,
+            byte_burst,
+        }
+    }
+}
+
+impl Default for BudgetConfig {
+    fn default() -> Self {
+        NetworkLimitsConfig::default().play
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkLimitsConfig {
+    pub login: BudgetConfig,
+    pub setup: BudgetConfig,
+    pub play: BudgetConfig,
+    pub login_timeout: Interval,
+    pub idle_timeout: Interval,
+    pub max_chat_length: usize,
+    pub max_command_length: usize,
+}
+
+impl Default for NetworkLimitsConfig {
+    fn default() -> Self {
+        Self {
+            login: BudgetConfig::new(100, 200, 1024 * 1024, 4 * 1024 * 1024),
+            setup: BudgetConfig::new(250, 500, 2 * 1024 * 1024, 8 * 1024 * 1024),
+            play: BudgetConfig::new(500, 1000, 2 * 1024 * 1024, 8 * 1024 * 1024),
+            login_timeout: Interval::every(Duration::from_secs(60)),
+            idle_timeout: Interval::every(Duration::from_secs(120)),
+            max_chat_length: 512,
+            max_command_length: 2048,
         }
     }
 }

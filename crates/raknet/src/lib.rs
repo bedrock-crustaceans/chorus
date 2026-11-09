@@ -113,7 +113,7 @@ fn accept(
 
     for event in events.read() {
         match event {
-            RakServerEvent::SessionConnected { id, .. } => state.connect(&mut commands, settings.id(*id), &options),
+            RakServerEvent::SessionConnected { id, .. } => state.connect(&mut commands, settings.id(*id), &options, &network.limits),
             RakServerEvent::SessionDisconnected { id, reason } => {
                 log_disconnect(*id, *reason);
                 state.disconnect(&mut commands, &mut sessions, &settings.id(*id));
@@ -134,6 +134,7 @@ fn receive(
     let Some(mut server) = server else { return };
 
     let max_batch_size = network.max_batch_size;
+    let now = std::time::Instant::now();
     while let Some((id, buf)) = server.recv() {
         let batch = match RakNetGamePacket::unwrap(&buf) {
             Ok(batch) => batch,
@@ -147,7 +148,7 @@ fn receive(
         let Some(entity) = state.entity(&settings.id(id)) else { continue };
         let Ok(mut session) = sessions.get_mut(entity) else { continue };
 
-        for packet in session.decode(batch.into(), max_batch_size) {
+        for packet in session.receive(batch.into(), max_batch_size, now) {
             packets.write(PacketReceivedMessage { entity, packet });
         }
     }

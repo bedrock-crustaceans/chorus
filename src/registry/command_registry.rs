@@ -3,6 +3,7 @@ use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
 use crate::command::r#impl::DEFINITIONS;
 use crate::command::parameter::{COMMAND_NAME_ENUM, ChainedSubcommand, CommandEnum, CommandParameter, ParameterKind};
+use crate::command::permission::command_node;
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -28,6 +29,7 @@ pub struct CommandRegistry {
     index: HashMap<String, usize>,
     soft_enums: IndexMap<String, IndexSet<String>>,
     soft_enum_updates: Vec<(String, Vec<String>, SoftEnumUpdateType)>,
+    commands_changed: bool,
 }
 
 impl CommandRegistry {
@@ -49,7 +51,17 @@ impl CommandRegistry {
         C: Into<CowArc<'static, CommandDefinition>>,
     {
         let command = command.into();
-        let position = self.commands.len();
+        let position = match self.index.get(&command.name.to_ascii_lowercase()) {
+            Some(&existing) => {
+                self.index.retain(|_, position| *position != existing);
+                self.commands[existing] = command.clone();
+                existing
+            }
+            None => {
+                self.commands.push(command.clone());
+                self.commands.len() - 1
+            }
+        };
 
         self.index.insert(command.name.to_ascii_lowercase(), position);
         for alias in command.aliases.iter() {
@@ -63,7 +75,22 @@ impl CommandRegistry {
 
         debug!("registered command {:?}", command.name);
 
-        self.commands.push(command);
+        self.commands_changed = true;
+    }
+
+    pub fn register_dynamic(&mut self, command: CommandDefinition) -> &'static CommandDefinition {
+        let command: &'static CommandDefinition = Box::leak(Box::new(command));
+        self.register(command);
+        command
+    }
+
+    pub fn broadcast_command_updates(mut registry: ResMut<CommandRegistry>, mut sessions: Query<&mut Session>) {
+        if !std::mem::take(&mut registry.commands_changed) {
+            return;
+        }
+        for mut session in sessions.iter_mut().filter(|session| session.get_state() == SessionState::Play) {
+            session.send(BedrockProtocol::AvailableCommandsPacket(registry.to_packet().into()));
+        }
     }
 
     pub fn register_all<I, C>(&mut self, commands: I)
@@ -158,7 +185,7 @@ impl CommandRegistry {
         };
         context.set_style(command.style);
         let level = context.permission_level();
-        if level < command.permission {
+        if !context.can_use(&command_node(&command.name), command.permission) {
             context.reply(format!("§cYou don't have permission to use /{}.", command.name));
             return;
         }
@@ -361,6 +388,113 @@ impl PacketBuilder {
             soft_enums: self.soft_enums,
             constraints: self.constraints,
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_tests {
+    use super::CommandRegistry;
+    use crate::command::command_definition::CommandDefinition;
+    use crate::command::context::CommandContext;
+    use crate::command::permission::CommandPermission;
+    use crate::network::BedrockProtocol;
+    use crate::player::identity::PlayerIdentity;
+    use crate::test_support::TestServer;
+    use bevy_ecs::prelude::{Entity, Resource, World};
+    use chorus_core::config::PermissionConfig;
+    use chorus_core::permission::PermissionLevel;
+    use chorus_core::permission_nodes::Permissions;
+
+    #[derive(Resource)]
+    struct Ran;
+
+    fn probe() -> CommandDefinition {
+        CommandDefinition::new("probe", "probe", |context, _| {
+            context.world_mut().insert_resource(Ran);
+            Ok(())
+        })
+        .permission(PermissionLevel::Operator)
+    }
+
+    fn world_with(level: PermissionLevel, permissions: &str) -> (World, Entity) {
+        let mut registry = CommandRegistry::new();
+        registry.register_dynamic(probe());
+        let mut world = World::new();
+        world.insert_resource(registry);
+        let mut table: toml::Table = toml::from_str(permissions).unwrap();
+        let config: PermissionConfig = table.remove("permissions").map_or_else(PermissionConfig::default, |section| section.try_into().unwrap());
+        world.insert_resource(Permissions::from_config(&config));
+        let player = world.spawn((PlayerIdentity::new("Steve".into(), String::new(), None), CommandPermission(level))).id();
+        (world, player)
+    }
+
+    fn ran_after(level: PermissionLevel, permissions: &str) -> bool {
+        let (mut world, player) = world_with(level, permissions);
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/probe");
+        world.contains_resource::<Ran>()
+    }
+
+    #[test]
+    fn runtime_registered_commands_dispatch_and_are_in_the_packet() {
+        let (mut world, player) = world_with(PermissionLevel::Operator, "");
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/probe");
+
+        assert!(world.contains_resource::<Ran>());
+        assert!(world.resource::<CommandRegistry>().to_packet().commands.iter().any(|command| command.name == "probe"));
+    }
+
+    #[test]
+    fn registering_a_name_again_replaces_the_command() {
+        let mut registry = CommandRegistry::new();
+        registry.register_dynamic(probe());
+        registry.register_dynamic(probe());
+
+        assert_eq!(registry.commands().count(), 1);
+        assert_eq!(registry.to_packet().commands.len(), 1);
+    }
+
+    #[test]
+    fn nodes_layer_over_the_permission_level() {
+        assert!(ran_after(PermissionLevel::Operator, ""));
+        assert!(!ran_after(PermissionLevel::Member, ""));
+        assert!(ran_after(PermissionLevel::Member, "[permissions.groups]\ndefault = [\"chorus.command.*\"]"));
+        assert!(!ran_after(PermissionLevel::Operator, "[permissions.groups]\ndefault = [\"-chorus.command.probe\"]"));
+        assert!(!ran_after(PermissionLevel::Admin, "[permissions.players]\nsteve = { nodes = [\"-chorus.command.*\"] }"));
+        assert!(ran_after(PermissionLevel::Owner, "[permissions.groups]\ndefault = [\"-*\"]"));
+    }
+
+    #[test]
+    fn the_permission_command_changes_what_a_player_can_run() {
+        let (mut world, player) = world_with(PermissionLevel::Member, "[permissions.groups]\nbuilders = [\"chorus.command.probe\"]");
+        let admin = world.spawn((PlayerIdentity::new("Root".into(), String::new(), None), CommandPermission(PermissionLevel::Admin))).id();
+        world.resource_mut::<CommandRegistry>().register_all(crate::command::r#impl::DEFINITIONS.iter().copied());
+
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/probe");
+        assert!(!world.contains_resource::<Ran>());
+
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/permission group add Steve builders");
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, admin), "/permission group add Steve builders");
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, admin), "/permission grant Steve chorus.command.probe");
+        assert_eq!(world.resource::<Permissions>().resolve("Steve", "", "chorus.command.probe"), Some(true));
+
+        CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/probe");
+        assert!(world.contains_resource::<Ran>());
+    }
+
+    #[test]
+    fn registering_at_runtime_resends_the_command_list_to_players() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        alice.drain(&mut server);
+
+        server.world_mut().resource_mut::<CommandRegistry>().register_dynamic(probe());
+        server.tick(1);
+
+        let resent = alice
+            .drain(&mut server)
+            .into_iter()
+            .any(|packet| matches!(packet, BedrockProtocol::AvailableCommandsPacket(commands) if commands.commands.iter().any(|command| command.name == "probe")));
+        assert!(resent);
     }
 }
 

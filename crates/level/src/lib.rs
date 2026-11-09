@@ -8,14 +8,17 @@ pub mod fluid;
 pub mod generator;
 pub mod level;
 pub mod palette;
+pub mod player_data;
 pub mod section_store;
 pub mod storage;
 pub mod sub_chunk;
+pub mod world_state;
 
 #[cfg(test)]
 mod test_util;
 
 pub use level::Level;
+pub use world_state::WorldState;
 
 use bevy_ecs::prelude::{Component, Message};
 use glam::Vec3;

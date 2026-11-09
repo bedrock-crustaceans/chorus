@@ -1,5 +1,5 @@
 use crate::network::BedrockProtocol;
-use crate::network::handler::play::{PlayerJoinedMessage, PlayerQuitMessage};
+use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
@@ -34,13 +34,31 @@ pub struct PlayerChatMessage {
     pub message: String,
 }
 
-pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentity, chat_writer: &mut MessageWriter<PlayerChatMessage>) {
+pub fn exceeds_length(text: &str, max_length: usize) -> bool {
+    text.chars().nth(max_length).is_some()
+}
+
+pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentity, session: &mut Session, max_length: usize, chat_writer: &mut MessageWriter<PlayerChatMessage>) {
     let TextPacketType::Chat { message, .. } = &packet.message_type else {
         return;
     };
 
     let message = message.trim();
     if message.is_empty() {
+        return;
+    }
+
+    if exceeds_length(message, max_length) {
+        session.send(BedrockProtocol::TextPacket(
+            TextPacket {
+                localize: false,
+                message_type: TextPacketType::SystemMessage(format!("§cMessage too long, the limit is {max_length} characters")),
+                sender_xuid: String::new(),
+                platform_id: String::new(),
+                filtered_message: None,
+            }
+            .into(),
+        ));
         return;
     }
 
@@ -102,13 +120,14 @@ pub fn broadcast_chat(mut reader: MessageReader<PlayerChatMessage>, mut sessions
     }
 }
 
-pub fn announce_join_quit(mut join_reader: MessageReader<PlayerJoinedMessage>, mut quit_reader: MessageReader<PlayerQuitMessage>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
-    for ev in join_reader.read() {
-        broadcast_writer.write(BroadcastMessage::translate("§e%multiplayer.player.joined", vec![ev.name.clone()]));
-    }
-
-    for ev in quit_reader.read() {
-        broadcast_writer.write(BroadcastMessage::translate("§e%multiplayer.player.left", vec![ev.name.clone()]));
+pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
+    for ev in reader.read() {
+        let (key, name) = match ev {
+            PlayerConnectionMessage::Joined { name, .. } => ("§e%multiplayer.player.joined", name),
+            PlayerConnectionMessage::Quit { name, .. } => ("§e%multiplayer.player.left", name),
+            PlayerConnectionMessage::PreLogin { .. } | PlayerConnectionMessage::Login { .. } => continue,
+        };
+        broadcast_writer.write(BroadcastMessage::translate(key, vec![name.clone()]));
     }
 }
 
@@ -118,5 +137,19 @@ impl bevy_app::Plugin for ChatPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.add_systems(crate::Tick, (broadcast_chat, announce_join_quit, broadcast_message).chain().in_set(crate::schedule::GameSet::Chat));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exceeds_length;
+
+    #[test]
+    fn length_counts_characters_not_bytes() {
+        assert!(!exceeds_length("abc", 3));
+        assert!(exceeds_length("abcd", 3));
+        assert!(!exceeds_length("ééé", 3));
+        assert!(exceeds_length("éééé", 3));
+        assert!(!exceeds_length("", 0));
     }
 }

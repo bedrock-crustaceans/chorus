@@ -6,9 +6,9 @@ use crate::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
 use bedrock::network::info::MINECRAFT_EDITION_MOTD;
 use bedrock::network::motd::BedrockMOTD;
 use bedrock::protocol::ProtoVersion;
-use bevy_app::{App, Plugin};
+use bevy_app::{App, Plugin, PreUpdate};
 use bevy_ecs::prelude::*;
-use chorus_core::config::ServerConfig;
+use chorus_core::config::{NetworkLimitsConfig, ServerConfig};
 use chorus_core::protocol::BedrockProtocol;
 use std::collections::HashMap;
 use tracing::info;
@@ -34,7 +34,8 @@ impl Plugin for NetworkPlugin {
             .add_message::<SendBatchMessage>()
             .add_message::<DisconnectSessionMessage>()
             .add_message::<PacketReceivedMessage>()
-            .add_message::<SessionStateChangedMessage>();
+            .add_message::<SessionStateChangedMessage>()
+            .add_systems(PreUpdate, enforce_timeouts);
     }
 }
 
@@ -53,9 +54,9 @@ impl NetworkState {
     }
 
     #[tracing::instrument(name = "network", skip_all)]
-    pub fn connect(&mut self, commands: &mut Commands, id: SessionId, options: &dyn Fn(&SessionId) -> LoginConfig) {
+    pub fn connect(&mut self, commands: &mut Commands, id: SessionId, options: &dyn Fn(&SessionId) -> LoginConfig, limits: &NetworkLimitsConfig) {
         let entity = commands.spawn_empty().id();
-        let session = Session::new(entity, id.clone(), options(&id));
+        let session = Session::new(entity, id.clone(), options(&id), limits);
 
         commands.entity(entity).insert(session);
 
@@ -87,5 +88,18 @@ pub fn motd(server: &ServerConfig, guid: u64, port: u16) -> BedrockMOTD {
         nintendo_limited: Some(false),
         port_v4: Some(port),
         port_v6: Some(port),
+    }
+}
+
+fn enforce_timeouts(mut sessions: Query<&mut Session>) {
+    let now = std::time::Instant::now();
+    for mut session in &mut sessions {
+        if session.is_closed() {
+            continue;
+        }
+        if let Some(expiry) = session.expired(now) {
+            info!("Closing {:?}: {:?}", session.id, expiry);
+            session.close(Some(expiry.reason()));
+        }
     }
 }

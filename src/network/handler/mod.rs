@@ -3,6 +3,7 @@ use crate::command::dispatch::{dispatch_commands, has_pending_commands};
 use crate::command::r#impl::locate::{deliver_locates, has_pending_locates};
 use crate::network::handler::block::decode_block_actions;
 use crate::network::handler::inventory::{handle_inventory_packets, send_initial_inventory};
+use crate::network::handler::item_use::decode_item_use;
 use crate::network::handler::login::handle_login;
 use crate::network::handler::play::{handle_play, on_enter_play, on_quit};
 use crate::network::handler::resource::handle_resource;
@@ -15,6 +16,7 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 pub mod block;
 pub mod form;
 pub mod inventory;
+pub mod item_use;
 pub mod login;
 pub mod play;
 pub mod resource;
@@ -38,9 +40,11 @@ impl Plugin for PacketHandlers {
                     .in_set(GameSet::Connection),
                 (
                     decode_block_actions,
+                    decode_item_use,
                     handle_inventory_packets,
                     dispatch_commands.run_if(has_pending_commands),
                     deliver_locates.run_if(has_pending_locates),
+                    CommandRegistry::broadcast_command_updates,
                     CommandRegistry::broadcast_soft_enum_updates,
                 )
                     .chain()

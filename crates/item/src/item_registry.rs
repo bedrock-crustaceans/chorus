@@ -1,3 +1,4 @@
+use crate::item_stack::ItemStack;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::protocol::ProtoVersionPackets;
@@ -9,7 +10,7 @@ use bevy_ecs::prelude::{Commands, Resource};
 use chorus_core::protocol::BedrockProtocol;
 use indexmap::IndexMap;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tracing::{info, warn};
 
 /// The item table the client resolves every item id against, and the creative menu built on top of
@@ -70,6 +71,7 @@ pub struct ItemRegistry {
     components: HashMap<String, nbtx::Value>,
 
     creative: CreativeContent,
+    creative_keys: HashSet<(i16, u32, i32)>,
 }
 
 #[derive(Default)]
@@ -180,6 +182,13 @@ impl ItemRegistry {
                 item
             })
             .collect();
+
+        self.creative_keys = self
+            .creative
+            .contents
+            .iter()
+            .map(|content| (content.item_instance.id as i16, content.item_instance.aux_value, content.item_instance.block_runtime_id))
+            .collect();
     }
 
     fn describe(&self, entry: &CreativeItemEntry) -> Option<NetworkItemInstanceDescriptor> {
@@ -201,6 +210,22 @@ impl ItemRegistry {
 
     pub fn get(&self, identifier: &str) -> Option<i16> {
         self.index.get(identifier).copied()
+    }
+
+    pub fn creative_item(&self, creative_net_id: u32) -> Option<ItemStack> {
+        let content = self.creative.contents.get(creative_net_id.checked_sub(1)? as usize)?;
+        let descriptor = &content.item_instance;
+
+        Some(ItemStack {
+            id: i16::try_from(descriptor.id).ok()?,
+            count: 1,
+            meta: descriptor.aux_value,
+            block_runtime_id: descriptor.block_runtime_id,
+        })
+    }
+
+    pub fn is_creative_item(&self, id: i16, meta: u32, block_runtime_id: i32) -> bool {
+        self.creative_keys.contains(&(id, meta, block_runtime_id))
     }
 
     pub fn to_packet(&self) -> ItemComponentPacket<BedrockProtocol> {
@@ -379,5 +404,28 @@ mod tests {
         assert!(registry.items().is_empty());
         assert_eq!(registry.get("minecraft:stone"), None);
         assert!(registry.to_creative_packet().contents.is_empty());
+    }
+
+    #[test]
+    fn creative_items_are_recognised_exactly() {
+        let registry = registry();
+        let first = &registry.creative.contents[0].item_instance;
+        let (id, meta, block) = (first.id as i16, first.aux_value, first.block_runtime_id);
+
+        assert!(registry.is_creative_item(id, meta, block));
+        assert!(!registry.is_creative_item(id, meta.wrapping_add(12345), block));
+        assert!(!registry.is_creative_item(i16::MAX, 0, 0));
+    }
+
+    #[test]
+    fn creative_items_resolve_by_network_id() {
+        let registry = registry();
+        let first = &registry.creative.contents[0];
+        let item = registry.creative_item(first.creative_net_id).expect("first entry resolves");
+
+        assert!(registry.is_creative_item(item.id, item.meta, item.block_runtime_id));
+        assert_eq!(item.count, 1);
+        assert!(registry.creative_item(0).is_none());
+        assert!(registry.creative_item(u32::MAX).is_none());
     }
 }

@@ -73,7 +73,7 @@ humantime = "2.4.0"
 strum = "0.28.0"
 strum_macros = "0.28.0"
 sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
-uuid = { version = "1.29.2", features = ["v4"] }
+uuid = { version = "1.29.2", features = ["v4", "v5"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh64"] }
 zip = "9.5.1"
 
@@ -132,6 +132,9 @@ indicatif.workspace = true
 uuid.workspace = true
 xxhash-rust.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO"] }

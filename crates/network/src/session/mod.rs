@@ -1,3 +1,4 @@
+use crate::session::limits::{Expiry, PacketBudget, budget_for, expiry};
 use crate::session::state::{SessionState, SessionStateChangedMessage};
 use crate::transport::SessionId;
 use bedrock::auth::Login;
@@ -9,11 +10,14 @@ use bedrock::protocol::v662::packets::PlayStatusPacket;
 use bedrock::protocol::v712::packets::{DisconnectMessage, DisconnectPacket};
 use bedrock::protocol::v2225::enums::ConnectionFailReason;
 use bevy_ecs::prelude::{Component, Entity, MessageWriter};
+use chorus_core::config::NetworkLimitsConfig;
 use chorus_core::protocol::BedrockProtocol;
 use std::collections::HashMap;
 use std::mem::take;
-use tracing::{debug, error};
+use std::time::Instant;
+use tracing::{debug, error, warn};
 
+pub mod limits;
 pub mod login;
 pub mod state;
 
@@ -51,10 +55,16 @@ pub struct Session {
     pending_wire: Vec<Batch>,
 
     pub unhandled_packets: HashMap<&'static str, usize>,
+
+    limits: NetworkLimitsConfig,
+    budget: PacketBudget,
+    state_since: Instant,
+    last_packet: Instant,
 }
 
 impl Session {
-    pub fn new(entity: Entity, id: SessionId, login: LoginConfig) -> Self {
+    pub fn new(entity: Entity, id: SessionId, login: LoginConfig, limits: &NetworkLimitsConfig) -> Self {
+        let now = Instant::now();
         Self {
             entity,
             id,
@@ -72,7 +82,43 @@ impl Session {
             pending_wire: vec![],
 
             unhandled_packets: HashMap::new(),
+
+            limits: *limits,
+            budget: PacketBudget::new(&budget_for(limits, &SessionState::Negotiating), now),
+            state_since: now,
+            last_packet: now,
         }
+    }
+
+    pub fn charge(&mut self, packets: usize, bytes: usize, now: Instant) -> bool {
+        if packets > 0 {
+            self.last_packet = now;
+        }
+        self.budget.charge(packets.max(1), bytes, now)
+    }
+
+    pub fn expired(&self, now: Instant) -> Option<Expiry> {
+        expiry(
+            &self.state,
+            now.saturating_duration_since(self.state_since),
+            now.saturating_duration_since(self.last_packet),
+            self.limits.login_timeout.get(),
+            self.limits.idle_timeout.get(),
+        )
+    }
+
+    pub fn receive(&mut self, stream: Vec<u8>, max_batch_size: usize, now: Instant) -> Vec<BedrockProtocol> {
+        if self.closed {
+            return Vec::new();
+        }
+        let bytes = stream.len();
+        let packets = self.decode(stream, max_batch_size);
+        if !self.charge(packets.len(), bytes, now) {
+            warn!("Closing {:?}: exceeded its packet budget", self.id);
+            self.close(Some("disconnect.spam"));
+            return Vec::new();
+        }
+        packets
     }
 
     pub fn decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Vec<BedrockProtocol> {
@@ -153,6 +199,9 @@ impl Session {
         });
 
         self.state = state;
+        let now = Instant::now();
+        self.state_since = now;
+        self.budget = PacketBudget::new(&budget_for(&self.limits, &self.state), now);
 
         debug!("set session state to {:?}", self.state);
     }

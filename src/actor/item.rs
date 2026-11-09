@@ -8,14 +8,16 @@ use crate::item::ItemTakenMessage;
 use crate::item::item_entity::{ItemEntity, within_pickup_reach};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
+use crate::level::world_state::WorldState;
 use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::{ItemDropMessage, picked_item, send_content};
+use crate::network::handler::inventory::{InventoryMessage, picked_item, resync, send_content};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use crate::player::inventory::PlayerInventory;
+use crate::player::health::{Dead, PlayerDeathMessage};
+use crate::player::inventory::{MAX_STACK_SIZE, PlayerInventory};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -184,12 +186,39 @@ pub fn spawn_block_drops(
     }
 }
 
-pub fn spawn_player_drops(mut reader: MessageReader<ItemDropMessage>, players: Query<(&Transform, &ChunkView)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
-    for msg in reader.read() {
-        let Ok((transform, view)) = players.get(msg.entity) else { continue };
+pub fn spawn_player_drops(mut reader: MessageReader<InventoryMessage>, players: Query<(&Transform, &ChunkView)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    for message in reader.read() {
+        let InventoryMessage::Dropped { entity, stack, randomly } = message else { continue };
+        let Ok((transform, view)) = players.get(*entity) else { continue };
         let position = transform.position - Vec3::new(0.0, THROW_BELOW_EYES, 0.0);
-        let velocity = if msg.randomly { scatter_velocity() } else { throw_velocity(transform.rotation) };
-        spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(msg.stack), position, velocity, view.dimension);
+        let velocity = if *randomly { scatter_velocity() } else { throw_velocity(transform.rotation) };
+        spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(*stack), position, velocity, view.dimension);
+    }
+}
+
+pub fn drops_on_death(gamemode: Gamemode, keep_inventory: bool) -> bool {
+    !keep_inventory && matches!(gamemode, Gamemode::Survival | Gamemode::Adventure)
+}
+
+type Dying<'a> = (&'a Transform, &'a ChunkView, &'a Gamemode, &'a mut PlayerInventory, &'a mut Session);
+
+pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDeathMessage>, world_state: Res<WorldState>, mut players: Query<Dying>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    for death in deaths.read() {
+        let Ok((transform, view, gamemode, mut inventory, mut session)) = players.get_mut(death.entity) else {
+            continue;
+        };
+        if !drops_on_death(*gamemode, world_state.rules.keep_inventory) {
+            continue;
+        }
+
+        let position = transform.position - Vec3::new(0.0, THROW_BELOW_EYES, 0.0);
+        for stack in inventory.take_all() {
+            spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack), position, scatter_velocity(), view.dimension);
+        }
+
+        if session.get_state() == SessionState::Play {
+            resync(&mut session, &inventory);
+        }
     }
 }
 
@@ -313,7 +342,7 @@ fn stack_size_packet(actor: &ActorId, count: u16) -> BedrockProtocol {
 }
 
 pub fn handle_item_pickup(
-    mut players: Query<(Entity, &mut PlayerInventory, &ActorId, &Transform, &ChunkView, &Gamemode)>,
+    mut players: Query<(Entity, &mut PlayerInventory, &ActorId, &Transform, &ChunkView, &Gamemode), Without<Dead>>,
     items: Query<(Entity, &ItemEntity, &ActorId, &Transform, &DimensionId, &Viewers), Without<Despawn>>,
     registry: Res<ItemRegistry>,
     mut sessions: Query<&mut Session>,
@@ -335,14 +364,8 @@ pub fn handle_item_pickup(
                 continue;
             }
             let stack = item.stack();
-            let max_stack = registry.max_stack_size(stack.id);
-            let target = inventory.main().first_with_room(&stack, max_stack);
-            if !inventory.main_mut().add(stack, max_stack) {
+            if !inventory.main_mut().add(stack) {
                 continue;
-            }
-            let data = item.user_data();
-            if let (Some(slot), false) = (target, data.is_empty()) {
-                inventory.set_main_user_data(slot, data.to_vec());
             }
 
             claimed.insert(entity);

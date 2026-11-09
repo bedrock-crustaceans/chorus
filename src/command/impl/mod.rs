@@ -19,9 +19,12 @@ commands! {
     locate::LOCATE_COMMAND,
 
     gamemode::GAMEMODE_COMMAND,
+    kill::KILL_COMMAND,
+    damage::DAMAGE_COMMAND,
     dimension::DIMENSION_COMMAND,
     tp::TP_COMMAND,
     transfer::TRANSFER_COMMAND,
+    permission::PERMISSION_COMMAND,
 
     aimassist::AIMASSIST_COMMAND,
     camera::CAMERA_COMMAND,

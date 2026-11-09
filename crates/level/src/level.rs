@@ -2,6 +2,7 @@ use crate::BlockUpdatedMessage;
 use crate::dimension_type::DimensionType;
 use crate::generator::dimension::{Dimension, Generator};
 use crate::storage::{LevelData, LevelStorage};
+use crate::world_state::WorldState;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_core::config::ChunkSaving;
 
@@ -30,6 +31,7 @@ pub struct Level {
     pub spawn: IVec3,
     pub start_count: i64,
     pub chorus: nbtx::Compound,
+    world_state: WorldState,
     dimensions: HashMap<i32, Dimension>,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
@@ -65,6 +67,7 @@ impl Level {
             level.spawn = data.spawn;
             level.start_count = data.start_count;
             level.chorus = data.chorus;
+            level.world_state = data.state;
             level.is_new = false;
         } else {
             info!("created \"{}\" at {} with seed {seed}", level.name, path.display());
@@ -81,6 +84,7 @@ impl Level {
             spawn: IVec3::ZERO,
             start_count: 0,
             chorus: nbtx::Compound::new(),
+            world_state: WorldState::default(),
             dimensions: HashMap::new(),
             storage: None,
             chunk_saving: ChunkSaving::default(),
@@ -89,6 +93,14 @@ impl Level {
             chunk_cache: 0.0,
             is_new: true,
         }
+    }
+
+    pub fn world_state(&self) -> &WorldState {
+        &self.world_state
+    }
+
+    pub fn set_world_state(&mut self, state: WorldState) {
+        self.world_state = state;
     }
 
     pub fn is_new(&self) -> bool {
@@ -189,6 +201,7 @@ impl Level {
             spawn: self.spawn,
             start_count: self.start_count,
             chorus: self.chorus.clone(),
+            state: self.world_state,
         };
         if let Err(err) = storage.write_level_data(&data) {
             error!("failed to write level data: {err}");

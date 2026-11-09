@@ -10,8 +10,10 @@ use crate::network::session::state::SessionState;
 use crate::player::block_break::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
+use crate::player::health::Dead;
 use crate::player::inventory::PlayerInventory;
 use crate::registry::block_registry::BlockRegistry;
+use crate::world::behavior::BlockUpdates;
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v662::packets::UpdateBlockPacket;
@@ -20,7 +22,7 @@ use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v1001::packets::LevelSoundEventPacket;
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Entity, Event, FromWorld, Mut, Query, Resource, World};
+use bevy_ecs::prelude::{Commands, Entity, Event, FromWorld, Has, Mut, Query, Resource, World};
 use bevy_ecs::system::{Command, Res, SystemParam, SystemState};
 use glam::{IVec3, Vec3};
 use tracing::{debug, warn};
@@ -170,6 +172,7 @@ struct EditParams<'w> {
     broken: MessageWriter<'w, BlockBreakMessage>,
     placed: MessageWriter<'w, BlockPlaceMessage>,
     rejected: MessageWriter<'w, BlockEditRejected>,
+    updates: ResMut<'w, BlockUpdates>,
 }
 
 #[derive(Resource)]
@@ -206,6 +209,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
         broken,
         placed,
         rejected,
+        updates,
     } = params;
     let position = edit.position;
     if let Some(reason) = edit.rejection {
@@ -234,6 +238,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 reject(rejected, edit.entity, position, edit.kind, RejectReason::Stale);
                 return;
             }
+            updates.notify(edit.dimension, position);
             placed.write(BlockPlaceMessage {
                 entity: edit.entity,
                 position,
@@ -256,6 +261,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 reject(rejected, edit.entity, position, edit.kind, RejectReason::Stale);
                 return;
             }
+            updates.notify(edit.dimension, position);
             broken.write(BlockBreakMessage {
                 entity: edit.entity,
                 position,
@@ -267,7 +273,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
 
 pub fn handle_block_actions(
     mut action_reader: MessageReader<BlockActionMessage>,
-    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode)>,
+    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>)>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
     mut commands: Commands,
@@ -275,11 +281,11 @@ pub fn handle_block_actions(
     mut rejected: MessageWriter<BlockEditRejected>,
 ) {
     for action in action_reader.read() {
-        let Ok((session, transform, mut breaking, mut inventory, view, gamemode)) = query.get_mut(action.entity) else {
+        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead)) = query.get_mut(action.entity) else {
             continue;
         };
         let dimension = view.dimension;
-        if session.get_state() != SessionState::Play {
+        if dead || session.get_state() != SessionState::Play {
             continue;
         }
         // the abilities already stop the client from trying, this catches the ones that don't listen
@@ -612,12 +618,36 @@ pub fn broadcast_block_updates(mut reader: MessageReader<BlockUpdatedMessage>, m
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
+
+    pub(crate) fn flat_level(blocks: &BlockRegistry) -> Level {
+        bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        let id = |name: &str| blocks.get_block_id(name).expect(name);
+        let mut level = Level::in_memory("test", 0);
+        let dimension = level.insert_dimension(
+            DimensionType::Overworld,
+            FlatGenerator {
+                layers: vec![FlatLayer {
+                    block_id: id("minecraft:stone"),
+                    height: 4,
+                }],
+                biome: 1,
+                air_id: id("minecraft:air"),
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
+        dimension.request_chunk(0, 0);
+        while dimension.tick().is_empty() {
+            std::thread::yield_now();
+        }
+        level
+    }
 
     struct Setup {
         world: World,
@@ -658,6 +688,7 @@ mod tests {
         world.insert_resource(Messages::<BlockBreakMessage>::default());
         world.insert_resource(Messages::<BlockPlaceMessage>::default());
         world.insert_resource(Messages::<BlockEditRejected>::default());
+        world.init_resource::<BlockUpdates>();
         let entity = world.spawn_empty().id();
         Setup { world, entity, stone, air }
     }

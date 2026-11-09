@@ -5,16 +5,19 @@ use crate::entity::components::transform::Transform;
 use crate::entity::entity::Entity as PlayerEntity;
 use crate::level::DimensionId;
 use crate::level::level::Level;
+use crate::level::world_state::{Difficulty as WorldDifficulty, WorldState};
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
+use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::player::identity::PlayerIdentity;
+use crate::player::persistence::JoinState;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use bedrock::protocol::v662::enums::{ChatRestrictionLevel, Difficulty, EditorWorldType, GamePublishSetting, GameType, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
+use bedrock::protocol::v662::enums::{ChatRestrictionLevel, Difficulty, EditorWorldType, GamePublishSetting, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
 use bedrock::protocol::v662::packets::ChunkRadiusUpdatedPacket;
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, BaseGameVersion, EduSharedUriResource, Experiments, NetworkPermissions, SpawnSettings};
 use bedrock::protocol::v712::packets::JigsawStructureDataPacket;
@@ -23,12 +26,12 @@ use bedrock::protocol::v944::packets::VoxelShapesPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2168::enums::EducationEditionOffer;
 use bedrock::protocol::v2168::packets::{BlockProperty, StartGamePacket};
-use bedrock::protocol::v2225::types::{EditorLevelMigrationVersion, GameRuleLegacyData, LevelSettings};
+use bedrock::protocol::v2225::types::{EditorLevelMigrationVersion, GameRuleLegacyChanged, GameRuleLegacyData, GameRuleLegacyType, LevelSettings};
 use bedrock::protocol::{ProtoVersion, ProtoVersionPackets};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Query};
 use bevy_ecs::system::{Res, ResMut};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use indexmap::IndexMap;
 use nbtx::ValueList;
 use std::sync::LazyLock;
@@ -65,11 +68,12 @@ fn decode_block_definitions(bytes: &[u8]) -> Vec<BlockProperty> {
 }
 
 pub fn on_enter_setup(
-    mut sessions: Query<&mut Session>,
+    mut sessions: Query<(&mut Session, &PlayerIdentity)>,
     mut server_state: ResMut<ServerState>,
     items: Res<ItemRegistry>,
     level: Res<Level>,
     properties: Option<Res<ActorPropertyRegistry>>,
+    world_state: Res<WorldState>,
     mut state_reader: MessageReader<SessionStateChangedMessage>,
     mut commands: Commands,
 ) {
@@ -78,7 +82,7 @@ pub fn on_enter_setup(
             continue;
         }
 
-        let Ok(mut session) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, identity)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -110,45 +114,97 @@ pub fn on_enter_setup(
             .into(),
         ));
 
-        let spawn = level.spawn;
-        let position = spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5);
         let player_properties = properties.as_deref().and_then(|registry| registry.network_data(PLAYER_ENTITY_TYPE)).unwrap_or_default();
-        send_start_game(&actor, Gamemode::default(), position, spawn, player_properties, &mut session);
+        let JoinState {
+            position,
+            rotation,
+            dimension,
+            gamemode,
+            inventory,
+            health,
+            hunger,
+        } = JoinState::for_player(identity, &level, &items);
+        send_start_game(&actor, gamemode, &world_state, position, rotation, dimension, level.spawn, player_properties, &mut session);
+        crate::world::time::send_time(&world_state, &mut session);
 
         session.send_immediate(BedrockProtocol::ItemComponentPacket(items.to_packet().into()));
 
-        commands
-            .entity(ev.entity)
-            .insert((Player, actor, Transform::at(position), PlayerEntity::default("minecraft:player".to_string()), DimensionId(0)));
+        commands.entity(ev.entity).insert((
+            Player,
+            actor,
+            Transform { rotation, ..Transform::at(position) },
+            PlayerEntity::default("minecraft:player".to_string()),
+            DimensionId(dimension),
+            gamemode,
+            inventory,
+            health,
+            hunger,
+        ));
     }
 }
 
-fn send_start_game(actor: &ActorId, gamemode: Gamemode, position: Vec3, spawn: IVec3, player_properties: std::collections::HashMap<String, nbtx::Value>, session: &mut Session) {
+fn difficulty(difficulty: WorldDifficulty) -> Difficulty {
+    match difficulty {
+        WorldDifficulty::Peaceful => Difficulty::Peaceful,
+        WorldDifficulty::Easy => Difficulty::Easy,
+        WorldDifficulty::Normal => Difficulty::Normal,
+        WorldDifficulty::Hard => Difficulty::Hard,
+    }
+}
+
+fn game_rules(state: &WorldState) -> Vec<GameRuleLegacyChanged> {
+    let rule = |name: &str, rule_type: GameRuleLegacyType| GameRuleLegacyChanged {
+        rule_name: name.to_owned(),
+        can_be_modified_by_player: true,
+        rule_type,
+    };
+    vec![
+        rule("dodaylightcycle", GameRuleLegacyType::Bool(state.daylight_cycle)),
+        rule("randomtickspeed", GameRuleLegacyType::Int(state.rules.random_tick_speed)),
+        rule("keepinventory", GameRuleLegacyType::Bool(state.rules.keep_inventory)),
+        rule("domobspawning", GameRuleLegacyType::Bool(state.rules.do_mob_spawning)),
+        rule("pvp", GameRuleLegacyType::Bool(state.rules.pvp)),
+        rule("showcoordinates", GameRuleLegacyType::Bool(state.rules.show_coordinates)),
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_start_game(
+    actor: &ActorId,
+    gamemode: Gamemode,
+    world_state: &WorldState,
+    position: Vec3,
+    rotation: Vec2,
+    dimension: i32,
+    spawn: IVec3,
+    player_properties: std::collections::HashMap<String, nbtx::Value>,
+    session: &mut Session,
+) {
     session.send_immediate(BedrockProtocol::StartGamePacket(
         StartGamePacket {
             target_actor_id: ActorUniqueID(actor.unique_id),
             target_runtime_id: ActorRuntimeID(actor.runtime_id),
             actor_game_type: gamemode.game_type(),
             position: (position.x, position.y, position.z),
-            rotation: Default::default(),
+            rotation: (rotation.x, rotation.y),
             settings: LevelSettings {
                 seed: 0,
                 spawn_settings: SpawnSettings {
                     spawn_type: SpawnBiomeType::Default,
                     user_defined_biome_name: "plains".to_string(),
-                    dimension: 0,
+                    dimension,
                 },
                 generator_type: GeneratorType::Flat,
-                game_type: GameType::Survival,
+                game_type: Gamemode::from_id(world_state.default_gamemode).unwrap_or_default().game_type(),
                 is_hardcore_enabled: false,
-                game_difficulty: Difficulty::Peaceful,
+                game_difficulty: difficulty(world_state.difficulty),
                 default_spawn_block_position: NetworkBlockPosition { x: spawn.x, y: spawn.y, z: spawn.z },
                 achievements_disabled: false,
                 editor_world_type: EditorWorldType::NonEditor,
                 is_created_in_editor: false,
                 is_exported_from_editor: false,
                 editor_level_migration_version: EditorLevelMigrationVersion::Legacy,
-                day_cycle_stop_time: 0,
+                day_cycle_stop_time: if world_state.daylight_cycle { -1 } else { world_state.time as i32 },
                 education_edition_offer: EducationEditionOffer::None,
                 education_features_enabled: false,
                 education_product_id: "".to_string(),
@@ -161,7 +217,7 @@ fn send_start_game(actor: &ActorId, gamemode: Gamemode, position: Vec3, spawn: I
                 platform_broadcast_setting: GamePublishSetting::Public,
                 commands_enabled: true,
                 texture_packs_required: false,
-                rule_data: GameRuleLegacyData { rules_list: vec![] },
+                rule_data: GameRuleLegacyData { rules_list: game_rules(world_state) },
                 experiments: Experiments {
                     experiments: vec![],
                     ever_toggled: false,
@@ -202,7 +258,7 @@ fn send_start_game(actor: &ActorId, gamemode: Gamemode, position: Vec3, spawn: I
                 rewind_history_size: 0,
                 server_authoritative_block_breaking: true,
             },
-            current_level_time: 0,
+            current_level_time: world_state.world_ticks as u64,
             enchantment_seed: 0,
             block_properties: BLOCK_PROPERTIES.clone(),
             multiplayer_correlation_id: "".to_string(),

@@ -1,3 +1,4 @@
+use bevy_ecs::message::{MessageRegistry, ShouldUpdateMessages};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
 use bevy_ecs::system::{In, IntoSystem, SystemId};
@@ -321,6 +322,12 @@ pub fn run_fixed_tick(world: &mut World) {
         accumulated -= tick_duration;
         world.run_schedule(Tick);
         ticks_run += 1;
+    }
+
+    if ticks_run > 0
+        && let Some(mut registry) = world.get_resource_mut::<MessageRegistry>()
+    {
+        registry.should_update = ShouldUpdateMessages::Ready;
     }
 
     let mut clock = world.resource_mut::<TickClock>();

@@ -1,7 +1,7 @@
-use crate::chat::{PlayerChatMessage, handle_text};
+use crate::chat::{PlayerChatMessage, exceeds_length, handle_text};
 use crate::command::dispatch::{CommandPreprocessMessage, CommandRequestedMessage};
 use crate::command::permission::CommandPermission;
-use crate::core::config::PermissionConfig;
+use crate::core::config::{NetworkConfig, PermissionConfig, ServerConfig};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::network::BedrockProtocol;
@@ -9,15 +9,21 @@ use crate::network::handler::PacketReceivedMessage;
 use crate::network::handler::form::{FormResponseMessage, handle_modal_form_response};
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
-use crate::player::PendingTeleport;
 use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::health::{Dead, Health, RespawnRequestMessage};
+use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
+use crate::player::movement::{MoveReview, MoveVerdict, MovementState};
+use crate::player::{PendingTeleport, resync};
 use crate::registry::command_registry::CommandRegistry;
+use crate::server::ServerState;
+use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
+use bedrock::protocol::v2168::enums::PlayerAuthInputData;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, Without};
 use glam::{Vec2, Vec3};
 use tracing::{debug, info};
 
@@ -25,30 +31,26 @@ const MAX_HORIZONTAL_POSITION: f32 = 3.0e7;
 const MAX_VERTICAL_POSITION: f32 = 2048.;
 
 #[derive(Message, Clone, Debug)]
-pub struct PlayerJoinedMessage {
-    pub entity: Entity,
-    pub name: String,
-}
-
-#[derive(Message, Clone, Debug)]
-pub struct PlayerQuitMessage {
-    pub entity: Entity,
-    pub name: String,
+pub enum PlayerConnectionMessage {
+    PreLogin { entity: Entity },
+    Login { entity: Entity, name: String, xuid: String },
+    Joined { entity: Entity, name: String },
+    Quit { entity: Entity, name: String },
 }
 
 pub fn on_enter_play(
-    mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed)>,
+    mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed, &Health, &Hunger)>,
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
     mut entities: Commands,
     mut state_reader: MessageReader<SessionStateChangedMessage>,
-    mut join_writer: MessageWriter<PlayerJoinedMessage>,
+    mut join_writer: MessageWriter<PlayerConnectionMessage>,
 ) {
     for ev in state_reader.read() {
         if ev.to != SessionState::Play {
             continue;
         }
-        let Ok((mut session, actor, identity, gamemode, fly_speed)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -59,7 +61,7 @@ pub fn on_enter_play(
         let permission = permissions.level_of(identity.name(), identity.xuid());
         entities.entity(ev.entity).insert(CommandPermission(permission));
 
-        join_writer.write(PlayerJoinedMessage {
+        join_writer.write(PlayerConnectionMessage::Joined {
             entity: ev.entity,
             name: identity.name().to_string(),
         });
@@ -70,13 +72,13 @@ pub fn on_enter_play(
         session.send(gamemode.actor_data_packet(actor));
         session.send(gamemode.abilities_packet(actor, permission, Some(!gamemode.has_collision()), *fly_speed));
 
-        let attribute = |name: &str, min: f32, max: f32, value: f32| AttributeData {
+        let attribute = |name: &str, min: f32, max: f32, value: f32, default: f32| AttributeData {
             min_value: min,
             max_value: max,
             current_value: value,
             default_min: min,
             default_max: max,
-            default_value: value,
+            default_value: default,
             attribute_name: name.to_string(),
             attribute_modifiers: vec![],
         };
@@ -85,14 +87,15 @@ pub fn on_enter_play(
             UpdateAttributesPacket {
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 attribute_list: vec![
-                    attribute("minecraft:movement", 0.0, f32::MAX, 0.1),
-                    attribute("minecraft:underwater_movement", 0.0, f32::MAX, 0.02),
-                    attribute("minecraft:lava_movement", 0.0, f32::MAX, 0.02),
-                    attribute("minecraft:health", 0.0, 20.0, 20.0),
-                    attribute("minecraft:player.hunger", 0.0, 20.0, 20.0),
-                    attribute("minecraft:player.saturation", 0.0, 20.0, 20.0),
-                    attribute("minecraft:player.level", 0.0, 24791.0, 0.0),
-                    attribute("minecraft:player.experience", 0.0, 1.0, 0.0),
+                    attribute("minecraft:movement", 0.0, f32::MAX, 0.1, 0.1),
+                    attribute("minecraft:underwater_movement", 0.0, f32::MAX, 0.02, 0.02),
+                    attribute("minecraft:lava_movement", 0.0, f32::MAX, 0.02, 0.02),
+                    attribute("minecraft:health", 0.0, health.max(), health.current(), health.max()),
+                    attribute("minecraft:player.hunger", 0.0, MAX_FOOD, hunger.food, MAX_FOOD),
+                    attribute("minecraft:player.saturation", 0.0, MAX_FOOD, hunger.saturation, START_SATURATION),
+                    attribute("minecraft:player.exhaustion", 0.0, 5.0, hunger.exhaustion, 0.0),
+                    attribute("minecraft:player.level", 0.0, 24791.0, 0.0, 0.0),
+                    attribute("minecraft:player.experience", 0.0, 1.0, 0.0, 0.0),
                 ],
                 ticks_since_sim_started: 0,
             }
@@ -104,7 +107,7 @@ pub fn on_enter_play(
 #[derive(Component, Debug)]
 pub struct QuitAnnounced;
 
-pub fn on_quit(sessions: Query<(Entity, &Session, &PlayerIdentity), Without<QuitAnnounced>>, mut quit_writer: MessageWriter<PlayerQuitMessage>, mut commands: Commands) {
+pub fn on_quit(sessions: Query<(Entity, &Session, &PlayerIdentity), Without<QuitAnnounced>>, mut quit_writer: MessageWriter<PlayerConnectionMessage>, mut commands: Commands) {
     for (entity, session, identity) in &sessions {
         if !session.is_closed() || session.get_state() != SessionState::Play {
             continue;
@@ -114,33 +117,57 @@ pub fn on_quit(sessions: Query<(Entity, &Session, &PlayerIdentity), Without<Quit
 
         info!("{} left the game", identity.name());
 
-        quit_writer.write(PlayerQuitMessage {
+        quit_writer.write(PlayerConnectionMessage::Quit {
             entity,
             name: identity.name().to_string(),
         });
     }
 }
 
-#[derive(Message, Clone, Debug)]
-pub struct PlayerMoveMessage {
-    pub entity: Entity,
-    pub from_position: Vec3,
-    pub to_position: Vec3,
-    pub from_rotation: Vec2,
-    pub to_rotation: Vec2,
+#[derive(Message, Clone, Copy, Debug)]
+pub enum PlayerInputMessage {
+    Moved {
+        entity: Entity,
+        from_position: Vec3,
+        to_position: Vec3,
+        from_rotation: Vec2,
+        to_rotation: Vec2,
+    },
+    Actions {
+        entity: Entity,
+        sprinting: Option<bool>,
+        jumped: bool,
+    },
 }
 
+type PlayingActor = (
+    &'static mut Transform,
+    &'static mut PendingTeleport,
+    &'static mut MovementState,
+    &'static ActorId,
+    &'static Gamemode,
+    &'static mut PendingForms,
+    &'static mut Session,
+    &'static PlayerIdentity,
+    Has<Dead>,
+);
+
+#[allow(clippy::too_many_arguments)]
 pub fn handle_play(
+    network: Res<NetworkConfig>,
+    server: Res<ServerConfig>,
+    server_state: Res<ServerState>,
     mut packet_reader: MessageReader<PacketReceivedMessage>,
     mut chat_writer: MessageWriter<PlayerChatMessage>,
     mut command_preprocess_writer: MessageWriter<CommandPreprocessMessage>,
     mut command_writer: MessageWriter<CommandRequestedMessage>,
-    mut move_writer: MessageWriter<PlayerMoveMessage>,
+    mut input_writer: MessageWriter<PlayerInputMessage>,
     mut form_writer: MessageWriter<FormResponseMessage>,
-    mut query: Query<(&mut Transform, &mut PendingTeleport, &mut PendingForms, &mut Session, &PlayerIdentity)>,
+    mut respawn_writer: MessageWriter<RespawnRequestMessage>,
+    mut query: Query<PlayingActor>,
 ) {
     for ev in packet_reader.read() {
-        let Ok((mut transform, mut pending_teleport, mut forms, mut session, identity)) = query.get_mut(ev.entity) else {
+        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead)) = query.get_mut(ev.entity) else {
             continue;
         };
 
@@ -149,6 +176,10 @@ pub fn handle_play(
         }
 
         match &ev.packet {
+            BedrockProtocol::PlayerActionPacket(packet) if matches!(packet.action, PlayerActionType::Respawn) => {
+                respawn_writer.write(RespawnRequestMessage { entity: ev.entity });
+            }
+            BedrockProtocol::PlayerAuthInputPacket(_) if dead => {}
             BedrockProtocol::PlayerAuthInputPacket(packet) => {
                 let (x, y, z) = packet.player_position;
                 let new_position = Vec3::new(x, y, z);
@@ -160,12 +191,28 @@ pub fn handle_play(
                     continue;
                 }
 
-                if !pending_teleport.accepts(new_position) {
+                let limits = &server.movement;
+                if limits.enabled {
+                    let review = movement.review(&mut pending_teleport, limits, transform.position, new_position, server_state.tick(), gamemode.allows_flying());
+                    match review {
+                        MoveReview::AwaitingTeleport => continue,
+                        MoveReview::Verdict(MoveVerdict::Accepted) => {}
+                        MoveReview::Verdict(verdict) => {
+                            debug!("rejecting movement from {}: {} to {}", identity.name(), transform.position, new_position);
+                            resync(&mut session, actor, &transform, &mut pending_teleport);
+                            if verdict == MoveVerdict::Kick {
+                                info!("{} was kicked for repeated invalid movement", identity.name());
+                                session.close(Some("multiplayer.disconnect.invalid_player_movement"));
+                            }
+                            continue;
+                        }
+                    }
+                } else if !pending_teleport.accepts(new_position) {
                     continue;
                 }
 
                 if new_position != transform.position || new_rotation != transform.rotation {
-                    move_writer.write(PlayerMoveMessage {
+                    input_writer.write(PlayerInputMessage::Moved {
                         entity: ev.entity,
                         from_position: transform.position,
                         to_position: new_position,
@@ -174,11 +221,29 @@ pub fn handle_play(
                     });
                 }
 
+                let has = |flag: PlayerAuthInputData| packet.input_data.contains(&flag);
+                let sprinting = if has(PlayerAuthInputData::StopSprinting) {
+                    Some(false)
+                } else if has(PlayerAuthInputData::StartSprinting) || has(PlayerAuthInputData::Sprinting) {
+                    Some(true)
+                } else {
+                    None
+                };
+                let jumped = has(PlayerAuthInputData::StartJumping);
+                if sprinting.is_some() || jumped {
+                    input_writer.write(PlayerInputMessage::Actions { entity: ev.entity, sprinting, jumped });
+                }
+
                 transform.position = new_position;
                 transform.rotation = new_rotation;
             }
-            BedrockProtocol::TextPacket(packet) => handle_text(ev.entity, packet, identity, &mut chat_writer),
+            BedrockProtocol::TextPacket(packet) => handle_text(ev.entity, packet, identity, &mut session, network.limits.max_chat_length, &mut chat_writer),
             BedrockProtocol::CommandRequestPacket(packet) => {
+                if exceeds_length(&packet.command, network.limits.max_command_length) {
+                    debug!("ignoring an overlong command line from {}", identity.name());
+                    continue;
+                }
+
                 command_preprocess_writer.write(CommandPreprocessMessage {
                     entity: ev.entity,
                     line: packet.command.clone(),

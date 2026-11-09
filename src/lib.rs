@@ -19,6 +19,8 @@ pub mod registry;
 pub mod resource;
 pub mod schedule;
 pub mod server;
+#[cfg(test)]
+mod test_support;
 pub mod world;
 
 pub mod block {
@@ -79,6 +81,7 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
     let _tag = tracing::info_span!("shutdown").entered();
     let compact = world.get_resource::<LevelConfig>().is_some_and(|level| level.database.shutdown_compaction);
     actor::storage::save_all_actors(world);
+    player::persistence::save_players(world);
     if let Some(mut level) = world.get_resource_mut::<level::Level>() {
         let saved = level.save_blocking();
         info!("saved {saved} chunks before exiting");
@@ -222,6 +225,26 @@ impl ChorusPlugin {
     }
 }
 
+pub(crate) fn configure_tick_schedule(app: &mut App) {
+    app.add_schedule(Schedule::new(Tick));
+    app.configure_sets(Tick, (TickSet::First, TickSet::Update, TickSet::Last).chain());
+    app.configure_sets(
+        Tick,
+        (
+            schedule::GameSet::Connection,
+            schedule::GameSet::Input,
+            schedule::GameSet::World,
+            schedule::GameSet::Fluids,
+            schedule::GameSet::Actors,
+            schedule::GameSet::Chat,
+            schedule::GameSet::Chunks,
+            schedule::GameSet::Broadcast,
+        )
+            .chain()
+            .in_set(TickSet::Update),
+    );
+}
+
 impl Plugin for ChorusPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ConfigPlugin { config: self.config.clone() })
@@ -241,23 +264,7 @@ impl Plugin for ChorusPlugin {
             app.insert_resource(Embedded);
         }
 
-        app.add_schedule(Schedule::new(Tick));
-        app.configure_sets(Tick, (TickSet::First, TickSet::Update, TickSet::Last).chain());
-        app.configure_sets(
-            Tick,
-            (
-                schedule::GameSet::Connection,
-                schedule::GameSet::Input,
-                schedule::GameSet::World,
-                schedule::GameSet::Fluids,
-                schedule::GameSet::Actors,
-                schedule::GameSet::Chat,
-                schedule::GameSet::Chunks,
-                schedule::GameSet::Broadcast,
-            )
-                .chain()
-                .in_set(TickSet::Update),
-        );
+        configure_tick_schedule(app);
 
         app.init_resource::<TickClock>().init_resource::<Scheduler>().add_systems(RunFixedMainLoop, run_fixed_tick);
 

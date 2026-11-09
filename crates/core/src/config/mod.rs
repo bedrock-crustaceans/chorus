@@ -5,7 +5,10 @@ mod values;
 
 pub use app::{AppConfigExt, ConfigPlugin};
 pub use load::ConfigError;
-pub use sections::{DatabaseConfig, LevelConfig, LogConfig, NetworkChunksConfig, NetworkConfig, PackConfig, PermissionConfig, ServerConfig, SnappyConfig, ZLibConfig};
+pub use sections::{
+    BudgetConfig, DatabaseConfig, LevelConfig, LogConfig, MovementConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PackConfig, PermissionConfig, PlayerPermission,
+    PlayerPermissionDetails, ServerConfig, SnappyConfig, ZLibConfig,
+};
 pub use values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, ThreadMode, Threads};
 
 use bevy_ecs::prelude::Resource;

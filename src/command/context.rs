@@ -12,6 +12,7 @@ use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::{Component, Entity, Mut, Resource, World};
 use bevy_ecs::query::{ReleaseStateQueryData, SingleEntityQueryData};
 use chorus_core::permission::PermissionLevel;
+use chorus_core::permission_nodes::Permissions;
 
 type TextPacket = <BedrockProtocol as ProtoVersionPackets>::TextPacket;
 
@@ -96,6 +97,19 @@ impl<'w> CommandContext<'w> {
             return PermissionLevel::Owner;
         }
         self.get::<CommandPermission>().map_or(PermissionLevel::Member, |permission| permission.0)
+    }
+
+    pub fn node_state(&self, node: &str) -> Option<bool> {
+        let identity = self.get::<PlayerIdentity>()?;
+        self.world.get_resource::<Permissions>()?.resolve(identity.name(), identity.xuid(), node)
+    }
+
+    pub fn can_use(&self, node: &str, required: PermissionLevel) -> bool {
+        let level = self.permission_level();
+        if level >= PermissionLevel::Owner {
+            return true;
+        }
+        self.node_state(node).unwrap_or(level >= required)
     }
 
     pub fn reply(&mut self, message: impl Into<String>) {

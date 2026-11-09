@@ -1,29 +1,17 @@
 use crate::network::handler::PacketReceivedMessage;
+use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::player::identity::PlayerIdentity;
 use crate::player::skin::PlayerAppearance;
-use bevy_ecs::message::{Message, MessageReader};
-use bevy_ecs::prelude::{Commands, Entity, MessageWriter, Query};
+use bevy_ecs::message::MessageReader;
+use bevy_ecs::prelude::{Commands, MessageWriter, Query};
 use tracing::error;
-
-#[derive(Message, Clone, Debug)]
-pub struct PlayerPreLoginMessage {
-    pub entity: Entity,
-}
-
-#[derive(Message, Clone, Debug)]
-pub struct PlayerLoginMessage {
-    pub entity: Entity,
-    pub name: String,
-    pub xuid: String,
-}
 
 pub fn handle_login(
     mut reader: MessageReader<PacketReceivedMessage>,
     mut writer: MessageWriter<SessionStateChangedMessage>,
-    mut pre_login_writer: MessageWriter<PlayerPreLoginMessage>,
-    mut login_writer: MessageWriter<PlayerLoginMessage>,
+    mut connection_writer: MessageWriter<PlayerConnectionMessage>,
     mut sessions: Query<&mut Session>,
     mut commands: Commands,
 ) {
@@ -46,18 +34,18 @@ pub fn handle_login(
         };
 
         if progress.settings_accepted {
-            pre_login_writer.write(PlayerPreLoginMessage { entity: ev.entity });
+            connection_writer.write(PlayerConnectionMessage::PreLogin { entity: ev.entity });
         }
 
         if let Some(login) = progress.completed {
             let identity = login.authentication.identity();
 
             commands.entity(ev.entity).insert((
-                PlayerIdentity::new(identity.display_name.clone(), identity.xuid.clone()),
+                PlayerIdentity::new(identity.display_name.clone(), identity.xuid.clone(), identity.identity.as_deref()),
                 PlayerAppearance::from_client_data(&login.client_data),
             ));
 
-            login_writer.write(PlayerLoginMessage {
+            connection_writer.write(PlayerConnectionMessage::Login {
                 entity: ev.entity,
                 name: identity.display_name.clone(),
                 xuid: identity.xuid.clone(),

@@ -6,9 +6,14 @@ use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::block_break::BlockBreaking;
 use crate::player::chunk_view::ChunkView;
+use crate::player::fall::FallTracker;
+use crate::player::food::Eater;
 use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::health::Health;
+use crate::player::hunger::Hunger;
 use crate::player::inventory::PlayerInventory;
+use crate::player::movement::MovementState;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v2168::enums::PlayerPositionMode;
 use bedrock::protocol::v2168::packets::MovePlayerPacket;
@@ -18,19 +23,40 @@ use glam::{Vec2, Vec3};
 
 pub mod block_break;
 pub mod chunk_view;
+pub mod fall;
+pub mod food;
 pub mod forms;
 pub mod gamemode;
+pub mod health;
+pub mod hunger;
 pub mod identity;
 pub mod inventory;
-pub mod inventory_moves;
+pub mod movement;
+pub mod persistence;
 pub mod skin;
+pub mod stack_request;
 
 pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
 const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
 
 #[derive(Component, Default)]
-#[require(DimensionId, ChunkView, BlockBreaking, PlayerInventory, PendingForms, Gamemode, FlySpeed, PendingTeleport, DebugHud)]
+#[require(
+    DimensionId,
+    ChunkView,
+    BlockBreaking,
+    PlayerInventory,
+    PendingForms,
+    Gamemode,
+    FlySpeed,
+    PendingTeleport,
+    Health,
+    Hunger,
+    FallTracker,
+    MovementState,
+    Eater,
+    DebugHud
+)]
 pub struct Player;
 
 #[derive(Component, Default)]
@@ -66,8 +92,15 @@ pub fn teleport(session: &mut Session, actor: &ActorId, transform: &mut Transfor
         transform.rotation = rotation;
     }
     pending.0 = Some(eye);
+    send_move(session, actor, eye, options.rotation.unwrap_or_default());
+}
 
-    let rotation = options.rotation.unwrap_or_default();
+pub fn resync(session: &mut Session, actor: &ActorId, transform: &Transform, pending: &mut PendingTeleport) {
+    pending.0 = Some(transform.position);
+    send_move(session, actor, transform.position, transform.rotation);
+}
+
+fn send_move(session: &mut Session, actor: &ActorId, eye: Vec3, rotation: Vec2) {
     session.send(BedrockProtocol::MovePlayerPacket(
         MovePlayerPacket {
             player_runtime_id: ActorRuntimeID(actor.runtime_id),
