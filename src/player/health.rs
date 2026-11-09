@@ -10,6 +10,7 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
+use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, teleport};
 use crate::schedule::GameSet;
 use crate::server::ServerState;
@@ -22,7 +23,6 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
-use glam::Vec3;
 use std::collections::HashSet;
 
 pub const PLAYER_MAX_HEALTH: f32 = 20.0;
@@ -265,6 +265,7 @@ type Respawning = (
     &'static mut PendingTeleport,
     &'static mut DimensionId,
     &'static Gamemode,
+    Option<&'static SpawnPoint>,
 );
 type Hurting = (Entity, &'static mut Session, &'static ActorId, &'static DimensionId, &'static Health, Has<Dead>);
 
@@ -332,15 +333,15 @@ pub fn apply_damage(
 
 pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut players: Query<Respawning, With<Dead>>, level: Res<Level>, mut commands: Commands) {
     for request in requests.read() {
-        let Ok((mut health, mut session, actor, mut transform, mut pending, mut dimension, gamemode)) = players.get_mut(request.entity) else {
+        let Ok((mut health, mut session, actor, mut transform, mut pending, mut dimension, gamemode, spawn)) = players.get_mut(request.entity) else {
             continue;
         };
 
         health.restore();
         commands.entity(request.entity).remove::<Dead>();
-        dimension.0 = 0;
 
-        let feet = level.spawn.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let (target_dimension, feet) = respawn_target(spawn, &level);
+        dimension.0 = target_dimension;
         teleport(&mut session, actor, &mut transform, &mut pending, feet, None);
 
         session.send(health_attribute_packet(actor, &health));

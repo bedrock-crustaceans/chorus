@@ -5,7 +5,7 @@ use crate::entity::components::transform::Transform;
 use crate::entity::entity::Entity as PlayerEntity;
 use crate::level::DimensionId;
 use crate::level::level::Level;
-use crate::level::world_state::{Difficulty as WorldDifficulty, WorldState};
+use crate::level::world_state::{RuleValue, WorldState};
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
@@ -17,7 +17,8 @@ use crate::player::identity::PlayerIdentity;
 use crate::player::persistence::JoinState;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use bedrock::protocol::v662::enums::{ChatRestrictionLevel, Difficulty, EditorWorldType, GamePublishSetting, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
+use crate::world::announce::{network_difficulty, player_spawn_changed};
+use bedrock::protocol::v662::enums::{ChatRestrictionLevel, EditorWorldType, GamePublishSetting, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
 use bedrock::protocol::v662::packets::ChunkRadiusUpdatedPacket;
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, BaseGameVersion, EduSharedUriResource, Experiments, NetworkPermissions, SpawnSettings};
 use bedrock::protocol::v712::packets::JigsawStructureDataPacket;
@@ -123,9 +124,14 @@ pub fn on_enter_setup(
             inventory,
             health,
             hunger,
-        } = JoinState::for_player(identity, &level, &items);
+            spawn,
+        } = JoinState::for_player(identity, &level, &items, Gamemode::from_id(world_state.default_gamemode).unwrap_or_default());
         send_start_game(&actor, gamemode, &world_state, position, rotation, dimension, level.spawn, player_properties, &mut session);
         crate::world::time::send_time(&world_state, &mut session);
+
+        if let Some(spawn) = &spawn {
+            session.send_immediate(player_spawn_changed(spawn.position, spawn.dimension));
+        }
 
         session.send_immediate(BedrockProtocol::ItemComponentPacket(items.to_packet().into()));
 
@@ -140,32 +146,25 @@ pub fn on_enter_setup(
             health,
             hunger,
         ));
-    }
-}
-
-fn difficulty(difficulty: WorldDifficulty) -> Difficulty {
-    match difficulty {
-        WorldDifficulty::Peaceful => Difficulty::Peaceful,
-        WorldDifficulty::Easy => Difficulty::Easy,
-        WorldDifficulty::Normal => Difficulty::Normal,
-        WorldDifficulty::Hard => Difficulty::Hard,
+        if let Some(spawn) = spawn {
+            commands.entity(ev.entity).insert(spawn);
+        }
     }
 }
 
 fn game_rules(state: &WorldState) -> Vec<GameRuleLegacyChanged> {
-    let rule = |name: &str, rule_type: GameRuleLegacyType| GameRuleLegacyChanged {
-        rule_name: name.to_owned(),
-        can_be_modified_by_player: true,
-        rule_type,
-    };
-    vec![
-        rule("dodaylightcycle", GameRuleLegacyType::Bool(state.daylight_cycle)),
-        rule("randomtickspeed", GameRuleLegacyType::Int(state.rules.random_tick_speed)),
-        rule("keepinventory", GameRuleLegacyType::Bool(state.rules.keep_inventory)),
-        rule("domobspawning", GameRuleLegacyType::Bool(state.rules.do_mob_spawning)),
-        rule("pvp", GameRuleLegacyType::Bool(state.rules.pvp)),
-        rule("showcoordinates", GameRuleLegacyType::Bool(state.rules.show_coordinates)),
-    ]
+    state
+        .rule_list()
+        .into_iter()
+        .map(|(name, value)| GameRuleLegacyChanged {
+            rule_name: name.to_owned(),
+            can_be_modified_by_player: true,
+            rule_type: match value {
+                RuleValue::Bool(value) => GameRuleLegacyType::Bool(value),
+                RuleValue::Int(value) => GameRuleLegacyType::Int(value),
+            },
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,7 +196,7 @@ fn send_start_game(
                 generator_type: GeneratorType::Flat,
                 game_type: Gamemode::from_id(world_state.default_gamemode).unwrap_or_default().game_type(),
                 is_hardcore_enabled: false,
-                game_difficulty: difficulty(world_state.difficulty),
+                game_difficulty: network_difficulty(world_state.difficulty),
                 default_spawn_block_position: NetworkBlockPosition { x: spawn.x, y: spawn.y, z: spawn.z },
                 achievements_disabled: false,
                 editor_world_type: EditorWorldType::NonEditor,
@@ -208,8 +207,8 @@ fn send_start_game(
                 education_edition_offer: EducationEditionOffer::None,
                 education_features_enabled: false,
                 education_product_id: "".to_string(),
-                rain_level: 0.0,
-                lightning_level: 0.0,
+                rain_level: world_state.weather.rain_level,
+                lightning_level: world_state.weather.lightning_level,
                 has_confirmed_platform_locked_content: false,
                 multiplayer_enabled: false,
                 lan_broadcasting_enabled: false,

@@ -19,6 +19,7 @@ bevy_ecs.workspace = true
 glam.workspace = true
 indexmap.workspace = true
 nbtx.workspace = true
+rand.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true

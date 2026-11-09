@@ -173,6 +173,7 @@ pub struct NetworkLimitsConfig {
     pub play: BudgetConfig,
     pub login_timeout: Interval,
     pub idle_timeout: Interval,
+    pub max_outgoing_queue: usize,
     pub max_chat_length: usize,
     pub max_command_length: usize,
 }
@@ -185,6 +186,7 @@ impl Default for NetworkLimitsConfig {
             play: BudgetConfig::new(500, 1000, 2 * 1024 * 1024, 8 * 1024 * 1024),
             login_timeout: Interval::every(Duration::from_secs(60)),
             idle_timeout: Interval::every(Duration::from_secs(120)),
+            max_outgoing_queue: 8 * 1024 * 1024,
             max_chat_length: 512,
             max_command_length: 2048,
         }
@@ -233,6 +235,7 @@ pub struct LevelConfig {
     #[serde(alias = "max_view_distance")]
     pub view_distance: i32,
     pub tick_distance: i32,
+    pub simulation_distance: i32,
     /// How many generated pieces of each kind to keep per player for neighbouring chunks, as a multiple of the chunks in the player's view.
     pub retention_budget: f64,
     /// How many chunks beyond the loaded area a player is assumed to be able to walk before the generator has to be ready, which is how far outside
@@ -253,6 +256,7 @@ impl Default for LevelConfig {
             chunk_saving: ChunkSaving::default(),
             view_distance: 32,
             tick_distance: 4,
+            simulation_distance: 4,
             retention_budget: 8.0,
             lookahead: 0,
             chunk_cache: 0.5,

@@ -34,7 +34,9 @@ pub mod inventory;
 pub mod movement;
 pub mod persistence;
 pub mod skin;
+pub mod spawn;
 pub mod stack_request;
+pub mod tool;
 
 pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
 
@@ -55,9 +57,13 @@ const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
     FallTracker,
     MovementState,
     Eater,
+    Sneaking,
     DebugHud
 )]
 pub struct Player;
+
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sneaking(pub bool);
 
 #[derive(Component, Default)]
 pub struct PendingTeleport(Option<Vec3>);

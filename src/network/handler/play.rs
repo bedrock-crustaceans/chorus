@@ -1,9 +1,10 @@
-use crate::chat::{PlayerChatMessage, exceeds_length, handle_text};
+use crate::chat::{ChatIds, ChatRequest, exceeds_length, handle_text};
 use crate::command::dispatch::{CommandPreprocessMessage, CommandRequestedMessage};
 use crate::command::permission::CommandPermission;
 use crate::core::config::{NetworkConfig, PermissionConfig, ServerConfig};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
+use crate::level::world_state::WorldState;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::handler::form::{FormResponseMessage, handle_modal_form_response};
@@ -15,7 +16,7 @@ use crate::player::health::{Dead, Health, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::{MoveReview, MoveVerdict, MovementState};
-use crate::player::{PendingTeleport, resync};
+use crate::player::{PendingTeleport, Sneaking, resync};
 use crate::registry::command_registry::CommandRegistry;
 use crate::server::ServerState;
 use bedrock::protocol::v662::enums::PlayerActionType;
@@ -23,7 +24,7 @@ use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
 use bedrock::protocol::v2168::enums::PlayerAuthInputData;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Without};
 use glam::{Vec2, Vec3};
 use tracing::{debug, info};
 
@@ -42,6 +43,7 @@ pub fn on_enter_play(
     mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed, &Health, &Hunger)>,
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
+    world_state: Res<WorldState>,
     mut entities: Commands,
     mut state_reader: MessageReader<SessionStateChangedMessage>,
     mut join_writer: MessageWriter<PlayerConnectionMessage>,
@@ -67,6 +69,7 @@ pub fn on_enter_play(
         });
 
         session.send(BedrockProtocol::AvailableCommandsPacket(commands.to_packet().into()));
+        crate::world::weather::send_weather(&world_state, &mut session);
 
         // spectators never touch the ground, so one joining starts out flying
         session.send(gamemode.actor_data_packet(actor));
@@ -150,6 +153,7 @@ type PlayingActor = (
     &'static mut Session,
     &'static PlayerIdentity,
     Has<Dead>,
+    &'static mut Sneaking,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -158,7 +162,8 @@ pub fn handle_play(
     server: Res<ServerConfig>,
     server_state: Res<ServerState>,
     mut packet_reader: MessageReader<PacketReceivedMessage>,
-    mut chat_writer: MessageWriter<PlayerChatMessage>,
+    mut chat_ids: ResMut<ChatIds>,
+    mut chat_writer: MessageWriter<ChatRequest>,
     mut command_preprocess_writer: MessageWriter<CommandPreprocessMessage>,
     mut command_writer: MessageWriter<CommandRequestedMessage>,
     mut input_writer: MessageWriter<PlayerInputMessage>,
@@ -167,7 +172,7 @@ pub fn handle_play(
     mut query: Query<PlayingActor>,
 ) {
     for ev in packet_reader.read() {
-        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead)) = query.get_mut(ev.entity) else {
+        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut sneaking)) = query.get_mut(ev.entity) else {
             continue;
         };
 
@@ -229,6 +234,11 @@ pub fn handle_play(
                 } else {
                     None
                 };
+                if has(PlayerAuthInputData::StopSneaking) {
+                    sneaking.0 = false;
+                } else if has(PlayerAuthInputData::StartSneaking) || has(PlayerAuthInputData::Sneaking) {
+                    sneaking.0 = true;
+                }
                 let jumped = has(PlayerAuthInputData::StartJumping);
                 if sprinting.is_some() || jumped {
                     input_writer.write(PlayerInputMessage::Actions { entity: ev.entity, sprinting, jumped });
@@ -237,7 +247,7 @@ pub fn handle_play(
                 transform.position = new_position;
                 transform.rotation = new_rotation;
             }
-            BedrockProtocol::TextPacket(packet) => handle_text(ev.entity, packet, identity, &mut session, network.limits.max_chat_length, &mut chat_writer),
+            BedrockProtocol::TextPacket(packet) => handle_text(ev.entity, packet, identity, &mut session, network.limits.max_chat_length, &mut chat_ids, &mut chat_writer),
             BedrockProtocol::CommandRequestPacket(packet) => {
                 if exceeds_length(&packet.command, network.limits.max_command_length) {
                     debug!("ignoring an overlong command line from {}", identity.name());

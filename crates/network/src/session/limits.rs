@@ -90,6 +90,26 @@ pub fn budget_for(limits: &NetworkLimitsConfig, state: &SessionState) -> BudgetC
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OutgoingBudget {
+    queued: usize,
+}
+
+impl OutgoingBudget {
+    pub fn add(&mut self, bytes: usize, max: usize) -> bool {
+        self.queued = self.queued.saturating_add(bytes);
+        max == 0 || self.queued <= max
+    }
+
+    pub fn clear(&mut self) {
+        self.queued = 0;
+    }
+
+    pub fn queued(&self) -> usize {
+        self.queued
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +186,28 @@ mod tests {
 
         let tripped = (0..10_000).any(|_| !budget.charge(1, 50, start));
         assert!(tripped);
+    }
+
+    #[test]
+    fn outgoing_budget_trips_past_the_cap_and_clears() {
+        let mut budget = OutgoingBudget::default();
+
+        assert!(budget.add(60, 100));
+        assert!(budget.add(40, 100));
+        assert!(!budget.add(1, 100));
+        assert_eq!(budget.queued(), 101);
+
+        budget.clear();
+        assert_eq!(budget.queued(), 0);
+        assert!(budget.add(100, 100));
+    }
+
+    #[test]
+    fn outgoing_budget_with_zero_cap_is_unlimited() {
+        let mut budget = OutgoingBudget::default();
+
+        assert!(budget.add(usize::MAX, 0));
+        assert!(budget.add(usize::MAX, 0));
     }
 
     #[test]

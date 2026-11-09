@@ -1,6 +1,6 @@
+use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
-use crate::actor::storage::ActorKind;
-use crate::actor::viewers::{ActorShown, Despawn, NetworkOffset, Viewers, send_to_viewers};
+use crate::actor::viewers::{Despawn, NetworkOffset, Viewers, send_to_viewers};
 use crate::block::component::loot_component::LootComponent;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -8,6 +8,7 @@ use crate::item::ItemTakenMessage;
 use crate::item::item_entity::{ItemEntity, within_pickup_reach};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
+use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::network::BedrockProtocol;
 use crate::network::handler::inventory::{InventoryMessage, picked_item, resync, send_content};
@@ -18,18 +19,18 @@ use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, PlayerDeathMessage};
 use crate::player::inventory::{MAX_STACK_SIZE, PlayerInventory};
+use crate::player::tool::mining;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::utils::hash_utils::HashUtils;
-use crate::world::block::BlockBreakMessage;
+use crate::world::block::{BlockBreakMessage, held_tool};
 use bedrock::protocol::ProtoVersionPackets;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::{AddItemActorPacket, TakeItemActorPacket};
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID};
 use bedrock::protocol::v975::enums::ActorEvent;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Bundle, Commands, Component, Entity, Has, Local, Query, Res, ResMut, Without, World};
+use bevy_ecs::prelude::{Bundle, Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, Without, World};
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
 use std::f32::consts::TAU;
@@ -43,23 +44,15 @@ const THROW_SPEED: f32 = 0.3;
 
 pub const ITEM_IDENTIFIER: &str = "minecraft:item";
 
-fn item_bundle(item: ItemEntity, actor: ActorId, position: Vec3, velocity: Vec3, dimension: i32) -> impl Bundle {
-    let physics = Physics::item();
-    (
-        item,
-        actor,
-        Transform {
-            position,
-            velocity,
-            ..Transform::default()
-        },
-        DimensionId(dimension),
-        physics,
-        NetworkOffset(physics.height / 2.0),
-        Viewers::default(),
-        ActorKind(ITEM_IDENTIFIER),
-    )
+fn spawn_item_kind(commands: &mut Commands, context: SpawnContext) -> Entity {
+    ITEM_KIND.spawn_base(commands, &context).insert(NetworkOffset(ITEM_KIND.height / 2.0)).id()
 }
+
+pub const ITEM_KIND: ActorKind = ActorKind::new(ITEM_IDENTIFIER, Physics::item().width, Physics::item().height, spawn_item_kind)
+    .physics(Physics::item().gravity, Physics::item().drag)
+    .hidden()
+    .spawn_packet(item_spawn_packet)
+    .storage(save_item, load_item);
 
 pub fn spawn_item(commands: &mut Commands, server_state: &mut ServerState, item: ItemEntity, center: Vec3, dimension: i32) -> Entity {
     let jitter = || rand::random::<f32>() * 0.5 - 0.25;
@@ -70,22 +63,11 @@ pub fn spawn_item(commands: &mut Commands, server_state: &mut ServerState, item:
 
 /// Like `spawn_item`, but the item starts exactly where and how fast you say.
 pub fn spawn_item_at(commands: &mut Commands, server_state: &mut ServerState, item: ItemEntity, position: Vec3, velocity: Vec3, dimension: i32) -> Entity {
-    let actor = ActorId {
-        unique_id: server_state.get_unique_id(),
-        runtime_id: server_state.get_runtime_id(),
-    };
-    commands.spawn(item_bundle(item, actor, position, velocity, dimension)).id()
-}
-
-fn floats(values: &[f32]) -> nbtx::Value {
-    nbtx::Value::List(nbtx::ValueList::Float(values.to_vec()))
-}
-
-fn read_floats(tag: &nbtx::Compound, key: &str) -> Option<Vec3> {
-    match tag.get(key.as_bytes()) {
-        Some(nbtx::Value::List(nbtx::ValueList::Float(values))) if values.len() >= 3 => Some(Vec3::new(values[0], values[1], values[2])),
-        _ => None,
-    }
+    let mut context = SpawnContext::new(server_state, position, dimension);
+    context.velocity = velocity;
+    let entity = spawn_item_kind(commands, context);
+    commands.entity(entity).insert(item);
+    entity
 }
 
 pub fn save_item(world: &World, entity: Entity) -> Option<nbtx::Value> {
@@ -105,15 +87,8 @@ pub fn save_item(world: &World, entity: Entity) -> Option<nbtx::Value> {
         item_tag.insert("Block".into(), permutation.to_nbt());
     }
 
-    let offset = Physics::item().height / 2.0;
-    let (position, velocity) = (transform.position, transform.velocity);
-    let mut tag = nbtx::Compound::new();
-    tag.insert("identifier".into(), nbtx::Value::String(ITEM_IDENTIFIER.into()));
-    tag.insert("UniqueID".into(), nbtx::Value::Long(actor.unique_id));
-    tag.insert("Pos".into(), floats(&[position.x, position.y + offset, position.z]));
-    tag.insert("Motion".into(), floats(&[velocity.x, velocity.y, velocity.z]));
-    tag.insert("Rotation".into(), floats(&[0.0, 0.0]));
-    tag.insert("OnGround".into(), nbtx::Value::Byte(entity.get::<Physics>().is_some_and(|physics| physics.on_ground) as i8));
+    let on_ground = entity.get::<Physics>().is_some_and(|physics| physics.on_ground);
+    let mut tag = base_tag(ITEM_IDENTIFIER, actor, transform, on_ground, ITEM_KIND.height / 2.0);
     tag.insert("Age".into(), nbtx::Value::Short(item.age().min(i16::MAX as u32) as i16));
     tag.insert("PickupDelay".into(), nbtx::Value::Short(item.pickup_delay().min(i16::MAX as u32) as i16));
     tag.insert("Item".into(), nbtx::Value::Compound(item_tag));
@@ -134,11 +109,7 @@ pub fn load_item(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option
         _ => 0,
     };
     let block_runtime_id = match item_tag.get("Block".as_bytes()) {
-        Some(nbtx::Value::Compound(block)) => match (block.get("name".as_bytes()), block.get("states".as_bytes())) {
-            (Some(nbtx::Value::String(block_name)), Some(nbtx::Value::Compound(states))) => HashUtils::hash_block_nbt(&block_name.to_string(), states.clone()),
-            (Some(nbtx::Value::String(block_name)), _) => HashUtils::hash_block_nbt(&block_name.to_string(), nbtx::Compound::new()),
-            _ => 0,
-        },
+        Some(nbtx::Value::Compound(block)) => world.resource::<Level>().resolve_block_tag(block).unwrap_or(0),
         _ => 0,
     };
     let short = |key: &str| match tag.get(key.as_bytes()) {
@@ -146,22 +117,10 @@ pub fn load_item(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option
         _ => 0,
     };
     let stack = ItemStack { id, count, meta, block_runtime_id };
-    let position = read_floats(tag, "Pos")? - Vec3::new(0.0, Physics::item().height / 2.0, 0.0);
-    let velocity = read_floats(tag, "Motion").unwrap_or_default();
-    let mut server_state = world.resource_mut::<ServerState>();
-    let unique_id = match tag.get("UniqueID".as_bytes()) {
-        Some(nbtx::Value::Long(unique_id)) => *unique_id,
-        _ => server_state.get_unique_id(),
-    };
-    let actor = ActorId {
-        unique_id,
-        runtime_id: server_state.get_runtime_id(),
-    };
-    Some(
-        world
-            .spawn(item_bundle(ItemEntity::restore(stack, short("Age"), short("PickupDelay")), actor, position, velocity, dimension))
-            .id(),
-    )
+    let context = read_spawn_context(world, tag, dimension, ITEM_KIND.height / 2.0)?;
+    let entity = ITEM_KIND.spawn_in_world(world, context);
+    world.entity_mut(entity).insert(ItemEntity::restore(stack, short("Age"), short("PickupDelay")));
+    Some(entity)
 }
 
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -169,15 +128,19 @@ pub struct NoBlockDrops;
 
 pub fn spawn_block_drops(
     mut reader: MessageReader<BlockBreakMessage>,
-    players: Query<(&Gamemode, &ChunkView, Has<NoBlockDrops>)>,
+    players: Query<(&Gamemode, &ChunkView, Has<NoBlockDrops>, &PlayerInventory)>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Ok((gamemode, view, no_drops)) = players.get(msg.entity) else { continue };
+        let Ok((gamemode, view, no_drops, inventory)) = players.get(msg.entity) else { continue };
         if *gamemode == Gamemode::Creative || no_drops {
+            continue;
+        }
+        let identifier = blocks.get_permutation(msg.block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
+        if !mining(identifier, held_tool(inventory, &items)).can_harvest {
             continue;
         }
         if let Some(stack) = block_drop(&blocks, &items, msg.block_id) {
@@ -255,25 +218,21 @@ fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Op
     })
 }
 
-pub fn send_item_spawns(mut reader: MessageReader<ActorShown>, items: Query<(&ItemEntity, &ActorId, &Transform, &NetworkOffset)>, mut sessions: Query<&mut Session>) {
-    for shown in reader.read() {
-        let (Ok((item, actor, transform, offset)), Ok(mut session)) = (items.get(shown.actor), sessions.get_mut(shown.viewer)) else {
-            continue;
-        };
-        let position = transform.position;
-        session.send(BedrockProtocol::AddItemActorPacket(
-            AddItemActorPacket {
-                target_actor_id: ActorUniqueID(actor.unique_id),
-                target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                item: item.stack().to_actor_descriptor_with_data(item.user_data()),
-                position: (position.x, position.y + offset.0, position.z),
-                velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
-                entity_data: vec![],
-                from_fishing: false,
-            }
-            .into(),
-        ));
-    }
+pub fn item_spawn_packet(_: &ActorKind, entity: EntityRef) -> Option<BedrockProtocol> {
+    let (item, actor, transform, offset) = (entity.get::<ItemEntity>()?, entity.get::<ActorId>()?, entity.get::<Transform>()?, entity.get::<NetworkOffset>()?);
+    let position = transform.position;
+    Some(BedrockProtocol::AddItemActorPacket(
+        AddItemActorPacket {
+            target_actor_id: ActorUniqueID(actor.unique_id),
+            target_runtime_id: ActorRuntimeID(actor.runtime_id),
+            item: item.stack().to_actor_descriptor_with_data(item.user_data()),
+            position: (position.x, position.y + offset.0, position.z),
+            velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
+            entity_data: vec![],
+            from_fishing: false,
+        }
+        .into(),
+    ))
 }
 
 pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), Without<Despawn>>, mut commands: Commands) {
@@ -397,7 +356,8 @@ pub fn handle_item_pickup(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::storage::{ActorRegistry, save_all_actors};
+    use crate::actor::kind::ActorRegistry;
+    use crate::actor::storage::save_all_actors;
     use crate::level::Level;
     use crate::level::dimension_type::DimensionType;
     use bevy_ecs::system::RunSystemOnce;
@@ -409,9 +369,7 @@ mod tests {
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(ServerState::new());
-        let mut registry = ActorRegistry::default();
-        registry.register(ITEM_IDENTIFIER, save_item, load_item);
-        world.insert_resource(registry);
+        world.insert_resource(ActorRegistry::vanilla());
         let level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let storage = level.storage().cloned().expect("storage opens");
         world.insert_resource(level);
@@ -425,7 +383,15 @@ mod tests {
         };
         let actor = ActorId { unique_id: 42, runtime_id: 7 };
         let position = Vec3::new(20.5, 64.0, -3.25);
-        let entity = world.spawn(item_bundle(ItemEntity::restore(stack, 100, 0), actor, position, Vec3::ZERO, 0)).id();
+        let context = SpawnContext {
+            actor,
+            position,
+            rotation: Vec2::ZERO,
+            velocity: Vec3::ZERO,
+            dimension: 0,
+        };
+        let entity = ITEM_KIND.spawn_in_world(&mut world, context);
+        world.entity_mut(entity).insert(ItemEntity::restore(stack, 100, 0));
 
         save_all_actors(&mut world);
         world.despawn(entity);

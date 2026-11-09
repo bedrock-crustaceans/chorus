@@ -20,6 +20,7 @@ commands! {
 
     gamemode::GAMEMODE_COMMAND,
     kill::KILL_COMMAND,
+    summon::SUMMON_COMMAND,
     damage::DAMAGE_COMMAND,
     dimension::DIMENSION_COMMAND,
     tp::TP_COMMAND,
@@ -30,4 +31,13 @@ commands! {
     camera::CAMERA_COMMAND,
     camerashake::CAMERASHAKE_COMMAND,
     daylock::DAYLOCK_COMMAND,
+    weather::WEATHER_COMMAND,
+
+    gamerule::GAMERULE_COMMAND,
+    difficulty::DIFFICULTY_COMMAND,
+    defaultgamemode::DEFAULTGAMEMODE_COMMAND,
+    toggledownfall::TOGGLEDOWNFALL_COMMAND,
+    time::TIME_COMMAND,
+    setworldspawn::SETWORLDSPAWN_COMMAND,
+    spawnpoint::SPAWNPOINT_COMMAND,
 }

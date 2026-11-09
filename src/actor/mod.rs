@@ -5,6 +5,8 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub mod item;
+pub mod kind;
+pub mod mob;
 pub mod physics;
 pub mod player;
 pub mod properties;
@@ -15,10 +17,8 @@ pub struct ActorPlugin;
 
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
-        let mut registry = storage::ActorRegistry::default();
-        registry.register(item::ITEM_IDENTIFIER, item::save_item, item::load_item);
-        app.insert_resource(registry)
-            .init_resource::<ActorIndex>()
+        app.world_mut().get_resource_or_insert_with(kind::ActorRegistry::vanilla);
+        app.init_resource::<ActorIndex>()
             .init_resource::<properties::ActorPropertyRegistry>()
             .add_observer(ActorIndex::track_actor_added)
             .add_observer(ActorIndex::track_actor_removed)
@@ -39,7 +39,8 @@ impl Plugin for ActorPlugin {
                     item::merge_item_entities,
                     item::handle_item_pickup,
                     viewers::update_viewers,
-                    item::send_item_spawns,
+                    kind::sync_summon_enum,
+                    kind::send_actor_spawns,
                     player::send_player_spawns,
                     player::broadcast_gamemode_changes,
                     properties::broadcast_property_changes,

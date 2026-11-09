@@ -6,7 +6,9 @@ use crate::player::identity::PlayerIdentity;
 use bedrock::protocol::ProtoVersionPackets;
 use bedrock::protocol::v924::enums::TextPacketType;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Entity, Query};
+use bevy_ecs::prelude::{Entity, Query, Resource};
+use bevy_ecs::schedule::SystemSet;
+use std::collections::HashMap;
 use tracing::info;
 
 type TextPacket = <BedrockProtocol as ProtoVersionPackets>::TextPacket;
@@ -26,8 +28,51 @@ impl BroadcastMessage {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ChatId(pub u64);
+
+#[derive(Resource, Default)]
+pub struct ChatIds(u64);
+
+impl ChatIds {
+    pub fn allocate(&mut self) -> ChatId {
+        self.0 += 1;
+        ChatId(self.0)
+    }
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChatSet {
+    Request,
+    Resolve,
+    Apply,
+    Done,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct ChatRequest {
+    pub id: ChatId,
+    pub entity: Entity,
+    pub sender_name: String,
+    pub sender_xuid: String,
+    pub text: String,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct CancelChat {
+    pub id: ChatId,
+    pub reason: Option<String>,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct ChatEdit {
+    pub id: ChatId,
+    pub text: String,
+}
+
 #[derive(Message)]
 pub struct PlayerChatMessage {
+    pub id: ChatId,
     pub entity: Entity,
     pub sender_name: String,
     pub sender_xuid: String,
@@ -38,7 +83,7 @@ pub fn exceeds_length(text: &str, max_length: usize) -> bool {
     text.chars().nth(max_length).is_some()
 }
 
-pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentity, session: &mut Session, max_length: usize, chat_writer: &mut MessageWriter<PlayerChatMessage>) {
+pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentity, session: &mut Session, max_length: usize, ids: &mut ChatIds, chat_writer: &mut MessageWriter<ChatRequest>) {
     let TextPacketType::Chat { message, .. } = &packet.message_type else {
         return;
     };
@@ -49,26 +94,16 @@ pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentit
     }
 
     if exceeds_length(message, max_length) {
-        session.send(BedrockProtocol::TextPacket(
-            TextPacket {
-                localize: false,
-                message_type: TextPacketType::SystemMessage(format!("§cMessage too long, the limit is {max_length} characters")),
-                sender_xuid: String::new(),
-                platform_id: String::new(),
-                filtered_message: None,
-            }
-            .into(),
-        ));
+        session.send(system_text(format!("§cMessage too long, the limit is {max_length} characters")));
         return;
     }
 
-    info!("<{}> {}", identity.name(), message);
-
-    chat_writer.write(PlayerChatMessage {
+    chat_writer.write(ChatRequest {
+        id: ids.allocate(),
         entity,
         sender_name: identity.name().to_string(),
         sender_xuid: identity.xuid().to_string(),
-        message: message.to_string(),
+        text: message.to_string(),
     });
 }
 
@@ -96,8 +131,45 @@ pub fn broadcast_message(mut reader: MessageReader<BroadcastMessage>, mut sessio
     }
 }
 
-pub fn broadcast_chat(mut reader: MessageReader<PlayerChatMessage>, mut sessions: Query<&mut Session>) {
-    for msg in reader.read() {
+pub fn apply_chat(
+    mut requests: MessageReader<ChatRequest>,
+    mut vetoes: MessageReader<CancelChat>,
+    mut edits: MessageReader<ChatEdit>,
+    mut sessions: Query<&mut Session>,
+    mut chat_writer: MessageWriter<PlayerChatMessage>,
+) {
+    let mut vetoed: HashMap<ChatId, Option<String>> = HashMap::new();
+    for veto in vetoes.read() {
+        let reason = vetoed.entry(veto.id).or_default();
+        if reason.is_none() {
+            reason.clone_from(&veto.reason);
+        }
+    }
+
+    let mut rewritten: HashMap<ChatId, String> = HashMap::new();
+    let mut ordered: Vec<&ChatEdit> = edits.read().collect();
+    ordered.sort_by_key(|edit| edit.id);
+    for edit in ordered {
+        rewritten.insert(edit.id, edit.text.clone());
+    }
+
+    for request in requests.read() {
+        if let Some(reason) = vetoed.get(&request.id) {
+            if let Some(reason) = reason
+                && let Ok(mut session) = sessions.get_mut(request.entity)
+            {
+                session.send(system_text(reason.clone()));
+            }
+            continue;
+        }
+
+        let text = rewritten.get(&request.id).map_or(request.text.as_str(), |text| text.trim());
+        if text.is_empty() {
+            continue;
+        }
+
+        info!("<{}> {}", request.sender_name, text);
+
         for mut session in &mut sessions {
             if session.get_state() != SessionState::Play {
                 continue;
@@ -107,17 +179,38 @@ pub fn broadcast_chat(mut reader: MessageReader<PlayerChatMessage>, mut sessions
                 TextPacket {
                     localize: false,
                     message_type: TextPacketType::Chat {
-                        player_name: msg.sender_name.clone(),
-                        message: msg.message.clone(),
+                        player_name: request.sender_name.clone(),
+                        message: text.to_string(),
                     },
-                    sender_xuid: msg.sender_xuid.clone(),
+                    sender_xuid: request.sender_xuid.clone(),
                     platform_id: String::new(),
                     filtered_message: None,
                 }
                 .into(),
             ));
         }
+
+        chat_writer.write(PlayerChatMessage {
+            id: request.id,
+            entity: request.entity,
+            sender_name: request.sender_name.clone(),
+            sender_xuid: request.sender_xuid.clone(),
+            message: text.to_string(),
+        });
     }
+}
+
+fn system_text(message: String) -> BedrockProtocol {
+    BedrockProtocol::TextPacket(
+        TextPacket {
+            localize: false,
+            message_type: TextPacketType::SystemMessage(message),
+            sender_xuid: String::new(),
+            platform_id: String::new(),
+            filtered_message: None,
+        }
+        .into(),
+    )
 }
 
 pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
@@ -136,7 +229,11 @@ pub struct ChatPlugin;
 impl bevy_app::Plugin for ChatPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
-        app.add_systems(crate::Tick, (broadcast_chat, announce_join_quit, broadcast_message).chain().in_set(crate::schedule::GameSet::Chat));
+        app.configure_sets(
+            crate::Tick,
+            (ChatSet::Request, ChatSet::Resolve, ChatSet::Apply, ChatSet::Done).chain().in_set(crate::schedule::GameSet::Chat),
+        )
+        .add_systems(crate::Tick, (apply_chat.in_set(ChatSet::Apply), (announce_join_quit, broadcast_message).chain().in_set(ChatSet::Done)));
     }
 }
 

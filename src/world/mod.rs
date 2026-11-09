@@ -3,19 +3,22 @@ use crate::{Priority, Scheduler, Tick, TickSet};
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
+pub mod announce;
 pub mod behavior;
 pub mod blob_cache;
 pub mod block;
 pub mod chunks;
 pub mod tick_area;
+pub mod container;
 pub mod time;
+pub mod weather;
 
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
-        app.add_plugins(behavior::BlockBehaviorPlugin)
+        app.add_plugins((behavior::BlockBehaviorPlugin, container::ContainerPlugin))
             .add_message::<block::BlockActionMessage>()
             .add_message::<block::BlockEditRejected>()
             .init_resource::<chunks::ChunkSerializer>()
@@ -23,7 +26,7 @@ impl Plugin for WorldPlugin {
                 Tick,
                 (
                     blob_cache::handle_cache_status.in_set(GameSet::Connection),
-                    time::advance_world_time.in_set(GameSet::World),
+                    (time::advance_world_time, weather::advance_weather).chain().in_set(GameSet::World),
                     (block::handle_block_actions, block::update_block_breaking).chain().in_set(GameSet::World),
                     (
                         blob_cache::handle_blob_status,

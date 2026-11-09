@@ -1,4 +1,4 @@
-use glam::{Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredItem {
@@ -22,6 +22,31 @@ pub struct StoredVitals {
     pub exhaustion: Option<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredSpawn {
+    pub position: IVec3,
+    pub dimension: i32,
+    pub forced: bool,
+}
+
+impl StoredSpawn {
+    fn insert_into(&self, tag: &mut nbtx::Compound) {
+        tag.insert("SpawnX".into(), nbtx::Value::Int(self.position.x));
+        tag.insert("SpawnY".into(), nbtx::Value::Int(self.position.y));
+        tag.insert("SpawnZ".into(), nbtx::Value::Int(self.position.z));
+        tag.insert("SpawnDimension".into(), nbtx::Value::Int(self.dimension));
+        tag.insert("SpawnForced".into(), nbtx::Value::Byte(self.forced as i8));
+    }
+
+    fn from_nbt(tag: &nbtx::Compound) -> Option<Self> {
+        Some(Self {
+            position: IVec3::new(read_int(tag, "SpawnX")?, read_int(tag, "SpawnY")?, read_int(tag, "SpawnZ")?),
+            dimension: read_int(tag, "SpawnDimension").unwrap_or(0),
+            forced: matches!(tag.get("SpawnForced".as_bytes()), Some(nbtx::Value::Byte(forced)) if *forced != 0),
+        })
+    }
+}
+
 const HEALTH_ATTRIBUTE: &str = "minecraft:health";
 const HUNGER_ATTRIBUTE: &str = "minecraft:player.hunger";
 const SATURATION_ATTRIBUTE: &str = "minecraft:player.saturation";
@@ -39,6 +64,7 @@ pub struct PlayerData {
     pub armor: Vec<StoredSlot>,
     pub offhand: Vec<StoredSlot>,
     pub vitals: StoredVitals,
+    pub spawn: Option<StoredSpawn>,
 }
 
 fn floats(values: &[f32]) -> nbtx::Value {
@@ -104,7 +130,7 @@ impl StoredVitals {
     }
 }
 
-fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
+pub fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
     let entries = slots
         .iter()
         .map(|StoredSlot { slot, item }| {
@@ -122,7 +148,7 @@ fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
     nbtx::Value::List(nbtx::ValueList::Compound(entries))
 }
 
-fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
+pub fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
     let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = tag.get(key.as_bytes()) else {
         return Vec::new();
     };
@@ -168,6 +194,9 @@ impl PlayerData {
         tag.insert("Armor".into(), slots_to_nbt(&self.armor));
         tag.insert("Offhand".into(), slots_to_nbt(&self.offhand));
         tag.insert("Attributes".into(), self.vitals.to_nbt());
+        if let Some(spawn) = &self.spawn {
+            spawn.insert_into(&mut tag);
+        }
         nbtx::Value::Compound(tag)
     }
 
@@ -188,6 +217,7 @@ impl PlayerData {
             armor: slots_from_nbt(tag, "Armor"),
             offhand: slots_from_nbt(tag, "Offhand"),
             vitals: StoredVitals::from_nbt(tag),
+            spawn: StoredSpawn::from_nbt(tag),
         })
     }
 }
@@ -242,6 +272,11 @@ mod tests {
                 saturation: Some(2.5),
                 exhaustion: Some(1.25),
             },
+            spawn: Some(StoredSpawn {
+                position: IVec3::new(-40, 64, 12),
+                dimension: 1,
+                forced: true,
+            }),
         }
     }
 
@@ -328,5 +363,33 @@ mod tests {
                 ..StoredVitals::default()
             }
         );
+    }
+
+    #[test]
+    fn spawn_uses_the_vanilla_keys() {
+        let nbtx::Value::Compound(tag) = sample().to_nbt() else { panic!("compound expected") };
+        assert_eq!([read_int(&tag, "SpawnX"), read_int(&tag, "SpawnY"), read_int(&tag, "SpawnZ")], [Some(-40), Some(64), Some(12)]);
+        assert_eq!(read_int(&tag, "SpawnDimension"), Some(1));
+    }
+
+    #[test]
+    fn data_without_spawn_keys_has_no_spawn() {
+        let without = PlayerData { spawn: None, ..sample() };
+        let nbtx::Value::Compound(tag) = without.to_nbt() else { panic!("compound expected") };
+        assert!(!tag.contains_key("SpawnX".as_bytes()));
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag)), Some(without));
+
+        let nbtx::Value::Compound(mut partial) = sample().to_nbt() else { panic!("compound expected") };
+        partial.shift_remove("SpawnZ".as_bytes());
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(partial)).unwrap().spawn, None);
+    }
+
+    #[test]
+    fn spawn_without_dimension_or_force_defaults_to_the_overworld() {
+        let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
+        tag.shift_remove("SpawnDimension".as_bytes());
+        tag.shift_remove("SpawnForced".as_bytes());
+        let spawn = PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap().spawn.unwrap();
+        assert_eq!((spawn.dimension, spawn.forced), (0, false));
     }
 }

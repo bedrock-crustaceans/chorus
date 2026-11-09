@@ -1,3 +1,4 @@
+use crate::actor::kind::ActorRegistry;
 use crate::actor::viewers::Despawn;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -13,18 +14,7 @@ pub type SaveActor = fn(&World, Entity) -> Option<nbtx::Value>;
 pub type LoadActor = fn(&mut World, &nbtx::Value, i32) -> Option<Entity>;
 
 #[derive(Component, Clone, Copy, Debug)]
-pub struct ActorKind(pub &'static str);
-
-#[derive(Resource, Default)]
-pub struct ActorRegistry {
-    kinds: HashMap<&'static str, (SaveActor, LoadActor)>,
-}
-
-impl ActorRegistry {
-    pub fn register(&mut self, identifier: &'static str, save: SaveActor, load: LoadActor) {
-        self.kinds.insert(identifier, (save, load));
-    }
-}
+pub struct ActorIdentifier(pub &'static str);
 
 #[derive(Resource, Default)]
 struct StoredActorChunks(HashSet<(i32, i32, i32)>);
@@ -71,7 +61,7 @@ pub fn load_chunk_actors(world: &mut World) {
             }
             world.resource_mut::<StoredActorChunks>().0.insert((id, x, z));
             for nbt in entities {
-                let load = identifier(&nbt).and_then(|identifier| world.resource::<ActorRegistry>().kinds.get(identifier.as_str()).map(|(_, load)| *load));
+                let load = identifier(&nbt).and_then(|identifier| world.resource::<ActorRegistry>().get(identifier.as_str()).map(|kind| kind.load));
                 if let Some(load) = load {
                     load(world, &nbt, id);
                 }
@@ -86,7 +76,7 @@ fn save_actors(world: &mut World, only: Option<&HashSet<(i32, i32, i32)>>, despa
         return;
     };
 
-    let mut query = world.query_filtered::<(Entity, &ActorKind, &ActorId, &Transform, &DimensionId), Without<Despawn>>();
+    let mut query = world.query_filtered::<(Entity, &ActorIdentifier, &ActorId, &Transform, &DimensionId), Without<Despawn>>();
     let actors: Vec<(Entity, &'static str, i64, (i32, i32, i32))> = query
         .iter(world)
         .map(|(entity, kind, actor, transform, dimension)| {
@@ -98,7 +88,7 @@ fn save_actors(world: &mut World, only: Option<&HashSet<(i32, i32, i32)>>, despa
 
     let mut chunks: HashMap<(i32, i32, i32), Vec<(i64, nbtx::Value)>> = HashMap::new();
     for &(entity, kind, unique_id, chunk) in &actors {
-        let save = world.resource::<ActorRegistry>().kinds.get(kind).map(|(save, _)| *save);
+        let save = world.resource::<ActorRegistry>().get(kind).map(|kind| kind.save);
         if let Some(nbt) = save.and_then(|save| save(world, entity)) {
             chunks.entry(chunk).or_default().push((unique_id, nbt));
         }

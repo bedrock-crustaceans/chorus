@@ -23,6 +23,17 @@ const ARG_FLAG_ENUM: u32 = 0x200000;
 const ARG_FLAG_POSTFIX: u32 = 0x1000000;
 const ARG_FLAG_SOFT_ENUM: u32 = 0x4000000;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandResult {
+    Succeeded,
+    Failed(String),
+    Invalid,
+    Unknown,
+    Denied,
+    Cancelled(Option<String>),
+    Ignored,
+}
+
 #[derive(Resource, Default)]
 pub struct CommandRegistry {
     commands: Vec<CowArc<'static, CommandDefinition>>,
@@ -170,24 +181,24 @@ impl CommandRegistry {
         }
     }
 
-    pub fn dispatch(context: &mut CommandContext, line: &str) {
+    pub fn dispatch(context: &mut CommandContext, line: &str) -> CommandResult {
         let line = line.trim().trim_start_matches('/');
         let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
         if name.is_empty() {
-            return;
+            return CommandResult::Ignored;
         }
 
         let registry = context.registry();
         let command = registry.get(name).cloned();
         let Some(command) = command else {
             context.reply(format!("§cUnknown command: {name}. Please check that the command exists and that you have permission to use it."));
-            return;
+            return CommandResult::Unknown;
         };
         context.set_style(command.style);
         let level = context.permission_level();
         if !context.can_use(&command_node(&command.name), command.permission) {
             context.reply(format!("§cYou don't have permission to use /{}.", command.name));
-            return;
+            return CommandResult::Denied;
         }
 
         let parsed = match args::parse(&command.name, &command.overloads, rest, context.registry(), level) {
@@ -197,12 +208,16 @@ impl CommandRegistry {
                 for usage in error.usages {
                     context.reply(format!("§7Usage: {usage}"));
                 }
-                return;
+                return CommandResult::Invalid;
             }
         };
 
-        if let Err(err) = (command.execute)(context, &parsed) {
-            context.reply(format!("§c{err}"));
+        match (command.execute)(context, &parsed) {
+            Ok(()) => CommandResult::Succeeded,
+            Err(err) => {
+                context.reply(format!("§c{err}"));
+                CommandResult::Failed(err.to_string())
+            }
         }
     }
 

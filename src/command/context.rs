@@ -112,6 +112,29 @@ impl<'w> CommandContext<'w> {
         self.node_state(node).unwrap_or(level >= required)
     }
 
+    pub fn reply_translated(&mut self, key: &str, parameters: Vec<String>, console_text: impl Into<String>) {
+        let Some(mut session) = self.get_mut::<Session>() else {
+            if self.is_console() {
+                console::reply(&console_text.into());
+            }
+            return;
+        };
+
+        session.send(BedrockProtocol::TextPacket(
+            TextPacket {
+                localize: true,
+                message_type: TextPacketType::Translate {
+                    message: key.to_owned(),
+                    parameter_list: parameters,
+                },
+                sender_xuid: String::new(),
+                platform_id: String::new(),
+                filtered_message: None,
+            }
+            .into(),
+        ));
+    }
+
     pub fn reply(&mut self, message: impl Into<String>) {
         let message = message.into();
         let Some(mut session) = self.get_mut::<Session>() else {

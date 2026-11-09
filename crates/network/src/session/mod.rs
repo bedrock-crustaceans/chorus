@@ -1,4 +1,4 @@
-use crate::session::limits::{Expiry, PacketBudget, budget_for, expiry};
+use crate::session::limits::{Expiry, OutgoingBudget, PacketBudget, budget_for, expiry};
 use crate::session::state::{SessionState, SessionStateChangedMessage};
 use crate::transport::SessionId;
 use bedrock::auth::Login;
@@ -42,6 +42,7 @@ pub struct Session {
     send_capacity: Option<usize>,
 
     closed: bool,
+    overflowed: bool,
     setup_responded: bool,
     state: SessionState,
     login: LoginFlow,
@@ -58,6 +59,7 @@ pub struct Session {
 
     limits: NetworkLimitsConfig,
     budget: PacketBudget,
+    outgoing: OutgoingBudget,
     state_since: Instant,
     last_packet: Instant,
 }
@@ -71,6 +73,7 @@ impl Session {
             send_capacity: None,
 
             closed: false,
+            overflowed: false,
             setup_responded: false,
             state: SessionState::Negotiating,
             login: LoginFlow::new(login),
@@ -85,6 +88,7 @@ impl Session {
 
             limits: *limits,
             budget: PacketBudget::new(&budget_for(limits, &SessionState::Negotiating), now),
+            outgoing: OutgoingBudget::default(),
             state_since: now,
             last_packet: now,
         }
@@ -149,7 +153,13 @@ impl Session {
 
     fn encode_now(&mut self, packets: Vec<BedrockProtocol>, immediate: bool) {
         match encode_packets(&packets, self.compression.as_ref(), self.encryption.as_mut()) {
-            Ok(data) => self.pending_wire.push(Batch { data, immediate }),
+            Ok(data) => {
+                let within_budget = self.outgoing.add(data.len(), self.limits.max_outgoing_queue);
+                self.pending_wire.push(Batch { data, immediate });
+                if !within_budget && !self.overflowed {
+                    self.overflow();
+                }
+            }
             Err(err) => error!("error encoding packets, dropping batch {:?}", err),
         }
     }
@@ -158,10 +168,20 @@ impl Session {
         !self.out_q.is_empty()
     }
 
+    fn overflow(&mut self) {
+        warn!("Closing {:?}: outgoing queue exceeded {} bytes", self.id, self.limits.max_outgoing_queue);
+        self.overflowed = true;
+        self.pending_wire.clear();
+        self.out_q.clear();
+        self.outgoing.clear();
+        self.close(Some("disconnect.timeout"));
+    }
+
     /// Drains everything encoded this tick for `Network::flush`
     /// to hand to the transport, in the order it was produced.
     pub fn take_outgoing(&mut self) -> Vec<Batch> {
         self.flush_queue();
+        self.outgoing.clear();
         take(&mut self.pending_wire)
     }
 

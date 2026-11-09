@@ -4,6 +4,7 @@ use crate::generator::dimension::{Dimension, Generator};
 use crate::storage::{LevelData, LevelStorage};
 use crate::world_state::WorldState;
 use chorus_block::block_registry::BlockRegistry;
+use chorus_block::hash_utils::HashUtils;
 use chorus_core::config::ChunkSaving;
 
 use bevy_ecs::message::MessageWriter;
@@ -101,6 +102,9 @@ impl Level {
 
     pub fn set_world_state(&mut self, state: WorldState) {
         self.world_state = state;
+        for dimension in self.dimensions.values_mut() {
+            dimension.set_current_tick(state.world_ticks);
+        }
     }
 
     pub fn is_new(&self) -> bool {
@@ -147,6 +151,17 @@ impl Level {
         self.storage.as_ref()
     }
 
+    pub fn resolve_block_tag(&self, tag: &nbtx::Compound) -> Option<i32> {
+        match &self.storage {
+            Some(storage) => storage.resolve_block_tag(tag),
+            None => match (tag.get("name".as_bytes()), tag.get("states".as_bytes())) {
+                (Some(nbtx::Value::String(name)), Some(nbtx::Value::Compound(states))) => Some(HashUtils::hash_block_nbt(&name.to_string(), states.clone())),
+                (Some(nbtx::Value::String(name)), _) => Some(HashUtils::hash_block_nbt(&name.to_string(), nbtx::Compound::new())),
+                _ => None,
+            },
+        }
+    }
+
     pub fn insert_dimension<G: Generator>(&mut self, dimension_type: DimensionType, generator: G) -> &mut Dimension {
         let mut dimension = Dimension::new(dimension_type, generator);
         if let Some(storage) = &self.storage {
@@ -156,6 +171,7 @@ impl Level {
         dimension.set_retention_budget(self.retention_budget);
         dimension.set_lookahead(self.lookahead);
         dimension.set_chunk_cache(self.chunk_cache);
+        dimension.set_current_tick(self.world_state.world_ticks);
         let id = dimension.id();
         self.remove_dimension(id);
         self.dimensions.entry(id).or_insert(dimension)
@@ -166,6 +182,7 @@ impl Level {
         dimension.set_keep_loaded(true);
         dimension.set_retention_budget(self.retention_budget);
         dimension.set_lookahead(self.lookahead);
+        dimension.set_current_tick(self.world_state.world_ticks);
         self.remove_dimension(world_id);
         self.dimensions.entry(world_id).or_insert(dimension)
     }

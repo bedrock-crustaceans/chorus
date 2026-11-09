@@ -18,8 +18,10 @@ fn sample() -> LevelData {
                 do_mob_spawning: false,
                 pvp: false,
                 show_coordinates: true,
+                do_weather_cycle: false,
             },
             time_sync_pending: false,
+            weather: Weather::from_saved(0.5, 4321, 1.0, 1234),
         },
     }
 }
@@ -42,12 +44,53 @@ fn level_data_round_trips() {
 }
 
 #[test]
+fn rules_changed_through_commands_survive_a_save() {
+    let mut data = LevelData {
+        spawn: IVec3::new(-20, 64, 8),
+        ..sample()
+    };
+    data.state.set_rule("keepinventory", "false").unwrap();
+    data.state.set_rule("randomtickspeed", "0").unwrap();
+    data.state.set_rule("dodaylightcycle", "true").unwrap();
+    data.state.difficulty = Difficulty::Peaceful;
+    data.state.default_gamemode = 2;
+    let decoded = decode_level_data(&encode_level_data(None, &data).unwrap()).unwrap();
+    assert_eq!(decoded.spawn, data.spawn);
+    assert_eq!(decoded.state.rule("keepinventory"), Some(crate::world_state::RuleValue::Bool(false)));
+    assert_eq!(decoded.state.rule("randomtickspeed"), Some(crate::world_state::RuleValue::Int(0)));
+    assert_eq!(decoded.state.rule("dodaylightcycle"), Some(crate::world_state::RuleValue::Bool(true)));
+    assert_eq!((decoded.state.difficulty, decoded.state.default_gamemode), (Difficulty::Peaceful, 2));
+}
+
+#[test]
 fn missing_world_state_falls_back_to_defaults() {
     let mut tag = nbtx::Compound::new();
     tag.insert("RandomSeed".into(), nbtx::Value::Long(5));
     let decoded = decode_level_data(&with_header(tag)).unwrap();
     assert_eq!(decoded.seed, 5);
     assert_eq!(decoded.state, WorldState::default());
+}
+
+#[test]
+fn level_data_without_weather_keys_reads_clear_weather() {
+    let mut tag = nbtx::Compound::new();
+    tag.insert("RandomSeed".into(), nbtx::Value::Long(5));
+    tag.insert("dodaylightcycle".into(), nbtx::Value::Byte(0));
+    let decoded = decode_level_data(&with_header(tag)).unwrap();
+    assert_eq!(decoded.state.weather, Weather::default());
+    assert!(decoded.state.rules.do_weather_cycle);
+}
+
+#[test]
+fn weather_is_written_under_vanilla_keys() {
+    let written = encode_level_data(None, &sample()).unwrap();
+    let mut body = &written[8..];
+    let tag: HashMap<String, nbtx::Value> = nbtx::from_le_bytes(&mut body).unwrap();
+    assert!(matches!(tag.get("rainLevel"), Some(nbtx::Value::Float(0.5))));
+    assert!(matches!(tag.get("rainTime"), Some(nbtx::Value::Int(4321))));
+    assert!(matches!(tag.get("lightningLevel"), Some(nbtx::Value::Float(1.0))));
+    assert!(matches!(tag.get("lightningTime"), Some(nbtx::Value::Int(1234))));
+    assert!(matches!(tag.get("doweathercycle"), Some(nbtx::Value::Byte(0))));
 }
 
 #[test]

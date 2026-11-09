@@ -7,13 +7,17 @@ use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::Sneaking;
 use crate::player::block_break::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::inventory::PlayerInventory;
+use crate::player::tool::{Tool, mining};
 use crate::registry::block_registry::BlockRegistry;
+use crate::registry::item_registry::ItemRegistry;
 use crate::world::behavior::BlockUpdates;
+use crate::world::container::{OpenContainerRequest, is_chest};
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v662::packets::UpdateBlockPacket;
@@ -271,22 +275,37 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn handle_block_actions(
     mut action_reader: MessageReader<BlockActionMessage>,
-    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>)>,
+    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>, &Sneaking)>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
     mut commands: Commands,
     mut event_writer: MessageWriter<LevelEventMessage>,
     mut rejected: MessageWriter<BlockEditRejected>,
+    mut open_requests: MessageWriter<OpenContainerRequest>,
 ) {
     for action in action_reader.read() {
-        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead)) = query.get_mut(action.entity) else {
+        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, sneaking)) = query.get_mut(action.entity) else {
             continue;
         };
         let dimension = view.dimension;
         if dead || session.get_state() != SessionState::Play {
             continue;
+        }
+        if matches!(action.action, PlayerActionType::StartItemUseOn) && gamemode.allows_interaction() {
+            let clicked = level.get_block(dimension, action.position.x, action.position.y, action.position.z, 0);
+            let places_instead = sneaking.0 && !inventory.held_item().is_empty();
+            if !places_instead && clicked.is_some_and(|block| is_chest(&registry, block)) {
+                open_requests.write(OpenContainerRequest {
+                    entity: action.entity,
+                    dimension,
+                    position: action.position,
+                });
+                continue;
+            }
         }
         // the abilities already stop the client from trying, this catches the ones that don't listen
         if !gamemode.allows_editing() {
@@ -314,7 +333,7 @@ pub fn handle_block_actions(
                     }
                 }
                 PlayerActionType::StartDestroyBlock | PlayerActionType::ContinueDestroyBlock => {
-                    attack_block(action, transform, &mut breaking, dimension, &level, &registry, &mut event_writer);
+                    attack_block(action, transform, &inventory, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
                 }
                 PlayerActionType::AbortDestroyBlock | PlayerActionType::StopDestroyBlock => {
                     stop_break(&mut breaking, dimension, &mut event_writer);
@@ -392,13 +411,16 @@ fn place_block(
     commands.queue(edit_command(BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attack_block(
     action: &BlockActionMessage,
     transform: &Transform,
+    inventory: &PlayerInventory,
     breaking: &mut BlockBreaking,
     dimension: i32,
     level: &Level,
     registry: &BlockRegistry,
+    items: &ItemRegistry,
     event_writer: &mut MessageWriter<LevelEventMessage>,
 ) {
     if !in_reach(transform, action.position) {
@@ -409,10 +431,16 @@ fn attack_block(
         return;
     };
 
-    let speed = match registry.get_components(block_id).and_then(|components| components.get::<MineableComponent>()) {
-        Some(mineable) => break_speed(mineable.hardness, !mineable.item_specific_hardness.is_empty()),
-        None => return,
+    let Some(hardness) = registry
+        .get_components(block_id)
+        .and_then(|components| components.get::<MineableComponent>())
+        .map(|mineable| mineable.hardness)
+    else {
+        return;
     };
+    let identifier = registry.get_permutation(block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
+    let mining = mining(identifier, held_tool(inventory, items));
+    let speed = break_speed(hardness, mining.speed, mining.can_harvest);
 
     // already mining this block, restarting would reset the animation
     if breaking.current.as_ref().is_some_and(|handler| handler.targets(action.position)) {
@@ -433,6 +461,10 @@ fn attack_block(
         position: action.position.as_vec3(),
         data: (65535. * speed) as i32,
     });
+}
+
+pub(crate) fn held_tool(inventory: &PlayerInventory, items: &ItemRegistry) -> Option<Tool> {
+    items.identifier(inventory.held_item().id).and_then(Tool::from_item)
 }
 
 fn stop_break(breaking: &mut BlockBreaking, dimension: i32, event_writer: &mut MessageWriter<LevelEventMessage>) {

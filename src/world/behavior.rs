@@ -1,14 +1,19 @@
 use crate::Tick;
 use crate::block::block_id;
+use crate::core::config::LevelConfig;
 use crate::level::BlockUpdatedMessage;
+use crate::level::chunk::{Chunk, PendingTick};
 use crate::level::level::Level;
+use crate::level::world_state::WorldState;
+use crate::player::chunk_view::ChunkView;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Res, ResMut, Resource};
+use bevy_ecs::prelude::{Local, Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
 use glam::IVec3;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
@@ -18,11 +23,16 @@ pub const MAX_SCHEDULED_TICKS_PER_TICK: usize = 256;
 pub const MAX_NEIGHBOR_UPDATES_PER_TICK: usize = 1024;
 pub const MAX_NEIGHBOR_DEPTH: u32 = 64;
 pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
+pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 pub const GRAVITY_TICK_DELAY: i64 = 2;
+const PRUNE_INTERVAL_TICKS: u32 = 20;
 
 const GRAVITY_IDENTIFIERS: [&str; 3] = [block_id::SAND, block_id::RED_SAND, block_id::GRAVEL];
 const GRAVITY_SUFFIXES: [&str; 1] = ["_concrete_powder"];
 const SUPPORTED_PLANT_IDENTIFIERS: [&str; 5] = [block_id::DANDELION, block_id::POPPY, block_id::SHORT_GRASS, block_id::TALL_GRASS, block_id::FERN];
+
+const GRASS_SPREAD_DOWN: i32 = 3;
+const GRASS_SPREAD_UP: i32 = 1;
 
 const NEIGHBOR_OFFSETS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
@@ -34,6 +44,40 @@ pub struct BlockContext<'a> {
     registry: &'a BlockRegistry,
     edits: Vec<(IVec3, i32)>,
     schedules: Vec<(IVec3, i32, i64)>,
+    random_state: u64,
+}
+
+pub fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut value = *state;
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+#[derive(Resource, Clone, Debug)]
+pub struct RandomTickRng {
+    state: u64,
+}
+
+impl RandomTickRng {
+    pub fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    pub fn next_u64(&mut self) -> u64 {
+        splitmix64(&mut self.state)
+    }
+
+    pub fn below(&mut self, bound: u32) -> u32 {
+        (((self.next_u64() >> 32) * bound as u64) >> 32) as u32
+    }
+}
+
+impl Default for RandomTickRng {
+    fn default() -> Self {
+        Self::new(rand::random())
+    }
 }
 
 impl<'a> BlockContext<'a> {
@@ -46,7 +90,25 @@ impl<'a> BlockContext<'a> {
             registry,
             edits: Vec::new(),
             schedules: Vec::new(),
+            random_state: 0,
         }
+    }
+
+    pub fn with_random_state(mut self, state: u64) -> Self {
+        self.random_state = state;
+        self
+    }
+
+    pub fn random_below(&mut self, bound: u32) -> u32 {
+        (((splitmix64(&mut self.random_state) >> 32) * bound as u64) >> 32) as u32
+    }
+
+    pub fn block_id_of(&self, identifier: &str) -> Option<i32> {
+        self.registry.get_block_id(identifier)
+    }
+
+    pub fn identifier_at(&self, position: IVec3) -> Option<&'a str> {
+        self.registry.get_permutation(self.block_at(position)?).map(|permutation| permutation.get_identifier())
     }
 
     pub fn identifier(&self) -> Option<&'a str> {
@@ -126,6 +188,7 @@ impl BlockBehaviors {
         for suffix in GRAVITY_SUFFIXES {
             behaviors.register_suffix(suffix, gravity);
         }
+        behaviors.register(block_id::GRASS_BLOCK, BlockBehavior::default().on_random_tick(grass_random_tick));
         let plant = BlockBehavior::default().on_neighbor_change(plant_neighbor_change);
         for identifier in SUPPORTED_PLANT_IDENTIFIERS {
             behaviors.register(identifier, plant);
@@ -165,7 +228,12 @@ pub struct ScheduledTick {
 pub struct ScheduledTicks {
     heap: BinaryHeap<Reverse<ScheduledTick>>,
     pending: HashSet<([i32; 3], i32)>,
+    dirty_chunks: HashSet<(i32, i32)>,
     sequence: u64,
+}
+
+fn chunk_of(position: [i32; 3]) -> (i32, i32) {
+    (position[0] >> 4, position[2] >> 4)
 }
 
 impl ScheduledTicks {
@@ -175,6 +243,7 @@ impl ScheduledTicks {
             return false;
         }
         self.sequence += 1;
+        self.dirty_chunks.insert(chunk_of(position));
         self.heap.push(Reverse(ScheduledTick {
             target,
             sequence: self.sequence,
@@ -190,7 +259,22 @@ impl ScheduledTicks {
         }
         let Reverse(tick) = self.heap.pop()?;
         self.pending.remove(&(tick.position, tick.block_id));
+        self.dirty_chunks.insert(chunk_of(tick.position));
         Some(tick)
+    }
+
+    pub fn take_dirty_chunks(&mut self) -> Vec<(i32, i32)> {
+        self.dirty_chunks.drain().collect()
+    }
+
+    pub fn retain_chunks(&mut self, keep: impl Fn(i32, i32) -> bool) -> usize {
+        let before = self.heap.len();
+        self.heap.retain(|Reverse(tick)| {
+            let (x, z) = chunk_of(tick.position);
+            keep(x, z)
+        });
+        self.pending = self.heap.iter().map(|Reverse(tick)| (tick.position, tick.block_id)).collect();
+        before - self.heap.len()
     }
 
     pub fn len(&self) -> usize {
@@ -283,6 +367,7 @@ impl BlockUpdates {
 enum Trigger {
     NeighborChange,
     ScheduledTick,
+    RandomTick,
 }
 
 struct Runner<'a> {
@@ -292,6 +377,7 @@ struct Runner<'a> {
     ticks: &'a mut BlockTicks,
     updates: &'a mut BlockUpdates,
     now: i64,
+    rng: &'a mut RandomTickRng,
     changes: Vec<BlockUpdatedMessage>,
 }
 
@@ -332,12 +418,13 @@ impl Runner<'_> {
         let handler = match trigger {
             Trigger::NeighborChange => behavior.on_neighbor_change,
             Trigger::ScheduledTick => behavior.on_scheduled_tick,
+            Trigger::RandomTick => behavior.on_random_tick,
         };
         let Some(handler) = handler else {
             return;
         };
 
-        let mut context = BlockContext::new(self.level, self.registry, dimension, position, block_id);
+        let mut context = BlockContext::new(self.level, self.registry, dimension, position, block_id).with_random_state(self.rng.next_u64());
         handler(&mut context);
         let BlockContext { edits, schedules, .. } = context;
 
@@ -369,22 +456,191 @@ pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, beha
         ticks,
         updates,
         now,
+        rng: &mut RandomTickRng::new(now as u64),
         changes: Vec::new(),
     }
     .run()
 }
 
-pub fn run_block_behaviors(
+pub fn random_tick_positions(rng: &mut RandomTickRng, chunk: &Chunk, speed: i32, budget: usize) -> Vec<IVec3> {
+    let mut positions = Vec::new();
+    let picks = speed.max(0) as usize;
+    for (offset, sub_chunk) in chunk.sub_chunks().iter().enumerate() {
+        if sub_chunk.is_all_air() {
+            continue;
+        }
+        let base_y = (chunk.min_sub_chunk_y() as i32 + offset as i32) * 16;
+        for _ in 0..picks {
+            if positions.len() >= budget {
+                return positions;
+            }
+            let (x, y, z) = (rng.below(16) as i32, rng.below(16) as i32, rng.below(16) as i32);
+            positions.push(IVec3::new(chunk.x * 16 + x, base_y + y, chunk.z * 16 + z));
+        }
+    }
+    positions
+}
+
+pub fn simulated_chunks(views: impl IntoIterator<Item = (i32, (i32, i32))>, distance: i32) -> Vec<(i32, (i32, i32))> {
+    let mut chunks = HashSet::new();
+    for (dimension, (center_x, center_z)) in views {
+        for dx in -distance..=distance {
+            for dz in -distance..=distance {
+                if dx * dx + dz * dz <= distance * distance {
+                    chunks.insert((dimension, (center_x + dx, center_z + dz)));
+                }
+            }
+        }
+    }
+    let mut chunks: Vec<_> = chunks.into_iter().collect();
+    chunks.sort_unstable();
+    chunks
+}
+
+#[derive(Clone, Copy)]
+pub struct RandomTickPlan<'a> {
+    pub chunks: &'a [(i32, (i32, i32))],
+    pub speed: i32,
+    pub now: i64,
+}
+
+pub fn process_random_ticks(
+    level: &mut Level,
+    registry: &BlockRegistry,
+    behaviors: &BlockBehaviors,
+    ticks: &mut BlockTicks,
+    updates: &mut BlockUpdates,
+    rng: &mut RandomTickRng,
+    plan: &RandomTickPlan,
+) -> Vec<BlockUpdatedMessage> {
+    let RandomTickPlan { chunks, speed, now } = *plan;
+    let mut targets = Vec::new();
+    for &(dimension, (x, z)) in chunks {
+        let Some(chunk) = level.dimension(dimension).and_then(|dimension| dimension.get_chunk(x, z)) else {
+            continue;
+        };
+        let budget = MAX_RANDOM_TICKS_PER_TICK - targets.len();
+        targets.extend(random_tick_positions(rng, chunk, speed, budget).into_iter().map(|position| (dimension, position)));
+        if targets.len() >= MAX_RANDOM_TICKS_PER_TICK {
+            break;
+        }
+    }
+    let mut runner = Runner {
+        level,
+        registry,
+        behaviors,
+        ticks,
+        updates,
+        now,
+        rng,
+        changes: Vec::new(),
+    };
+    for (dimension, position) in targets {
+        runner.dispatch(dimension, position, 0, Trigger::RandomTick, None);
+    }
+    runner.changes
+}
+
+pub fn load_pending_ticks(level: &mut Level, ticks: &mut BlockTicks) {
+    for dimension in level.dimensions_mut() {
+        let id = dimension.id();
+        for (x, z) in dimension.take_ticking_chunks() {
+            let Some(chunk) = dimension.get_chunk(x, z) else {
+                continue;
+            };
+            for tick in chunk.pending_ticks() {
+                ticks.schedule(id, IVec3::from_array(tick.position), tick.block_id, tick.time);
+            }
+        }
+    }
+}
+
+pub fn sync_pending_ticks(level: &mut Level, ticks: &mut BlockTicks) {
+    for (&id, scheduled) in ticks.dimensions.iter_mut() {
+        let dirty = scheduled.take_dirty_chunks();
+        if dirty.is_empty() {
+            continue;
+        }
+        let mut grouped: HashMap<(i32, i32), Vec<PendingTick>> = dirty.into_iter().map(|chunk| (chunk, Vec::new())).collect();
+        for tick in scheduled.entries() {
+            if let Some(list) = grouped.get_mut(&chunk_of(tick.position)) {
+                list.push(PendingTick {
+                    position: tick.position,
+                    block_id: tick.block_id,
+                    time: tick.target,
+                });
+            }
+        }
+        let Some(dimension) = level.dimension_mut(id) else {
+            continue;
+        };
+        for ((x, z), list) in grouped {
+            dimension.set_pending_ticks(x, z, list);
+        }
+    }
+}
+
+pub fn prune_unloaded_ticks(level: &Level, ticks: &mut BlockTicks) {
+    for (&id, scheduled) in ticks.dimensions.iter_mut() {
+        let dimension = level.dimension(id);
+        scheduled.retain_chunks(|x, z| dimension.is_some_and(|dimension| dimension.get_chunk(x, z).is_some()));
+    }
+}
+
+#[derive(SystemParam)]
+pub struct BlockMechanics<'w> {
+    registry: Res<'w, BlockRegistry>,
+    behaviors: Res<'w, BlockBehaviors>,
+    ticks: ResMut<'w, BlockTicks>,
+    updates: ResMut<'w, BlockUpdates>,
+}
+
+pub fn run_random_ticks(
+    config: Res<LevelConfig>,
+    views: Query<&ChunkView>,
     mut level: ResMut<Level>,
-    registry: Res<BlockRegistry>,
-    behaviors: Res<BlockBehaviors>,
-    mut ticks: ResMut<BlockTicks>,
-    mut updates: ResMut<BlockUpdates>,
-    server_state: Res<ServerState>,
+    mechanics: BlockMechanics,
+    mut rng: ResMut<RandomTickRng>,
+    world_state: Res<WorldState>,
     mut writer: MessageWriter<BlockUpdatedMessage>,
 ) {
-    let changes = process_block_behaviors(&mut level, &registry, &behaviors, &mut ticks, &mut updates, server_state.tick());
+    let speed = world_state.rules.random_tick_speed;
+    if speed <= 0 {
+        return;
+    }
+    let distance = config.simulation_distance.min(config.max_view_distance).max(0);
+    let chunks = simulated_chunks(views.iter().filter_map(|view| Some((view.dimension, view.center?))), distance);
+    let plan = RandomTickPlan {
+        chunks: &chunks,
+        speed,
+        now: world_state.world_ticks,
+    };
+    let BlockMechanics {
+        registry,
+        behaviors,
+        mut ticks,
+        mut updates,
+    } = mechanics;
+    let changes = process_random_ticks(&mut level, &registry, &behaviors, &mut ticks, &mut updates, &mut rng, &plan);
     writer.write_batch(changes);
+}
+
+pub fn run_block_behaviors(mut level: ResMut<Level>, mechanics: BlockMechanics, world_state: Res<WorldState>, mut prune_countdown: Local<u32>, mut writer: MessageWriter<BlockUpdatedMessage>) {
+    let BlockMechanics {
+        registry,
+        behaviors,
+        mut ticks,
+        mut updates,
+    } = mechanics;
+    load_pending_ticks(&mut level, &mut ticks);
+    let changes = process_block_behaviors(&mut level, &registry, &behaviors, &mut ticks, &mut updates, world_state.world_ticks);
+    writer.write_batch(changes);
+    sync_pending_ticks(&mut level, &mut ticks);
+    *prune_countdown += 1;
+    if *prune_countdown >= PRUNE_INTERVAL_TICKS {
+        *prune_countdown = 0;
+        prune_unloaded_ticks(&level, &mut ticks);
+    }
 }
 
 fn gravity_neighbor_change(context: &mut BlockContext) {
@@ -405,6 +661,39 @@ fn gravity_scheduled_tick(context: &mut BlockContext) {
     context.set_block(landing, context.block_id);
 }
 
+fn lets_light_through(identifier: &str) -> bool {
+    identifier == block_id::AIR
+        || identifier == block_id::WATER
+        || identifier == block_id::FLOWING_WATER
+        || identifier == block_id::SNOW_LAYER
+        || SUPPORTED_PLANT_IDENTIFIERS.contains(&identifier)
+        || identifier.ends_with("_leaves")
+        || identifier.contains("glass")
+}
+
+fn grass_random_tick(context: &mut BlockContext) {
+    let above = context.position + IVec3::Y;
+    let Some(covering) = context.identifier_at(above) else {
+        return;
+    };
+    let (Some(dirt), Some(grass)) = (context.block_id_of(block_id::DIRT), context.block_id_of(block_id::GRASS_BLOCK)) else {
+        return;
+    };
+    if !lets_light_through(covering) {
+        context.set_block(context.position, dirt);
+        return;
+    }
+    let offset = IVec3::new(
+        context.random_below(3) as i32 - 1,
+        context.random_below((GRASS_SPREAD_DOWN + GRASS_SPREAD_UP + 1) as u32) as i32 - GRASS_SPREAD_DOWN,
+        context.random_below(3) as i32 - 1,
+    );
+    let target = context.position + offset;
+    if context.block_at(target) == Some(dirt) && context.is_air_at(target + IVec3::Y) {
+        context.set_block(target, grass);
+    }
+}
+
 fn plant_neighbor_change(context: &mut BlockContext) {
     if context.is_air_at(context.position + IVec3::NEG_Y) {
         context.set_block(context.position, context.air_id());
@@ -417,15 +706,22 @@ impl Plugin for BlockBehaviorPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockTicks>()
             .init_resource::<BlockUpdates>()
+            .init_resource::<RandomTickRng>()
             .insert_resource(BlockBehaviors::vanilla())
-            .add_systems(Tick, run_block_behaviors.in_set(GameSet::World).after(crate::world::block::handle_block_actions));
+            .add_systems(
+                Tick,
+                (run_random_ticks, run_block_behaviors).chain().in_set(GameSet::World).after(crate::world::block::handle_block_actions),
+            );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::dimension_type::DimensionType;
+    use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
     use crate::world::block::tests::flat_level;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Fixture {
         level: Level,
@@ -617,5 +913,296 @@ mod tests {
         let queued = fixture.updates.len();
         fixture.step(1);
         assert_eq!(fixture.updates.len(), queued - MAX_NEIGHBOR_UPDATES_PER_TICK);
+    }
+
+    static COUNTED: AtomicUsize = AtomicUsize::new(0);
+
+    fn count_random_tick(_: &mut BlockContext) {
+        COUNTED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn grass_edits(fixture: &Fixture, position: IVec3, seed: u64) -> Vec<(IVec3, i32)> {
+        let grass = fixture.id("minecraft:grass_block");
+        let mut context = BlockContext::new(&fixture.level, &fixture.blocks, 0, position, grass).with_random_state(seed);
+        grass_random_tick(&mut context);
+        context.edits
+    }
+
+    fn grass_field() -> Fixture {
+        let mut fixture = Fixture::new();
+        fixture.place(IVec3::new(0, 4, 0), "minecraft:grass_block");
+        fixture.place(IVec3::new(1, 4, 0), "minecraft:dirt");
+        fixture
+    }
+
+    fn flat_generator(blocks: &BlockRegistry) -> FlatGenerator {
+        FlatGenerator {
+            layers: vec![FlatLayer {
+                block_id: blocks.get_block_id("minecraft:stone").unwrap(),
+                height: 4,
+            }],
+            biome: 1,
+            air_id: blocks.get_block_id("minecraft:air").unwrap(),
+            min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+            sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+        }
+    }
+
+    fn storage_level(path: &std::path::Path, blocks: &BlockRegistry, world_ticks: i64) -> Level {
+        bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        let mut level = Level::open(path, "test", 0, blocks, 4);
+        level.set_world_state(WorldState { world_ticks, ..WorldState::default() });
+        let dimension = level.insert_dimension(DimensionType::Overworld, flat_generator(blocks));
+        dimension.request_chunk(0, 0);
+        while dimension.tick().is_empty() {
+            std::thread::yield_now();
+        }
+        level
+    }
+
+    #[test]
+    fn random_tick_positions_are_deterministic_and_stay_in_the_chunk() {
+        let fixture = Fixture::new();
+        let chunk = fixture.level.overworld().get_chunk(0, 0).unwrap();
+        let solid = chunk.sub_chunks().iter().filter(|sub_chunk| !sub_chunk.is_all_air()).count();
+        assert!(solid > 0 && solid < chunk.sub_chunk_count());
+
+        let first = random_tick_positions(&mut RandomTickRng::new(7), chunk, 3, usize::MAX);
+        let second = random_tick_positions(&mut RandomTickRng::new(7), chunk, 3, usize::MAX);
+        let other = random_tick_positions(&mut RandomTickRng::new(8), chunk, 3, usize::MAX);
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        assert_eq!(first.len(), solid * 3);
+        assert!(first.iter().all(|position| (0..16).contains(&position.x) && (0..16).contains(&position.z)));
+        assert!(random_tick_positions(&mut RandomTickRng::new(7), chunk, 0, usize::MAX).is_empty());
+        assert!(random_tick_positions(&mut RandomTickRng::new(7), chunk, -2, usize::MAX).is_empty());
+    }
+
+    #[test]
+    fn random_tick_positions_respect_the_budget_and_each_sub_chunk() {
+        let fixture = Fixture::new();
+        let chunk = fixture.level.overworld().get_chunk(0, 0).unwrap();
+        assert_eq!(random_tick_positions(&mut RandomTickRng::new(1), chunk, 100, 10).len(), 10);
+
+        let positions = random_tick_positions(&mut RandomTickRng::new(1), chunk, 5, usize::MAX);
+        let min_y = chunk.min_sub_chunk_y() as i32 * 16;
+        let mut per_sub_chunk = HashMap::new();
+        for position in &positions {
+            *per_sub_chunk.entry((position.y - min_y).div_euclid(16)).or_insert(0) += 1;
+        }
+        assert!(per_sub_chunk.values().all(|&count| count == 5));
+    }
+
+    #[test]
+    fn random_tick_budget_caps_the_dispatched_handlers() {
+        let mut fixture = Fixture::new();
+        let counting = BlockBehavior::default().on_random_tick(count_random_tick);
+        fixture.behaviors.register("minecraft:air", counting);
+        fixture.behaviors.register("minecraft:stone", counting);
+        COUNTED.store(0, Ordering::SeqCst);
+
+        let chunks = vec![(0, (0, 0)); 3];
+        let mut rng = RandomTickRng::new(3);
+        process_random_ticks(
+            &mut fixture.level,
+            &fixture.blocks,
+            &fixture.behaviors,
+            &mut fixture.ticks,
+            &mut fixture.updates,
+            &mut rng,
+            &RandomTickPlan { chunks: &chunks, speed: 5000, now: 1 },
+        );
+        assert_eq!(COUNTED.load(Ordering::SeqCst), MAX_RANDOM_TICKS_PER_TICK);
+
+        COUNTED.store(0, Ordering::SeqCst);
+        process_random_ticks(
+            &mut fixture.level,
+            &fixture.blocks,
+            &fixture.behaviors,
+            &mut fixture.ticks,
+            &mut fixture.updates,
+            &mut rng,
+            &RandomTickPlan { chunks: &chunks, speed: 0, now: 2 },
+        );
+        process_random_ticks(
+            &mut fixture.level,
+            &fixture.blocks,
+            &fixture.behaviors,
+            &mut fixture.ticks,
+            &mut fixture.updates,
+            &mut rng,
+            &RandomTickPlan {
+                chunks: &[(0, (50, 50))],
+                speed: 4,
+                now: 3,
+            },
+        );
+        assert_eq!(COUNTED.load(Ordering::SeqCst), 0, "zero speed and unloaded chunks tick nothing");
+    }
+
+    #[test]
+    fn simulated_chunks_cover_a_circle_around_each_view_without_duplicates() {
+        let chunks = simulated_chunks([(0, (0, 0)), (0, (1, 0)), (-1, (0, 0))], 2);
+        let overworld: Vec<_> = chunks.iter().filter(|(dimension, _)| *dimension == 0).collect();
+        assert_eq!(chunks.len(), overworld.len() + 13);
+        assert!(chunks.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(chunks.contains(&(0, (3, 0))));
+        assert!(!chunks.contains(&(0, (-2, 2))));
+        assert_eq!(simulated_chunks([(0, (5, 5))], 0), vec![(0, (5, 5))]);
+        assert!(simulated_chunks([], 4).is_empty());
+    }
+
+    #[test]
+    fn random_ticking_is_reproducible_from_the_seed() {
+        let run = |seed: u64| {
+            let mut fixture = Fixture::new();
+            for x in 0..8 {
+                fixture.place(IVec3::new(x, 4, 0), "minecraft:grass_block");
+                fixture.place(IVec3::new(x, 4, 1), "minecraft:dirt");
+            }
+            let mut rng = RandomTickRng::new(seed);
+            for now in 1..=20 {
+                process_random_ticks(
+                    &mut fixture.level,
+                    &fixture.blocks,
+                    &fixture.behaviors,
+                    &mut fixture.ticks,
+                    &mut fixture.updates,
+                    &mut rng,
+                    &RandomTickPlan {
+                        chunks: &[(0, (0, 0))],
+                        speed: 4096,
+                        now,
+                    },
+                );
+            }
+            (0..8).map(|x| fixture.at(x, 4, 1)).collect::<Vec<_>>()
+        };
+        let fixture = Fixture::new();
+        let grass = Some(fixture.id("minecraft:grass_block"));
+        assert_eq!(run(11), run(11));
+        assert!(run(11).contains(&grass), "dirt next to grass turns to grass");
+    }
+
+    #[test]
+    fn grass_spreads_to_dirt_with_air_above_only() {
+        let fixture = grass_field();
+        let grass = fixture.id("minecraft:grass_block");
+        let spreads = |fixture: &Fixture| {
+            (0..2000u64)
+                .filter(|&seed| grass_edits(fixture, IVec3::new(0, 4, 0), seed) == vec![(IVec3::new(1, 4, 0), grass)])
+                .count()
+        };
+        assert!(spreads(&fixture) > 0);
+
+        let mut covered = grass_field();
+        covered.place(IVec3::new(1, 5, 0), "minecraft:stone");
+        assert_eq!(spreads(&covered), 0);
+
+        let mut not_dirt = Fixture::new();
+        not_dirt.place(IVec3::new(0, 4, 0), "minecraft:grass_block");
+        not_dirt.place(IVec3::new(1, 4, 0), "minecraft:stone");
+        assert_eq!(spreads(&not_dirt), 0);
+    }
+
+    #[test]
+    fn grass_never_edits_outside_its_neighbourhood() {
+        let fixture = grass_field();
+        let origin = IVec3::new(0, 4, 0);
+        for seed in 0..500 {
+            for (target, _) in grass_edits(&fixture, origin, seed) {
+                let offset = target - origin;
+                assert!(offset.x.abs() <= 1 && offset.z.abs() <= 1 && (-GRASS_SPREAD_DOWN..=GRASS_SPREAD_UP).contains(&offset.y));
+            }
+        }
+    }
+
+    #[test]
+    fn grass_dies_under_a_solid_block_but_not_under_light_blocks() {
+        let mut fixture = Fixture::new();
+        let dirt = fixture.id("minecraft:dirt");
+        fixture.place(IVec3::new(0, 4, 0), "minecraft:grass_block");
+        fixture.place(IVec3::new(0, 5, 0), "minecraft:stone");
+        assert!((0..50).all(|seed| grass_edits(&fixture, IVec3::new(0, 4, 0), seed) == vec![(IVec3::new(0, 4, 0), dirt)]));
+
+        for covering in ["minecraft:oak_leaves", "minecraft:glass", "minecraft:poppy", "minecraft:air"] {
+            fixture.place(IVec3::new(0, 5, 0), covering);
+            assert!(
+                (0..50).all(|seed| grass_edits(&fixture, IVec3::new(0, 4, 0), seed).iter().all(|(_, block)| *block != dirt)),
+                "{covering}"
+            );
+        }
+    }
+
+    #[test]
+    fn pending_ticks_follow_the_chunk_snapshot() {
+        let mut fixture = Fixture::new();
+        let sand = fixture.id("minecraft:sand");
+        fixture.place(IVec3::new(2, 10, 3), "minecraft:sand");
+        fixture.step(1);
+        assert_eq!(fixture.ticks.len(), 1);
+
+        sync_pending_ticks(&mut fixture.level, &mut fixture.ticks);
+        let chunk = fixture.level.overworld().get_chunk(0, 0).unwrap();
+        assert_eq!(
+            chunk.pending_ticks(),
+            [PendingTick {
+                position: [2, 10, 3],
+                block_id: sand,
+                time: 1 + GRAVITY_TICK_DELAY
+            }]
+        );
+
+        fixture.step(1 + GRAVITY_TICK_DELAY);
+        sync_pending_ticks(&mut fixture.level, &mut fixture.ticks);
+        assert!(fixture.level.overworld().get_chunk(0, 0).unwrap().pending_ticks().is_empty());
+    }
+
+    #[test]
+    fn pending_ticks_survive_a_reload_rebased_on_the_new_clock() {
+        let directory = std::env::temp_dir().join(format!("chorus_pending_ticks_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let sand = blocks.get_block_id("minecraft:sand").unwrap();
+
+        {
+            let mut level = storage_level(&directory, &blocks, 100);
+            let mut ticks = BlockTicks::default();
+            ticks.schedule(0, IVec3::new(4, 9, 5), sand, 130);
+            sync_pending_ticks(&mut level, &mut ticks);
+            assert_eq!(level.unsaved_count(), 1);
+            level.save_blocking();
+        }
+
+        let mut level = storage_level(&directory, &blocks, 5000);
+        let mut ticks = BlockTicks::default();
+        load_pending_ticks(&mut level, &mut ticks);
+        assert_eq!(
+            ticks.dimension(0).unwrap().entries(),
+            vec![ScheduledTick {
+                target: 5030,
+                sequence: 1,
+                position: [4, 9, 5],
+                block_id: sand
+            }]
+        );
+        sync_pending_ticks(&mut level, &mut ticks);
+        assert_eq!(level.unsaved_count(), 0, "a loaded snapshot matches what is scheduled");
+        drop(level);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn ticks_of_unloaded_chunks_are_pruned() {
+        let mut fixture = Fixture::new();
+        let glass = fixture.id("minecraft:glass");
+        fixture.ticks.schedule(0, IVec3::new(1, 10, 1), glass, 5);
+        fixture.ticks.schedule(0, IVec3::new(40, 10, 1), glass, 5);
+        prune_unloaded_ticks(&fixture.level, &mut fixture.ticks);
+        let remaining = fixture.ticks.dimension(0).unwrap().entries();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].position, [1, 10, 1]);
+        assert!(fixture.ticks.schedule(0, IVec3::new(40, 10, 1), glass, 5), "pruned entries can be scheduled again");
     }
 }

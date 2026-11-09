@@ -9,7 +9,15 @@ pub struct Chunk {
     min_sub_chunk_y: i8,
     block_entities: Vec<BlockEntity>,
     fluid_updates: Vec<PendingUpdate>,
+    pending_ticks: Vec<PendingTick>,
     dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingTick {
+    pub position: [i32; 3],
+    pub block_id: i32,
+    pub time: i64,
 }
 
 #[derive(Clone)]
@@ -36,6 +44,7 @@ impl Chunk {
             min_sub_chunk_y,
             block_entities: Vec::new(),
             fluid_updates: Vec::new(),
+            pending_ticks: Vec::new(),
             dirty: false,
         }
     }
@@ -48,7 +57,24 @@ impl Chunk {
             min_sub_chunk_y,
             block_entities,
             fluid_updates: Vec::new(),
+            pending_ticks: Vec::new(),
             dirty: false,
+        }
+    }
+
+    pub fn with_pending_ticks(mut self, pending_ticks: Vec<PendingTick>) -> Self {
+        self.pending_ticks = pending_ticks;
+        self
+    }
+
+    pub fn pending_ticks(&self) -> &[PendingTick] {
+        &self.pending_ticks
+    }
+
+    pub fn set_pending_ticks(&mut self, pending_ticks: Vec<PendingTick>) {
+        if self.pending_ticks != pending_ticks {
+            self.pending_ticks = pending_ticks;
+            self.dirty = true;
         }
     }
 

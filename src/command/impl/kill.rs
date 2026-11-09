@@ -7,7 +7,7 @@ use crate::player::identity::PlayerIdentity;
 use bevy_ecs::entity::Entity;
 use chorus_core::permission::PermissionLevel;
 
-fn resolve_player(context: &CommandContext, target: &str) -> Result<Entity, String> {
+pub(super) fn resolve_player(context: &CommandContext, target: &str) -> Result<Entity, String> {
     if target == "@s" {
         return if context.get::<Player>().is_some() { Ok(context.sender()) } else { Err("must be sent by player!".to_owned()) };
     }

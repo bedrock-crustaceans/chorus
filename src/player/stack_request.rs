@@ -1,5 +1,5 @@
 use crate::item::item_stack::ItemStack;
-use crate::player::inventory::PlayerInventory;
+use crate::player::inventory::{Inventory, PlayerInventory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Container {
@@ -7,6 +7,7 @@ pub enum Container {
     Armor,
     Offhand,
     Cursor,
+    Open,
     CreatedOutput,
 }
 
@@ -65,8 +66,14 @@ pub struct Applied {
 /// Runs every action against a scratch copy of the inventory and only commits it when all of them
 /// pass, so a failing request leaves the inventory untouched.
 pub fn apply(inventory: &mut PlayerInventory, actions: &[StackAction], rules: &RequestRules) -> Result<Applied, StackError> {
+    apply_with_open(inventory, None, actions, rules)
+}
+
+/// Like `apply`, with an external container such as a chest addressable as `Container::Open`.
+pub fn apply_with_open(inventory: &mut PlayerInventory, open: Option<&mut Inventory>, actions: &[StackAction], rules: &RequestRules) -> Result<Applied, StackError> {
     let mut context = RequestContext {
         scratch: inventory.clone(),
+        open: open.as_deref().cloned(),
         created: ItemStack::air(),
         applied: Applied::default(),
         rules,
@@ -77,11 +84,15 @@ pub fn apply(inventory: &mut PlayerInventory, actions: &[StackAction], rules: &R
     }
 
     *inventory = context.scratch;
+    if let (Some(open), Some(scratch)) = (open, context.open) {
+        *open = scratch;
+    }
     Ok(context.applied)
 }
 
 struct RequestContext<'a> {
     scratch: PlayerInventory,
+    open: Option<Inventory>,
     created: ItemStack,
     applied: Applied,
     rules: &'a RequestRules<'a>,
@@ -192,25 +203,38 @@ impl RequestContext<'_> {
             return Ok(());
         }
 
-        let current = match address.container {
-            Container::Main => self.scratch.main().stack_id(address.slot),
-            Container::Armor => self.scratch.armor().stack_id(address.slot),
-            Container::Offhand => self.scratch.offhand().stack_id(address.slot),
-            Container::Cursor => self.scratch.cursor().stack_id(address.slot),
-            Container::CreatedOutput => 0,
-        };
+        let current = self.inventory(address.container).map_or(0, |inventory| inventory.stack_id(address.slot));
 
         if current == slot.stack_id { Ok(()) } else { Err(StackError::StackIdMismatch) }
+    }
+
+    fn inventory(&self, container: Container) -> Option<&Inventory> {
+        match container {
+            Container::Main => Some(self.scratch.main()),
+            Container::Armor => Some(self.scratch.armor()),
+            Container::Offhand => Some(self.scratch.offhand()),
+            Container::Cursor => Some(self.scratch.cursor()),
+            Container::Open => self.open.as_ref(),
+            Container::CreatedOutput => None,
+        }
+    }
+
+    fn inventory_mut(&mut self, container: Container) -> Option<&mut Inventory> {
+        match container {
+            Container::Main => Some(self.scratch.main_mut()),
+            Container::Armor => Some(self.scratch.armor_mut()),
+            Container::Offhand => Some(self.scratch.offhand_mut()),
+            Container::Cursor => Some(self.scratch.cursor_mut()),
+            Container::Open => self.open.as_mut(),
+            Container::CreatedOutput => None,
+        }
     }
 
     fn stack(&self, slot: &SlotRef) -> Result<ItemStack, StackError> {
         let address = slot.address;
         let stack = match address.container {
-            Container::Main => self.scratch.main().get(address.slot),
-            Container::Armor => self.scratch.armor().get(address.slot),
-            Container::Offhand => self.scratch.offhand().get(address.slot),
-            Container::Cursor => self.scratch.cursor().get(address.slot),
             Container::CreatedOutput => Some(&self.created),
+            container => self.inventory(container).and_then(|inventory| inventory.get(address.slot)),
         };
 
         stack.copied().ok_or(StackError::InvalidSlot)
@@ -219,15 +243,13 @@ impl RequestContext<'_> {
     fn store(&mut self, address: SlotAddress, stack: ItemStack) {
         let stack = if stack.is_empty() { ItemStack::air() } else { stack };
         match address.container {
-            Container::Main => self.scratch.main_mut().set(address.slot, stack),
-            Container::Armor => self.scratch.armor_mut().set(address.slot, stack),
-            Container::Offhand => self.scratch.offhand_mut().set(address.slot, stack),
-            Container::Cursor => self.scratch.cursor_mut().set(address.slot, stack),
-            Container::CreatedOutput => {
-                self.created = stack;
-                true
+            Container::CreatedOutput => self.created = stack,
+            container => {
+                if let Some(inventory) = self.inventory_mut(container) {
+                    inventory.set(address.slot, stack);
+                }
             }
-        };
+        }
 
         if address.container != Container::CreatedOutput && !self.applied.touched.contains(&address) {
             self.applied.touched.push(address);
@@ -551,5 +573,127 @@ mod tests {
         };
 
         assert_eq!(apply(&mut inventory, &[action], &SURVIVAL), Err(StackError::InvalidSlot));
+    }
+
+    fn chest_with(slot: usize, item: ItemStack) -> Inventory {
+        let mut chest = Inventory::new(27);
+        chest.set(slot, item);
+        chest
+    }
+
+    fn open(slot: usize, chest: &Inventory) -> SlotRef {
+        SlotRef {
+            address: SlotAddress::new(Container::Open, slot),
+            stack_id: chest.stack_id(slot),
+        }
+    }
+
+    #[test]
+    fn items_move_from_a_chest_into_the_inventory() {
+        let mut inventory = with_slot(0, stack(1, 10));
+        let mut chest = chest_with(4, stack(1, 20));
+        let action = StackAction::Take {
+            amount: 20,
+            source: open(4, &chest),
+            destination: main(0, &inventory),
+        };
+
+        let applied = apply_with_open(&mut inventory, Some(&mut chest), &[action], &SURVIVAL).unwrap();
+
+        assert_eq!(inventory.main().get(0), Some(&stack(1, 30)));
+        assert!(chest.get(4).unwrap().is_empty());
+        assert_eq!(chest.stack_id(4), 0);
+        assert!(applied.touched.contains(&SlotAddress::new(Container::Open, 4)));
+        assert!(applied.touched.contains(&SlotAddress::new(Container::Main, 0)));
+    }
+
+    #[test]
+    fn items_move_from_the_cursor_into_a_chest() {
+        let mut inventory = PlayerInventory::new();
+        inventory.cursor_mut().set(0, stack(2, 5));
+        let mut chest = Inventory::new(27);
+        let action = StackAction::Place {
+            amount: 3,
+            source: cursor(&inventory),
+            destination: open(26, &chest),
+        };
+
+        apply_with_open(&mut inventory, Some(&mut chest), &[action], &SURVIVAL).unwrap();
+
+        assert_eq!(chest.get(26), Some(&stack(2, 3)));
+        assert_ne!(chest.stack_id(26), 0);
+        assert_eq!(inventory.cursor().get(0), Some(&stack(2, 2)));
+    }
+
+    #[test]
+    fn swapping_with_a_chest_slot_exchanges_both_stacks() {
+        let mut inventory = with_slot(3, stack(1, 1));
+        let mut chest = chest_with(0, stack(2, 7));
+        let action = StackAction::Swap {
+            source: main(3, &inventory),
+            destination: open(0, &chest),
+        };
+
+        apply_with_open(&mut inventory, Some(&mut chest), &[action], &SURVIVAL).unwrap();
+
+        assert_eq!(inventory.main().get(3), Some(&stack(2, 7)));
+        assert_eq!(chest.get(0), Some(&stack(1, 1)));
+    }
+
+    #[test]
+    fn chest_slots_need_an_open_container_and_a_valid_index() {
+        let inventory = with_slot(0, stack(1, 10));
+        let mut chest = chest_with(0, stack(1, 1));
+        let into_chest = |slot| StackAction::Take {
+            amount: 1,
+            source: main(0, &inventory),
+            destination: SlotRef {
+                address: SlotAddress::new(Container::Open, slot),
+                stack_id: 0,
+            },
+        };
+
+        assert_eq!(apply(&mut inventory.clone(), &[into_chest(0)], &SURVIVAL), Err(StackError::InvalidSlot));
+        assert_eq!(apply_with_open(&mut inventory.clone(), Some(&mut chest), &[into_chest(27)], &SURVIVAL), Err(StackError::InvalidSlot));
+    }
+
+    #[test]
+    fn a_failing_chest_request_changes_neither_side() {
+        let mut inventory = with_slot(0, stack(1, 10));
+        let mut chest = chest_with(0, stack(1, 5));
+        chest.set(1, stack(1, 2));
+        let chest_id = chest.stack_id(0);
+        let valid = StackAction::Take {
+            amount: 5,
+            source: open(0, &chest),
+            destination: cursor(&inventory),
+        };
+        let stale = StackAction::Take {
+            amount: 1,
+            source: SlotRef {
+                stack_id: chest.stack_id(1) + 1000,
+                ..open(1, &chest)
+            },
+            destination: main(1, &inventory),
+        };
+
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[valid, stale], &SURVIVAL), Err(StackError::StackIdMismatch));
+
+        assert_eq!(chest.get(0), Some(&stack(1, 5)));
+        assert_eq!(chest.stack_id(0), chest_id);
+        assert!(inventory.cursor().get(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chest_items_merge_only_with_the_same_item() {
+        let mut inventory = with_slot(0, stack(1, 10));
+        let mut chest = chest_with(0, stack(2, 5));
+        let action = StackAction::Place {
+            amount: 1,
+            source: main(0, &inventory),
+            destination: open(0, &chest),
+        };
+
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[action], &SURVIVAL), Err(StackError::DifferentItem));
     }
 }

@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::loot_component::LootComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::support_component::SupportComponent;
@@ -12,6 +13,7 @@ pub static STONE: BlockDefinition = const_block! {
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(1.5),
         SupportComponent::ALL,
+        LootComponent::item(block_id::COBBLESTONE),
     ],
     permutations: [],
 };

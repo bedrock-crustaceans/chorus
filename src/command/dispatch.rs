@@ -1,9 +1,11 @@
 use crate::command::context::CommandContext;
 use crate::console::Console;
 use crate::network::session::Session;
-use crate::registry::command_registry::CommandRegistry;
-use bevy_ecs::message::Messages;
-use bevy_ecs::prelude::{Entity, Message, Res, World};
+use crate::registry::command_registry::{CommandRegistry, CommandResult};
+use bevy_ecs::message::{MessageReader, MessageWriter, Messages};
+use bevy_ecs::prelude::{Entity, Message, Or, Query, Res, ResMut, Resource, With, World};
+use bevy_ecs::schedule::SystemSet;
+use std::collections::HashMap;
 
 #[derive(Message)]
 pub struct CommandRequestedMessage {
@@ -17,18 +19,91 @@ pub struct CommandPreprocessMessage {
     pub line: String,
 }
 
-pub fn has_pending_commands(messages: Res<Messages<CommandRequestedMessage>>) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CommandId(pub u64);
+
+#[derive(Resource, Default)]
+pub struct CommandIds(u64);
+
+impl CommandIds {
+    pub fn allocate(&mut self) -> CommandId {
+        self.0 += 1;
+        CommandId(self.0)
+    }
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CommandSet {
+    Request,
+    Resolve,
+    Apply,
+    Done,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct CommandRequest {
+    pub id: CommandId,
+    pub entity: Entity,
+    pub line: String,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct CancelCommand {
+    pub id: CommandId,
+    pub reason: Option<String>,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct CommandExecutedMessage {
+    pub id: CommandId,
+    pub sender: Entity,
+    pub line: String,
+    pub result: CommandResult,
+}
+
+pub fn has_pending_commands(messages: Res<Messages<CommandRequest>>) -> bool {
     !messages.is_empty()
 }
 
+type CommandSender = Or<(With<Session>, With<Console>)>;
+
+pub fn request_commands(mut reader: MessageReader<CommandRequestedMessage>, senders: Query<Entity, CommandSender>, mut ids: ResMut<CommandIds>, mut writer: MessageWriter<CommandRequest>) {
+    for request in reader.read().filter(|request| senders.contains(request.entity)) {
+        writer.write(CommandRequest {
+            id: ids.allocate(),
+            entity: request.entity,
+            line: request.line.clone(),
+        });
+    }
+}
+
 pub fn dispatch_commands(world: &mut World) {
-    let requests: Vec<CommandRequestedMessage> = world.resource_mut::<Messages<CommandRequestedMessage>>().drain().collect();
+    let requests: Vec<CommandRequest> = world.resource_mut::<Messages<CommandRequest>>().drain().collect();
+    let mut vetoes: HashMap<CommandId, Option<String>> = HashMap::new();
+    for veto in world.resource_mut::<Messages<CancelCommand>>().drain() {
+        let reason = vetoes.entry(veto.id).or_default();
+        if reason.is_none() {
+            *reason = veto.reason;
+        }
+    }
 
     for request in requests {
-        if world.get::<Session>(request.entity).is_none() && world.get::<Console>(request.entity).is_none() {
-            continue;
-        }
+        let mut context = CommandContext::new(world, request.entity);
+        let result = match vetoes.remove(&request.id) {
+            Some(reason) => {
+                if let Some(reason) = &reason {
+                    context.reply(reason.clone());
+                }
+                CommandResult::Cancelled(reason)
+            }
+            None => CommandRegistry::dispatch(&mut context, &request.line),
+        };
 
-        CommandRegistry::dispatch(&mut CommandContext::new(world, request.entity), &request.line);
+        world.write_message(CommandExecutedMessage {
+            id: request.id,
+            sender: request.entity,
+            line: request.line,
+            result,
+        });
     }
 }

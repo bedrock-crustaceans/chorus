@@ -1,5 +1,5 @@
-use crate::chat::{BroadcastMessage, PlayerChatMessage};
-use crate::command::dispatch::{CommandPreprocessMessage, CommandRequestedMessage};
+use crate::chat::{BroadcastMessage, CancelChat, ChatEdit, ChatIds, ChatRequest, PlayerChatMessage};
+use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandIds, CommandPreprocessMessage, CommandRequest, CommandRequestedMessage};
 use crate::item::ItemTakenMessage;
 use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
@@ -57,9 +57,17 @@ impl Network {
         .add_message::<InventoryMessage>()
         .add_message::<FormResponseMessage>()
         .add_message::<ResourcePackResponseMessage>()
+        .init_resource::<ChatIds>()
+        .add_message::<ChatRequest>()
+        .add_message::<CancelChat>()
+        .add_message::<ChatEdit>()
         .add_message::<PlayerChatMessage>()
+        .init_resource::<CommandIds>()
         .add_message::<CommandPreprocessMessage>()
         .add_message::<CommandRequestedMessage>()
+        .add_message::<CommandRequest>()
+        .add_message::<CancelCommand>()
+        .add_message::<CommandExecutedMessage>()
         .add_message::<BroadcastMessage>()
         .add_message::<LevelEventMessage>()
         .add_message::<LevelSoundMessage>();

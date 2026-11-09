@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use tracing::{error, warn};
 
-use crate::chunk::Chunk;
+use crate::chunk::{Chunk, PendingTick};
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
 use crate::fluid::{FluidRules, FluidTicks, Grid};
@@ -133,6 +133,8 @@ pub struct Dimension {
     persist: HashSet<(i32, i32)>,
     available: Vec<(i32, i32)>,
     unloaded: Vec<(i32, i32)>,
+    ticking: Vec<(i32, i32)>,
+    current_tick: i64,
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
     loads: (Sender<LoadResult>, Receiver<LoadResult>),
@@ -166,6 +168,8 @@ impl Dimension {
             persist: HashSet::new(),
             available: Vec::new(),
             unloaded: Vec::new(),
+            ticking: Vec::new(),
+            current_tick: 0,
             loading: HashSet::new(),
             cancelled: HashSet::new(),
             loads: crossbeam_channel::unbounded(),
@@ -192,6 +196,20 @@ impl Dimension {
     pub fn with_storage(mut self, storage: Arc<LevelStorage>) -> Self {
         self.storage = Some(storage);
         self
+    }
+
+    pub fn set_current_tick(&mut self, tick: i64) {
+        self.current_tick = tick;
+    }
+
+    pub fn take_ticking_chunks(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.ticking)
+    }
+
+    pub fn set_pending_ticks(&mut self, x: i32, z: i32, ticks: Vec<PendingTick>) {
+        if let Some(chunk) = self.chunks.get_mut(&(x, z)) {
+            Arc::make_mut(chunk).set_pending_ticks(ticks);
+        }
     }
 
     pub fn set_chunk_saving(&mut self, chunk_saving: ChunkSaving) {
@@ -290,7 +308,7 @@ impl Dimension {
         let (Some(storage), Some(chunk)) = (&self.storage, self.chunks.get_mut(&position)) else {
             return false;
         };
-        match storage.save_chunk(self.dimension_type, chunk) {
+        match storage.save_chunk(self.dimension_type, chunk, self.current_tick) {
             Ok(()) => {
                 Arc::make_mut(chunk).mark_saved();
                 true
@@ -337,9 +355,9 @@ impl Dimension {
         if !self.loading.insert((x, z)) {
             return;
         }
-        let (storage, sender, dimension_type, definition) = (storage.clone(), self.loads.0.clone(), self.dimension_type, self.definition);
+        let (storage, sender, dimension_type, definition, current_tick) = (storage.clone(), self.loads.0.clone(), self.dimension_type, self.definition, self.current_tick);
         spawn_io(move || {
-            let _ = sender.send((x, z, storage.load_chunk(dimension_type, definition, x, z)));
+            let _ = sender.send((x, z, storage.load_chunk(dimension_type, definition, x, z, current_tick)));
         });
     }
 
@@ -377,6 +395,9 @@ impl Dimension {
                         for update in chunk.take_fluid_updates() {
                             fluids.ticks.add(update.pos, update.lava, update.delay);
                         }
+                    }
+                    if !chunk.pending_ticks().is_empty() && !self.chunks.contains_key(&(x, z)) {
+                        self.ticking.push((x, z));
                     }
                     self.chunks.entry((x, z)).or_insert_with(|| Arc::new(chunk));
                     self.persist.remove(&(x, z));
