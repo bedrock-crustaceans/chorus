@@ -8,7 +8,13 @@ edition = "2024"
 license = "Apache-2.0"
 authors = ["OmniacDev"]
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
 [workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 # Bevy systems take every query and resource as an argument, so long signatures and nested query
 # types are how they are written.
 too_many_arguments = "allow"

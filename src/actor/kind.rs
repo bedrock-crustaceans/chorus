@@ -163,7 +163,12 @@ pub struct ActorRegistry {
 impl ActorRegistry {
     pub fn vanilla() -> Self {
         let mut kinds = Self::default();
-        kinds.register_all([crate::actor::item::ITEM_KIND, crate::actor::mob::ARMOR_STAND, crate::actor::mob::PIG]);
+        kinds.register_all([
+            crate::actor::item::ITEM_KIND,
+            crate::actor::mob::ARMOR_STAND,
+            crate::actor::mob::PIG,
+            crate::actor::orb::ORB_KIND,
+        ]);
         kinds
     }
 

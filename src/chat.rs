@@ -200,6 +200,22 @@ pub fn apply_chat(
     }
 }
 
+pub fn translated_text(key: &str, parameters: Vec<String>) -> BedrockProtocol {
+    BedrockProtocol::TextPacket(
+        TextPacket {
+            localize: true,
+            message_type: TextPacketType::Translate {
+                message: key.to_owned(),
+                parameter_list: parameters,
+            },
+            sender_xuid: String::new(),
+            platform_id: String::new(),
+            filtered_message: None,
+        }
+        .into(),
+    )
+}
+
 fn system_text(message: String) -> BedrockProtocol {
     BedrockProtocol::TextPacket(
         TextPacket {

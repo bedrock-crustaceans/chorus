@@ -319,6 +319,10 @@ impl BlockTool {
     }
 }
 
+pub fn efficiency_speed(speed: f32, level: u16) -> f32 {
+    if speed > 1. && level > 0 { speed + (level as f32).powi(2) + 1. } else { speed }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mining {
     pub speed: f32,
@@ -409,6 +413,15 @@ mod tests {
         assert_eq!(mining("minecraft:dirt", tool("minecraft:stone_shovel")).speed, 4.);
         assert_eq!(mining("minecraft:oak_log", tool("minecraft:golden_axe")).speed, 12.);
         assert_eq!(mining("minecraft:white_wool", tool("minecraft:shears")).speed, 5.);
+    }
+
+    #[test]
+    fn efficiency_only_helps_effective_tools() {
+        assert_eq!(efficiency_speed(6., 0), 6.);
+        assert_eq!(efficiency_speed(6., 1), 8.);
+        assert_eq!(efficiency_speed(6., 3), 16.);
+        assert_eq!(efficiency_speed(6., 5), 32.);
+        assert_eq!(efficiency_speed(1., 5), 1.);
     }
 
     #[test]

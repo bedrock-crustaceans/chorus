@@ -84,7 +84,7 @@ impl ItemEntity {
     }
 
     pub fn stack(&self) -> ItemStack {
-        self.stack
+        self.stack.clone()
     }
 
     pub fn tick_pickup_delay(&mut self) {

@@ -1,3 +1,4 @@
+use crate::item_data::ItemData;
 use bedrock::protocol::ProtoVersionTypes;
 use bedrock::protocol::v2168::types::{NetworkItemStackDescriptor, NetworkItemStackDescriptorV2};
 use chorus_core::protocol::BedrockProtocol;
@@ -6,35 +7,14 @@ use chorus_core::protocol::BedrockProtocol;
 /// destroy lists (two i32 counts). An empty buffer is not valid, clients run off its end.
 const EMPTY_USER_DATA: [u8; 10] = [0; 10];
 
-fn user_data_buffer(nbt: &[u8]) -> Vec<u8> {
-    if nbt.is_empty() {
-        return EMPTY_USER_DATA.to_vec();
-    }
-    let mut buffer = Vec::with_capacity(nbt.len() + 11);
-    buffer.extend_from_slice(&(-1i16).to_le_bytes());
-    buffer.push(1);
-    buffer.extend_from_slice(nbt);
-    buffer.extend_from_slice(&0u32.to_le_bytes());
-    buffer.extend_from_slice(&0u32.to_le_bytes());
-    buffer
-}
-
-pub fn user_data_of(buffer: &[u8]) -> Vec<u8> {
-    const HEADER: [u8; 3] = [0xFF, 0xFF, 1];
-    const FOOTER: usize = 8;
-    if buffer.len() <= HEADER.len() + FOOTER || buffer[..HEADER.len()] != HEADER {
-        return Vec::new();
-    }
-    buffer[HEADER.len()..buffer.len() - FOOTER].to_vec()
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemStack {
     pub id: i16,
     pub count: u16,
     pub meta: u32,
     /// Only set for items that place a block, 0 means the item is not a block.
     pub block_runtime_id: i32,
+    pub data: Option<Box<ItemData>>,
 }
 
 impl ItemStack {
@@ -44,6 +24,7 @@ impl ItemStack {
             count: 0,
             meta: 0,
             block_runtime_id: 0,
+            data: None,
         }
     }
 
@@ -51,9 +32,49 @@ impl ItemStack {
         self.id == 0 || self.count == 0
     }
 
-    /// Compares the item type only, so stacks of different sizes still match.
-    pub fn is_same(&self, other: &Self) -> bool {
+    pub fn with_data(mut self, data: Option<ItemData>) -> Self {
+        self.data = data.filter(|data| !data.is_empty()).map(Box::new);
+        self
+    }
+
+    pub fn damage(&self) -> i32 {
+        self.data.as_ref().map_or(0, |data| data.damage)
+    }
+
+    pub fn enchantment_level(&self, id: u16) -> u16 {
+        self.data.as_ref().map_or(0, |data| data.enchantment_level(id))
+    }
+
+    /// Edits the user data and drops it again when nothing is left in it.
+    pub fn edit_data(&mut self, edit: impl FnOnce(&mut ItemData)) {
+        let mut data = self.data.take().map(|data| *data).unwrap_or_default();
+        edit(&mut data);
+        self.data = (!data.is_empty()).then(|| Box::new(data));
+    }
+
+    /// Compares the item type only, ignoring user data and how many are stacked.
+    pub fn is_same_kind(&self, other: &Self) -> bool {
         self.id == other.id && self.meta == other.meta && self.block_runtime_id == other.block_runtime_id
+    }
+
+    /// Compares the item type and its user data, so stacks of different sizes still match.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.is_same_kind(other) && self.data == other.data
+    }
+
+    pub fn from_network(id: i16, count: u16, meta: u32, block_runtime_id: i32, user_data: &[u8]) -> Self {
+        Self {
+            id,
+            count,
+            meta,
+            block_runtime_id,
+            data: None,
+        }
+        .with_data(ItemData::from_user_data(user_data))
+    }
+
+    fn user_data(&self) -> Vec<u8> {
+        self.data.as_ref().map_or_else(|| EMPTY_USER_DATA.to_vec(), |data| data.to_user_data())
     }
 
     /// `net_id` identifies the stack across item stack requests. Empty slots must never carry one.
@@ -75,37 +96,18 @@ impl ItemStack {
             aux_value: self.meta,
             net_id,
             block_runtime_id: self.block_runtime_id as u32,
-            user_data_buffer: EMPTY_USER_DATA.to_vec(),
-        }
-    }
-
-    pub fn to_descriptor_with_user_data(&self, net_id: Option<i32>, user_data: &[u8]) -> <BedrockProtocol as ProtoVersionTypes>::NetworkItemStackDescriptorV2 {
-        if self.is_empty() {
-            return self.to_descriptor(None);
-        }
-
-        NetworkItemStackDescriptorV2 {
-            id: self.id,
-            stack_size: self.count,
-            aux_value: self.meta,
-            net_id,
-            block_runtime_id: self.block_runtime_id as u32,
-            user_data_buffer: user_data_buffer(user_data),
+            user_data_buffer: self.user_data(),
         }
     }
 
     pub fn to_actor_descriptor(&self) -> <BedrockProtocol as ProtoVersionTypes>::NetworkItemStackDescriptor {
-        self.to_actor_descriptor_with_data(&[])
-    }
-
-    pub fn to_actor_descriptor_with_data(&self, user_data: &[u8]) -> <BedrockProtocol as ProtoVersionTypes>::NetworkItemStackDescriptor {
         NetworkItemStackDescriptor {
             id: self.id,
             stack_size: self.count,
             aux_value: self.meta,
             net_id: None,
             block_runtime_id: self.block_runtime_id as u32,
-            user_data_buffer: user_data_buffer(user_data),
+            user_data_buffer: self.user_data(),
         }
     }
 }
@@ -113,45 +115,58 @@ impl ItemStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item_data::enchantment;
 
-    fn stack() -> ItemStack {
-        ItemStack {
+    fn sword(damage: i32) -> ItemStack {
+        let mut stack = ItemStack {
             id: 5,
             count: 1,
-            meta: 0,
-            block_runtime_id: 0,
-        }
-    }
-
-    #[test]
-    fn user_data_survives_the_envelope_round_trip() {
-        let stack = ItemStack {
-            id: 5,
-            count: 1,
-            meta: 0,
-            block_runtime_id: 0,
+            ..ItemStack::default()
         };
-        let nbt = [10u8, 0, 0, 0];
-        let descriptor = stack.to_descriptor_with_user_data(None, &nbt);
-        assert_eq!(user_data_of(&descriptor.user_data_buffer), nbt.to_vec());
-        assert!(user_data_of(&stack.to_descriptor(None).user_data_buffer).is_empty());
-        assert!(user_data_of(&[]).is_empty());
+        stack.edit_data(|data| data.damage = damage);
+        stack
     }
 
     #[test]
-    fn user_data_is_wrapped_in_the_descriptor_envelope() {
-        let nbt = [0x0A, 0x00, 0x00, 0x00];
-        let descriptor = stack().to_descriptor_with_user_data(Some(7), &nbt);
-        assert_eq!(&descriptor.user_data_buffer[..3], &[0xFF, 0xFF, 1]);
-        assert_eq!(&descriptor.user_data_buffer[3..3 + nbt.len()], &nbt);
-        assert_eq!(&descriptor.user_data_buffer[descriptor.user_data_buffer.len() - 8..], &[0u8; 8]);
-        assert_eq!(descriptor.net_id, Some(7));
+    fn stacks_only_match_with_identical_data() {
+        assert!(sword(3).is_same(&sword(3)));
+        assert!(!sword(3).is_same(&sword(4)));
+        let mut enchanted = sword(3);
+        enchanted.edit_data(|data| data.enchant(enchantment::SHARPNESS, 1));
+        assert!(!enchanted.is_same(&sword(3)));
+        assert!(enchanted.is_same_kind(&sword(3)));
     }
 
     #[test]
-    fn empty_stacks_never_carry_user_data() {
-        let descriptor = ItemStack::air().to_descriptor_with_user_data(Some(1), &[0x0A, 0x00, 0x00, 0x00]);
-        assert!(descriptor.user_data_buffer.is_empty());
-        assert_eq!(descriptor.net_id, None);
+    fn empty_data_is_dropped() {
+        let mut stack = sword(2);
+        stack.edit_data(|data| data.damage = 0);
+        assert_eq!(stack.data, None);
+    }
+
+    #[test]
+    fn descriptors_carry_the_user_data() {
+        let mut stack = sword(9);
+        stack.edit_data(|data| data.enchant(enchantment::EFFICIENCY, 4));
+        let descriptor = stack.to_descriptor(Some(3));
+        let decoded = ItemStack::from_network(
+            descriptor.id,
+            descriptor.stack_size,
+            descriptor.aux_value,
+            descriptor.block_runtime_id as i32,
+            &descriptor.user_data_buffer,
+        );
+        assert_eq!(decoded, stack);
+        assert_eq!(
+            ItemStack {
+                id: 5,
+                count: 1,
+                ..ItemStack::default()
+            }
+            .to_descriptor(None)
+            .user_data_buffer,
+            vec![0; 10]
+        );
+        assert_eq!(stack.to_actor_descriptor().user_data_buffer, descriptor.user_data_buffer);
     }
 }

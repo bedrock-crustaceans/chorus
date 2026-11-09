@@ -124,7 +124,7 @@ pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<Chewing, With<Pl
         let Some(mut eating) = eater.0 else { continue };
 
         let slot = inventory.held_slot();
-        let held = *inventory.held_item();
+        let held = inventory.held_item().clone();
         if dead || held.is_empty() || !eating.is_holding(slot, held.id) || !can_eat(*gamemode, &hunger) {
             eater.0 = None;
             continue;

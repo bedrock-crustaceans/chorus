@@ -1,5 +1,6 @@
 use crate::Tick;
-use crate::chat::BroadcastMessage;
+use crate::actor::viewers::{Despawn, Viewers};
+use crate::chat::{BroadcastMessage, translated_text};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
@@ -8,12 +9,15 @@ use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, teleport};
+use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
+use crate::world::bed::NOT_VALID;
 use bedrock::protocol::v662::enums::PlayerRespawnState;
 use bedrock::protocol::v662::packets::{DeathInfoPacket, RespawnPacket};
 use bedrock::protocol::v662::types::ActorRuntimeID;
@@ -53,11 +57,19 @@ pub enum DamageSource {
     Starvation,
     Generic,
     Kill,
+    Magic,
+    Poison,
+    Wither,
+    Player(Entity),
 }
 
 impl DamageSource {
     pub fn bypasses_invulnerability(self) -> bool {
         matches!(self, Self::Void | Self::Kill)
+    }
+
+    pub fn bypasses_resistance(self) -> bool {
+        matches!(self, Self::Void | Self::Kill | Self::Starvation)
     }
 
     pub fn from_alias(alias: &str) -> Option<Self> {
@@ -67,6 +79,9 @@ impl DamageSource {
             "fall" => Some(Self::Fall),
             "starve" | "starvation" => Some(Self::Starvation),
             "kill" => Some(Self::Kill),
+            "magic" => Some(Self::Magic),
+            "poison" => Some(Self::Poison),
+            "wither" => Some(Self::Wither),
             _ => None,
         }
     }
@@ -76,7 +91,10 @@ impl DamageSource {
             Self::Void => "death.attack.outOfWorld",
             Self::Fall => "death.fell.accident.generic",
             Self::Starvation => "death.attack.starve",
+            Self::Magic | Self::Poison => "death.attack.magic",
+            Self::Wither => "death.attack.wither",
             Self::Generic | Self::Kill => "death.attack.generic",
+            Self::Player(_) => "death.attack.player",
         }
     }
 }
@@ -218,7 +236,9 @@ impl Plugin for HealthPlugin {
                 (
                     void_damage.in_set(DamageSet::Request),
                     (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
-                    (announce_damage, announce_death).chain().in_set(DamageSet::Done),
+                    (announce_damage, crate::actor::orb::spawn_mob_experience, remove_dead_mobs, announce_death)
+                        .chain()
+                        .in_set(DamageSet::Done),
                 ),
             );
     }
@@ -267,6 +287,8 @@ type Respawning = (
     &'static Gamemode,
     Option<&'static SpawnPoint>,
 );
+type Victim = (&'static mut Health, Option<&'static Gamemode>, Option<&'static PlayerIdentity>, Option<&'static Effects>);
+type DeadMob = (With<Dead>, Without<Player>, Without<Despawn>);
 type Hurting = (Entity, &'static mut Session, &'static ActorId, &'static DimensionId, &'static Health, Has<Dead>);
 
 pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
@@ -290,7 +312,7 @@ pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Pla
 pub fn apply_damage(
     mut vetoes: MessageReader<CancelDamage>,
     mut requests: MessageReader<DamageRequest>,
-    mut players: Query<(&mut Health, &Gamemode, &PlayerIdentity), Without<Dead>>,
+    mut victims: Query<Victim, Without<Dead>>,
     mut commands: Commands,
     mut dealt_writer: MessageWriter<DamageDealtMessage>,
     mut death_writer: MessageWriter<PlayerDeathMessage>,
@@ -301,11 +323,12 @@ pub fn apply_damage(
         if vetoed.contains(&request.id) {
             continue;
         }
-        let Ok((mut health, gamemode, identity)) = players.get_mut(request.entity) else {
+        let Ok((mut health, gamemode, identity, effects)) = victims.get_mut(request.entity) else {
             continue;
         };
+        let amount = effects.map_or(request.amount, |effects| effects.reduce_damage(request.source, request.amount));
 
-        match health.apply(request.source, request.amount, *gamemode) {
+        match health.apply(request.source, amount, gamemode.copied().unwrap_or_default()) {
             DamageOutcome::Ignored => {}
             DamageOutcome::Hurt { dealt } => {
                 dealt_writer.write(DamageDealtMessage {
@@ -321,17 +344,19 @@ pub fn apply_damage(
                     amount: dealt,
                     source: request.source,
                 });
-                death_writer.write(PlayerDeathMessage {
-                    entity: request.entity,
-                    name: identity.name().to_string(),
-                    source: request.source,
-                });
+                if let Some(identity) = identity {
+                    death_writer.write(PlayerDeathMessage {
+                        entity: request.entity,
+                        name: identity.name().to_string(),
+                        source: request.source,
+                    });
+                }
             }
         }
     }
 }
 
-pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut players: Query<Respawning, With<Dead>>, level: Res<Level>, mut commands: Commands) {
+pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut players: Query<Respawning, With<Dead>>, level: Res<Level>, registry: Res<BlockRegistry>, mut commands: Commands) {
     for request in requests.read() {
         let Ok((mut health, mut session, actor, mut transform, mut pending, mut dimension, gamemode, spawn)) = players.get_mut(request.entity) else {
             continue;
@@ -340,9 +365,13 @@ pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut pl
         health.restore();
         commands.entity(request.entity).remove::<Dead>();
 
-        let (target_dimension, feet) = respawn_target(spawn, &level);
-        dimension.0 = target_dimension;
-        teleport(&mut session, actor, &mut transform, &mut pending, feet, None);
+        let target = respawn_target(spawn, &level, &registry);
+        dimension.0 = target.dimension;
+        teleport(&mut session, actor, &mut transform, &mut pending, target.feet, None);
+        if target.bed_missing {
+            commands.entity(request.entity).remove::<SpawnPoint>();
+            session.send(translated_text(NOT_VALID, Vec::new()));
+        }
 
         session.send(health_attribute_packet(actor, &health));
         session.send(gamemode.actor_data_packet(actor));
@@ -357,8 +386,17 @@ pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut pl
     }
 }
 
-pub fn announce_damage(mut reader: MessageReader<DamageDealtMessage>, mut players: Query<Hurting>) {
+pub fn announce_damage(mut reader: MessageReader<DamageDealtMessage>, mut players: Query<Hurting>, mobs: Query<(&ActorId, &Viewers, Has<Dead>), Without<Session>>) {
     for dealt in reader.read() {
+        if let Ok((victim, viewers, dead)) = mobs.get(dealt.entity) {
+            let packet = actor_event_packet(victim, if dead { ActorEvent::Death } else { ActorEvent::Hurt });
+            for (entity, mut session, ..) in &mut players {
+                if viewers.0.contains(&entity) && session.get_state() == SessionState::Play {
+                    session.send(packet.clone());
+                }
+            }
+            continue;
+        }
         let Ok((_, _, victim, victim_dimension, _, dead)) = players.get(dealt.entity) else {
             continue;
         };
@@ -379,19 +417,29 @@ pub fn announce_damage(mut reader: MessageReader<DamageDealtMessage>, mut player
     }
 }
 
-pub fn announce_death(mut reader: MessageReader<PlayerDeathMessage>, mut sessions: Query<&mut Session>, mut broadcast: MessageWriter<BroadcastMessage>) {
+pub fn remove_dead_mobs(dead: Query<Entity, DeadMob>, mut commands: Commands) {
+    for entity in &dead {
+        commands.entity(entity).insert(Despawn);
+    }
+}
+
+pub fn announce_death(mut reader: MessageReader<PlayerDeathMessage>, mut sessions: Query<&mut Session>, identities: Query<&PlayerIdentity>, mut broadcast: MessageWriter<BroadcastMessage>) {
     for death in reader.read() {
+        let mut names = vec![death.name.clone()];
+        if let DamageSource::Player(attacker) = death.source {
+            names.extend(identities.get(attacker).map(|identity| identity.name().to_string()));
+        }
         if let Ok(mut session) = sessions.get_mut(death.entity) {
             session.send(BedrockProtocol::DeathInfoPacket(
                 DeathInfoPacket {
                     death_cause_attack_name: death.source.death_message_key().to_string(),
-                    death_cause_message_list: vec![death.name.clone()],
+                    death_cause_message_list: names.clone(),
                 }
                 .into(),
             ));
         }
 
-        broadcast.write(BroadcastMessage::translate(format!("%{}", death.source.death_message_key()), vec![death.name.clone()]));
+        broadcast.write(BroadcastMessage::translate(format!("%{}", death.source.death_message_key()), names));
     }
 }
 
@@ -417,7 +465,10 @@ mod tests {
 
     fn test_app() -> App {
         let mut app = App::new();
-        app.insert_resource(ServerState::new()).insert_resource(Level::in_memory("test", 0)).add_plugins(HealthPlugin);
+        app.insert_resource(ServerState::new())
+            .insert_resource(Level::in_memory("test", 0))
+            .insert_resource(BlockRegistry::new())
+            .add_plugins(HealthPlugin);
         app
     }
 

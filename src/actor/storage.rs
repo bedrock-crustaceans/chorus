@@ -70,6 +70,9 @@ pub fn load_chunk_actors(world: &mut World) {
     }
 }
 
+type ActorChunk = (i32, i32, i32);
+type SavedActor = (Entity, &'static str, i64, ActorChunk);
+
 fn save_actors(world: &mut World, only: Option<&HashSet<(i32, i32, i32)>>, despawn: bool) {
     world.init_resource::<StoredActorChunks>();
     let Some(storage) = world.get_resource::<Level>().and_then(|level| level.storage().cloned()) else {
@@ -77,7 +80,7 @@ fn save_actors(world: &mut World, only: Option<&HashSet<(i32, i32, i32)>>, despa
     };
 
     let mut query = world.query_filtered::<(Entity, &ActorIdentifier, &ActorId, &Transform, &DimensionId), Without<Despawn>>();
-    let actors: Vec<(Entity, &'static str, i64, (i32, i32, i32))> = query
+    let actors: Vec<SavedActor> = query
         .iter(world)
         .map(|(entity, kind, actor, transform, dimension)| {
             let chunk = (dimension.0, (transform.position.x.floor() as i32) >> 4, (transform.position.z.floor() as i32) >> 4);

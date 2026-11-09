@@ -1620,5 +1620,6 @@ mod tests {
         assert_eq!(chunk.get_block(0, 0, 0, 0), registry.get_block_id("minecraft:trip_wire"));
     }
 }
+#[cfg(test)]
 #[path = "level_data_tests.rs"]
 mod level_data_tests;

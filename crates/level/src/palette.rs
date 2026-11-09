@@ -276,10 +276,12 @@ impl ProtoCodec for Palette {
         Ok(())
     }
 
+    #[allow(clippy::unimplemented)]
     fn deserialize<R: Read>(_stream: &mut R) -> Result<Self, ProtoCodecError> {
         unimplemented!()
     }
 
+    #[allow(clippy::unimplemented)]
     fn size_hint(&self) -> usize {
         unimplemented!()
     }

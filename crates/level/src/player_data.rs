@@ -6,6 +6,7 @@ pub struct StoredItem {
     pub count: u8,
     pub damage: i16,
     pub block: Option<nbtx::Compound>,
+    pub tag: Option<nbtx::Compound>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +21,33 @@ pub struct StoredVitals {
     pub food: Option<f32>,
     pub saturation: Option<f32>,
     pub exhaustion: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StoredExperience {
+    pub level: i32,
+    pub progress: f32,
+    pub total: i32,
+}
+
+impl StoredExperience {
+    fn insert_into(&self, tag: &mut nbtx::Compound) {
+        tag.insert("XpLevel".into(), nbtx::Value::Int(self.level));
+        tag.insert("XpP".into(), nbtx::Value::Float(self.progress));
+        tag.insert("XpTotal".into(), nbtx::Value::Int(self.total));
+    }
+
+    fn from_nbt(tag: &nbtx::Compound) -> Self {
+        let progress = match tag.get("XpP".as_bytes()) {
+            Some(nbtx::Value::Float(progress)) if progress.is_finite() => *progress,
+            _ => 0.0,
+        };
+        Self {
+            level: read_int(tag, "XpLevel").unwrap_or(0),
+            progress,
+            total: read_int(tag, "XpTotal").unwrap_or(0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +75,52 @@ impl StoredSpawn {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredEffect {
+    pub id: u8,
+    pub amplifier: u8,
+    pub duration: i32,
+    pub show_particles: bool,
+    pub ambient: bool,
+}
+
+impl StoredEffect {
+    fn to_nbt(self) -> nbtx::Compound {
+        let mut tag = nbtx::Compound::new();
+        tag.insert("Id".into(), nbtx::Value::Byte(self.id as i8));
+        tag.insert("Amplifier".into(), nbtx::Value::Byte(self.amplifier as i8));
+        tag.insert("Duration".into(), nbtx::Value::Int(self.duration));
+        tag.insert("ShowParticles".into(), nbtx::Value::Byte(self.show_particles as i8));
+        tag.insert("Ambient".into(), nbtx::Value::Byte(self.ambient as i8));
+        tag
+    }
+
+    fn from_nbt(tag: &nbtx::Compound) -> Option<Self> {
+        let read_byte = |key: &str| match tag.get(key.as_bytes()) {
+            Some(nbtx::Value::Byte(value)) => Some(*value),
+            _ => None,
+        };
+        Some(Self {
+            id: u8::try_from(read_byte("Id")?).ok()?,
+            amplifier: read_byte("Amplifier").unwrap_or(0) as u8,
+            duration: read_int(tag, "Duration")?,
+            show_particles: read_byte("ShowParticles").is_none_or(|value| value != 0),
+            ambient: read_byte("Ambient").is_some_and(|value| value != 0),
+        })
+    }
+}
+
+fn effects_to_nbt(effects: &[StoredEffect]) -> nbtx::Value {
+    nbtx::Value::List(nbtx::ValueList::Compound(effects.iter().map(|effect| effect.to_nbt()).collect()))
+}
+
+fn effects_from_nbt(tag: &nbtx::Compound) -> Vec<StoredEffect> {
+    let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = tag.get("ActiveEffects".as_bytes()) else {
+        return Vec::new();
+    };
+    entries.iter().filter_map(StoredEffect::from_nbt).collect()
+}
+
 const HEALTH_ATTRIBUTE: &str = "minecraft:health";
 const HUNGER_ATTRIBUTE: &str = "minecraft:player.hunger";
 const SATURATION_ATTRIBUTE: &str = "minecraft:player.saturation";
@@ -65,6 +139,8 @@ pub struct PlayerData {
     pub offhand: Vec<StoredSlot>,
     pub vitals: StoredVitals,
     pub spawn: Option<StoredSpawn>,
+    pub effects: Vec<StoredEffect>,
+    pub experience: StoredExperience,
 }
 
 fn floats(values: &[f32]) -> nbtx::Value {
@@ -142,6 +218,9 @@ pub fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
             if let Some(block) = &item.block {
                 tag.insert("Block".into(), nbtx::Value::Compound(block.clone()));
             }
+            if let Some(user_data) = &item.tag {
+                tag.insert("tag".into(), nbtx::Value::Compound(user_data.clone()));
+            }
             tag
         })
         .collect();
@@ -169,6 +248,10 @@ pub fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
                 Some(nbtx::Value::Compound(block)) => Some(block.clone()),
                 _ => None,
             };
+            let user_data = match entry.get("tag".as_bytes()) {
+                Some(nbtx::Value::Compound(user_data)) => Some(user_data.clone()),
+                _ => None,
+            };
             Some(StoredSlot {
                 slot: u8::try_from(*slot).ok()?,
                 item: StoredItem {
@@ -176,6 +259,7 @@ pub fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
                     count,
                     damage,
                     block,
+                    tag: user_data,
                 },
             })
         })
@@ -194,6 +278,10 @@ impl PlayerData {
         tag.insert("Armor".into(), slots_to_nbt(&self.armor));
         tag.insert("Offhand".into(), slots_to_nbt(&self.offhand));
         tag.insert("Attributes".into(), self.vitals.to_nbt());
+        if !self.effects.is_empty() {
+            tag.insert("ActiveEffects".into(), effects_to_nbt(&self.effects));
+        }
+        self.experience.insert_into(&mut tag);
         if let Some(spawn) = &self.spawn {
             spawn.insert_into(&mut tag);
         }
@@ -218,6 +306,8 @@ impl PlayerData {
             offhand: slots_from_nbt(tag, "Offhand"),
             vitals: StoredVitals::from_nbt(tag),
             spawn: StoredSpawn::from_nbt(tag),
+            effects: effects_from_nbt(tag),
+            experience: StoredExperience::from_nbt(tag),
         })
     }
 }
@@ -232,6 +322,7 @@ mod tests {
             count,
             damage: 3,
             block: None,
+            tag: None,
         }
     }
 
@@ -239,6 +330,8 @@ mod tests {
         let mut block = nbtx::Compound::new();
         block.insert("name".into(), nbtx::Value::String("minecraft:stone".into()));
         block.insert("states".into(), nbtx::Value::Compound(nbtx::Compound::new()));
+        let mut user_data = nbtx::Compound::new();
+        user_data.insert("Damage".into(), nbtx::Value::Int(30));
         PlayerData {
             position: Vec3::new(12.5, 70.62, -3.25),
             rotation: Vec2::new(15.0, 270.0),
@@ -254,6 +347,7 @@ mod tests {
                     slot: 35,
                     item: StoredItem {
                         block: Some(block),
+                        tag: Some(user_data),
                         ..item("minecraft:stone", 64)
                     },
                 },
@@ -277,6 +371,23 @@ mod tests {
                 dimension: 1,
                 forced: true,
             }),
+            effects: vec![
+                StoredEffect {
+                    id: 10,
+                    amplifier: 1,
+                    duration: 600,
+                    show_particles: true,
+                    ambient: false,
+                },
+                StoredEffect {
+                    id: 1,
+                    amplifier: 0,
+                    duration: 40,
+                    show_particles: false,
+                    ambient: true,
+                },
+            ],
+            experience: StoredExperience { level: 12, progress: 0.5, total: 160 },
         }
     }
 
@@ -292,6 +403,20 @@ mod tests {
         let bytes = nbtx::to_le_bytes(&data.to_nbt()).unwrap();
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).unwrap();
         assert_eq!(PlayerData::from_nbt(&decoded), Some(data));
+    }
+
+    #[test]
+    fn slots_written_before_item_data_existed_have_no_tag() {
+        let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
+        let nbtx::Value::List(nbtx::ValueList::Compound(entries)) = tag.get_mut("Inventory".as_bytes()).unwrap() else {
+            panic!("list expected")
+        };
+        entries.iter_mut().for_each(|entry| {
+            entry.shift_remove("tag".as_bytes());
+        });
+        let data = PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap();
+        assert!(data.inventory.iter().all(|slot| slot.item.tag.is_none()));
+        assert_eq!(data.inventory.len(), 2);
     }
 
     #[test]
@@ -391,5 +516,63 @@ mod tests {
         tag.shift_remove("SpawnForced".as_bytes());
         let spawn = PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap().spawn.unwrap();
         assert_eq!((spawn.dimension, spawn.forced), (0, false));
+    }
+
+    #[test]
+    fn effects_use_the_vanilla_keys_and_are_omitted_when_empty() {
+        let nbtx::Value::Compound(tag) = sample().to_nbt() else { panic!("compound expected") };
+        let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = tag.get("ActiveEffects".as_bytes()) else {
+            panic!("effects expected")
+        };
+        assert_eq!(entries.len(), 2);
+        assert!(entries[0].contains_key("Id".as_bytes()) && entries[0].contains_key("Amplifier".as_bytes()) && entries[0].contains_key("Duration".as_bytes()));
+
+        let without = PlayerData { effects: Vec::new(), ..sample() };
+        let nbtx::Value::Compound(tag) = without.to_nbt() else { panic!("compound expected") };
+        assert!(!tag.contains_key("ActiveEffects".as_bytes()));
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag)), Some(without));
+    }
+
+    #[test]
+    fn data_written_before_effects_existed_has_none() {
+        let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
+        tag.shift_remove("ActiveEffects".as_bytes());
+        let data = PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap();
+        assert!(data.effects.is_empty());
+        assert_eq!(data.inventory.len(), 2);
+    }
+
+    #[test]
+    fn malformed_effects_are_skipped() {
+        let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
+        let mut broken = nbtx::Compound::new();
+        broken.insert("Id".into(), nbtx::Value::Byte(3));
+        let good = StoredEffect {
+            id: 5,
+            amplifier: 2,
+            duration: 100,
+            show_particles: true,
+            ambient: false,
+        };
+        tag.insert("ActiveEffects".into(), nbtx::Value::List(nbtx::ValueList::Compound(vec![broken, good.to_nbt()])));
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap().effects, vec![good]);
+    }
+
+    #[test]
+    fn experience_uses_the_vanilla_keys() {
+        let nbtx::Value::Compound(tag) = sample().to_nbt() else { panic!("compound expected") };
+        assert_eq!((read_int(&tag, "XpLevel"), read_int(&tag, "XpTotal")), (Some(12), Some(160)));
+        assert_eq!(tag.get("XpP".as_bytes()), Some(&nbtx::Value::Float(0.5)));
+    }
+
+    #[test]
+    fn data_without_experience_keys_has_none() {
+        let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
+        for key in ["XpLevel", "XpP", "XpTotal"] {
+            tag.shift_remove(key.as_bytes());
+        }
+        let data = PlayerData::from_nbt(&nbtx::Value::Compound(tag)).unwrap();
+        assert_eq!(data.experience, StoredExperience::default());
+        assert_eq!(data.inventory.len(), 2);
     }
 }

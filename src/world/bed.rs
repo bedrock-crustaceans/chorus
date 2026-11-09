@@ -1,0 +1,503 @@
+use crate::Tick;
+use crate::actor::player::flags_packet;
+use crate::block::block_id;
+use crate::block::state::block_state::BlockState;
+use crate::chat::translated_text;
+use crate::entity::components::actor_id::ActorId;
+use crate::entity::components::transform::Transform;
+use crate::item::item_stack::ItemStack;
+use crate::level::level::Level;
+use crate::level::world_state::{WeatherKind, WorldState};
+use crate::level::{BlockUpdatedMessage, DimensionId};
+use crate::network::session::Session;
+use crate::network::session::state::SessionState;
+use crate::player::gamemode::Gamemode;
+use crate::player::health::{DamageDealtMessage, Dead};
+use crate::player::spawn::SpawnPoint;
+use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
+use crate::registry::block_registry::BlockRegistry;
+use crate::registry::item_registry::ItemRegistry;
+use crate::schedule::GameSet;
+use crate::world::announce::player_spawn_changed;
+use crate::world::behavior::{BlockBehavior, BlockContext, BlockUpdates};
+use crate::world::block::{BlockPlaceMessage, is_replaceable};
+
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use glam::{IVec3, Vec3};
+use std::collections::HashSet;
+
+pub const NIGHT_START: i64 = 12542;
+pub const NIGHT_END: i64 = 23460;
+pub const SLEEP_REACH_HORIZONTAL: f32 = 3.0;
+pub const SLEEP_REACH_VERTICAL: f32 = 2.0;
+pub const SLEEP_TICKS_TO_SKIP_NIGHT: u32 = 100;
+const THUNDER_SLEEP_LEVEL: f32 = 0.9;
+const BED_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+
+const NO_SLEEP: &str = "tile.bed.noSleep";
+const TOO_FAR: &str = "tile.bed.tooFar";
+const OCCUPIED: &str = "tile.bed.occupied";
+pub const NOT_VALID: &str = "tile.bed.notValid";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BedState {
+    pub direction: i32,
+    pub head: bool,
+    pub occupied: bool,
+}
+
+impl BedState {
+    pub fn read(registry: &BlockRegistry, block_id: i32) -> Option<Self> {
+        let permutation = registry.get_permutation(block_id)?;
+        if permutation.get_identifier() != block_id::BED {
+            return None;
+        }
+        let BlockState::Int(direction) = permutation.get_state_value("direction")? else {
+            return None;
+        };
+        let flag = |name: &str| matches!(permutation.get_state_value(name), Some(BlockState::Bool(true)));
+        Some(Self {
+            direction: *direction,
+            head: flag("head_piece_bit"),
+            occupied: flag("occupied_bit"),
+        })
+    }
+
+    pub fn block_id(&self, registry: &BlockRegistry) -> Option<i32> {
+        registry.get_block_id_with_states(
+            block_id::BED,
+            &[
+                ("direction", BlockState::Int(self.direction)),
+                ("head_piece_bit", BlockState::Bool(self.head)),
+                ("occupied_bit", BlockState::Bool(self.occupied)),
+            ],
+        )
+    }
+
+    pub fn halves(&self, position: IVec3) -> (IVec3, IVec3) {
+        let offset = head_offset(self.direction);
+        if self.head { (position - offset, position) } else { (position, position + offset) }
+    }
+}
+
+fn resync_block(level: &Level, dimension: i32, position: IVec3, writer: &mut MessageWriter<BlockUpdatedMessage>) {
+    if let Some(block_id) = level.get_block(dimension, position.x, position.y, position.z, 0) {
+        writer.write(BlockUpdatedMessage {
+            dimension_id: dimension,
+            x: position.x,
+            y: position.y,
+            z: position.z,
+            layer: 0,
+            block_id,
+        });
+    }
+}
+
+fn placement_free(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
+    let air_id = registry.get_block_id("minecraft:air").unwrap_or(0);
+    level
+        .get_block(dimension, position.x, position.y, position.z, 0)
+        .is_some_and(|existing| existing == air_id || is_replaceable(registry, existing))
+}
+
+pub fn is_bed(registry: &BlockRegistry, block_id: i32) -> bool {
+    BedState::read(registry, block_id).is_some()
+}
+
+pub fn head_offset(direction: i32) -> IVec3 {
+    match direction.rem_euclid(4) {
+        0 => IVec3::Z,
+        1 => IVec3::NEG_X,
+        2 => IVec3::NEG_Z,
+        _ => IVec3::X,
+    }
+}
+
+pub fn direction_from_yaw(yaw: f32) -> i32 {
+    ((yaw / 90.0 + 0.5).floor() as i32).rem_euclid(4)
+}
+
+pub fn placed_halves(foot: IVec3, yaw: f32) -> (i32, IVec3) {
+    let direction = direction_from_yaw(yaw);
+    (direction, foot + head_offset(direction))
+}
+
+pub fn placeable_block(stack: &ItemStack, registry: &BlockRegistry, items: &ItemRegistry) -> Option<i32> {
+    if stack.block_runtime_id != 0 {
+        return Some(stack.block_runtime_id);
+    }
+    items
+        .identifier(stack.id)
+        .filter(|identifier| *identifier == block_id::BED)
+        .and_then(|identifier| registry.get_block_id(identifier))
+}
+
+fn is_passable(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
+    placement_free(level, registry, dimension, position)
+}
+
+fn is_support(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
+    level.get_block(dimension, position.x, position.y, position.z, 0).is_some() && !is_passable(level, registry, dimension, position)
+}
+
+pub fn bed_placeable(level: &Level, registry: &BlockRegistry, dimension: i32, foot: IVec3, yaw: f32) -> bool {
+    let (_, head) = placed_halves(foot, yaw);
+    placement_free(level, registry, dimension, foot) && placement_free(level, registry, dimension, head) && is_support(level, registry, dimension, foot - IVec3::Y)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SleepError {
+    NotNight,
+    TooFar,
+    Occupied,
+}
+
+impl SleepError {
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::NotNight => NO_SLEEP,
+            Self::TooFar => TOO_FAR,
+            Self::Occupied => OCCUPIED,
+        }
+    }
+}
+
+pub fn is_night(time: i64) -> bool {
+    (NIGHT_START..=NIGHT_END).contains(&time)
+}
+
+pub fn sleep_check(time: i64, thundering: bool, feet: Vec3, bed: IVec3, occupied: bool) -> Result<(), SleepError> {
+    if !is_night(time) && !thundering {
+        return Err(SleepError::NotNight);
+    }
+    let center = bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    let offset = (feet - center).abs();
+    if offset.x > SLEEP_REACH_HORIZONTAL || offset.z > SLEEP_REACH_HORIZONTAL || offset.y > SLEEP_REACH_VERTICAL {
+        return Err(SleepError::TooFar);
+    }
+    if occupied {
+        return Err(SleepError::Occupied);
+    }
+    Ok(())
+}
+
+pub fn night_skip_ready(sleep_ticks: &[Option<u32>]) -> bool {
+    !sleep_ticks.is_empty() && sleep_ticks.iter().all(|ticks| ticks.is_some_and(|ticks| ticks >= SLEEP_TICKS_TO_SKIP_NIGHT))
+}
+
+pub fn bed_spawn_feet(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> Option<Vec3> {
+    let block = level.get_block(dimension, position.x, position.y, position.z, 0)?;
+    let (foot, head) = BedState::read(registry, block)?.halves(position);
+    let standable = |cell: IVec3| is_passable(level, registry, dimension, cell) && is_passable(level, registry, dimension, cell + IVec3::Y) && is_support(level, registry, dimension, cell - IVec3::Y);
+    let beside = [head, foot]
+        .into_iter()
+        .flat_map(|half| BED_SIDES.map(|side| half + side))
+        .find(|cell| *cell != foot && *cell != head && standable(*cell));
+    let cell = beside.or_else(|| {
+        let top = head + IVec3::Y;
+        (is_passable(level, registry, dimension, top) && is_passable(level, registry, dimension, top + IVec3::Y)).then_some(top)
+    })?;
+    Some(cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+}
+
+fn bed_neighbor_change(context: &mut BlockContext) {
+    let registry = context.registry();
+    let Some(state) = BedState::read(registry, context.block_id) else {
+        return;
+    };
+    let (foot, head) = state.halves(context.position);
+    let partner = if state.head { foot } else { head };
+    let intact = context
+        .block_at(partner)
+        .and_then(|block| BedState::read(registry, block))
+        .is_some_and(|other| other.head != state.head && other.direction == state.direction);
+    if !intact {
+        let air = context.air_id();
+        context.set_block(context.position, air);
+    }
+}
+
+pub fn bed_behavior() -> BlockBehavior {
+    BlockBehavior::default().on_neighbor_change(bed_neighbor_change)
+}
+
+pub fn complete_bed_placement(
+    mut reader: MessageReader<BlockPlaceMessage>,
+    players: Query<(&Transform, &DimensionId)>,
+    mut level: ResMut<Level>,
+    registry: Res<BlockRegistry>,
+    mut updates: ResMut<BlockUpdates>,
+    mut block_writer: MessageWriter<BlockUpdatedMessage>,
+) {
+    for message in reader.read() {
+        if !is_bed(&registry, message.block_id) {
+            continue;
+        }
+        let Ok((transform, dimension)) = players.get(message.entity) else { continue };
+        let dimension = dimension.0;
+        let foot = message.position;
+        let (direction, head) = placed_halves(foot, transform.rotation.y);
+        let state = BedState {
+            direction,
+            head: false,
+            occupied: false,
+        };
+        let head_state = BedState { head: true, ..state };
+        let (Some(foot_id), Some(head_id), Some(air)) = (state.block_id(&registry), head_state.block_id(&registry), registry.get_block_id(block_id::AIR)) else {
+            continue;
+        };
+
+        if !placement_free(&level, &registry, dimension, head) {
+            level.set_block(dimension, foot.x, foot.y, foot.z, 0, air, &mut block_writer);
+            updates.notify(dimension, foot);
+            resync_block(&level, dimension, head, &mut block_writer);
+            continue;
+        }
+        level.set_block(dimension, foot.x, foot.y, foot.z, 0, foot_id, &mut block_writer);
+        level.set_block(dimension, head.x, head.y, head.z, 0, head_id, &mut block_writer);
+        updates.notify(dimension, foot);
+        updates.notify(dimension, head);
+    }
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct SleepRequest {
+    pub entity: Entity,
+    pub dimension: i32,
+    pub position: IVec3,
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sleeper {
+    pub dimension: i32,
+    pub foot: IVec3,
+    pub head: IVec3,
+    pub ticks: u32,
+}
+
+fn set_occupied(level: &mut Level, registry: &BlockRegistry, sleeper: &Sleeper, occupied: bool, block_writer: &mut MessageWriter<BlockUpdatedMessage>) {
+    for position in [sleeper.foot, sleeper.head] {
+        let Some(block) = level.get_block(sleeper.dimension, position.x, position.y, position.z, 0) else {
+            continue;
+        };
+        let Some(state) = BedState::read(registry, block) else { continue };
+        if let Some(id) = (BedState { occupied, ..state }).block_id(registry) {
+            level.set_block(sleeper.dimension, position.x, position.y, position.z, 0, id, block_writer);
+        }
+    }
+}
+
+fn bed_intact(level: &Level, registry: &BlockRegistry, sleeper: &Sleeper) -> bool {
+    let half = |position: IVec3, head: bool| {
+        level
+            .get_block(sleeper.dimension, position.x, position.y, position.z, 0)
+            .and_then(|block| BedState::read(registry, block))
+            .is_some_and(|state| state.head == head)
+    };
+    half(sleeper.foot, false) && half(sleeper.head, true)
+}
+
+type Sleepable = (
+    &'static mut Session,
+    &'static ActorId,
+    &'static Transform,
+    &'static DimensionId,
+    &'static Gamemode,
+    &'static mut PlayerFlags,
+    Has<Dead>,
+    Has<Sleeper>,
+);
+
+#[allow(clippy::too_many_arguments)]
+pub fn start_sleeping(
+    mut requests: MessageReader<SleepRequest>,
+    mut players: Query<Sleepable, With<Player>>,
+    sleepers: Query<&Sleeper>,
+    mut level: ResMut<Level>,
+    registry: Res<BlockRegistry>,
+    world_state: Res<WorldState>,
+    mut block_writer: MessageWriter<BlockUpdatedMessage>,
+    mut commands: Commands,
+) {
+    for request in requests.read() {
+        let Ok((mut session, actor, transform, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
+            continue;
+        };
+        if dead || sleeping || session.get_state() != SessionState::Play || dimension.0 != request.dimension || !gamemode.allows_interaction() {
+            continue;
+        }
+        let position = request.position;
+        let Some(state) = level
+            .get_block(request.dimension, position.x, position.y, position.z, 0)
+            .and_then(|block| BedState::read(&registry, block))
+        else {
+            continue;
+        };
+        let (foot, head) = state.halves(position);
+        let occupied = sleepers.iter().any(|other| other.dimension == request.dimension && other.head == head);
+        let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+        let thundering = world_state.weather.lightning_level > THUNDER_SLEEP_LEVEL;
+        if let Err(error) = sleep_check(world_state.time, thundering, feet, position, occupied) {
+            session.send(translated_text(error.message_key(), Vec::new()));
+            continue;
+        }
+        if [foot, head].into_iter().any(|half| !is_passable(&level, &registry, request.dimension, half + IVec3::Y)) {
+            continue;
+        }
+
+        let sleeper = Sleeper {
+            dimension: request.dimension,
+            foot,
+            head,
+            ticks: 0,
+        };
+        set_occupied(&mut level, &registry, &sleeper, true, &mut block_writer);
+        flags.sleeping = Some(head);
+        commands.entity(request.entity).insert((
+            sleeper,
+            SpawnPoint {
+                dimension: request.dimension,
+                position: head,
+                forced: false,
+            },
+        ));
+        session.send(player_spawn_changed(head, request.dimension));
+        session.send(flags_packet(actor, gamemode, &flags));
+    }
+}
+
+type Resting = (
+    Entity,
+    &'static mut Session,
+    &'static ActorId,
+    &'static DimensionId,
+    &'static Gamemode,
+    &'static mut PlayerFlags,
+    Option<&'static mut Sleeper>,
+    Has<Dead>,
+);
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_sleepers(
+    mut damage: MessageReader<DamageDealtMessage>,
+    mut players: Query<Resting, With<Player>>,
+    mut level: ResMut<Level>,
+    registry: Res<BlockRegistry>,
+    mut world_state: ResMut<WorldState>,
+    mut block_writer: MessageWriter<BlockUpdatedMessage>,
+    mut commands: Commands,
+) {
+    let hurt: HashSet<Entity> = damage.read().filter(|message| message.amount > 0.0).map(|message| message.entity).collect();
+
+    let mut wake = |entity: Entity, sleeper: Sleeper, session: &mut Session, actor: &ActorId, gamemode: &Gamemode, flags: &mut PlayerFlags, level: &mut Level| {
+        commands.entity(entity).remove::<Sleeper>();
+        flags.sleeping = None;
+        set_occupied(level, &registry, &sleeper, false, &mut block_writer);
+        session.send(flags_packet(actor, gamemode, flags));
+    };
+
+    for (entity, mut session, actor, dimension, gamemode, mut flags, sleeper, dead) in &mut players {
+        let Some(mut sleeper) = sleeper else { continue };
+        sleeper.ticks = sleeper.ticks.saturating_add(1);
+        let rested = flags.sleeping.is_none() || flags.sneaking || dead || dimension.0 != sleeper.dimension || hurt.contains(&entity) || !bed_intact(&level, &registry, &sleeper);
+        if rested {
+            wake(entity, *sleeper, &mut session, actor, gamemode, &mut flags, &mut level);
+        }
+    }
+
+    let overworld: Vec<Option<u32>> = players
+        .iter()
+        .filter(|(_, session, _, dimension, gamemode, _, _, dead)| dimension.0 == 0 && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
+        .map(|(.., sleeper, _)| sleeper.map(|sleeper| sleeper.ticks))
+        .collect();
+    if !night_skip_ready(&overworld) {
+        return;
+    }
+
+    if world_state.daylight_cycle {
+        world_state.set_time(0);
+    }
+    if world_state.weather.is_raining() || world_state.weather.is_thundering() {
+        world_state.weather.set(WeatherKind::Clear, None, &mut rand::rng());
+    }
+    for (entity, mut session, actor, _, gamemode, mut flags, sleeper, _) in &mut players {
+        if let Some(sleeper) = sleeper {
+            wake(entity, *sleeper, &mut session, actor, gamemode, &mut flags, &mut level);
+        }
+    }
+}
+
+pub struct BedPlugin;
+
+impl Plugin for BedPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<SleepRequest>().add_systems(
+            Tick,
+            (
+                complete_bed_placement.in_set(GameSet::World).after(crate::world::block::handle_block_actions),
+                (start_sleeping, update_sleepers).chain().in_set(GameSet::Actors),
+            ),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_head_goes_where_the_player_faces() {
+        let foot = IVec3::new(10, 64, -3);
+        assert_eq!(placed_halves(foot, 0.0), (0, foot + IVec3::Z));
+        assert_eq!(placed_halves(foot, 90.0), (1, foot + IVec3::NEG_X));
+        assert_eq!(placed_halves(foot, 180.0), (2, foot + IVec3::NEG_Z));
+        assert_eq!(placed_halves(foot, 270.0), (3, foot + IVec3::X));
+        assert_eq!(placed_halves(foot, -90.0), (3, foot + IVec3::X));
+        assert_eq!(placed_halves(foot, 44.0).0, 0);
+        assert_eq!(placed_halves(foot, 46.0).0, 1);
+        assert_eq!(placed_halves(foot, 720.0).0, 0);
+    }
+
+    #[test]
+    fn halves_resolve_from_either_block() {
+        for direction in 0..4 {
+            let foot = IVec3::new(1, 2, 3);
+            let head = foot + head_offset(direction);
+            let state = BedState {
+                direction,
+                head: false,
+                occupied: false,
+            };
+            assert_eq!(state.halves(foot), (foot, head));
+            assert_eq!(BedState { head: true, ..state }.halves(head), (foot, head));
+        }
+    }
+
+    #[test]
+    fn sleeping_needs_night_or_thunder_reach_and_a_free_bed() {
+        let bed = IVec3::new(0, 4, 0);
+        let near = Vec3::new(0.5, 4.0, 2.5);
+        assert_eq!(sleep_check(0, false, near, bed, false), Err(SleepError::NotNight));
+        assert_eq!(sleep_check(NIGHT_START - 1, false, near, bed, false), Err(SleepError::NotNight));
+        assert_eq!(sleep_check(NIGHT_START, false, near, bed, false), Ok(()));
+        assert_eq!(sleep_check(NIGHT_END, false, near, bed, false), Ok(()));
+        assert_eq!(sleep_check(NIGHT_END + 1, false, near, bed, false), Err(SleepError::NotNight));
+        assert_eq!(sleep_check(1000, true, near, bed, false), Ok(()));
+        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(4.0, 4.0, 0.5), bed, false), Err(SleepError::TooFar));
+        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(3.4, 4.0, 0.5), bed, false), Ok(()));
+        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(0.5, 6.5, 0.5), bed, false), Err(SleepError::TooFar));
+        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(0.5, 6.0, 0.5), bed, false), Ok(()));
+        assert_eq!(sleep_check(NIGHT_START, false, near, bed, true), Err(SleepError::Occupied));
+    }
+
+    #[test]
+    fn the_night_only_skips_when_everyone_has_slept_long_enough() {
+        assert!(!night_skip_ready(&[]));
+        assert!(night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT), Some(500)]));
+        assert!(!night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT), None]));
+        assert!(!night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT - 1)]));
+    }
+}

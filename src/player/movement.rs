@@ -1,5 +1,6 @@
 use crate::core::config::MovementConfig;
 use crate::player::PendingTeleport;
+use crate::player::effect::{JUMP_RISE_PER_LEVEL, MoveAllowance};
 use bevy_ecs::prelude::Component;
 use glam::Vec3;
 use std::collections::VecDeque;
@@ -52,26 +53,32 @@ impl MovementState {
         }
     }
 
-    pub fn review(&mut self, pending: &mut PendingTeleport, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool) -> MoveReview {
+    #[allow(clippy::too_many_arguments)]
+    pub fn review(&mut self, pending: &mut PendingTeleport, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool, allowance: MoveAllowance) -> MoveReview {
         if !pending.accepts(to) {
             self.last_tick = None;
             return MoveReview::AwaitingTeleport;
         }
 
-        MoveReview::Verdict(evaluate_move(self, limits, from, to, tick, flight))
+        MoveReview::Verdict(evaluate_move_with(self, limits, from, to, tick, flight, allowance))
     }
 }
 
 pub fn evaluate_move(state: &mut MovementState, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool) -> MoveVerdict {
+    evaluate_move_with(state, limits, from, to, tick, flight, MoveAllowance::default())
+}
+
+pub fn evaluate_move_with(state: &mut MovementState, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool, allowance: MoveAllowance) -> MoveVerdict {
     let ticks = state.ticks_since_last(tick) as f32;
     let multiplier = if flight { FLIGHT_MULTIPLIER } else { 1.0 };
 
     let delta = to - from;
     let horizontal = delta.x.hypot(delta.z);
-    let base = HORIZONTAL_PER_TICK * multiplier * ticks;
+    let base = HORIZONTAL_PER_TICK * multiplier * allowance.speed.max(1.0) * ticks;
     let overshoot = (horizontal - base).max(0.0);
     let too_far = overshoot > state.credit;
-    let too_high = !flight && delta.y > VERTICAL_PER_TICK * ticks + VERTICAL_SLACK;
+    let rise_per_tick = VERTICAL_PER_TICK + JUMP_RISE_PER_LEVEL * allowance.jump as f32;
+    let too_high = !flight && delta.y > rise_per_tick * ticks + VERTICAL_SLACK;
 
     if too_far || too_high {
         return state.record_violation(tick, limits.max_violations);
@@ -144,12 +151,12 @@ mod tests {
         let from = Vec3::new(500.0, 70.0, 500.0);
 
         for tick in 0..50 {
-            let review = state.review(&mut pending, &limits(), from, Vec3::new(0.0, 64.0, 0.0), tick, false);
+            let review = state.review(&mut pending, &limits(), from, Vec3::new(0.0, 64.0, 0.0), tick, false, MoveAllowance::default());
             assert!(matches!(review, MoveReview::AwaitingTeleport));
         }
         assert_eq!(state.violations(), 0);
 
-        let review = state.review(&mut pending, &limits(), from, Vec3::new(500.2, 70.0, 500.0), 51, false);
+        let review = state.review(&mut pending, &limits(), from, Vec3::new(500.2, 70.0, 500.0), 51, false, MoveAllowance::default());
         assert!(matches!(review, MoveReview::Verdict(MoveVerdict::Accepted)));
         assert!(!pending.is_pending());
     }
@@ -165,6 +172,50 @@ mod tests {
         let mut position = Vec3::new(0.0, 64.0, 0.0);
         walk(&mut state, &mut position, Vec3::ZERO, 0, false);
         assert_eq!(walk(&mut state, &mut position, Vec3::new(0.0, 3.0, 0.0), 1, false), MoveVerdict::Rejected);
+    }
+
+    #[test]
+    fn speed_raises_the_horizontal_limit_and_jump_boost_the_vertical_one() {
+        let fast = MoveAllowance { speed: 1.4, jump: 0 };
+        let from = Vec3::new(0.0, 64.0, 0.0);
+        let run = |allowance: MoveAllowance| {
+            let mut state = MovementState::default();
+            let mut position = from;
+            (0..60)
+                .map(|tick| {
+                    let to = position + Vec3::new(0.8, 0.0, 0.0);
+                    let verdict = evaluate_move_with(&mut state, &limits(), position, to, tick, false, allowance);
+                    if verdict == MoveVerdict::Accepted {
+                        position = to;
+                    }
+                    verdict
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(run(fast).iter().all(|verdict| *verdict == MoveVerdict::Accepted));
+        assert!(run(MoveAllowance::default()).contains(&MoveVerdict::Rejected));
+
+        let leap = Vec3::new(0.0, 2.6, 0.0);
+        let mut state = MovementState::default();
+        evaluate_move(&mut state, &limits(), from, from, 0, false);
+        assert_eq!(evaluate_move(&mut state, &limits(), from, from + leap, 1, false), MoveVerdict::Rejected);
+
+        let boosted = MoveAllowance { speed: 1.0, jump: 8 };
+        let mut state = MovementState::default();
+        evaluate_move(&mut state, &limits(), from, from, 0, false);
+        assert_eq!(evaluate_move_with(&mut state, &limits(), from, from + leap, 1, false, boosted), MoveVerdict::Accepted);
+    }
+
+    #[test]
+    fn slowness_never_tightens_the_limit() {
+        let slow = MoveAllowance { speed: 0.5, jump: 0 };
+        let mut state = MovementState::default();
+        let mut position = Vec3::new(0.0, 64.0, 0.0);
+        for tick in 0..50 {
+            let to = position + Vec3::new(0.22, 0.0, 0.0);
+            assert_eq!(evaluate_move_with(&mut state, &limits(), position, to, tick, false, slow), MoveVerdict::Accepted);
+            position = to;
+        }
     }
 
     #[test]

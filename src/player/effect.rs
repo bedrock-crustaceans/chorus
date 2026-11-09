@@ -1,0 +1,925 @@
+use crate::Tick;
+use crate::entity::components::actor_id::ActorId;
+use crate::level::player_data::StoredEffect;
+use crate::network::BedrockProtocol;
+use crate::network::session::Session;
+use crate::network::session::state::SessionState;
+use crate::player::gamemode::Gamemode;
+use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, health_attribute_packet};
+use crate::player::hunger::Hunger;
+use crate::schedule::GameSet;
+use crate::server::ServerState;
+use bedrock::protocol::v662::types::ActorRuntimeID;
+use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
+use bedrock::protocol::v898::packets::{MobEffectEvent, MobEffectPacket};
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::MessageWriter;
+use bevy_ecs::prelude::{Added, Component, Entity, Mut, Query, Res, ResMut, Without};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use std::collections::BTreeMap;
+
+pub const REGENERATION_INTERVAL_TICKS: i32 = 50;
+pub const POISON_INTERVAL_TICKS: i32 = 25;
+pub const WITHER_INTERVAL_TICKS: i32 = 40;
+pub const PERIODIC_DAMAGE: f32 = 1.0;
+pub const REGENERATION_HEAL: f32 = 1.0;
+pub const HUNGER_EXHAUSTION_PER_LEVEL: f32 = 0.005;
+pub const INSTANT_HEALTH_BASE: f32 = 4.0;
+pub const INSTANT_DAMAGE_BASE: f32 = 6.0;
+pub const STRENGTH_DAMAGE_PER_LEVEL: f32 = 3.0;
+pub const WEAKNESS_DAMAGE_PER_LEVEL: f32 = 4.0;
+pub const RESISTANCE_PER_LEVEL: f32 = 0.2;
+pub const SPEED_PER_LEVEL: f32 = 0.2;
+pub const SLOWNESS_PER_LEVEL: f32 = 0.15;
+pub const HASTE_PER_LEVEL: f32 = 0.2;
+pub const MINING_FATIGUE_FACTOR: f32 = 0.3;
+pub const JUMP_RISE_PER_LEVEL: f32 = 0.1;
+pub const BASE_MOVEMENT_SPEED: f32 = 0.1;
+pub const TICKS_PER_SECOND: i32 = 20;
+
+const MOVEMENT_ATTRIBUTE: &str = "minecraft:movement";
+const MAX_SHIFT: u32 = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum EffectKind {
+    Speed = 1,
+    Slowness,
+    Haste,
+    MiningFatigue,
+    Strength,
+    InstantHealth,
+    InstantDamage,
+    JumpBoost,
+    Nausea,
+    Regeneration,
+    Resistance,
+    FireResistance,
+    WaterBreathing,
+    Invisibility,
+    Blindness,
+    NightVision,
+    Hunger,
+    Weakness,
+    Poison,
+    Wither,
+    HealthBoost,
+    Absorption,
+    Saturation,
+    Levitation,
+    FatalPoison,
+    ConduitPower,
+    SlowFalling,
+    BadOmen,
+    VillageHero,
+    Darkness,
+    TrialOmen,
+    WindCharged,
+    Weaving,
+    Oozing,
+    Infested,
+    RaidOmen,
+}
+
+impl EffectKind {
+    pub const ALL: [EffectKind; 36] = [
+        Self::Speed,
+        Self::Slowness,
+        Self::Haste,
+        Self::MiningFatigue,
+        Self::Strength,
+        Self::InstantHealth,
+        Self::InstantDamage,
+        Self::JumpBoost,
+        Self::Nausea,
+        Self::Regeneration,
+        Self::Resistance,
+        Self::FireResistance,
+        Self::WaterBreathing,
+        Self::Invisibility,
+        Self::Blindness,
+        Self::NightVision,
+        Self::Hunger,
+        Self::Weakness,
+        Self::Poison,
+        Self::Wither,
+        Self::HealthBoost,
+        Self::Absorption,
+        Self::Saturation,
+        Self::Levitation,
+        Self::FatalPoison,
+        Self::ConduitPower,
+        Self::SlowFalling,
+        Self::BadOmen,
+        Self::VillageHero,
+        Self::Darkness,
+        Self::TrialOmen,
+        Self::WindCharged,
+        Self::Weaving,
+        Self::Oozing,
+        Self::Infested,
+        Self::RaidOmen,
+    ];
+
+    pub const fn id(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_id(id: i32) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| i32::from(kind.id()) == id)
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.strip_prefix("minecraft:").unwrap_or(name);
+        Self::ALL.into_iter().find(|kind| kind.name().eq_ignore_ascii_case(name))
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Speed => "speed",
+            Self::Slowness => "slowness",
+            Self::Haste => "haste",
+            Self::MiningFatigue => "mining_fatigue",
+            Self::Strength => "strength",
+            Self::InstantHealth => "instant_health",
+            Self::InstantDamage => "instant_damage",
+            Self::JumpBoost => "jump_boost",
+            Self::Nausea => "nausea",
+            Self::Regeneration => "regeneration",
+            Self::Resistance => "resistance",
+            Self::FireResistance => "fire_resistance",
+            Self::WaterBreathing => "water_breathing",
+            Self::Invisibility => "invisibility",
+            Self::Blindness => "blindness",
+            Self::NightVision => "night_vision",
+            Self::Hunger => "hunger",
+            Self::Weakness => "weakness",
+            Self::Poison => "poison",
+            Self::Wither => "wither",
+            Self::HealthBoost => "health_boost",
+            Self::Absorption => "absorption",
+            Self::Saturation => "saturation",
+            Self::Levitation => "levitation",
+            Self::FatalPoison => "fatal_poison",
+            Self::ConduitPower => "conduit_power",
+            Self::SlowFalling => "slow_falling",
+            Self::BadOmen => "bad_omen",
+            Self::VillageHero => "village_hero",
+            Self::Darkness => "darkness",
+            Self::TrialOmen => "trial_omen",
+            Self::WindCharged => "wind_charged",
+            Self::Weaving => "weaving",
+            Self::Oozing => "oozing",
+            Self::Infested => "infested",
+            Self::RaidOmen => "raid_omen",
+        }
+    }
+
+    pub fn translation_key(self) -> String {
+        let key = match self {
+            Self::Speed => "moveSpeed",
+            Self::Slowness => "moveSlowdown",
+            Self::Haste => "digSpeed",
+            Self::MiningFatigue => "digSlowDown",
+            Self::Strength => "damageBoost",
+            Self::InstantHealth => "heal",
+            Self::InstantDamage => "harm",
+            Self::JumpBoost => "jump",
+            Self::Nausea => "confusion",
+            Self::Regeneration => "regeneration",
+            Self::Resistance => "resistance",
+            Self::FireResistance => "fireResistance",
+            Self::WaterBreathing => "waterBreathing",
+            Self::Invisibility => "invisibility",
+            Self::Blindness => "blindness",
+            Self::NightVision => "nightVision",
+            Self::Hunger => "hunger",
+            Self::Weakness => "weakness",
+            Self::Poison | Self::FatalPoison => "poison",
+            Self::Wither => "wither",
+            Self::HealthBoost => "healthBoost",
+            Self::Absorption => "absorption",
+            Self::Saturation => "saturation",
+            Self::Levitation => "levitation",
+            Self::ConduitPower => "conduitPower",
+            Self::SlowFalling => "slowFalling",
+            Self::BadOmen => "badOmen",
+            Self::VillageHero => "villageHero",
+            Self::Darkness => "darkness",
+            _ => return self.name().to_owned(),
+        };
+        format!("%potion.{key}")
+    }
+
+    pub const fn is_instant(self) -> bool {
+        matches!(self, Self::InstantHealth | Self::InstantDamage)
+    }
+
+    const fn touches_movement(self) -> bool {
+        matches!(self, Self::Speed | Self::Slowness)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActiveEffect {
+    pub amplifier: u8,
+    pub remaining: i32,
+    pub ambient: bool,
+    pub show_particles: bool,
+}
+
+impl ActiveEffect {
+    pub fn new(amplifier: u8, remaining: i32) -> Self {
+        Self {
+            amplifier,
+            remaining,
+            ambient: false,
+            show_particles: true,
+        }
+    }
+
+    pub fn level(&self) -> u32 {
+        u32::from(self.amplifier) + 1
+    }
+
+    fn supersedes(&self, current: &Self) -> bool {
+        self.amplifier > current.amplifier || (self.amplifier == current.amplifier && self.remaining > current.remaining)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectChange {
+    Added,
+    Updated,
+    Removed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectTick {
+    Heal(f32),
+    Hurt { source: DamageSource, lethal: bool },
+    Exhaust(f32),
+    Feed(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoveAllowance {
+    pub speed: f32,
+    pub jump: u32,
+}
+
+impl Default for MoveAllowance {
+    fn default() -> Self {
+        Self { speed: 1.0, jump: 0 }
+    }
+}
+
+pub fn periodic_due(base_interval: i32, amplifier: u8, remaining: i32) -> bool {
+    let interval = base_interval >> u32::from(amplifier).min(MAX_SHIFT);
+    interval <= 0 || remaining % interval == 0
+}
+
+pub fn instant_health_amount(amplifier: u8) -> f32 {
+    INSTANT_HEALTH_BASE * 2f32.powi(i32::from(amplifier).min(MAX_SHIFT as i32))
+}
+
+pub fn instant_damage_amount(amplifier: u8) -> f32 {
+    INSTANT_DAMAGE_BASE * 2f32.powi(i32::from(amplifier).min(MAX_SHIFT as i32))
+}
+
+pub fn seconds_to_ticks(seconds: i32) -> i32 {
+    seconds.saturating_mul(TICKS_PER_SECOND)
+}
+
+#[derive(Component, Default, Clone, Debug)]
+pub struct Effects {
+    active: BTreeMap<EffectKind, ActiveEffect>,
+    changes: Vec<(EffectKind, EffectChange)>,
+    instants: Vec<(EffectKind, u8)>,
+    movement_dirty: bool,
+}
+
+impl Effects {
+    pub fn restore(stored: &[StoredEffect]) -> Self {
+        let mut effects = Self::default();
+        for stored in stored {
+            let Some(kind) = EffectKind::from_id(i32::from(stored.id)).filter(|kind| !kind.is_instant()) else {
+                continue;
+            };
+            effects.set(
+                kind,
+                ActiveEffect {
+                    amplifier: stored.amplifier,
+                    remaining: stored.duration,
+                    ambient: stored.ambient,
+                    show_particles: stored.show_particles,
+                },
+            );
+        }
+        effects
+    }
+
+    pub fn to_stored(&self) -> Vec<StoredEffect> {
+        self.active
+            .iter()
+            .map(|(kind, effect)| StoredEffect {
+                id: kind.id(),
+                amplifier: effect.amplifier,
+                duration: effect.remaining,
+                show_particles: effect.show_particles,
+                ambient: effect.ambient,
+            })
+            .collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.active.is_empty()
+    }
+
+    pub fn get(&self, kind: EffectKind) -> Option<&ActiveEffect> {
+        self.active.get(&kind)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (EffectKind, &ActiveEffect)> {
+        self.active.iter().map(|(kind, effect)| (*kind, effect))
+    }
+
+    pub fn level(&self, kind: EffectKind) -> u32 {
+        self.get(kind).map_or(0, ActiveEffect::level)
+    }
+
+    pub fn set(&mut self, kind: EffectKind, effect: ActiveEffect) {
+        if kind.is_instant() {
+            self.instants.push((kind, effect.amplifier));
+            return;
+        }
+        if effect.remaining <= 0 {
+            self.remove(kind);
+            return;
+        }
+        let change = if self.active.insert(kind, effect).is_some() { EffectChange::Updated } else { EffectChange::Added };
+        self.changes.push((kind, change));
+        self.movement_dirty |= kind.touches_movement();
+    }
+
+    pub fn apply(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
+        if self.active.get(&kind).is_some_and(|current| !effect.supersedes(current)) {
+            return false;
+        }
+        self.set(kind, effect);
+        true
+    }
+
+    pub fn remove(&mut self, kind: EffectKind) -> bool {
+        if self.active.remove(&kind).is_none() {
+            return false;
+        }
+        self.changes.push((kind, EffectChange::Removed));
+        self.movement_dirty |= kind.touches_movement();
+        true
+    }
+
+    pub fn clear(&mut self) -> usize {
+        let kinds: Vec<EffectKind> = self.active.keys().copied().collect();
+        kinds.into_iter().filter(|kind| self.remove(*kind)).count()
+    }
+
+    pub fn due(&self) -> Vec<EffectTick> {
+        self.active
+            .iter()
+            .filter_map(|(kind, effect)| {
+                let (amplifier, remaining) = (effect.amplifier, effect.remaining);
+                match kind {
+                    EffectKind::Regeneration if periodic_due(REGENERATION_INTERVAL_TICKS, amplifier, remaining) => Some(EffectTick::Heal(REGENERATION_HEAL)),
+                    EffectKind::Poison if periodic_due(POISON_INTERVAL_TICKS, amplifier, remaining) => Some(EffectTick::Hurt {
+                        source: DamageSource::Poison,
+                        lethal: false,
+                    }),
+                    EffectKind::FatalPoison if periodic_due(POISON_INTERVAL_TICKS, amplifier, remaining) => Some(EffectTick::Hurt {
+                        source: DamageSource::Poison,
+                        lethal: true,
+                    }),
+                    EffectKind::Wither if periodic_due(WITHER_INTERVAL_TICKS, amplifier, remaining) => Some(EffectTick::Hurt {
+                        source: DamageSource::Wither,
+                        lethal: true,
+                    }),
+                    EffectKind::Hunger => Some(EffectTick::Exhaust(HUNGER_EXHAUSTION_PER_LEVEL * effect.level() as f32)),
+                    EffectKind::Saturation => Some(EffectTick::Feed(effect.level() as f32)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    pub fn advance(&mut self) {
+        let mut expired = Vec::new();
+        for (kind, effect) in &mut self.active {
+            effect.remaining -= 1;
+            if effect.remaining <= 0 {
+                expired.push(*kind);
+            }
+        }
+        for kind in expired {
+            self.remove(kind);
+        }
+    }
+
+    pub fn attack_bonus(&self) -> f32 {
+        self.level(EffectKind::Strength) as f32 * STRENGTH_DAMAGE_PER_LEVEL - self.level(EffectKind::Weakness) as f32 * WEAKNESS_DAMAGE_PER_LEVEL
+    }
+
+    pub fn reduce_damage(&self, source: DamageSource, amount: f32) -> f32 {
+        if source.bypasses_resistance() {
+            return amount;
+        }
+        amount * (1.0 - self.level(EffectKind::Resistance) as f32 * RESISTANCE_PER_LEVEL).max(0.0)
+    }
+
+    pub fn mining_multiplier(&self) -> f32 {
+        let haste = 1.0 + self.level(EffectKind::Haste) as f32 * HASTE_PER_LEVEL;
+        let fatigue = match self.level(EffectKind::MiningFatigue) {
+            0 => 1.0,
+            level => MINING_FATIGUE_FACTOR.powi(level.min(5) as i32),
+        };
+        haste * fatigue
+    }
+
+    pub fn movement_multiplier(&self) -> f32 {
+        let speed = 1.0 + self.level(EffectKind::Speed) as f32 * SPEED_PER_LEVEL;
+        let slowness = (1.0 - self.level(EffectKind::Slowness) as f32 * SLOWNESS_PER_LEVEL).max(0.0);
+        speed * slowness
+    }
+
+    pub fn move_allowance(&self) -> MoveAllowance {
+        MoveAllowance {
+            speed: self.movement_multiplier(),
+            jump: self.level(EffectKind::JumpBoost),
+        }
+    }
+
+    pub fn fall_forgiveness(&self) -> f32 {
+        if self.get(EffectKind::SlowFalling).is_some() {
+            f32::INFINITY
+        } else {
+            self.level(EffectKind::JumpBoost) as f32
+        }
+    }
+
+    fn has_pending(&self) -> bool {
+        !self.changes.is_empty() || self.movement_dirty
+    }
+
+    fn take_changes(&mut self) -> Vec<(EffectKind, EffectChange)> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn take_instants(&mut self) -> Vec<(EffectKind, u8)> {
+        std::mem::take(&mut self.instants)
+    }
+
+    fn take_movement_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.movement_dirty)
+    }
+}
+
+pub struct EffectPlugin;
+
+impl Plugin for EffectPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Tick,
+            (
+                (apply_instant_effects, tick_effects).chain().in_set(DamageSet::Request),
+                clear_on_death.in_set(DamageSet::Done),
+                sync_effects.in_set(GameSet::Broadcast),
+            ),
+        );
+    }
+}
+
+fn effect_packet(actor: &ActorId, tick: i64, kind: EffectKind, change: EffectChange, effect: &ActiveEffect) -> BedrockProtocol {
+    BedrockProtocol::MobEffectPacket(
+        MobEffectPacket {
+            target_runtime_id: ActorRuntimeID(actor.runtime_id),
+            event_id: match change {
+                EffectChange::Added => MobEffectEvent::Add,
+                EffectChange::Updated => MobEffectEvent::Update,
+                EffectChange::Removed => MobEffectEvent::Remove,
+            },
+            effect_id: i32::from(kind.id()),
+            effect_amplifier: i32::from(effect.amplifier),
+            show_particles: effect.show_particles,
+            effect_duration_ticks: effect.remaining,
+            tick: tick.max(0) as u64,
+            ambient: effect.ambient,
+        }
+        .into(),
+    )
+}
+
+pub(crate) fn movement_attribute_packet(actor: &ActorId, multiplier: f32) -> BedrockProtocol {
+    BedrockProtocol::UpdateAttributesPacket(
+        UpdateAttributesPacket {
+            target_runtime_id: ActorRuntimeID(actor.runtime_id),
+            attribute_list: vec![AttributeData {
+                min_value: 0.0,
+                max_value: f32::MAX,
+                current_value: BASE_MOVEMENT_SPEED * multiplier,
+                default_min: 0.0,
+                default_max: f32::MAX,
+                default_value: BASE_MOVEMENT_SPEED,
+                attribute_name: MOVEMENT_ATTRIBUTE.to_string(),
+                attribute_modifiers: vec![],
+            }],
+            ticks_since_sim_started: 0,
+        }
+        .into(),
+    )
+}
+
+type Instant = (Entity, &'static mut Effects, &'static mut Health, Option<&'static mut Session>, Option<&'static ActorId>);
+
+pub fn apply_instant_effects(mut targets: Query<Instant, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
+    for (entity, mut effects, mut health, mut session, actor) in &mut targets {
+        if effects.instants.is_empty() {
+            continue;
+        }
+        for (kind, amplifier) in effects.take_instants() {
+            match kind {
+                EffectKind::InstantHealth => {
+                    if health.current() < health.max() {
+                        health.heal(instant_health_amount(amplifier));
+                        send_health(&mut session, actor, &health);
+                    }
+                }
+                _ => {
+                    requests.write(DamageRequest {
+                        id: ids.allocate(),
+                        entity,
+                        amount: instant_damage_amount(amplifier),
+                        source: DamageSource::Magic,
+                    });
+                }
+            }
+        }
+    }
+}
+
+type Ticking = (
+    Entity,
+    &'static mut Effects,
+    &'static mut Health,
+    Option<&'static Gamemode>,
+    Option<&'static mut Hunger>,
+    Option<&'static mut Session>,
+    Option<&'static ActorId>,
+);
+
+pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
+    for (entity, mut effects, mut health, gamemode, mut hunger, mut session, actor) in &mut targets {
+        if effects.is_empty() {
+            continue;
+        }
+        for action in effects.due() {
+            match action {
+                EffectTick::Heal(amount) => {
+                    if health.current() < health.max() && health.heal(amount) {
+                        send_health(&mut session, actor, &health);
+                    }
+                }
+                EffectTick::Hurt { source, lethal } => {
+                    if lethal || health.current() > PERIODIC_DAMAGE {
+                        requests.write(DamageRequest {
+                            id: ids.allocate(),
+                            entity,
+                            amount: PERIODIC_DAMAGE,
+                            source,
+                        });
+                    }
+                }
+                EffectTick::Exhaust(amount) => {
+                    if let Some(hunger) = hunger.as_mut() {
+                        hunger.exert(amount, gamemode.copied().unwrap_or_default());
+                    }
+                }
+                EffectTick::Feed(amount) => {
+                    if let Some(hunger) = hunger.as_mut() {
+                        hunger.eat(amount, amount);
+                    }
+                }
+            }
+        }
+        effects.advance();
+    }
+}
+
+fn send_health(session: &mut Option<Mut<Session>>, actor: Option<&ActorId>, health: &Health) {
+    if let (Some(session), Some(actor)) = (session.as_mut(), actor)
+        && session.get_state() == SessionState::Play
+    {
+        session.send(health_attribute_packet(actor, health));
+    }
+}
+
+pub fn clear_on_death(mut dead: Query<&mut Effects, Added<Dead>>) {
+    for mut effects in &mut dead {
+        effects.clear();
+    }
+}
+
+type Syncing = (&'static mut Effects, &'static ActorId, Option<&'static mut Session>);
+
+pub fn sync_effects(state: Res<ServerState>, mut targets: Query<Syncing>) {
+    for (mut effects, actor, session) in &mut targets {
+        if !effects.has_pending() {
+            continue;
+        }
+        let Some(mut session) = session else {
+            effects.take_changes();
+            effects.take_movement_dirty();
+            continue;
+        };
+        if session.get_state() != SessionState::Play {
+            continue;
+        }
+
+        for (kind, change) in effects.take_changes() {
+            let packet = match (change, effects.get(kind)) {
+                (EffectChange::Removed, _) => effect_packet(actor, state.tick(), kind, change, &ActiveEffect::new(0, 0)),
+                (_, Some(effect)) => effect_packet(actor, state.tick(), kind, change, effect),
+                (_, None) => continue,
+            };
+            session.send(packet);
+        }
+        if effects.take_movement_dirty() {
+            session.send(movement_attribute_packet(actor, effects.movement_multiplier()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heals_over(effects: &mut Effects, ticks: i32) -> usize {
+        (0..ticks)
+            .map(|_| {
+                let due = effects.due().into_iter().filter(|action| matches!(action, EffectTick::Heal(_))).count();
+                effects.advance();
+                due
+            })
+            .sum()
+    }
+
+    fn hurts_over(effects: &mut Effects, ticks: i32) -> usize {
+        (0..ticks)
+            .map(|_| {
+                let due = effects.due().into_iter().filter(|action| matches!(action, EffectTick::Hurt { .. })).count();
+                effects.advance();
+                due
+            })
+            .sum()
+    }
+
+    #[test]
+    fn the_table_has_unique_sequential_ids_and_names() {
+        for (index, kind) in EffectKind::ALL.iter().enumerate() {
+            assert_eq!(usize::from(kind.id()), index + 1);
+            assert_eq!(EffectKind::from_id(i32::from(kind.id())), Some(*kind));
+            assert_eq!(EffectKind::from_name(kind.name()), Some(*kind));
+        }
+        let mut names: Vec<_> = EffectKind::ALL.iter().map(|kind| kind.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), EffectKind::ALL.len());
+        assert_eq!(EffectKind::from_name("minecraft:Speed"), Some(EffectKind::Speed));
+        assert_eq!(
+            (EffectKind::Speed.id(), EffectKind::Regeneration.id(), EffectKind::Wither.id(), EffectKind::SlowFalling.id()),
+            (1, 10, 20, 27)
+        );
+        assert_eq!(EffectKind::from_id(0), None);
+        assert_eq!(EffectKind::from_id(99), None);
+        assert_eq!(EffectKind::from_name("nothing"), None);
+    }
+
+    #[test]
+    fn translation_keys_are_resolved_by_the_client() {
+        assert_eq!(EffectKind::Speed.translation_key(), "%potion.moveSpeed");
+        assert_eq!(EffectKind::FatalPoison.translation_key(), "%potion.poison");
+        assert_eq!(EffectKind::Oozing.translation_key(), "oozing");
+    }
+
+    #[test]
+    fn effects_expire_and_report_the_removal() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Strength, ActiveEffect::new(0, 3));
+        assert_eq!(effects.take_changes(), vec![(EffectKind::Strength, EffectChange::Added)]);
+
+        effects.advance();
+        effects.advance();
+        assert_eq!(effects.level(EffectKind::Strength), 1);
+        assert!(effects.take_changes().is_empty());
+
+        effects.advance();
+        assert!(effects.is_empty());
+        assert_eq!(effects.take_changes(), vec![(EffectKind::Strength, EffectChange::Removed)]);
+    }
+
+    #[test]
+    fn setting_again_updates_and_apply_only_takes_stronger_or_longer_effects() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Speed, ActiveEffect::new(1, 100));
+        effects.take_changes();
+
+        assert!(!effects.apply(EffectKind::Speed, ActiveEffect::new(0, 1000)));
+        assert!(!effects.apply(EffectKind::Speed, ActiveEffect::new(1, 100)));
+        assert!(effects.apply(EffectKind::Speed, ActiveEffect::new(1, 200)));
+        assert!(effects.apply(EffectKind::Speed, ActiveEffect::new(2, 10)));
+        assert_eq!(effects.get(EffectKind::Speed).map(|effect| (effect.amplifier, effect.remaining)), Some((2, 10)));
+        assert_eq!(effects.take_changes(), vec![(EffectKind::Speed, EffectChange::Updated); 2]);
+
+        effects.set(EffectKind::Speed, ActiveEffect::new(0, 50));
+        assert_eq!(effects.level(EffectKind::Speed), 1);
+    }
+
+    #[test]
+    fn removing_and_clearing_queue_removals() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Speed, ActiveEffect::new(0, 100));
+        effects.set(EffectKind::Haste, ActiveEffect::new(0, 100));
+        effects.take_changes();
+
+        assert!(!effects.remove(EffectKind::Weakness));
+        assert!(effects.remove(EffectKind::Speed));
+        assert_eq!(effects.clear(), 1);
+        assert!(effects.is_empty());
+        assert_eq!(effects.take_changes(), vec![(EffectKind::Speed, EffectChange::Removed), (EffectKind::Haste, EffectChange::Removed)]);
+        effects.set(EffectKind::Haste, ActiveEffect::new(0, 0));
+        assert!(effects.is_empty());
+    }
+
+    #[test]
+    fn instant_effects_are_queued_instead_of_stored() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::InstantHealth, ActiveEffect::new(1, 1));
+        assert!(effects.is_empty());
+        assert!(effects.take_changes().is_empty());
+        assert_eq!(effects.take_instants(), vec![(EffectKind::InstantHealth, 1)]);
+        assert_eq!(
+            (instant_health_amount(0), instant_health_amount(1), instant_damage_amount(0), instant_damage_amount(2)),
+            (4.0, 8.0, 6.0, 24.0)
+        );
+        assert!(instant_damage_amount(255).is_finite());
+    }
+
+    #[test]
+    fn regeneration_heals_every_fifty_ticks_halving_per_level() {
+        for (amplifier, expected) in [(0, 4), (1, 8), (2, 16), (3, 33)] {
+            let mut effects = Effects::default();
+            effects.set(EffectKind::Regeneration, ActiveEffect::new(amplifier, 200));
+            assert_eq!(heals_over(&mut effects, 200), expected, "amplifier {amplifier}");
+        }
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Regeneration, ActiveEffect::new(6, 40));
+        assert_eq!(heals_over(&mut effects, 40), 40);
+    }
+
+    #[test]
+    fn poison_and_wither_tick_at_their_own_rates_and_poison_cannot_kill() {
+        let mut poison = Effects::default();
+        poison.set(EffectKind::Poison, ActiveEffect::new(0, 200));
+        assert_eq!(hurts_over(&mut poison, 200), 8);
+
+        let mut wither = Effects::default();
+        wither.set(EffectKind::Wither, ActiveEffect::new(1, 200));
+        assert_eq!(hurts_over(&mut wither, 200), 10);
+
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Poison, ActiveEffect::new(0, 25));
+        effects.set(EffectKind::FatalPoison, ActiveEffect::new(0, 25));
+        effects.set(EffectKind::Wither, ActiveEffect::new(0, 40));
+        let due = effects.due();
+        assert!(due.contains(&EffectTick::Hurt {
+            source: DamageSource::Poison,
+            lethal: false
+        }));
+        assert!(due.contains(&EffectTick::Hurt {
+            source: DamageSource::Poison,
+            lethal: true
+        }));
+        assert!(due.contains(&EffectTick::Hurt {
+            source: DamageSource::Wither,
+            lethal: true
+        }));
+    }
+
+    #[test]
+    fn hunger_and_saturation_scale_with_the_level() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Hunger, ActiveEffect::new(1, 100));
+        effects.set(EffectKind::Saturation, ActiveEffect::new(2, 100));
+        let due = effects.due();
+        assert!(due.contains(&EffectTick::Exhaust(0.01)));
+        assert!(due.contains(&EffectTick::Feed(3.0)));
+    }
+
+    #[test]
+    fn modifiers_follow_the_levels() {
+        let mut effects = Effects::default();
+        assert_eq!((effects.attack_bonus(), effects.mining_multiplier(), effects.movement_multiplier()), (0.0, 1.0, 1.0));
+
+        effects.set(EffectKind::Strength, ActiveEffect::new(1, 100));
+        assert_eq!(effects.attack_bonus(), 6.0);
+        effects.set(EffectKind::Weakness, ActiveEffect::new(0, 100));
+        assert_eq!(effects.attack_bonus(), 2.0);
+
+        effects.set(EffectKind::Haste, ActiveEffect::new(1, 100));
+        assert!((effects.mining_multiplier() - 1.4).abs() < 1e-6);
+        effects.set(EffectKind::MiningFatigue, ActiveEffect::new(0, 100));
+        assert!((effects.mining_multiplier() - 1.4 * 0.3).abs() < 1e-6);
+
+        effects.set(EffectKind::Speed, ActiveEffect::new(1, 100));
+        effects.set(EffectKind::Slowness, ActiveEffect::new(0, 100));
+        assert!((effects.movement_multiplier() - 1.4 * 0.85).abs() < 1e-6);
+        effects.set(EffectKind::Slowness, ActiveEffect::new(6, 100));
+        assert_eq!(effects.movement_multiplier(), 0.0);
+
+        effects.set(EffectKind::JumpBoost, ActiveEffect::new(1, 100));
+        assert_eq!(effects.move_allowance().jump, 2);
+        assert_eq!(effects.fall_forgiveness(), 2.0);
+        effects.set(EffectKind::SlowFalling, ActiveEffect::new(0, 100));
+        assert!(effects.fall_forgiveness().is_infinite());
+    }
+
+    #[test]
+    fn resistance_cuts_twenty_percent_per_level_except_for_the_void_and_kill() {
+        let mut effects = Effects::default();
+        assert_eq!(effects.reduce_damage(DamageSource::Generic, 10.0), 10.0);
+        effects.set(EffectKind::Resistance, ActiveEffect::new(1, 100));
+        assert!((effects.reduce_damage(DamageSource::Generic, 10.0) - 6.0).abs() < 1e-6);
+        assert_eq!(effects.reduce_damage(DamageSource::Void, 10.0), 10.0);
+        assert_eq!(effects.reduce_damage(DamageSource::Kill, 10.0), 10.0);
+        effects.set(EffectKind::Resistance, ActiveEffect::new(4, 100));
+        assert_eq!(effects.reduce_damage(DamageSource::Fall, 10.0), 0.0);
+        effects.set(EffectKind::Resistance, ActiveEffect::new(9, 100));
+        assert_eq!(effects.reduce_damage(DamageSource::Fall, 10.0), 0.0);
+    }
+
+    #[test]
+    fn movement_changes_are_flagged_only_for_speed_and_slowness() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Haste, ActiveEffect::new(0, 100));
+        assert!(!effects.take_movement_dirty());
+        effects.set(EffectKind::Speed, ActiveEffect::new(0, 100));
+        assert!(effects.take_movement_dirty());
+        assert!(!effects.take_movement_dirty());
+        effects.remove(EffectKind::Speed);
+        assert!(effects.take_movement_dirty());
+    }
+
+    #[test]
+    fn stored_effects_round_trip_and_drop_what_cannot_be_restored() {
+        let mut effects = Effects::default();
+        effects.set(
+            EffectKind::Regeneration,
+            ActiveEffect {
+                amplifier: 2,
+                remaining: 300,
+                ambient: true,
+                show_particles: false,
+            },
+        );
+        effects.set(EffectKind::Speed, ActiveEffect::new(0, 50));
+        let stored = effects.to_stored();
+
+        let restored = Effects::restore(&stored);
+        assert_eq!(restored.to_stored(), stored);
+        assert_eq!(restored.get(EffectKind::Regeneration), effects.get(EffectKind::Regeneration));
+        assert!(restored.has_pending() && restored.movement_dirty);
+
+        let junk = [
+            StoredEffect {
+                id: 200,
+                amplifier: 0,
+                duration: 100,
+                show_particles: true,
+                ambient: false,
+            },
+            StoredEffect {
+                id: EffectKind::InstantHealth.id(),
+                amplifier: 0,
+                duration: 100,
+                show_particles: true,
+                ambient: false,
+            },
+            StoredEffect {
+                id: EffectKind::Speed.id(),
+                amplifier: 0,
+                duration: 0,
+                show_particles: true,
+                ambient: false,
+            },
+        ];
+        assert!(Effects::restore(&junk).is_empty());
+    }
+}

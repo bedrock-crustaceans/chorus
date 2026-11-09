@@ -5,6 +5,7 @@ use crate::block::component::loot_component::LootComponent;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::ItemTakenMessage;
+use crate::item::item_data::ItemData;
 use crate::item::item_entity::{ItemEntity, within_pickup_reach};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
@@ -18,7 +19,7 @@ use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, PlayerDeathMessage};
-use crate::player::inventory::{MAX_STACK_SIZE, PlayerInventory};
+use crate::player::inventory::PlayerInventory;
 use crate::player::tool::mining;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -81,6 +82,9 @@ pub fn save_item(world: &World, entity: Entity) -> Option<nbtx::Value> {
     item_tag.insert("Count".into(), nbtx::Value::Byte(stack.count.min(i8::MAX as u16) as i8));
     item_tag.insert("Damage".into(), nbtx::Value::Short(stack.meta as i16));
     item_tag.insert("WasPickedUp".into(), nbtx::Value::Byte(0));
+    if let Some(data) = &stack.data {
+        item_tag.insert("tag".into(), nbtx::Value::Compound(data.to_tag()));
+    }
     if stack.block_runtime_id != 0
         && let Some(permutation) = world.resource::<BlockRegistry>().get_permutation(stack.block_runtime_id)
     {
@@ -116,7 +120,18 @@ pub fn load_item(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option
         Some(nbtx::Value::Short(value)) => (*value).max(0) as u32,
         _ => 0,
     };
-    let stack = ItemStack { id, count, meta, block_runtime_id };
+    let data = match item_tag.get("tag".as_bytes()) {
+        Some(nbtx::Value::Compound(user_data)) => Some(ItemData::from_tag(user_data)),
+        _ => None,
+    };
+    let stack = ItemStack {
+        id,
+        count,
+        meta,
+        block_runtime_id,
+        data: None,
+    }
+    .with_data(data);
     let context = read_spawn_context(world, tag, dimension, ITEM_KIND.height / 2.0)?;
     let entity = ITEM_KIND.spawn_in_world(world, context);
     world.entity_mut(entity).insert(ItemEntity::restore(stack, short("Age"), short("PickupDelay")));
@@ -155,7 +170,7 @@ pub fn spawn_player_drops(mut reader: MessageReader<InventoryMessage>, players: 
         let Ok((transform, view)) = players.get(*entity) else { continue };
         let position = transform.position - Vec3::new(0.0, THROW_BELOW_EYES, 0.0);
         let velocity = if *randomly { scatter_velocity() } else { throw_velocity(transform.rotation) };
-        spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(*stack), position, velocity, view.dimension);
+        spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack.clone()), position, velocity, view.dimension);
     }
 }
 
@@ -215,6 +230,7 @@ fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Op
         count: 1,
         meta: 0,
         block_runtime_id: blocks.get_block_id(identifier).unwrap_or(0),
+        data: None,
     })
 }
 
@@ -225,7 +241,7 @@ pub fn item_spawn_packet(_: &ActorKind, entity: EntityRef) -> Option<BedrockProt
         AddItemActorPacket {
             target_actor_id: ActorUniqueID(actor.unique_id),
             target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            item: item.stack().to_actor_descriptor_with_data(item.user_data()),
+            item: item.stack().to_actor_descriptor(),
             position: (position.x, position.y + offset.0, position.z),
             velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
             entity_data: vec![],
@@ -300,9 +316,12 @@ fn stack_size_packet(actor: &ActorId, count: u16) -> BedrockProtocol {
     )
 }
 
+type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
+type PickupItem = (Entity, &'static ItemEntity, &'static ActorId, &'static Transform, &'static DimensionId, &'static Viewers);
+
 pub fn handle_item_pickup(
-    mut players: Query<(Entity, &mut PlayerInventory, &ActorId, &Transform, &ChunkView, &Gamemode), Without<Dead>>,
-    items: Query<(Entity, &ItemEntity, &ActorId, &Transform, &DimensionId, &Viewers), Without<Despawn>>,
+    mut players: Query<PickupPlayer, Without<Dead>>,
+    items: Query<PickupItem, Without<Despawn>>,
     registry: Res<ItemRegistry>,
     mut sessions: Query<&mut Session>,
     mut writer: MessageWriter<ItemTakenMessage>,
@@ -322,8 +341,7 @@ pub fn handle_item_pickup(
             if claimed.contains(&entity) || dimension.0 != view.dimension || !item.can_be_picked_up() || !within_pickup_reach(item_transform.position, feet) {
                 continue;
             }
-            let stack = item.stack();
-            if !inventory.main_mut().add(stack) {
+            if !inventory.main_mut().add(item.stack(), registry.max_stack_size(item.stack().id)) {
                 continue;
             }
 
@@ -348,7 +366,7 @@ pub fn handle_item_pickup(
         }
 
         if changed && let Ok(mut session) = sessions.get_mut(player) {
-            send_content(&mut session, &mut inventory, ContainerID::INVENTORY);
+            send_content(&mut session, &inventory, ContainerID::INVENTORY);
         }
     }
 }
@@ -356,6 +374,17 @@ pub fn handle_item_pickup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample_data() -> ItemData {
+        let mut data = ItemData {
+            damage: 12,
+            custom_name: Some("Named".to_string()),
+            repair_cost: 3,
+            ..ItemData::default()
+        };
+        data.enchant(crate::item::item_data::enchantment::SHARPNESS, 2);
+        data
+    }
     use crate::actor::kind::ActorRegistry;
     use crate::actor::storage::save_all_actors;
     use crate::level::Level;
@@ -380,6 +409,7 @@ mod tests {
             count: 12,
             meta: 0,
             block_runtime_id: stone,
+            data: Some(Box::new(sample_data())),
         };
         let actor = ActorId { unique_id: 42, runtime_id: 7 };
         let position = Vec3::new(20.5, 64.0, -3.25);
@@ -391,7 +421,7 @@ mod tests {
             dimension: 0,
         };
         let entity = ITEM_KIND.spawn_in_world(&mut world, context);
-        world.entity_mut(entity).insert(ItemEntity::restore(stack, 100, 0));
+        world.entity_mut(entity).insert(ItemEntity::restore(stack.clone(), 100, 0));
 
         save_all_actors(&mut world);
         world.despawn(entity);

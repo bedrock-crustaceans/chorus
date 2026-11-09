@@ -103,6 +103,10 @@ impl<'a> BlockContext<'a> {
         (((splitmix64(&mut self.random_state) >> 32) * bound as u64) >> 32) as u32
     }
 
+    pub fn registry(&self) -> &'a BlockRegistry {
+        self.registry
+    }
+
     pub fn block_id_of(&self, identifier: &str) -> Option<i32> {
         self.registry.get_block_id(identifier)
     }
@@ -188,6 +192,7 @@ impl BlockBehaviors {
         for suffix in GRAVITY_SUFFIXES {
             behaviors.register_suffix(suffix, gravity);
         }
+        behaviors.register(block_id::BED, crate::world::bed::bed_behavior());
         behaviors.register(block_id::GRASS_BLOCK, BlockBehavior::default().on_random_tick(grass_random_tick));
         let plant = BlockBehavior::default().on_neighbor_change(plant_neighbor_change);
         for identifier in SUPPORTED_PLANT_IDENTIFIERS {

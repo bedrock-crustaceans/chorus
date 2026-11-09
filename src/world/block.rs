@@ -2,20 +2,25 @@ use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
+use crate::item::item_data::enchantment;
+use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
-use crate::player::Sneaking;
+use crate::player::PlayerFlags;
 use crate::player::block_break::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 use crate::player::chunk_view::ChunkView;
+use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::inventory::PlayerInventory;
-use crate::player::tool::{Tool, mining};
+use crate::player::tool::{Tool, efficiency_speed, mining};
+use crate::player::wear::{ItemWearMessage, block_break_wear, held_wear};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
 use crate::world::container::{OpenContainerRequest, is_chest};
 use bedrock::protocol::v662::enums::PlayerActionType;
@@ -113,7 +118,7 @@ fn reject_action(action: &BlockActionMessage, writer: &mut MessageWriter<BlockEd
     }
 }
 
-fn is_replaceable(registry: &BlockRegistry, block_id: i32) -> bool {
+pub(crate) fn is_replaceable(registry: &BlockRegistry, block_id: i32) -> bool {
     registry
         .get_components(block_id)
         .and_then(|components| components.get::<ReplaceableComponent>())
@@ -188,7 +193,7 @@ impl FromWorld for BlockEditState {
     }
 }
 
-fn edit_command(mut edit: BlockEdit) -> impl Command {
+pub(crate) fn edit_command(mut edit: BlockEdit) -> impl Command {
     move |world: &mut World| {
         world.trigger_ref(&mut edit);
         if !world.contains_resource::<BlockEditState>() {
@@ -278,7 +283,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
 #[allow(clippy::too_many_arguments)]
 pub fn handle_block_actions(
     mut action_reader: MessageReader<BlockActionMessage>,
-    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>, &Sneaking)>,
+    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>, &PlayerFlags, &Effects)>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
@@ -286,9 +291,10 @@ pub fn handle_block_actions(
     mut event_writer: MessageWriter<LevelEventMessage>,
     mut rejected: MessageWriter<BlockEditRejected>,
     mut open_requests: MessageWriter<OpenContainerRequest>,
+    mut sleep_requests: MessageWriter<SleepRequest>,
 ) {
     for action in action_reader.read() {
-        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, sneaking)) = query.get_mut(action.entity) else {
+        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects)) = query.get_mut(action.entity) else {
             continue;
         };
         let dimension = view.dimension;
@@ -297,9 +303,17 @@ pub fn handle_block_actions(
         }
         if matches!(action.action, PlayerActionType::StartItemUseOn) && gamemode.allows_interaction() {
             let clicked = level.get_block(dimension, action.position.x, action.position.y, action.position.z, 0);
-            let places_instead = sneaking.0 && !inventory.held_item().is_empty();
+            let places_instead = flags.sneaking && !inventory.held_item().is_empty();
             if !places_instead && clicked.is_some_and(|block| is_chest(&registry, block)) {
                 open_requests.write(OpenContainerRequest {
+                    entity: action.entity,
+                    dimension,
+                    position: action.position,
+                });
+                continue;
+            }
+            if !places_instead && clicked.is_some_and(|block| is_bed(&registry, block)) {
+                sleep_requests.write(SleepRequest {
                     entity: action.entity,
                     dimension,
                     position: action.position,
@@ -333,7 +347,7 @@ pub fn handle_block_actions(
                     }
                 }
                 PlayerActionType::StartDestroyBlock | PlayerActionType::ContinueDestroyBlock => {
-                    attack_block(action, transform, &inventory, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
+                    attack_block(action, transform, &inventory, effects, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
                 }
                 PlayerActionType::AbortDestroyBlock | PlayerActionType::StopDestroyBlock => {
                     stop_break(&mut breaking, dimension, &mut event_writer);
@@ -342,7 +356,7 @@ pub fn handle_block_actions(
                 // read: the item use transaction it belongs to arrives in a packet bedrock-rs
                 // cannot decode yet
                 PlayerActionType::StartItemUseOn => {
-                    place_block(action.entity, action, transform, &inventory, dimension, &level, &registry, &mut commands, &mut rejected);
+                    place_block(action.entity, action, transform, &inventory, dimension, &level, &registry, &items, &mut commands, &mut rejected);
                 }
                 PlayerActionType::PredictDestroyBlock | PlayerActionType::CreativeDestroyBlock => {
                     break_block(
@@ -373,6 +387,7 @@ fn place_block(
     dimension: i32,
     level: &Level,
     registry: &BlockRegistry,
+    items: &ItemRegistry,
     commands: &mut Commands,
     rejected: &mut MessageWriter<BlockEditRejected>,
 ) {
@@ -382,12 +397,11 @@ fn place_block(
     let position = action.position + face.get_unit_vec().as_ivec3();
 
     // the block comes from the server's own inventory, never from what the client claims
-    let block_id = inventory.held_item().block_runtime_id;
-    if block_id == 0 {
+    let Some(block_id) = placeable_block(inventory.held_item(), registry, items) else {
         debug!("nothing placeable in the held slot");
         reject(rejected, player_entity, position, BlockActionKind::Place, RejectReason::NotPlaceable);
         return;
-    }
+    };
 
     if !in_reach(transform, position) {
         reject(rejected, player_entity, position, BlockActionKind::Place, RejectReason::OutOfReach);
@@ -406,6 +420,12 @@ fn place_block(
         return;
     }
 
+    if is_bed(registry, block_id) && !bed_placeable(level, registry, dimension, position, transform.rotation.y) {
+        debug!("no room or ground for a bed at {}", position);
+        reject(rejected, player_entity, position, BlockActionKind::Place, RejectReason::Obstructed);
+        return;
+    }
+
     debug!("placing block {} at {}", block_id, position);
 
     commands.queue(edit_command(BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)));
@@ -416,6 +436,7 @@ fn attack_block(
     action: &BlockActionMessage,
     transform: &Transform,
     inventory: &PlayerInventory,
+    effects: &Effects,
     breaking: &mut BlockBreaking,
     dimension: i32,
     level: &Level,
@@ -440,7 +461,8 @@ fn attack_block(
     };
     let identifier = registry.get_permutation(block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
     let mining = mining(identifier, held_tool(inventory, items));
-    let speed = break_speed(hardness, mining.speed, mining.can_harvest);
+    let tool_speed = efficiency_speed(mining.speed, inventory.held_item().enchantment_level(enchantment::EFFICIENCY));
+    let speed = break_speed(hardness, tool_speed * effects.mining_multiplier(), mining.can_harvest);
 
     // already mining this block, restarting would reset the animation
     if breaking.current.as_ref().is_some_and(|handler| handler.targets(action.position)) {
@@ -523,6 +545,54 @@ fn break_block(
     debug!("breaking block {} at {}", block_id, position);
 
     commands.queue(edit_command(BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face)));
+}
+
+pub fn consume_held_item(inventory: &mut PlayerInventory) {
+    let slot = inventory.held_slot() as usize;
+    let Some(mut stack) = inventory.main().get(slot).cloned() else {
+        return;
+    };
+
+    stack.count = stack.count.saturating_sub(1);
+    if stack.count == 0 {
+        stack = ItemStack::air();
+    }
+    inventory.main_mut().set(slot, stack);
+}
+
+pub fn consume_placed_items(mut placed: MessageReader<BlockPlaceMessage>, mut players: Query<(&mut PlayerInventory, &Gamemode)>) {
+    for message in placed.read() {
+        let Ok((mut inventory, gamemode)) = players.get_mut(message.entity) else {
+            continue;
+        };
+        if *gamemode != Gamemode::Creative {
+            consume_held_item(&mut inventory);
+        }
+    }
+}
+
+pub fn wear_tools_on_break(
+    mut broken: MessageReader<BlockBreakMessage>,
+    players: Query<(&PlayerInventory, &Gamemode)>,
+    registry: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
+    mut wear_writer: MessageWriter<ItemWearMessage>,
+) {
+    for message in broken.read() {
+        let Ok((inventory, gamemode)) = players.get(message.entity) else {
+            continue;
+        };
+        let hard = registry
+            .get_components(message.block_id)
+            .and_then(|components| components.get::<MineableComponent>())
+            .is_some_and(|mineable| mineable.hardness > 0.);
+        if *gamemode == Gamemode::Survival
+            && hard
+            && let Some(wear) = held_wear(message.entity, inventory, &items, block_break_wear)
+        {
+            wear_writer.write(wear);
+        }
+    }
 }
 
 pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &ChunkView)>, mut event_writer: MessageWriter<LevelEventMessage>, mut sound_writer: MessageWriter<LevelSoundMessage>) {

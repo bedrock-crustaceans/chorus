@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::command::dispatch::{CommandSet, dispatch_commands, has_pending_commands, request_commands};
 use crate::command::r#impl::locate::{deliver_locates, has_pending_locates};
+use crate::network::handler::attack::decode_attacks;
 use crate::network::handler::block::decode_block_actions;
 use crate::network::handler::inventory::{handle_inventory_packets, send_initial_inventory};
 use crate::network::handler::item_use::decode_item_use;
@@ -13,6 +14,7 @@ use crate::schedule::GameSet;
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
+pub mod attack;
 pub mod block;
 pub mod form;
 pub mod inventory;
@@ -39,7 +41,7 @@ impl Plugin for PacketHandlers {
                     )
                         .chain()
                         .in_set(GameSet::Connection),
-                    (decode_block_actions, decode_item_use, handle_inventory_packets)
+                    (decode_block_actions, decode_item_use, decode_attacks, handle_inventory_packets)
                         .chain()
                         .in_set(GameSet::Input)
                         .before(CommandSet::Request),

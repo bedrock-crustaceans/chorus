@@ -105,7 +105,15 @@ pub fn update_viewers(
     }
 }
 
-pub fn broadcast_movement(moved: Query<(&ActorId, &Transform, &Viewers, Option<&NetworkOffset>, Option<&crate::actor::physics::Physics>), Changed<Transform>>, mut sessions: Query<&mut Session>) {
+type MovedActor = (
+    &'static ActorId,
+    &'static Transform,
+    &'static Viewers,
+    Option<&'static NetworkOffset>,
+    Option<&'static crate::actor::physics::Physics>,
+);
+
+pub fn broadcast_movement(moved: Query<MovedActor, Changed<Transform>>, mut sessions: Query<&mut Session>) {
     for (actor, transform, viewers, offset, physics) in &moved {
         if viewers.0.is_empty() {
             continue;

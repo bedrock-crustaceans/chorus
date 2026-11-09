@@ -72,13 +72,13 @@ impl Inventory {
     }
 
     /// Merges into matching stacks first, then fills empty slots. Nothing is added unless all of it fits.
-    pub fn add(&mut self, item: ItemStack) -> bool {
+    pub fn add(&mut self, item: ItemStack, max_stack: u16) -> bool {
         let free: u32 = self
             .slots
             .iter()
             .map(|slot| match slot {
-                slot if slot.is_empty() => MAX_STACK_SIZE as u32,
-                slot if slot.is_same(&item) => MAX_STACK_SIZE.saturating_sub(slot.count) as u32,
+                slot if slot.is_empty() => max_stack as u32,
+                slot if slot.is_same(&item) => max_stack.saturating_sub(slot.count) as u32,
                 _ => 0,
             })
             .sum();
@@ -97,7 +97,7 @@ impl Inventory {
                 continue;
             }
 
-            let moved = MAX_STACK_SIZE.saturating_sub(slot.count).min(remaining);
+            let moved = max_stack.saturating_sub(slot.count).min(remaining);
             if moved > 0 {
                 slot.count += moved;
                 remaining -= moved;
@@ -113,8 +113,8 @@ impl Inventory {
                 continue;
             }
 
-            let moved = remaining.min(MAX_STACK_SIZE);
-            self.slots[index] = ItemStack { count: moved, ..item };
+            let moved = remaining.min(max_stack);
+            self.slots[index] = ItemStack { count: moved, ..item.clone() };
             self.renew(index);
             remaining -= moved;
         }
@@ -123,7 +123,7 @@ impl Inventory {
     }
 
     pub fn take_all(&mut self) -> Vec<ItemStack> {
-        let taken = self.slots.iter().filter(|slot| !slot.is_empty()).copied().collect();
+        let taken = self.slots.iter().filter(|slot| !slot.is_empty()).cloned().collect();
         self.slots.fill(ItemStack::air());
         self.stack_ids.fill(0);
         taken
@@ -255,12 +255,24 @@ mod tests {
     use super::*;
 
     fn stack(id: i16, count: u16) -> ItemStack {
-        ItemStack {
-            id,
-            count,
-            meta: 0,
-            block_runtime_id: 0,
-        }
+        ItemStack { id, count, ..ItemStack::default() }
+    }
+
+    #[test]
+    fn add_stacks_only_identical_data_and_honours_the_max() {
+        let mut inventory = Inventory::new(3);
+        let mut worn = stack(1, 1);
+        worn.edit_data(|data| data.damage = 5);
+        assert!(inventory.add(worn.clone(), 1));
+        assert!(inventory.add(worn.clone(), 1));
+        assert!(inventory.add(stack(1, 1), 1));
+        assert!(!inventory.add(worn, 1));
+        assert!(inventory.slots().iter().all(|slot| slot.count == 1));
+
+        let mut plain = Inventory::new(2);
+        assert!(plain.add(stack(2, 40), 64));
+        assert!(plain.add(stack(2, 40), 64));
+        assert_eq!((plain.get(0).unwrap().count, plain.get(1).unwrap().count), (64, 16));
     }
 
     #[test]

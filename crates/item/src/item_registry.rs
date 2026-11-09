@@ -1,3 +1,4 @@
+use crate::durability::max_durability;
 use crate::item_stack::ItemStack;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -70,6 +71,8 @@ pub struct ItemRegistry {
     max_stacks: HashMap<i16, u16>,
     components: HashMap<String, nbtx::Value>,
 
+    durability: HashMap<i16, i32>,
+
     creative: CreativeContent,
     creative_keys: HashSet<(i16, u32, i32)>,
 }
@@ -121,6 +124,9 @@ impl ItemRegistry {
         for item in palette {
             self.index.insert(item.name.clone(), item.id);
             self.max_stacks.insert(item.id, crate::stack_size::max_stack_size(&item.name));
+            if let Some(durability) = max_durability(&item.name) {
+                self.durability.insert(item.id, durability);
+            }
             self.items.push(ItemDefinition {
                 identifier: item.name,
                 runtime_id: item.id,
@@ -221,7 +227,12 @@ impl ItemRegistry {
             count: 1,
             meta: descriptor.aux_value,
             block_runtime_id: descriptor.block_runtime_id,
+            data: None,
         })
+    }
+
+    pub fn max_durability(&self, id: i16) -> Option<i32> {
+        self.durability.get(&id).copied()
     }
 
     pub fn is_creative_item(&self, id: i16, meta: u32, block_runtime_id: i32) -> bool {
@@ -415,6 +426,16 @@ mod tests {
         assert!(registry.is_creative_item(id, meta, block));
         assert!(!registry.is_creative_item(id, meta.wrapping_add(12345), block));
         assert!(!registry.is_creative_item(i16::MAX, 0, 0));
+    }
+
+    #[test]
+    fn damageable_items_do_not_stack() {
+        let registry = registry();
+        let id = |name: &str| registry.get(name).unwrap();
+        assert_eq!(registry.max_stack_size(id("minecraft:diamond_pickaxe")), 1);
+        assert_eq!(registry.max_stack_size(id("minecraft:iron_chestplate")), 1);
+        assert_eq!(registry.max_stack_size(id("minecraft:apple")), 64);
+        assert_eq!(registry.max_durability(id("minecraft:diamond_pickaxe")), Some(1561));
     }
 
     #[test]

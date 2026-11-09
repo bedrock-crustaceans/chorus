@@ -12,6 +12,7 @@ use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::network::transport::SessionId;
 use crate::player::identity::PlayerIdentity;
+use crate::player::skin::PlayerAppearance;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::command_registry::CommandRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -102,6 +103,7 @@ impl TestServer {
         self.app.world_mut().entity_mut(entity).insert((
             Session::new(entity, id, login, &limits),
             PlayerIdentity::new(name.to_string(), format!("{:016}", self.next_connection), None),
+            PlayerAppearance::from_client_data(&Default::default()),
         ));
 
         self.set_state(entity, SessionState::Setup);
@@ -205,8 +207,10 @@ mod tests {
     use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandRequest, CommandSet};
     use crate::entity::components::transform::Transform;
     use crate::item::item_stack::ItemStack;
-    use crate::player::Sneaking;
+    use crate::player::PlayerFlags;
     use crate::player::block_break::BlockBreaking;
+    use crate::player::chunk_view::ChunkView;
+    use crate::player::effect::{ActiveEffect, EffectKind, Effects};
     use crate::player::gamemode::Gamemode;
     use crate::player::inventory::Inventory;
     use crate::player::inventory::PlayerInventory;
@@ -216,16 +220,18 @@ mod tests {
     use crate::world::container::{CHEST_SIZE, CONTAINER_WINDOW, ContainerStore, OpenContainer, chest_from_nbt, chest_to_nbt};
     use bedrock::protocol::ProtoVersionPackets;
     use bedrock::protocol::v662::enums::SpawnPositionType;
-    use bedrock::protocol::v662::enums::{ContainerID, PlayerActionType, TextProcessingEventOrigin};
+    use bedrock::protocol::v662::enums::{ActorFlags, ContainerID, PlayerActionType, TextProcessingEventOrigin};
     use bedrock::protocol::v662::packets::{ItemStackRequestPacket, PlayerActionPacket, RequestsEntry};
     use bedrock::protocol::v685::packets::ContainerClosePacket;
     use bedrock::protocol::v729::types::FullContainerName;
+    use bedrock::protocol::v898::packets::AnimatePacketAction;
     use bedrock::protocol::v924::enums::{ActorDataIDs, TextPacketType};
     use bedrock::protocol::v944::types::NetworkBlockPosition;
     use bedrock::protocol::v975::packets::MobEquipmentPacket;
-    use bedrock::protocol::v2168::enums::ItemStackNetResult;
+    use bedrock::protocol::v2168::enums::{DataItemType, ItemStackNetResult};
     use bedrock::protocol::v2168::types::ItemStackRequestSlotInfo;
     use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType, ItemStackRequestActionType};
+    use bedrock::protocol::v2225::packets::AnimatePacket;
     use bevy_ecs::message::{MessageReader, MessageWriter};
     use bevy_ecs::schedule::IntoScheduleConfigs;
     use glam::Vec3;
@@ -258,6 +264,7 @@ mod tests {
             id: 1,
             count: 1,
             meta: 0,
+            data: None,
             block_runtime_id,
         };
         BedrockProtocol::MobEquipmentPacket(
@@ -277,6 +284,7 @@ mod tests {
             id: 1,
             count: 64,
             meta: 0,
+            data: None,
             block_runtime_id,
         };
         server.world_mut().get_mut::<PlayerInventory>(client.entity).unwrap().main_mut().set(slot, stack);
@@ -918,20 +926,37 @@ mod tests {
     }
 
     fn ticks_to_finish_break(tool: Option<&str>) -> usize {
+        ticks_to_finish_break_with(tool, None)
+    }
+
+    fn ticks_to_finish_break_with(tool: Option<&str>, effect: Option<(EffectKind, u8)>) -> usize {
+        ticks_to_finish_break_using(tool, effect, 0)
+    }
+
+    fn ticks_to_finish_break_using(tool: Option<&str>, effect: Option<(EffectKind, u8)>, efficiency: u16) -> usize {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         server.world_mut().entity_mut(alice.entity).insert(Gamemode::Survival);
+        if let Some((kind, amplifier)) = effect {
+            server.world_mut().get_mut::<Effects>(alice.entity).unwrap().set(kind, ActiveEffect::new(amplifier, 10_000));
+        }
         let runtime = runtime_id(&server, &alice);
         let target = IVec3::new(0, GROUND_TOP, 0);
 
         if let Some(identifier) = tool {
             let id = server.world().resource::<ItemRegistry>().get(identifier).expect("tool item exists");
-            let stack = ItemStack {
+            let mut stack = ItemStack {
                 id,
                 count: 1,
                 meta: 0,
                 block_runtime_id: 0,
+                data: None,
             };
+            stack.edit_data(|data| {
+                if efficiency > 0 {
+                    data.enchant(crate::item::item_data::enchantment::EFFICIENCY, efficiency);
+                }
+            });
             server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(0, stack);
         }
 
@@ -1032,6 +1057,7 @@ mod tests {
             count,
             meta: 0,
             block_runtime_id: 0,
+            data: None,
         }
     }
 
@@ -1130,7 +1156,7 @@ mod tests {
             stack_of(server, "minecraft:shield", 1),
         );
         let mut inventory = server.world_mut().get_mut::<PlayerInventory>(client.entity).unwrap();
-        inventory.main_mut().set(4, bread);
+        inventory.main_mut().set(4, bread.clone());
         inventory.main_mut().set(30, bread);
         inventory.armor_mut().set(0, helmet);
         inventory.offhand_mut().set(0, shield);
@@ -1277,7 +1303,7 @@ mod tests {
         let chest = server.block_id("minecraft:chest");
         let mut inventory = Inventory::new(CHEST_SIZE);
         for (slot, stack) in contents {
-            inventory.set(*slot, *stack);
+            inventory.set(*slot, stack.clone());
         }
         let nbt = chest_to_nbt(CHEST_POSITION, &inventory, server.world().resource::<ItemRegistry>(), server.world().resource::<BlockRegistry>());
         let mut level = server.world_mut().resource_mut::<Level>();
@@ -1372,7 +1398,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 5);
-        place_chest(&mut server, &[(0, apples)]);
+        place_chest(&mut server, &[(0, apples.clone())]);
         alice.drain(&mut server);
 
         open_chest(&mut server, &alice);
@@ -1400,7 +1426,7 @@ mod tests {
         let runtime = runtime_id(&server, &alice);
         give(&mut server, &alice, 0, stone);
         alice.send(&mut server, equip_packet(runtime, 0, stone));
-        server.world_mut().entity_mut(alice.entity).insert(Sneaking(true));
+        server.world_mut().entity_mut(alice.entity).insert(PlayerFlags { sneaking: true, ..Default::default() });
 
         open_chest(&mut server, &alice);
 
@@ -1408,7 +1434,7 @@ mod tests {
         let above = CHEST_POSITION + IVec3::Y;
         assert_eq!(server.level().get_block(0, above.x, above.y, above.z, 0), Some(stone));
 
-        server.world_mut().entity_mut(alice.entity).insert(Sneaking(false));
+        server.world_mut().entity_mut(alice.entity).insert(PlayerFlags::default());
         open_chest(&mut server, &alice);
 
         assert!(is_viewing(&server, &alice));
@@ -1419,7 +1445,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 12);
-        place_chest(&mut server, &[(0, apples)]);
+        place_chest(&mut server, &[(0, apples.clone())]);
         open_chest(&mut server, &alice);
         alice.drain(&mut server);
 
@@ -1429,7 +1455,7 @@ mod tests {
         server.tick(1);
 
         let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
-        assert_eq!(inventory.main().get(2), Some(&ItemStack { count: 5, ..apples }));
+        assert_eq!(inventory.main().get(2), Some(&ItemStack { count: 5, ..apples.clone() }));
         assert_eq!(saved_chest(&server).unwrap().get(0), Some(&ItemStack { count: 7, ..apples }));
         let responded = alice.drain(&mut server).iter().any(|packet| match packet {
             BedrockProtocol::ItemStackResponsePacket(response) => response.responses.iter().any(|info| matches!(info.result, ItemStackNetResult::Success)),
@@ -1443,7 +1469,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 12);
-        place_chest(&mut server, &[(0, apples)]);
+        place_chest(&mut server, &[(0, apples.clone())]);
         open_chest(&mut server, &alice);
         alice.drain(&mut server);
 
@@ -1461,7 +1487,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 12);
-        give_stack(&mut server, &alice, 0, apples);
+        give_stack(&mut server, &alice, 0, apples.clone());
         alice.drain(&mut server);
 
         let source = slot_info(ContainerEnumName::HotbarContainer, 0, server.world().get::<PlayerInventory>(alice.entity).unwrap().main().stack_id(0));
@@ -1562,7 +1588,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 12);
-        place_chest(&mut server, &[(0, apples)]);
+        place_chest(&mut server, &[(0, apples.clone())]);
         open_chest(&mut server, &alice);
         let source = slot_info(ContainerEnumName::LevelEntityContainer, 0, chest_stack_id(&server, 0));
         alice.send(&mut server, take_request(4, source, slot_info(ContainerEnumName::HotbarContainer, 1, 0)));
@@ -1574,5 +1600,1331 @@ mod tests {
 
         let content = chest_content(&alice.drain(&mut server)).expect("the chest content is sent");
         assert_eq!(content[0], (apples.id, 8));
+    }
+
+    fn flag_bits(items: &[bedrock::protocol::v662::types::DataItem<BedrockProtocol>]) -> Option<i64> {
+        items.iter().find_map(|item| match (&item.data_item_id, &item.data_item_type) {
+            (ActorDataIDs::Reserved0, DataItemType::Int64(bits)) => Some(*bits),
+            _ => None,
+        })
+    }
+
+    fn flags_of(packets: &[BedrockProtocol], runtime: u64) -> Vec<i64> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::SetActorDataPacket(data) if data.target_runtime_id.0 == runtime => flag_bits(&data.actor_data),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn equipment_of(packets: &[BedrockProtocol], runtime: u64) -> Vec<(i16, i8)> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::MobEquipmentPacket(equipment) if equipment.target_runtime_id.0 == runtime => Some((equipment.item.id, equipment.selected_slot)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn armor_of(packets: &[BedrockProtocol], runtime: u64) -> Vec<i16> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::MobArmorEquipmentPacket(armor) if armor.target_runtime_id.0 == runtime => Some(armor.head.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn swings_of(packets: &[BedrockProtocol], runtime: u64) -> usize {
+        packets
+            .iter()
+            .filter(|packet| matches!(packet, BedrockProtocol::AnimatePacket(animate) if animate.target_runtime_id.0 == runtime && matches!(animate.action, AnimatePacketAction::Swing)))
+            .count()
+    }
+
+    fn swing_packet(runtime: u64) -> BedrockProtocol {
+        BedrockProtocol::AnimatePacket(
+            AnimatePacket {
+                action: AnimatePacketAction::Swing,
+                target_runtime_id: ActorRuntimeID(runtime),
+                data: 0.0,
+                swing_source: None,
+                hand: 0,
+            }
+            .into(),
+        )
+    }
+
+    fn watch(server: &mut TestServer, client: &FakeClient) {
+        server.world_mut().get_mut::<ChunkView>(client.entity).unwrap().radius = 2;
+    }
+
+    fn two_watching_players(server: &mut TestServer) -> (FakeClient, FakeClient) {
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        watch(server, &alice);
+        watch(server, &bob);
+        server.tick(3);
+        alice.drain(server);
+        bob.drain(server);
+        (alice, bob)
+    }
+
+    fn sneak_bit() -> i64 {
+        1 << ActorFlags::Sneaking as u32
+    }
+
+    fn helmet() -> ItemStack {
+        ItemStack {
+            id: 7,
+            count: 1,
+            meta: 0,
+            block_runtime_id: 0,
+            data: None,
+        }
+    }
+
+    fn start(server: &mut TestServer, client: &FakeClient, action: PlayerActionType) {
+        let runtime = runtime_id(server, client);
+        client.send(server, action_packet(runtime, action, IVec3::ZERO, 0));
+    }
+
+    #[test]
+    fn a_sneaking_player_is_seen_sneaking_by_viewers_only_when_it_changes() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+
+        start(&mut server, &alice, PlayerActionType::StartSneaking);
+        server.tick(1);
+        let seen = flags_of(&bob.drain(&mut server), runtime);
+        assert_eq!(seen.len(), 1);
+        assert_ne!(seen[0] & sneak_bit(), 0);
+        assert!(flags_of(&alice.drain(&mut server), runtime).is_empty());
+
+        start(&mut server, &alice, PlayerActionType::StartSneaking);
+        server.tick(1);
+        assert!(flags_of(&bob.drain(&mut server), runtime).is_empty());
+
+        start(&mut server, &alice, PlayerActionType::StopSneaking);
+        server.tick(1);
+        let seen = flags_of(&bob.drain(&mut server), runtime);
+        assert_eq!(seen.iter().map(|bits| bits & sneak_bit()).collect::<Vec<_>>(), vec![0]);
+    }
+
+    #[test]
+    fn sprinting_swimming_gliding_and_crawling_reach_viewers() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+
+        for (action, flag) in [
+            (PlayerActionType::StartSprinting, ActorFlags::Sprinting),
+            (PlayerActionType::StartSwimming, ActorFlags::Swimming),
+            (PlayerActionType::StartGliding, ActorFlags::Gliding),
+        ] {
+            start(&mut server, &alice, action);
+            server.tick(1);
+            let seen = flags_of(&bob.drain(&mut server), runtime);
+            assert_ne!(seen.last().copied().unwrap_or(0) & (1 << flag as u32), 0);
+        }
+
+        start(&mut server, &alice, PlayerActionType::StartCrawling);
+        server.tick(1);
+        let extended = bob.drain(&mut server).into_iter().find_map(|packet| match packet {
+            BedrockProtocol::SetActorDataPacket(data) => data.actor_data.iter().find_map(|item| match (&item.data_item_id, &item.data_item_type) {
+                (ActorDataIDs::Reserved092, DataItemType::Int64(bits)) => Some(*bits),
+                _ => None,
+            }),
+            _ => None,
+        });
+        assert_eq!(extended, Some(1 << (ActorFlags::Crawling as u32 - 64)));
+    }
+
+    #[test]
+    fn changing_the_held_slot_or_armor_is_sent_to_viewers() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+        let stone = server.block_id("minecraft:stone");
+        give(&mut server, &alice, 3, stone);
+
+        alice.send(&mut server, equip_packet(runtime, 3, stone));
+        server.tick(1);
+
+        let packets = bob.drain(&mut server);
+        assert_eq!(equipment_of(&packets, runtime), vec![(1, 3)]);
+        assert!(armor_of(&packets, runtime).is_empty());
+
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().armor_mut().set(0, helmet());
+        server.tick(1);
+
+        let packets = bob.drain(&mut server);
+        assert_eq!(armor_of(&packets, runtime), vec![7]);
+        assert!(equipment_of(&packets, runtime).is_empty());
+    }
+
+    #[test]
+    fn a_swing_is_animated_for_viewers_but_not_the_swinger() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+
+        alice.send(&mut server, swing_packet(runtime));
+        server.tick(1);
+
+        assert_eq!(swings_of(&bob.drain(&mut server), runtime), 1);
+        assert_eq!(swings_of(&alice.drain(&mut server), runtime), 0);
+    }
+
+    #[test]
+    fn a_player_shown_later_gets_the_current_flags_and_equipment() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+        let stone = server.block_id("minecraft:stone");
+        give(&mut server, &alice, 2, stone);
+        alice.send(&mut server, equip_packet(runtime, 2, stone));
+        start(&mut server, &alice, PlayerActionType::StartSneaking);
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().armor_mut().set(0, helmet());
+        server.tick(2);
+        bob.drain(&mut server);
+
+        let carol = server.connect_undrained("Carol");
+        watch(&mut server, &carol);
+        server.tick(3);
+
+        let packets = carol.drain(&mut server);
+        let spawned = packets
+            .iter()
+            .find_map(|packet| match packet {
+                BedrockProtocol::AddPlayerPacket(add) if add.target_runtime_id.0 == runtime => Some(add),
+                _ => None,
+            })
+            .expect("carol is shown alice");
+        assert_ne!(flag_bits(&spawned.entity_data).unwrap() & sneak_bit(), 0);
+        assert_eq!(equipment_of(&packets, runtime), vec![(1, 2)]);
+        assert_eq!(armor_of(&packets, runtime), vec![7]);
+    }
+
+    #[test]
+    fn a_spectators_state_is_not_sent_to_players_who_cannot_see_it() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        let runtime = runtime_id(&server, &alice);
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Spectator);
+        server.tick(2);
+        bob.drain(&mut server);
+
+        start(&mut server, &alice, PlayerActionType::StartSneaking);
+        alice.send(&mut server, swing_packet(runtime));
+        server.tick(1);
+
+        let packets = bob.drain(&mut server);
+        assert!(flags_of(&packets, runtime).is_empty());
+        assert_eq!(swings_of(&packets, runtime), 0);
+    }
+
+    type InventoryTransactionPacket = <BedrockProtocol as ProtoVersionPackets>::InventoryTransactionPacket;
+    type UseOnEntity = <BedrockProtocol as bedrock::protocol::ProtoVersionTypes>::ItemUseOnEntityTransactionData;
+
+    fn attack_packet(target_runtime_id: u64) -> BedrockProtocol {
+        BedrockProtocol::InventoryTransactionPacket(
+            InventoryTransactionPacket {
+                legacy_request_id: 0,
+                legacy_set_item_slots: None,
+                actions: vec![],
+                data: bedrock::protocol::v662::types::InventoryTransactionData::ItemUseOnEntity(UseOnEntity {
+                    actor_runtime_id: target_runtime_id,
+                    action_type: 1,
+                    hotbar_slot: 0,
+                    held_item: ItemStack::air().to_descriptor(None),
+                    player_position: (0.0, 0.0, 0.0),
+                    click_position: (0.0, 0.0, 0.0),
+                    hand: 0,
+                }),
+            }
+            .into(),
+        )
+    }
+
+    fn pass_ticks(server: &mut TestServer, count: usize) {
+        for _ in 0..count {
+            server.world_mut().run_system_once(crate::server::Server::start_tick).expect("tick counter advances");
+            server.tick(1);
+        }
+    }
+
+    fn place(server: &mut TestServer, client: &FakeClient, feet: Vec3) {
+        server.world_mut().get_mut::<Transform>(client.entity).unwrap().position = feet + Vec3::new(0.0, crate::player::PLAYER_EYE_HEIGHT, 0.0);
+    }
+
+    fn arm(server: &mut TestServer, client: &FakeClient, identifier: &str) {
+        let stack = stack_of(server, identifier, 1);
+        server.world_mut().get_mut::<PlayerInventory>(client.entity).unwrap().main_mut().set(0, stack);
+    }
+
+    fn health_of(server: &TestServer, entity: Entity) -> f32 {
+        server.world().get::<crate::player::health::Health>(entity).unwrap().current()
+    }
+
+    fn duel() -> (TestServer, FakeClient, FakeClient) {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        place(&mut server, &alice, Vec3::new(0.5, 4.0, 0.5));
+        place(&mut server, &bob, Vec3::new(0.5, 4.0, 2.5));
+        arm(&mut server, &alice, "minecraft:iron_sword");
+        (server, alice, bob)
+    }
+
+    #[test]
+    fn attacks_hurt_knock_back_and_respect_the_cooldown() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+        bob.drain(&mut server);
+
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 14.0);
+        let packets = bob.drain(&mut server);
+        assert!(
+            packets
+                .iter()
+                .any(|packet| matches!(packet, BedrockProtocol::SetActorMotionPacket(motion) if motion.motion.2 > 0.3 && motion.motion.1 > 0.3))
+        );
+        assert!(packets.iter().any(|packet| matches!(packet, BedrockProtocol::ActorEventPacket(_))));
+
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 5);
+        assert_eq!(health_of(&server, bob.entity), 14.0);
+
+        pass_ticks(&mut server, 5);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 8.0);
+    }
+
+    #[test]
+    fn attacks_beyond_reach_or_across_dimensions_are_rejected() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+
+        place(&mut server, &bob, Vec3::new(0.5, 4.0, 7.5));
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 20.0);
+
+        place(&mut server, &bob, Vec3::new(0.5, 4.0, 3.5));
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 14.0);
+
+        pass_ticks(&mut server, 10);
+        place(&mut server, &bob, Vec3::new(0.5, 4.0, 2.5));
+        server.world_mut().get_mut::<crate::level::DimensionId>(bob.entity).unwrap().0 = 1;
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 14.0);
+    }
+
+    #[test]
+    fn spectators_and_the_dead_cannot_attack() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+
+        *server.world_mut().get_mut::<Gamemode>(alice.entity).unwrap() = Gamemode::Spectator;
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 20.0);
+
+        *server.world_mut().get_mut::<Gamemode>(alice.entity).unwrap() = Gamemode::Survival;
+        kill(&mut server, &alice);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 20.0);
+    }
+
+    #[test]
+    fn pvp_off_protects_players() {
+        let (mut server, alice, bob) = duel();
+        server.world_mut().resource_mut::<crate::level::world_state::WorldState>().rules.pvp = false;
+        let bob_id = runtime_id(&server, &bob);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 20.0);
+    }
+
+    #[test]
+    fn armor_softens_hits_and_a_killing_blow_still_respawns() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+        let chestplate = stack_of(&server, "minecraft:diamond_chestplate", 1);
+        server.world_mut().get_mut::<PlayerInventory>(bob.entity).unwrap().armor_mut().set(1, chestplate);
+
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        let expected = 20.0 - crate::player::combat::reduce_for_armor(6.0, 8.0, 2.0);
+        assert!((health_of(&server, bob.entity) - expected).abs() < 1e-4);
+
+        *server.world_mut().get_mut::<crate::player::health::Health>(bob.entity).unwrap() = crate::player::health::Health::with_current(1.0);
+        pass_ticks(&mut server, 10);
+        bob.drain(&mut server);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 2);
+        assert!(server.world().get::<crate::player::health::Dead>(bob.entity).is_some());
+        let info = bob.drain(&mut server).into_iter().find_map(|packet| match packet {
+            BedrockProtocol::DeathInfoPacket(info) => Some(info.death_cause_message_list.clone()),
+            _ => None,
+        });
+        assert_eq!(info, Some(vec!["Bob".to_string(), "Alice".to_string()]));
+
+        bob.send(&mut server, action_packet(bob_id, PlayerActionType::Respawn, IVec3::ZERO, 0));
+        pass_ticks(&mut server, 2);
+        assert!(server.world().get::<crate::player::health::Dead>(bob.entity).is_none());
+        assert_eq!(health_of(&server, bob.entity), 20.0);
+    }
+
+    #[test]
+    fn pigs_take_damage_fly_back_and_die() {
+        let (mut server, alice, _bob) = duel();
+        let context = {
+            let mut state = server.world_mut().resource_mut::<ServerState>();
+            crate::actor::kind::SpawnContext::new(&mut state, Vec3::new(0.5, 4.0, 2.0), 0)
+        };
+        let pig_id = context.actor.runtime_id;
+        let pig = crate::actor::mob::PIG.spawn_in_world(server.world_mut(), context);
+        pass_ticks(&mut server, 1);
+
+        alice.send(&mut server, attack_packet(pig_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, pig), 4.0);
+        pass_ticks(&mut server, 5);
+        assert!(server.world().get::<Transform>(pig).unwrap().position.z > 2.2);
+
+        pass_ticks(&mut server, 10);
+        server.world_mut().get_mut::<Transform>(pig).unwrap().position = Vec3::new(0.5, 4.0, 2.0);
+        alice.send(&mut server, attack_packet(pig_id));
+        pass_ticks(&mut server, 3);
+        assert!(server.world().get_entity(pig).is_err());
+    }
+
+    const BED_FOOT: IVec3 = IVec3::new(2, GROUND_TOP + 1, 2);
+
+    fn bed_state_at(server: &TestServer, position: IVec3) -> Option<crate::world::bed::BedState> {
+        let block = server.level().get_block(0, position.x, position.y, position.z, 0)?;
+        crate::world::bed::BedState::read(server.world().resource::<BlockRegistry>(), block)
+    }
+
+    fn put_bed(server: &mut TestServer, foot: IVec3, direction: i32) {
+        use crate::world::bed::BedState;
+        let state = BedState {
+            direction,
+            head: false,
+            occupied: false,
+        };
+        let head = foot + crate::world::bed::head_offset(direction);
+        let registry = server.world().resource::<BlockRegistry>();
+        let (foot_id, head_id) = (state.block_id(registry).unwrap(), BedState { head: true, ..state }.block_id(registry).unwrap());
+        let mut level = server.world_mut().resource_mut::<Level>();
+        let dimension = level.dimension_mut(0).unwrap();
+        assert!(dimension.set_block(foot.x, foot.y, foot.z, 0, foot_id));
+        assert!(dimension.set_block(head.x, head.y, head.z, 0, head_id));
+    }
+
+    fn remove_bed(server: &mut TestServer, foot: IVec3, direction: i32) {
+        let air = server.block_id("minecraft:air");
+        let head = foot + crate::world::bed::head_offset(direction);
+        let mut level = server.world_mut().resource_mut::<Level>();
+        let dimension = level.dimension_mut(0).unwrap();
+        dimension.set_block(foot.x, foot.y, foot.z, 0, air);
+        dimension.set_block(head.x, head.y, head.z, 0, air);
+    }
+
+    fn set_night(server: &mut TestServer) {
+        server.world_mut().resource_mut::<crate::level::world_state::WorldState>().set_time(13000);
+    }
+
+    fn use_bed(server: &mut TestServer, client: &FakeClient, position: IVec3) {
+        use_item_on(server, client, position, FACE_UP, None);
+        server.tick(1);
+    }
+
+    fn sleeper(server: &TestServer, client: &FakeClient) -> Option<crate::world::bed::Sleeper> {
+        server.world().get::<crate::world::bed::Sleeper>(client.entity).copied()
+    }
+
+    fn placed_bed(yaw: f32) -> (TestServer, FakeClient) {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bed_item = stack_of(&server, "minecraft:bed", 2);
+        give_stack(&mut server, &alice, 0, bed_item);
+        server.world_mut().get_mut::<Transform>(alice.entity).unwrap().rotation = glam::Vec2::new(0.0, yaw);
+        let runtime = runtime_id(&server, &alice);
+        alice.send(&mut server, equip_packet(runtime, 0, 0));
+        use_item_on(&mut server, &alice, BED_FOOT - IVec3::Y, FACE_UP, Some(0));
+        server.tick(1);
+        (server, alice)
+    }
+
+    #[test]
+    fn placing_a_bed_fills_both_halves_in_the_facing_direction_and_uses_one_item() {
+        use crate::world::bed::BedState;
+        for (yaw, direction, head) in [
+            (0.0, 0, IVec3::new(2, 4, 3)),
+            (90.0, 1, IVec3::new(1, 4, 2)),
+            (180.0, 2, IVec3::new(2, 4, 1)),
+            (-90.0, 3, IVec3::new(3, 4, 2)),
+        ] {
+            let (server, alice) = placed_bed(yaw);
+            let state = BedState {
+                direction,
+                head: false,
+                occupied: false,
+            };
+            assert_eq!(bed_state_at(&server, BED_FOOT), Some(state), "foot for yaw {yaw}");
+            assert_eq!(bed_state_at(&server, head), Some(BedState { head: true, ..state }), "head for yaw {yaw}");
+            assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().main().get(0).unwrap().count, 1);
+        }
+    }
+
+    #[test]
+    fn a_bed_is_refused_without_room_for_the_head() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bed_item = stack_of(&server, "minecraft:bed", 2);
+        give_stack(&mut server, &alice, 0, bed_item);
+        let runtime = runtime_id(&server, &alice);
+        alice.send(&mut server, equip_packet(runtime, 0, 0));
+        let stone = server.block_id("minecraft:stone");
+        {
+            let mut level = server.world_mut().resource_mut::<Level>();
+            let dimension = level.dimension_mut(0).unwrap();
+            assert!(dimension.set_block(2, GROUND_TOP + 1, 3, 0, stone));
+        }
+        use_item_on(&mut server, &alice, BED_FOOT - IVec3::Y, FACE_UP, Some(0));
+        server.tick(1);
+        assert!(bed_state_at(&server, BED_FOOT).is_none());
+        assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().main().get(0).unwrap().count, 2);
+    }
+
+    #[test]
+    fn breaking_one_half_removes_the_other_and_drops_a_single_bed() {
+        let (mut server, alice) = placed_bed(0.0);
+        let head = BED_FOOT + IVec3::Z;
+        let block_id = server.level().get_block(0, head.x, head.y, head.z, 0).unwrap();
+        server.world_mut().commands().queue(crate::world::block::edit_command(crate::world::block::BlockEdit::new(
+            alice.entity,
+            crate::world::block::BlockActionKind::Break,
+            0,
+            head,
+            block_id,
+            0,
+        )));
+        server.world_mut().flush();
+        server.tick(3);
+
+        assert!(bed_state_at(&server, head).is_none());
+        assert!(bed_state_at(&server, BED_FOOT).is_none());
+        assert_eq!(dropped_items(&mut server), 1);
+    }
+
+    #[test]
+    fn using_a_bed_by_day_or_from_afar_explains_why_not() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        put_bed(&mut server, BED_FOOT, 0);
+        alice.drain(&mut server);
+
+        use_bed(&mut server, &alice, BED_FOOT);
+        assert_eq!(translations(&alice.drain(&mut server)), vec![("tile.bed.noSleep".to_string(), vec![])]);
+        assert!(sleeper(&server, &alice).is_none());
+
+        set_night(&mut server);
+        server.world_mut().get_mut::<Transform>(alice.entity).unwrap().position = Vec3::new(20.5, 4.0 + crate::player::PLAYER_EYE_HEIGHT, 0.5);
+        use_bed(&mut server, &alice, BED_FOOT);
+        assert_eq!(translations(&alice.drain(&mut server)), vec![("tile.bed.tooFar".to_string(), vec![])]);
+    }
+
+    #[test]
+    fn sleeping_marks_the_bed_sets_the_spawn_and_tells_viewers() {
+        let mut server = TestServer::new();
+        let (alice, bob) = two_watching_players(&mut server);
+        put_bed(&mut server, BED_FOOT, 0);
+        set_night(&mut server);
+
+        use_bed(&mut server, &alice, BED_FOOT);
+        let head = BED_FOOT + IVec3::Z;
+        assert_eq!(sleeper(&server, &alice).map(|sleeper| (sleeper.foot, sleeper.head)), Some((BED_FOOT, head)));
+        assert_eq!(server.world().get::<PlayerFlags>(alice.entity).unwrap().sleeping, Some(head));
+        assert_eq!(
+            server.world().get::<SpawnPoint>(alice.entity),
+            Some(&SpawnPoint {
+                dimension: 0,
+                position: head,
+                forced: false
+            })
+        );
+        assert!(bed_state_at(&server, BED_FOOT).unwrap().occupied && bed_state_at(&server, head).unwrap().occupied);
+        assert_eq!(player_spawn_packets(&alice.drain(&mut server)), vec![(head, 0)]);
+
+        server.tick(1);
+        let told_viewers = bob.drain(&mut server).into_iter().any(|packet| match packet {
+            BedrockProtocol::SetActorDataPacket(packet) => packet.actor_data.iter().any(|item| matches!(item.data_item_id, ActorDataIDs::BedPosition)),
+            _ => false,
+        });
+        assert!(told_viewers);
+
+        use_bed(&mut server, &bob, BED_FOOT);
+        assert_eq!(translations(&bob.drain(&mut server)), vec![("tile.bed.occupied".to_string(), vec![])]);
+    }
+
+    #[test]
+    fn leaving_the_bed_clears_it_and_a_broken_bed_wakes_the_sleeper() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        put_bed(&mut server, BED_FOOT, 0);
+        set_night(&mut server);
+        use_bed(&mut server, &alice, BED_FOOT);
+        assert!(sleeper(&server, &alice).is_some());
+
+        let runtime = runtime_id(&server, &alice);
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::StopSleeping, IVec3::ZERO, 0));
+        server.tick(1);
+        assert!(sleeper(&server, &alice).is_none());
+        assert_eq!(server.world().get::<PlayerFlags>(alice.entity).unwrap().sleeping, None);
+        assert!(!bed_state_at(&server, BED_FOOT).unwrap().occupied);
+
+        use_bed(&mut server, &alice, BED_FOOT);
+        assert!(sleeper(&server, &alice).is_some());
+        remove_bed(&mut server, BED_FOOT, 0);
+        server.tick(1);
+        assert!(sleeper(&server, &alice).is_none());
+    }
+
+    #[test]
+    fn the_night_is_skipped_once_everyone_awake_enough_has_slept() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        put_bed(&mut server, BED_FOOT, 0);
+        set_night(&mut server);
+        server
+            .world_mut()
+            .resource_mut::<crate::level::world_state::WorldState>()
+            .weather
+            .set(crate::level::world_state::WeatherKind::Thunder, Some(100_000), &mut rand::rng());
+        use_bed(&mut server, &alice, BED_FOOT);
+
+        server.tick(150);
+        assert!(sleeper(&server, &alice).is_some());
+        assert!(world_state(&server).time > 13000);
+
+        server.world_mut().entity_mut(bob.entity).insert(Gamemode::Spectator);
+        for _ in 0..120 {
+            server.tick(1);
+            if sleeper(&server, &alice).is_none() {
+                break;
+            }
+        }
+        assert!(sleeper(&server, &alice).is_none());
+        let state = world_state(&server);
+        assert!(state.time < 10, "time was {}", state.time);
+        assert!(!state.weather.is_raining() && !state.weather.is_thundering());
+        assert!(!bed_state_at(&server, BED_FOOT).unwrap().occupied);
+        assert_eq!(server.world().get::<PlayerFlags>(alice.entity).unwrap().sleeping, None);
+    }
+
+    #[test]
+    fn respawning_uses_the_bed_and_falls_back_with_a_message_once_it_is_gone() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        put_bed(&mut server, BED_FOOT, 0);
+        set_night(&mut server);
+        use_bed(&mut server, &alice, BED_FOOT);
+        let runtime = runtime_id(&server, &alice);
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::StopSleeping, IVec3::ZERO, 0));
+        server.tick(1);
+        let world_spawn = server.level().spawn.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+
+        alice.drain(&mut server);
+        respawn(&mut server, &alice);
+        let at_bed = feet(&server, &alice);
+        assert_ne!(at_bed, world_spawn);
+        assert!((at_bed - Vec3::new(2.5, 4.0, 2.5)).length() < 3.0 && at_bed.y == 4.0);
+        assert!(translations(&alice.drain(&mut server)).is_empty());
+
+        remove_bed(&mut server, BED_FOOT, 0);
+        respawn(&mut server, &alice);
+        assert_eq!(feet(&server, &alice), world_spawn);
+        assert_eq!(translations(&alice.drain(&mut server)), vec![("tile.bed.notValid".to_string(), vec![])]);
+        assert!(server.world().get::<SpawnPoint>(alice.entity).is_none());
+    }
+
+    fn effect_packets(packets: &[BedrockProtocol]) -> Vec<(u8, i32, i32, i32, bool)> {
+        use bedrock::protocol::v898::packets::MobEffectEvent;
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::MobEffectPacket(effect) => {
+                    let event = match effect.event_id {
+                        MobEffectEvent::Add => 1,
+                        MobEffectEvent::Update => 2,
+                        MobEffectEvent::Remove => 3,
+                        MobEffectEvent::Invalid => 0,
+                    };
+                    Some((event, effect.effect_id, effect.effect_amplifier, effect.effect_duration_ticks, effect.show_particles))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn movement_speeds(packets: &[BedrockProtocol]) -> Vec<f32> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::UpdateAttributesPacket(update) => update
+                    .attribute_list
+                    .iter()
+                    .find(|attribute| attribute.attribute_name == "minecraft:movement")
+                    .map(|attribute| attribute.current_value),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_health(server: &mut TestServer, client: &FakeClient, health: f32) {
+        *server.world_mut().get_mut::<crate::player::health::Health>(client.entity).unwrap() = crate::player::health::Health::with_current(health);
+        set_food(server, client, 10.0);
+    }
+
+    fn effects_of(server: &TestServer, client: &FakeClient) -> Vec<(u8, u8)> {
+        server
+            .world()
+            .get::<Effects>(client.entity)
+            .unwrap()
+            .iter()
+            .map(|(kind, effect)| (kind.id(), effect.amplifier))
+            .collect()
+    }
+
+    #[test]
+    fn effect_command_adds_updates_and_removes_with_packets_and_vanilla_replies() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        alice.drain(&mut server);
+
+        run_command(&mut server, &alice, "effect Alice speed 10 1");
+        let packets = alice.drain(&mut server);
+        assert_eq!(effect_packets(&packets), vec![(1, 1, 1, 199, true)]);
+        let speeds = movement_speeds(&packets);
+        assert_eq!(speeds.len(), 1);
+        assert!((speeds[0] - 0.14).abs() < 1e-6);
+        assert_eq!(
+            translations(&packets),
+            vec![(
+                "commands.effect.success".to_owned(),
+                vec!["%potion.moveSpeed".to_owned(), "1".to_owned(), "Alice".to_owned(), "10".to_owned()]
+            )]
+        );
+        assert_eq!(effects_of(&server, &alice), vec![(1, 1)]);
+
+        run_command(&mut server, &alice, "effect Alice speed 20 0 true");
+        let packets = alice.drain(&mut server);
+        assert_eq!(effect_packets(&packets), vec![(2, 1, 0, 399, false)]);
+
+        run_command(&mut server, &alice, "effect Alice speed 0");
+        let packets = alice.drain(&mut server);
+        assert_eq!(effect_packets(&packets).iter().map(|packet| (packet.0, packet.1)).collect::<Vec<_>>(), vec![(3, 1)]);
+        assert_eq!(movement_speeds(&packets), vec![0.1]);
+        assert_eq!(
+            translations(&packets),
+            vec![("commands.effect.success.removed".to_owned(), vec!["%potion.moveSpeed".to_owned(), "Alice".to_owned()])]
+        );
+        assert!(effects_of(&server, &alice).is_empty());
+    }
+
+    #[test]
+    fn effect_clear_removes_everything_and_bad_input_changes_nothing() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        run_command(&mut server, &alice, "effect Bob haste 30");
+        run_command(&mut server, &alice, "effect Bob night_vision 30");
+        alice.drain(&mut server);
+        bob.drain(&mut server);
+
+        for line in [
+            "effect Bob nothing 5",
+            "effect Bob haste -3",
+            "effect Bob haste 5 300",
+            "effect Nobody haste 5",
+            "effect Bob haste 5 0 maybe",
+        ] {
+            run_command(&mut server, &alice, line);
+        }
+        assert_eq!(effects_of(&server, &bob), vec![(3, 0), (16, 0)]);
+        assert!(effect_packets(&bob.drain(&mut server)).is_empty());
+
+        run_command(&mut server, &alice, "effect Bob clear");
+        let packets = bob.drain(&mut server);
+        assert_eq!(effect_packets(&packets).iter().map(|packet| (packet.0, packet.1)).collect::<Vec<_>>(), vec![(3, 3), (3, 16)]);
+        assert!(effects_of(&server, &bob).is_empty());
+        assert_eq!(
+            translations(&alice.drain(&mut server)).last(),
+            Some(&("commands.effect.success.removed.all".to_owned(), vec!["Bob".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn effects_expire_and_tell_the_client() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        run_command(&mut server, &alice, "effect Alice haste 1");
+        alice.drain(&mut server);
+
+        server.tick(18);
+        assert_eq!(effects_of(&server, &alice), vec![(3, 0)]);
+        server.tick(2);
+        assert!(effects_of(&server, &alice).is_empty());
+        assert_eq!(effect_packets(&alice.drain(&mut server)).iter().map(|packet| (packet.0, packet.1)).collect::<Vec<_>>(), vec![(3, 3)]);
+    }
+
+    #[test]
+    fn restored_effects_are_announced_once_the_player_is_playing() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        alice.drain(&mut server);
+
+        let stored = [crate::level::player_data::StoredEffect {
+            id: EffectKind::Speed.id(),
+            amplifier: 1,
+            duration: 600,
+            show_particles: true,
+            ambient: false,
+        }];
+        server.world_mut().entity_mut(alice.entity).insert(Effects::restore(&stored));
+        server.tick(1);
+
+        let packets = alice.drain(&mut server);
+        assert_eq!(effect_packets(&packets), vec![(1, 1, 1, 599, true)]);
+        assert_eq!(movement_speeds(&packets).len(), 1);
+    }
+
+    #[test]
+    fn regeneration_heals_a_heart_every_fifty_ticks() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        set_health(&mut server, &alice, 10.0);
+        run_command(&mut server, &alice, "effect Alice regeneration 10");
+        alice.drain(&mut server);
+
+        server.tick(200);
+        assert_eq!(health_of(&server, alice.entity), 14.0);
+        assert!(effects_of(&server, &alice).is_empty());
+    }
+
+    #[test]
+    fn poison_stops_at_half_a_heart_but_wither_kills() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        set_health(&mut server, &alice, 3.0);
+        run_command(&mut server, &alice, "effect Alice poison 10");
+        server.tick(200);
+        assert_eq!(health_of(&server, alice.entity), 1.0);
+        assert!(server.world().get::<crate::player::health::Dead>(alice.entity).is_none());
+
+        run_command(&mut server, &alice, "effect Alice wither 10");
+        server.tick(60);
+        assert!(server.world().get::<crate::player::health::Dead>(alice.entity).is_some());
+        assert!(effects_of(&server, &alice).is_empty());
+        assert!(
+            effect_packets(&alice.drain(&mut server))
+                .iter()
+                .any(|packet| packet.0 == 3 && packet.1 == i32::from(EffectKind::Wither.id()))
+        );
+    }
+
+    #[test]
+    fn instant_effects_heal_or_hurt_on_application_and_resistance_softens_the_hurt() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        set_health(&mut server, &alice, 10.0);
+
+        run_command(&mut server, &alice, "effect Alice instant_health");
+        server.tick(2);
+        assert_eq!(health_of(&server, alice.entity), 14.0);
+        assert!(effects_of(&server, &alice).is_empty());
+
+        run_command(&mut server, &alice, "effect Alice instant_damage");
+        server.tick(2);
+        assert_eq!(health_of(&server, alice.entity), 8.0);
+
+        run_command(&mut server, &alice, "effect Alice resistance 30 0");
+        run_command(&mut server, &alice, "effect Alice instant_damage");
+        server.tick(2);
+        assert!((health_of(&server, alice.entity) - 3.2).abs() < 1e-5);
+    }
+
+    #[test]
+    fn dying_clears_the_effects() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        run_command(&mut server, &alice, "effect Alice speed 30");
+        run_command(&mut server, &alice, "effect Alice jump_boost 30");
+        alice.drain(&mut server);
+
+        kill(&mut server, &alice);
+
+        assert!(effects_of(&server, &alice).is_empty());
+        let removed: Vec<i32> = effect_packets(&alice.drain(&mut server)).iter().filter(|packet| packet.0 == 3).map(|packet| packet.1).collect();
+        assert_eq!(removed, vec![1, 8]);
+    }
+
+    #[test]
+    fn haste_and_mining_fatigue_change_how_long_a_block_takes() {
+        let plain = ticks_to_finish_break(None);
+        let hasty = ticks_to_finish_break_with(None, Some((EffectKind::Haste, 1)));
+        let tired = ticks_to_finish_break_with(None, Some((EffectKind::MiningFatigue, 0)));
+        assert!(plain < 400 && hasty < plain && tired > plain, "{hasty} {plain} {tired}");
+    }
+
+    #[test]
+    fn strength_and_weakness_change_the_damage_dealt() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+        server.world_mut().get_mut::<Effects>(alice.entity).unwrap().set(EffectKind::Strength, ActiveEffect::new(0, 10_000));
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 11.0);
+
+        pass_ticks(&mut server, 10);
+        let mut effects = server.world_mut().get_mut::<Effects>(alice.entity).unwrap();
+        effects.remove(EffectKind::Strength);
+        effects.set(EffectKind::Weakness, ActiveEffect::new(0, 10_000));
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+        assert_eq!(health_of(&server, bob.entity), 9.0);
+    }
+
+    fn orb_values(server: &mut TestServer) -> Vec<i32> {
+        let mut values: Vec<i32> = server.world_mut().query::<&crate::actor::orb::ExperienceOrb>().iter(server.world()).map(|orb| orb.value()).collect();
+        values.sort_unstable();
+        values
+    }
+
+    fn spawn_test_orb(server: &mut TestServer, position: Vec3, value: i32) {
+        use crate::actor::kind::SpawnContext;
+        let mut state = server.world_mut().resource_mut::<ServerState>();
+        let context = SpawnContext::new(&mut state, position, 0);
+        let entity = crate::actor::orb::ORB_KIND.spawn_in_world(server.world_mut(), context);
+        server.world_mut().entity_mut(entity).insert(crate::actor::orb::ExperienceOrb::new(value));
+    }
+
+    fn experience_of(server: &TestServer, client: &FakeClient) -> crate::player::experience::Experience {
+        *server.world().get::<crate::player::experience::Experience>(client.entity).unwrap()
+    }
+
+    fn attribute_values(packets: &[BedrockProtocol]) -> Vec<(String, f32)> {
+        packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::UpdateAttributesPacket(update) => Some(update.attribute_list.iter().map(|attribute| (attribute.attribute_name.clone(), attribute.current_value))),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    }
+
+    fn body_center(server: &TestServer, client: &FakeClient) -> Vec3 {
+        server.world().get::<Transform>(client.entity).unwrap().position - Vec3::new(0.0, 0.72, 0.0)
+    }
+
+    #[test]
+    fn xp_command_adds_points_and_levels_and_syncs_the_attributes() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        alice.drain(&mut server);
+
+        run_command(&mut server, &alice, "xp 5L");
+        server.tick(1);
+        let packets = alice.drain(&mut server);
+        assert!(translations(&packets).contains(&("commands.xp.success.levels".to_owned(), vec!["5".to_owned(), "Alice".to_owned()])));
+        let values = attribute_values(&packets);
+        assert!(values.contains(&("minecraft:player.level".to_owned(), 5.0)), "{values:?}");
+        assert!(values.iter().any(|(name, value)| name == "minecraft:player.experience" && *value == 0.0));
+
+        run_command(&mut server, &alice, "xp 10 Alice");
+        server.tick(1);
+        let packets = alice.drain(&mut server);
+        assert!(translations(&packets).contains(&("commands.xp.success".to_owned(), vec!["10".to_owned(), "Alice".to_owned()])));
+        assert_eq!(experience_of(&server, &alice).total(), 65);
+        let progress = attribute_values(&packets).into_iter().find(|(name, _)| name == "minecraft:player.experience").unwrap().1;
+        assert!((progress - 10.0 / 17.0).abs() < 1e-4);
+
+        run_command(&mut server, &alice, "xp -2L");
+        server.tick(1);
+        assert!(translations(&alice.drain(&mut server)).contains(&("commands.xp.success.negative.levels".to_owned(), vec!["2".to_owned(), "Alice".to_owned()])));
+        assert_eq!(experience_of(&server, &alice).level(), 3);
+
+        run_command(&mut server, &alice, "xp -5");
+        server.tick(1);
+        assert!(translations(&alice.drain(&mut server)).iter().any(|(key, _)| key == "commands.xp.failure.widthdrawXp"));
+        assert_eq!(experience_of(&server, &alice).level(), 3);
+    }
+
+    #[test]
+    fn joining_sends_the_experience_attributes() {
+        let mut server = TestServer::new();
+        let alice = server.connect_undrained("Alice");
+        let values = attribute_values(&alice.drain(&mut server));
+        assert!(values.contains(&("minecraft:player.level".to_owned(), 0.0)));
+        assert!(values.contains(&("minecraft:player.experience".to_owned(), 0.0)));
+    }
+
+    #[test]
+    fn a_nearby_orb_is_collected_after_its_delay() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<ChunkView>(alice.entity).unwrap().radius = 4;
+        server.tick(2);
+        alice.drain(&mut server);
+
+        let center = body_center(&server, &alice);
+        spawn_test_orb(&mut server, center + Vec3::new(0.5, 0.0, 0.0), 9);
+        server.tick(5);
+        assert_eq!(orb_values(&mut server), vec![9], "still waiting out the pickup delay");
+
+        server.tick(40);
+        assert!(orb_values(&mut server).is_empty());
+        assert_eq!(experience_of(&server, &alice).total(), 9);
+        let packets = alice.drain(&mut server);
+        assert!(packets.iter().any(|packet| matches!(packet, BedrockProtocol::TakeItemActorPacket(_))));
+        assert!(packets.iter().any(|packet| matches!(packet, BedrockProtocol::LevelEventPacket(event) if event.event_id == 1051)));
+        assert!(attribute_values(&packets).contains(&("minecraft:player.level".to_owned(), 1.0)));
+    }
+
+    #[test]
+    fn an_orb_in_range_drifts_toward_the_player_and_a_far_one_stays() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let center = body_center(&server, &alice);
+        spawn_test_orb(&mut server, center + Vec3::new(5.0, 0.0, 0.0), 1);
+        spawn_test_orb(&mut server, center + Vec3::new(12.0, 0.0, 0.0), 2);
+        server.tick(1);
+        let mut query = server.world_mut().query::<(&crate::actor::orb::ExperienceOrb, &Transform)>();
+        let positions: Vec<(i32, f32)> = query.iter(server.world()).map(|(orb, transform)| (orb.value(), transform.position.x - center.x)).collect();
+        let near = positions.iter().find(|(value, _)| *value == 1).unwrap().1;
+        let far = positions.iter().find(|(value, _)| *value == 2).unwrap().1;
+        assert!(near < 5.0, "{near}");
+        assert!((far - 12.0).abs() < 1e-3, "{far}");
+    }
+
+    #[test]
+    fn orbs_are_shown_with_their_value_in_the_metadata() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<ChunkView>(alice.entity).unwrap().radius = 4;
+        let center = body_center(&server, &alice);
+        spawn_test_orb(&mut server, center + Vec3::new(10.0, 0.0, 0.0), 37);
+        server.tick(2);
+
+        let added = added_actors(&alice.drain(&mut server));
+        let orb = added.iter().find(|actor| actor.actor_type == "minecraft:xp_orb").expect("orb shown");
+        assert!(
+            orb.actor_data
+                .iter()
+                .any(|item| matches!((&item.data_item_id, &item.data_item_type), (ActorDataIDs::Value, DataItemType::Int(37))))
+        );
+    }
+
+    #[test]
+    fn nearby_orbs_merge_into_one_and_viewers_hear_about_it() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<ChunkView>(alice.entity).unwrap().radius = 4;
+        let center = body_center(&server, &alice) + Vec3::new(14.0, 0.0, 0.0);
+        spawn_test_orb(&mut server, center, 3);
+        spawn_test_orb(&mut server, center + Vec3::new(0.2, 0.0, 0.0), 4);
+        spawn_test_orb(&mut server, center - Vec3::new(3.0, 0.0, 0.0), 5);
+        server.tick(2);
+        alice.drain(&mut server);
+
+        server.tick(12);
+        assert_eq!(orb_values(&mut server), vec![5, 7]);
+        assert!(alice.drain(&mut server).iter().any(|packet| matches!(packet, BedrockProtocol::SetActorDataPacket(_))));
+    }
+
+    #[test]
+    fn orbs_despawn_after_their_lifetime() {
+        let mut server = TestServer::new();
+        spawn_test_orb(&mut server, Vec3::new(40.0, 4.0, 40.0), 1);
+        let entity = server
+            .world_mut()
+            .query::<(bevy_ecs::prelude::Entity, &crate::actor::orb::ExperienceOrb)>()
+            .iter(server.world())
+            .next()
+            .unwrap()
+            .0;
+        server
+            .world_mut()
+            .entity_mut(entity)
+            .insert(crate::actor::orb::ExperienceOrb::restore(1, crate::actor::orb::ORB_DESPAWN_TICKS - 2));
+        server.tick(1);
+        assert_eq!(orb_values(&mut server), vec![1]);
+        server.tick(2);
+        assert!(orb_values(&mut server).is_empty());
+    }
+
+    #[test]
+    fn dying_drops_orbs_worth_seven_per_level_and_resets_the_level() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<crate::player::experience::Experience>(alice.entity).unwrap().add_levels(10);
+        kill(&mut server, &alice);
+
+        assert_eq!(orb_values(&mut server).iter().sum::<i32>(), 70);
+        assert_eq!(experience_of(&server, &alice).total(), 0);
+
+        let bob = server.connect("Bob");
+        server.world_mut().get_mut::<crate::player::experience::Experience>(bob.entity).unwrap().add_levels(30);
+        kill(&mut server, &bob);
+        assert_eq!(orb_values(&mut server).iter().sum::<i32>(), 170);
+    }
+
+    #[test]
+    fn keep_inventory_and_creative_keep_their_experience() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<crate::player::experience::Experience>(alice.entity).unwrap().add_levels(10);
+        server.world_mut().resource_mut::<crate::level::world_state::WorldState>().rules.keep_inventory = true;
+        kill(&mut server, &alice);
+        assert!(orb_values(&mut server).is_empty());
+        assert_eq!(experience_of(&server, &alice).level(), 10);
+
+        let bob = server.connect("Bob");
+        server.world_mut().resource_mut::<crate::level::world_state::WorldState>().rules.keep_inventory = false;
+        *server.world_mut().get_mut::<Gamemode>(bob.entity).unwrap() = Gamemode::Creative;
+        server.world_mut().get_mut::<crate::player::experience::Experience>(bob.entity).unwrap().add_levels(10);
+        kill(&mut server, &bob);
+        assert!(orb_values(&mut server).is_empty());
+        assert_eq!(experience_of(&server, &bob).level(), 10);
+    }
+
+    fn break_ore(server: &mut TestServer, client: &FakeClient, tool: Option<&str>) {
+        let diamond = server.block_id("minecraft:diamond_ore");
+        let stack = tool.map_or_else(ItemStack::air, |tool| stack_of(server, tool, 1));
+        give_stack(server, client, 0, stack);
+        server.world_mut().write_message(crate::world::block::BlockBreakMessage {
+            entity: client.entity,
+            position: IVec3::new(3, GROUND_TOP + 1, 3),
+            block_id: diamond,
+        });
+        server.tick(1);
+    }
+
+    #[test]
+    fn mining_ore_with_the_right_tool_drops_orbs_in_survival_only() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+
+        break_ore(&mut server, &alice, None);
+        assert!(orb_values(&mut server).is_empty(), "bare hands do not harvest diamond");
+
+        break_ore(&mut server, &alice, Some("minecraft:iron_pickaxe"));
+        let total: i32 = orb_values(&mut server).iter().sum();
+        assert!((3..=7).contains(&total), "{total}");
+
+        let bob = server.connect("Bob");
+        *server.world_mut().get_mut::<Gamemode>(bob.entity).unwrap() = Gamemode::Creative;
+        let before = orb_values(&mut server).len();
+        break_ore(&mut server, &bob, Some("minecraft:iron_pickaxe"));
+        assert_eq!(orb_values(&mut server).len(), before);
+    }
+
+    fn strike_pig(server: &mut TestServer, source: crate::player::health::DamageSource) {
+        let pig = server
+            .world_mut()
+            .query_filtered::<bevy_ecs::prelude::Entity, (bevy_ecs::prelude::With<crate::player::health::Health>, bevy_ecs::prelude::Without<crate::player::Player>)>()
+            .iter(server.world())
+            .next()
+            .expect("pig exists");
+        let id = server.world_mut().resource_mut::<crate::player::health::DamageIds>().allocate();
+        server.world_mut().write_message(crate::player::health::DamageRequest {
+            id,
+            entity: pig,
+            amount: 100.0,
+            source,
+        });
+        server.tick(2);
+    }
+
+    #[test]
+    fn mobs_killed_by_a_player_drop_orbs_and_other_deaths_do_not() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        run_command(&mut server, &alice, "summon pig 8 4 8");
+        server.tick(2);
+        strike_pig(&mut server, crate::player::health::DamageSource::Generic);
+        assert!(orb_values(&mut server).is_empty());
+
+        run_command(&mut server, &alice, "summon pig 8 4 8");
+        server.tick(2);
+        strike_pig(&mut server, crate::player::health::DamageSource::Player(alice.entity));
+        let total: i32 = orb_values(&mut server).iter().sum();
+        assert!((1..=3).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn efficiency_shortens_the_break_time() {
+        let plain = ticks_to_finish_break_using(Some("minecraft:stone_shovel"), None, 0);
+        let efficient = ticks_to_finish_break_using(Some("minecraft:stone_shovel"), None, 3);
+        assert!(efficient < plain, "{efficient} vs {plain}");
+    }
+
+    fn durable(server: &TestServer, identifier: &str, damage: i32) -> ItemStack {
+        let mut stack = stack_of(server, identifier, 1);
+        stack.edit_data(|data| data.damage = damage);
+        stack
+    }
+
+    fn mine_ground(server: &mut TestServer, client: &FakeClient) {
+        let runtime = runtime_id(server, client);
+        let target = IVec3::new(0, GROUND_TOP, 0);
+        client.send(server, action_packet(runtime, PlayerActionType::StartDestroyBlock, target, FACE_UP));
+        for _ in 0..400 {
+            server.tick(1);
+            if server.world().get::<BlockBreaking>(client.entity).unwrap().current.is_none() {
+                break;
+            }
+        }
+        client.send(server, action_packet(runtime, PlayerActionType::PredictDestroyBlock, target, FACE_UP));
+        server.tick(1);
+    }
+
+    #[test]
+    fn mining_in_survival_wears_the_tool_and_syncs_the_slot() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Survival);
+        let shovel = durable(&server, "minecraft:stone_shovel", 4);
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(0, shovel);
+        alice.drain(&mut server);
+
+        mine_ground(&mut server, &alice);
+
+        let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
+        assert_eq!(inventory.held_item().damage(), 5);
+        let synced = alice.drain(&mut server).into_iter().find_map(|packet| match packet {
+            BedrockProtocol::InventorySlotPacket(packet) if packet.slot == 0 => Some(packet.item),
+            _ => None,
+        });
+        let descriptor = synced.expect("the worn slot is sent");
+        let stack = ItemStack::from_network(
+            descriptor.id,
+            descriptor.stack_size,
+            descriptor.aux_value,
+            descriptor.block_runtime_id as i32,
+            &descriptor.user_data_buffer,
+        );
+        assert_eq!(stack.damage(), 5);
+    }
+
+    #[test]
+    fn a_tool_at_its_last_point_breaks_and_leaves_the_slot_empty() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Survival);
+        let shovel = durable(&server, "minecraft:stone_shovel", 130);
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(0, shovel);
+
+        mine_ground(&mut server, &alice);
+
+        assert!(server.world().get::<PlayerInventory>(alice.entity).unwrap().held_item().is_empty());
+    }
+
+    #[test]
+    fn creative_mining_does_not_wear_tools() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Creative);
+        let shovel = durable(&server, "minecraft:stone_shovel", 4);
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(0, shovel);
+        let runtime = runtime_id(&server, &alice);
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::CreativeDestroyBlock, IVec3::new(0, GROUND_TOP, 0), FACE_UP));
+        server.tick(1);
+
+        assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().held_item().damage(), 4);
+    }
+
+    #[test]
+    fn attacking_wears_the_weapon_and_the_victims_armor() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+        let helmet = stack_of(&server, "minecraft:iron_helmet", 1);
+        server.world_mut().get_mut::<PlayerInventory>(bob.entity).unwrap().armor_mut().set(0, helmet);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+
+        assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().held_item().damage(), 1);
+        assert_eq!(server.world().get::<PlayerInventory>(bob.entity).unwrap().armor().get(0).unwrap().damage(), 1);
+    }
+
+    #[test]
+    fn sharpness_adds_to_the_damage_dealt() {
+        let (mut server, alice, bob) = duel();
+        let bob_id = runtime_id(&server, &bob);
+        let mut sword = stack_of(&server, "minecraft:iron_sword", 1);
+        sword.edit_data(|data| data.enchant(crate::item::item_data::enchantment::SHARPNESS, 3));
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(0, sword);
+        alice.send(&mut server, attack_packet(bob_id));
+        pass_ticks(&mut server, 1);
+
+        assert_eq!(health_of(&server, bob.entity), 12.0);
+    }
+
+    #[test]
+    fn inventory_content_carries_the_item_data() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let mut sword = stack_of(&server, "minecraft:iron_sword", 1);
+        sword.edit_data(|data| {
+            data.custom_name = Some("Blade".to_string());
+            data.enchant(crate::item::item_data::enchantment::SHARPNESS, 2);
+        });
+        server.world_mut().get_mut::<PlayerInventory>(alice.entity).unwrap().main_mut().set(3, sword.clone());
+        alice.drain(&mut server);
+
+        server
+            .world_mut()
+            .run_system_once(|mut players: Query<(&mut Session, &PlayerInventory)>| {
+                for (mut session, inventory) in &mut players {
+                    crate::network::handler::inventory::resync(&mut session, inventory);
+                }
+            })
+            .unwrap();
+
+        let content = alice
+            .drain(&mut server)
+            .into_iter()
+            .find_map(|packet| match packet {
+                BedrockProtocol::InventoryContentPacket(packet) if packet.inventory_id == ContainerID::INVENTORY.0 as u32 => Some(packet.slots),
+                _ => None,
+            })
+            .expect("content is sent");
+        let descriptor = &content[3];
+        let decoded = ItemStack::from_network(
+            descriptor.id,
+            descriptor.stack_size,
+            descriptor.aux_value,
+            descriptor.block_runtime_id as i32,
+            &descriptor.user_data_buffer,
+        );
+        assert_eq!(decoded, sword);
     }
 }

@@ -4,6 +4,7 @@ use crate::block::block_id;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::level::Level;
+use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead};
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player};
@@ -21,11 +22,12 @@ const GROUND_TOLERANCE: f32 = 0.05;
 const CUSHIONING_BLOCKS: [&str; 4] = [block_id::WATER, block_id::FLOWING_WATER, block_id::LADDER, block_id::VINE];
 
 pub fn fall_damage(distance: f32) -> f32 {
-    if distance.is_finite() && distance > SAFE_FALL_DISTANCE {
-        (distance - SAFE_FALL_DISTANCE).ceil()
-    } else {
-        0.0
-    }
+    fall_damage_with(distance, 0.0)
+}
+
+pub fn fall_damage_with(distance: f32, forgiveness: f32) -> f32 {
+    let safe = SAFE_FALL_DISTANCE + forgiveness;
+    if distance.is_finite() && distance > safe { (distance - safe).ceil() } else { 0.0 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,12 +53,16 @@ impl FallTracker {
     }
 
     pub fn update(&mut self, feet_y: f32, footing: Footing) -> f32 {
+        self.update_with(feet_y, footing, 0.0)
+    }
+
+    pub fn update_with(&mut self, feet_y: f32, footing: Footing, forgiveness: f32) -> f32 {
         if let Some(previous) = self.last_feet_y.replace(feet_y) {
             self.distance = (self.distance + previous - feet_y).max(0.0);
         }
         match footing {
             Footing::Airborne => 0.0,
-            Footing::Grounded => fall_damage(std::mem::take(&mut self.distance)),
+            Footing::Grounded => fall_damage_with(std::mem::take(&mut self.distance), forgiveness),
             Footing::Cushioned => {
                 self.distance = 0.0;
                 0.0
@@ -116,11 +122,19 @@ pub fn footing(collision: &BlockCollision, feet: Vec3) -> Footing {
     }
 }
 
-type Falling = (Entity, &'static Transform, &'static DimensionId, &'static Gamemode, &'static PendingTeleport, &'static mut FallTracker);
+type Falling = (
+    Entity,
+    &'static Transform,
+    &'static DimensionId,
+    &'static Gamemode,
+    &'static PendingTeleport,
+    &'static mut FallTracker,
+    &'static Effects,
+);
 
 pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Query<Falling, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
     let air = blocks.get_block_id("minecraft:air");
-    for (entity, transform, dimension, gamemode, pending, mut tracker) in &mut players {
+    for (entity, transform, dimension, gamemode, pending, mut tracker, effects) in &mut players {
         if pending.is_pending() || gamemode.invulnerable() {
             tracker.reset();
             continue;
@@ -133,7 +147,7 @@ pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Q
             dimension: dimension.0,
             air,
         };
-        let damage = tracker.update(feet.y, footing(&collision, feet));
+        let damage = tracker.update_with(feet.y, footing(&collision, feet), effects.fall_forgiveness());
         if damage > 0.0 {
             requests.write(DamageRequest {
                 id: ids.allocate(),
@@ -159,6 +173,18 @@ mod tests {
         assert_eq!(fall_damage(23.0), 20.0);
         assert_eq!(fall_damage(f32::NAN), 0.0);
         assert_eq!(fall_damage(f32::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn forgiveness_extends_the_safe_distance_and_slow_falling_removes_damage() {
+        assert_eq!(fall_damage_with(6.0, 0.0), 3.0);
+        assert_eq!(fall_damage_with(6.0, 2.0), 1.0);
+        assert_eq!(fall_damage_with(5.0, 2.0), 0.0);
+        assert_eq!(fall_damage_with(200.0, f32::INFINITY), 0.0);
+
+        let mut tracker = FallTracker::default();
+        tracker.update_with(20.0, Footing::Airborne, 3.0);
+        assert_eq!(tracker.update_with(10.0, Footing::Grounded, 3.0), 4.0);
     }
 
     #[test]

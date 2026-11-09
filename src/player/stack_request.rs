@@ -179,7 +179,7 @@ impl RequestContext<'_> {
 
         self.created = ItemStack {
             count: (self.rules.max_stack)(item).max(1),
-            ..*item
+            ..item.clone()
         };
         Ok(())
     }
@@ -237,7 +237,7 @@ impl RequestContext<'_> {
             container => self.inventory(container).and_then(|inventory| inventory.get(address.slot)),
         };
 
-        stack.copied().ok_or(StackError::InvalidSlot)
+        stack.cloned().ok_or(StackError::InvalidSlot)
     }
 
     fn store(&mut self, address: SlotAddress, stack: ItemStack) {

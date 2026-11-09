@@ -1,3 +1,5 @@
+pub mod durability;
+pub mod item_data;
 pub mod item_entity;
 pub mod item_registry;
 pub mod item_stack;

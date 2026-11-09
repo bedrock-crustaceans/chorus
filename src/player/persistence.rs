@@ -1,4 +1,5 @@
 use crate::entity::components::transform::Transform;
+use crate::item::item_data::ItemData;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::Level;
@@ -6,6 +7,8 @@ use crate::level::player_data::{PlayerData, StoredItem, StoredSlot, StoredSpawn,
 use crate::level::storage::LevelStorage;
 use crate::network::handler::play::PlayerConnectionMessage;
 use crate::player::PLAYER_EYE_HEIGHT;
+use crate::player::effect::Effects;
+use crate::player::experience::Experience;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::hunger::Hunger;
@@ -28,6 +31,8 @@ pub struct JoinState {
     pub health: Health,
     pub hunger: Hunger,
     pub spawn: Option<SpawnPoint>,
+    pub effects: Effects,
+    pub experience: Experience,
 }
 
 impl JoinState {
@@ -47,6 +52,8 @@ impl JoinState {
             health: Health::default(),
             hunger: Hunger::default(),
             spawn: None,
+            effects: Effects::default(),
+            experience: Experience::default(),
         }
     }
 
@@ -65,6 +72,8 @@ impl JoinState {
             health: data.vitals.health.map_or_else(Health::default, Health::with_current),
             hunger: Hunger::restored(data.vitals.food, data.vitals.saturation, data.vitals.exhaustion),
             spawn: data.spawn.map(SpawnPoint::from),
+            effects: Effects::restore(&data.effects),
+            experience: Experience::restored(&data.experience),
         }
     }
 }
@@ -89,12 +98,17 @@ pub(crate) fn restore_slots(slots: &[StoredSlot], inventory: &mut Inventory, ite
 
 fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<ItemStack> {
     let block_runtime_id = item.block.as_ref().and_then(|block| level.resolve_block_tag(block)).unwrap_or(0);
-    Some(ItemStack {
-        id: items.get(&item.name)?,
-        count: item.count as u16,
-        meta: item.damage.max(0) as u32,
-        block_runtime_id,
-    })
+    let data = item.tag.as_ref().map(ItemData::from_tag);
+    Some(
+        ItemStack {
+            id: items.get(&item.name)?,
+            count: item.count as u16,
+            meta: item.damage.max(0) as u32,
+            block_runtime_id,
+            data: None,
+        }
+        .with_data(data),
+    )
 }
 
 fn stored_item(stack: &ItemStack, items: &ItemRegistry, blocks: &BlockRegistry) -> Option<StoredItem> {
@@ -110,6 +124,7 @@ fn stored_item(stack: &ItemStack, items: &ItemRegistry, blocks: &BlockRegistry) 
         count: stack.count.min(i8::MAX as u16) as u8,
         damage: stack.meta as i16,
         block,
+        tag: stack.data.as_ref().map(|data| data.to_tag()),
     })
 }
 
@@ -127,9 +142,32 @@ pub(crate) fn stored_slots(inventory: &Inventory, items: &ItemRegistry, blocks: 
         .collect()
 }
 
-type Snapshotted<'a> = (&'a Transform, &'a DimensionId, &'a Gamemode, &'a PlayerInventory, &'a Health, &'a Hunger, Option<&'a SpawnPoint>);
+type Snapshotted<'a> = (
+    &'a Transform,
+    &'a DimensionId,
+    &'a Gamemode,
+    &'a PlayerInventory,
+    &'a Health,
+    &'a Hunger,
+    &'a Effects,
+    &'a Experience,
+    Option<&'a SpawnPoint>,
+);
 
-fn snapshot((transform, dimension, gamemode, inventory, health, hunger, spawn): Snapshotted, items: &ItemRegistry, blocks: &BlockRegistry) -> PlayerData {
+type Persisted = (
+    &'static PlayerIdentity,
+    &'static Transform,
+    &'static DimensionId,
+    &'static Gamemode,
+    &'static PlayerInventory,
+    &'static Health,
+    &'static Hunger,
+    &'static Effects,
+    &'static Experience,
+    Option<&'static SpawnPoint>,
+);
+
+fn snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn): Snapshotted, items: &ItemRegistry, blocks: &BlockRegistry) -> PlayerData {
     PlayerData {
         position: transform.position,
         rotation: transform.rotation,
@@ -146,6 +184,8 @@ fn snapshot((transform, dimension, gamemode, inventory, health, hunger, spawn): 
             exhaustion: Some(hunger.exhaustion),
         },
         spawn: spawn.copied().map(StoredSpawn::from),
+        effects: effects.to_stored(),
+        experience: experience.to_stored(),
     }
 }
 
@@ -159,29 +199,31 @@ pub fn save_players(world: &mut World) {
     let Some(storage) = world.get_resource::<Level>().and_then(|level| level.storage().cloned()) else {
         return;
     };
-    let mut players = world.query::<(&PlayerIdentity, &Transform, &DimensionId, &Gamemode, &PlayerInventory, &Health, &Hunger, Option<&SpawnPoint>)>();
+    let mut players = world.query::<Persisted>();
     let (Some(items), Some(blocks)) = (world.get_resource::<ItemRegistry>(), world.get_resource::<BlockRegistry>()) else {
         return;
     };
-    for (identity, transform, dimension, gamemode, inventory, health, hunger, spawn) in players.iter(world) {
-        store(&storage, identity, &snapshot((transform, dimension, gamemode, inventory, health, hunger, spawn), items, blocks));
+    for (identity, transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn) in players.iter(world) {
+        store(
+            &storage,
+            identity,
+            &snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn), items, blocks),
+        );
     }
     storage.schedule_flush();
 }
 
-pub fn save_quitting_players(
-    mut quits: MessageReader<PlayerConnectionMessage>,
-    players: Query<(&PlayerIdentity, &Transform, &DimensionId, &Gamemode, &PlayerInventory, &Health, &Hunger, Option<&SpawnPoint>)>,
-    level: Res<Level>,
-    items: Res<ItemRegistry>,
-    blocks: Res<BlockRegistry>,
-) {
+pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionMessage>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>) {
     let Some(storage) = level.storage() else { return };
     let mut saved = false;
     for message in quits.read() {
         let PlayerConnectionMessage::Quit { entity, .. } = message else { continue };
-        if let Ok((identity, transform, dimension, gamemode, inventory, health, hunger, spawn)) = players.get(*entity) {
-            store(storage, identity, &snapshot((transform, dimension, gamemode, inventory, health, hunger, spawn), &items, &blocks));
+        if let Ok((identity, transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn)) = players.get(*entity) {
+            store(
+                storage,
+                identity,
+                &snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn), &items, &blocks),
+            );
             saved = true;
         }
     }
@@ -195,6 +237,7 @@ mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::r#impl::void::VoidGenerator;
+    use crate::level::player_data::StoredEffect;
     use crate::player::Player;
     use bevy_ecs::system::RunSystemOnce;
 
@@ -225,18 +268,24 @@ mod tests {
             count: 12,
             meta: 0,
             block_runtime_id: stone,
+            data: None,
         };
         let apple_stack = ItemStack {
             id: world.resource::<ItemRegistry>().get("minecraft:apple").unwrap(),
             count: 3,
             meta: 0,
             block_runtime_id: 0,
+            data: Some(Box::new(ItemData {
+                damage: 9,
+                enchantments: vec![(17, 3)],
+                ..ItemData::default()
+            })),
         };
         let mut inventory = PlayerInventory::new();
-        inventory.main_mut().set(2, stone_stack);
-        inventory.main_mut().set(20, apple_stack);
-        inventory.offhand_mut().set(0, apple_stack);
-        inventory.armor_mut().set(1, apple_stack);
+        inventory.main_mut().set(2, stone_stack.clone());
+        inventory.main_mut().set(20, apple_stack.clone());
+        inventory.offhand_mut().set(0, apple_stack.clone());
+        inventory.armor_mut().set(1, apple_stack.clone());
         inventory.set_held_slot(2);
         let transform = Transform {
             position: Vec3::new(10.5, 80.62, -4.5),
@@ -244,6 +293,8 @@ mod tests {
             ..Transform::default()
         };
         let hunger = Hunger::restored(Some(9.0), Some(2.5), Some(1.25));
+        let mut experience = Experience::default();
+        experience.add_points(500);
         let spawn = SpawnPoint {
             dimension: 0,
             position: glam::IVec3::new(7, 65, -9),
@@ -259,6 +310,14 @@ mod tests {
             Health::with_current(7.5),
             hunger,
             spawn,
+            Effects::restore(&[StoredEffect {
+                id: 10,
+                amplifier: 1,
+                duration: 400,
+                show_particles: false,
+                ambient: true,
+            }]),
+            experience,
         ));
 
         assert!(storage.load_player(&identity.uuid().to_string()).unwrap().is_none());
@@ -278,6 +337,20 @@ mod tests {
         assert!(joined.inventory.main().get(0).unwrap().is_empty());
         assert_eq!(joined.health.current(), 7.5);
         assert_eq!(joined.spawn, Some(spawn));
+        assert_eq!(
+            (joined.experience.level(), joined.experience.points_in_level(), joined.experience.total()),
+            (experience.level(), experience.points_in_level(), 500)
+        );
+        assert_eq!(
+            joined.effects.to_stored(),
+            vec![StoredEffect {
+                id: 10,
+                amplifier: 1,
+                duration: 400,
+                show_particles: false,
+                ambient: true,
+            }]
+        );
         assert_eq!((joined.hunger.food, joined.hunger.saturation, joined.hunger.exhaustion), (9.0, 2.5, 1.25));
 
         let other = PlayerIdentity::new("Alex".into(), String::new(), None);
@@ -288,6 +361,8 @@ mod tests {
         assert_eq!(returning.gamemode, Gamemode::Creative);
         assert_eq!((fresh.health, fresh.hunger.food), (Health::default(), 20.0));
         assert!(fresh.inventory.main().slots().iter().all(ItemStack::is_empty));
+        assert!(fresh.effects.is_empty());
+        assert_eq!(fresh.experience, Experience::default());
 
         drop(world);
         drop(storage);
@@ -313,6 +388,7 @@ mod tests {
             count: 1,
             damage: 0,
             block: Some(block),
+            tag: None,
         };
         let stack = item_stack(&item, world.resource::<ItemRegistry>(), &level).unwrap();
         assert_eq!(Some(stack.block_runtime_id), world.resource::<BlockRegistry>().get_block_id("minecraft:light_gray_wool"));
@@ -333,6 +409,7 @@ mod tests {
                 count: 1,
                 damage: 0,
                 block: None,
+                tag: None,
             },
         };
         let mut inventory = Inventory::new(4);

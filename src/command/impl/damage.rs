@@ -5,7 +5,7 @@ use crate::player::health::{DamageIds, DamageRequest, DamageSource};
 use crate::values;
 use chorus_core::permission::PermissionLevel;
 
-const DAMAGE_CAUSES: CommandEnum = CommandEnum::new("DamageCause", values!["generic", "void", "fall"]);
+const DAMAGE_CAUSES: CommandEnum = CommandEnum::new("DamageCause", values!["generic", "void", "fall", "magic", "poison", "wither"]);
 
 pub const DAMAGE_COMMAND: CommandDefinition = CommandDefinition::new("damage", "Damages you", |context, args| {
     let amount = args.float("amount").ok_or("an amount is required.")?;

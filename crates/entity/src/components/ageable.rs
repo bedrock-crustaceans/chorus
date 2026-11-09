@@ -2,5 +2,5 @@ use bevy_ecs::prelude::Component;
 
 #[derive(Component, Default)]
 pub struct Ageable {
-    age: i32,
+    pub age: i32,
 }

@@ -1,9 +1,12 @@
 use crate::actor::kind::{ActorKind, KindAttribute, SpawnContext};
+use crate::actor::orb::ExperienceReward;
+use crate::player::health::Health;
 use bedrock::protocol::v662::enums::ActorFlags;
 use bevy_ecs::prelude::{Commands, Entity};
 
 const MOB_GRAVITY: f32 = 0.08;
 const MOB_DRAG: f32 = 0.98;
+const PIG_HEALTH: f32 = 10.0;
 
 pub const ARMOR_STAND_IDENTIFIER: &str = "minecraft:armor_stand";
 pub const PIG_IDENTIFIER: &str = "minecraft:pig";
@@ -13,7 +16,7 @@ fn spawn_armor_stand(commands: &mut Commands, context: SpawnContext) -> Entity {
 }
 
 fn spawn_pig(commands: &mut Commands, context: SpawnContext) -> Entity {
-    PIG.spawn_base(commands, &context).id()
+    PIG.spawn_base(commands, &context).insert((Health::new(PIG_HEALTH), ExperienceReward::new(1, 3))).id()
 }
 
 pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1.975, spawn_armor_stand)
@@ -32,8 +35,8 @@ pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
         KindAttribute {
             name: "minecraft:health",
             min: 0.0,
-            value: 10.0,
-            max: 10.0,
+            value: PIG_HEALTH,
+            max: PIG_HEALTH,
         },
         KindAttribute {
             name: "minecraft:movement",

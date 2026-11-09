@@ -44,8 +44,12 @@ impl Network {
             crate::chat::ChatPlugin,
             crate::player::health::HealthPlugin,
             crate::player::fall::FallPlugin,
+            crate::player::combat::CombatPlugin,
             crate::player::hunger::HungerPlugin,
             crate::player::food::FoodPlugin,
+            crate::player::effect::EffectPlugin,
+            crate::player::experience::ExperiencePlugin,
+            crate::player::wear::WearPlugin,
         ))
         .add_message::<PlayerInputMessage>()
         .add_message::<PlayerConnectionMessage>()

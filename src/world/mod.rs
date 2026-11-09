@@ -4,6 +4,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub mod announce;
+pub mod bed;
 pub mod behavior;
 pub mod blob_cache;
 pub mod block;
@@ -18,7 +19,7 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
-        app.add_plugins((behavior::BlockBehaviorPlugin, container::ContainerPlugin))
+        app.add_plugins((behavior::BlockBehaviorPlugin, container::ContainerPlugin, bed::BedPlugin))
             .add_message::<block::BlockActionMessage>()
             .add_message::<block::BlockEditRejected>()
             .init_resource::<chunks::ChunkSerializer>()
@@ -27,7 +28,9 @@ impl Plugin for WorldPlugin {
                 (
                     blob_cache::handle_cache_status.in_set(GameSet::Connection),
                     (time::advance_world_time, weather::advance_weather).chain().in_set(GameSet::World),
-                    (block::handle_block_actions, block::update_block_breaking).chain().in_set(GameSet::World),
+                    (block::handle_block_actions, block::consume_placed_items, block::wear_tools_on_break, block::update_block_breaking)
+                        .chain()
+                        .in_set(GameSet::World),
                     (
                         blob_cache::handle_blob_status,
                         chunks::update_chunk_order,

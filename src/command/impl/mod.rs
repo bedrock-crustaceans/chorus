@@ -22,6 +22,8 @@ commands! {
     kill::KILL_COMMAND,
     summon::SUMMON_COMMAND,
     damage::DAMAGE_COMMAND,
+    effect::EFFECT_COMMAND,
+    xp::XP_COMMAND,
     dimension::DIMENSION_COMMAND,
     tp::TP_COMMAND,
     transfer::TRANSFER_COMMAND,

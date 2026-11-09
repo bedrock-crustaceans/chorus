@@ -10,19 +10,22 @@ use crate::network::handler::PacketReceivedMessage;
 use crate::network::handler::form::{FormResponseMessage, handle_modal_form_response};
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
+use crate::player::effect::Effects;
+use crate::player::experience::{Experience, experience_attributes};
 use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::{Dead, Health, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::{MoveReview, MoveVerdict, MovementState};
-use crate::player::{PendingTeleport, Sneaking, resync};
+use crate::player::{PendingTeleport, PlayerFlags, resync};
 use crate::registry::command_registry::CommandRegistry;
 use crate::server::ServerState;
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
 use bedrock::protocol::v2168::enums::PlayerAuthInputData;
+use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Without};
 use glam::{Vec2, Vec3};
@@ -40,7 +43,7 @@ pub enum PlayerConnectionMessage {
 }
 
 pub fn on_enter_play(
-    mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed, &Health, &Hunger)>,
+    mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed, &Health, &Hunger, &Experience)>,
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
     world_state: Res<WorldState>,
@@ -52,7 +55,7 @@ pub fn on_enter_play(
         if ev.to != SessionState::Play {
             continue;
         }
-        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -89,7 +92,7 @@ pub fn on_enter_play(
         session.send(BedrockProtocol::UpdateAttributesPacket(
             UpdateAttributesPacket {
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                attribute_list: vec![
+                attribute_list: [
                     attribute("minecraft:movement", 0.0, f32::MAX, 0.1, 0.1),
                     attribute("minecraft:underwater_movement", 0.0, f32::MAX, 0.02, 0.02),
                     attribute("minecraft:lava_movement", 0.0, f32::MAX, 0.02, 0.02),
@@ -97,9 +100,10 @@ pub fn on_enter_play(
                     attribute("minecraft:player.hunger", 0.0, MAX_FOOD, hunger.food, MAX_FOOD),
                     attribute("minecraft:player.saturation", 0.0, MAX_FOOD, hunger.saturation, START_SATURATION),
                     attribute("minecraft:player.exhaustion", 0.0, 5.0, hunger.exhaustion, 0.0),
-                    attribute("minecraft:player.level", 0.0, 24791.0, 0.0, 0.0),
-                    attribute("minecraft:player.experience", 0.0, 1.0, 0.0, 0.0),
-                ],
+                ]
+                .into_iter()
+                .chain(experience_attributes(experience))
+                .collect(),
                 ticks_since_sim_started: 0,
             }
             .into(),
@@ -153,7 +157,8 @@ type PlayingActor = (
     &'static mut Session,
     &'static PlayerIdentity,
     Has<Dead>,
-    &'static mut Sneaking,
+    &'static mut PlayerFlags,
+    &'static Effects,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -172,7 +177,7 @@ pub fn handle_play(
     mut query: Query<PlayingActor>,
 ) {
     for ev in packet_reader.read() {
-        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut sneaking)) = query.get_mut(ev.entity) else {
+        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut flags, effects)) = query.get_mut(ev.entity) else {
             continue;
         };
 
@@ -183,6 +188,11 @@ pub fn handle_play(
         match &ev.packet {
             BedrockProtocol::PlayerActionPacket(packet) if matches!(packet.action, PlayerActionType::Respawn) => {
                 respawn_writer.write(RespawnRequestMessage { entity: ev.entity });
+            }
+            BedrockProtocol::PlayerActionPacket(packet) => {
+                let mut next = *flags;
+                next.apply_action(&packet.action);
+                flags.set_if_neq(next);
             }
             BedrockProtocol::PlayerAuthInputPacket(_) if dead => {}
             BedrockProtocol::PlayerAuthInputPacket(packet) => {
@@ -198,7 +208,15 @@ pub fn handle_play(
 
                 let limits = &server.movement;
                 if limits.enabled {
-                    let review = movement.review(&mut pending_teleport, limits, transform.position, new_position, server_state.tick(), gamemode.allows_flying());
+                    let review = movement.review(
+                        &mut pending_teleport,
+                        limits,
+                        transform.position,
+                        new_position,
+                        server_state.tick(),
+                        gamemode.allows_flying(),
+                        effects.move_allowance(),
+                    );
                     match review {
                         MoveReview::AwaitingTeleport => continue,
                         MoveReview::Verdict(MoveVerdict::Accepted) => {}
@@ -234,11 +252,9 @@ pub fn handle_play(
                 } else {
                     None
                 };
-                if has(PlayerAuthInputData::StopSneaking) {
-                    sneaking.0 = false;
-                } else if has(PlayerAuthInputData::StartSneaking) || has(PlayerAuthInputData::Sneaking) {
-                    sneaking.0 = true;
-                }
+                let mut next = *flags;
+                next.apply_input(has);
+                flags.set_if_neq(next);
                 let jumped = has(PlayerAuthInputData::StartJumping);
                 if sprinting.is_some() || jumped {
                     input_writer.write(PlayerInputMessage::Actions { entity: ev.entity, sprinting, jumped });

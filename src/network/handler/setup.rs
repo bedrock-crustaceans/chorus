@@ -125,6 +125,8 @@ pub fn on_enter_setup(
             health,
             hunger,
             spawn,
+            effects,
+            experience,
         } = JoinState::for_player(identity, &level, &items, Gamemode::from_id(world_state.default_gamemode).unwrap_or_default());
         send_start_game(&actor, gamemode, &world_state, position, rotation, dimension, level.spawn, player_properties, &mut session);
         crate::world::time::send_time(&world_state, &mut session);
@@ -145,6 +147,8 @@ pub fn on_enter_setup(
             inventory,
             health,
             hunger,
+            effects,
+            experience,
         ));
         if let Some(spawn) = spawn {
             commands.entity(ev.entity).insert(spawn);

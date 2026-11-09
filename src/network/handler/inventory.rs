@@ -169,15 +169,20 @@ pub fn handle_inventory_packets(
 
                 writer.write(InventoryMessage::HeldItemChanged { entity: ev.entity, slot });
 
-                let claimed = ItemStack {
-                    id: packet.item.id,
-                    count: packet.item.stack_size,
-                    meta: packet.item.aux_value,
-                    block_runtime_id: packet.item.block_runtime_id as i32,
-                };
+                let claimed = ItemStack::from_network(
+                    packet.item.id,
+                    packet.item.stack_size,
+                    packet.item.aux_value,
+                    packet.item.block_runtime_id as i32,
+                    &packet.item.user_data_buffer,
+                );
 
-                let held = *inventory.held_item();
-                let matches_held = if claimed.is_empty() { held.is_empty() } else { claimed == held };
+                let held = inventory.held_item().clone();
+                let matches_held = if claimed.is_empty() {
+                    held.is_empty()
+                } else {
+                    claimed.count == held.count && claimed.is_same(&held)
+                };
                 if !matches_held {
                     send_held_item(&mut session, &inventory, actor);
                 }
@@ -233,7 +238,7 @@ pub fn handle_inventory_packets(
                     match apply_with_open(&mut inventory, open_inventory.as_deref_mut(), &actions, &rules) {
                         Ok(applied) => {
                             changed_open |= applied.touched.iter().any(|address| address.container == Container::Open);
-                            for (stack, randomly) in applied.drops.iter().copied() {
+                            for (stack, randomly) in applied.drops.iter().cloned() {
                                 writer.write(InventoryMessage::Dropped { entity: ev.entity, stack, randomly });
                             }
                             let held = SlotAddress::new(Container::Main, inventory.held_slot() as usize);
@@ -403,7 +408,7 @@ fn stack_at(inventory: &PlayerInventory, open: Option<&Inventory>, address: Slot
         Container::Cursor | Container::CreatedOutput => inventory.cursor(),
     };
 
-    (container.get(address.slot).copied().unwrap_or_else(ItemStack::air), container.stack_id(address.slot))
+    (container.get(address.slot).cloned().unwrap_or_else(ItemStack::air), container.stack_id(address.slot))
 }
 
 pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
@@ -412,7 +417,7 @@ pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
     }
 
     let cursor = inventory.cursor();
-    let item = cursor.get(0).copied().unwrap_or_else(ItemStack::air);
+    let item = cursor.get(0).cloned().unwrap_or_else(ItemStack::air);
     session.send(BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: ContainerID::PLAYER_ONLY_UI.0 as u32,
@@ -432,13 +437,33 @@ pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
 pub(crate) fn picked_item(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Option<ItemStack> {
     let permutation = blocks.get_permutation(block_id)?;
     let id = items.get(permutation.get_identifier())?;
+    let block_runtime_id = if permutation.get_identifier() == crate::block::block_id::BED { 0 } else { block_id };
 
     Some(ItemStack {
         id,
         count: 1,
         meta: 0,
-        block_runtime_id: block_id,
+        block_runtime_id,
+        data: None,
     })
+}
+
+pub(crate) fn send_slot(session: &mut Session, inventory: &PlayerInventory, container: ContainerID, slot: usize) {
+    let source = container_of(inventory, &container);
+    let item = source.get(slot).cloned().unwrap_or_else(ItemStack::air);
+    session.send(BedrockProtocol::InventorySlotPacket(
+        InventorySlotPacket {
+            container_id: container.0 as u32,
+            slot: slot as u32,
+            container_name_data: Some(FullContainerName {
+                container: ContainerEnumName::AnvilInputContainer,
+                dynamic_id: None,
+            }),
+            storage_item: Some(ItemStack::air().to_descriptor(None)),
+            item: item.to_descriptor((!item.is_empty()).then(|| source.stack_id(slot))),
+        }
+        .into(),
+    ));
 }
 
 pub(crate) fn send_content(session: &mut Session, inventory: &PlayerInventory, container: ContainerID) {
@@ -448,7 +473,7 @@ pub(crate) fn send_content(session: &mut Session, inventory: &PlayerInventory, c
 pub(crate) fn send_inventory(session: &mut Session, inventory: &Inventory, container: ContainerID, name: ContainerEnumName) {
     let slots = (0..inventory.size())
         .map(|slot| {
-            let item = inventory.get(slot).copied().unwrap_or_else(ItemStack::air);
+            let item = inventory.get(slot).cloned().unwrap_or_else(ItemStack::air);
             item.to_descriptor((!item.is_empty()).then(|| inventory.stack_id(slot)))
         })
         .collect();

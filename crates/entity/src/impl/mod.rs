@@ -1,1 +1,1 @@
-mod mob;
+pub mod mob;

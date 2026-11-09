@@ -303,7 +303,7 @@ pub fn drop_broken_containers(
         }
 
         for stack in inventory.slots().iter().filter(|stack| !stack.is_empty()) {
-            spawn_item(&mut commands, &mut server_state, ItemEntity::new(*stack), position.as_vec3() + Vec3::splat(0.5), dimension);
+            spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack.clone()), position.as_vec3() + Vec3::splat(0.5), dimension);
         }
     }
 }
@@ -414,6 +414,7 @@ mod tests {
                 count: 12,
                 meta: 0,
                 block_runtime_id: 0,
+                data: None,
             },
         );
         inventory.set(
@@ -423,6 +424,11 @@ mod tests {
                 count: 64,
                 meta: 0,
                 block_runtime_id: stone_block,
+                data: Some(Box::new(crate::item::item_data::ItemData {
+                    damage: 4,
+                    lore: vec!["line".to_string()],
+                    ..Default::default()
+                })),
             },
         );
 
@@ -450,6 +456,7 @@ mod tests {
                 count: 3,
                 meta: 0,
                 block_runtime_id: 0,
+                data: None,
             },
         );
 
