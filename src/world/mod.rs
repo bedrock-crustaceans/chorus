@@ -8,50 +8,61 @@ pub mod bed;
 pub mod behavior;
 pub mod blob_cache;
 pub mod block;
+pub mod bucket;
 pub mod chunks;
 pub mod tick_area;
 pub mod container;
+pub mod fluid;
+pub mod furnace;
 pub mod time;
 pub mod weather;
+pub mod workbench;
 
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
-        app.add_plugins((behavior::BlockBehaviorPlugin, container::ContainerPlugin, bed::BedPlugin))
-            .add_message::<block::BlockActionMessage>()
-            .add_message::<block::BlockEditRejected>()
-            .init_resource::<chunks::ChunkSerializer>()
-            .add_systems(
-                Tick,
+        app.add_plugins((
+            behavior::BlockBehaviorPlugin,
+            container::ContainerPlugin,
+            bed::BedPlugin,
+            bucket::BucketPlugin,
+            workbench::WorkbenchPlugin,
+            furnace::FurnacePlugin,
+        ))
+        .add_message::<block::BlockActionMessage>()
+        .add_message::<block::BlockEditRejected>()
+        .init_resource::<chunks::ChunkSerializer>()
+        .add_systems(
+            Tick,
+            (
+                blob_cache::handle_cache_status.in_set(GameSet::Connection),
+                (time::advance_world_time, weather::advance_weather).chain().in_set(GameSet::World),
+                (block::handle_block_actions, block::consume_placed_items, block::wear_tools_on_break, block::update_block_breaking)
+                    .chain()
+                    .in_set(GameSet::World),
                 (
-                    blob_cache::handle_cache_status.in_set(GameSet::Connection),
-                    (time::advance_world_time, weather::advance_weather).chain().in_set(GameSet::World),
-                    (block::handle_block_actions, block::consume_placed_items, block::wear_tools_on_break, block::update_block_breaking)
-                        .chain()
-                        .in_set(GameSet::World),
-                    (
-                        blob_cache::handle_blob_status,
-                        chunks::update_chunk_order,
-                        chunks::request_view_chunks,
-                        chunks::unload_distant_chunks,
-                        chunks::handle_sub_chunk_request,
-                    )
-                        .chain()
-                        .in_set(GameSet::Chunks),
-                ),
-            )
-            .add_systems(
-                Tick,
-                (
-                    block::resync_rejected_edits,
-                    block::broadcast_block_updates,
-                    block::broadcast_level_events,
-                    block::broadcast_level_sounds,
+                    blob_cache::handle_blob_status,
+                    chunks::update_chunk_order,
+                    chunks::request_view_chunks,
+                    chunks::unload_distant_chunks,
+                    chunks::handle_sub_chunk_request,
                 )
                     .chain()
-                    .in_set(TickSet::Last),
-            );
+                    .in_set(GameSet::Chunks),
+            ),
+        )
+        .add_systems(
+            Tick,
+            (
+                block::resync_rejected_edits,
+                block::broadcast_block_updates,
+                block::broadcast_level_events,
+                block::broadcast_level_sounds,
+            )
+                .chain()
+                .in_set(TickSet::Last),
+        );
     }
 }

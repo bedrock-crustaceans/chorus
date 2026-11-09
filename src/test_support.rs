@@ -217,7 +217,9 @@ mod tests {
     use crate::player::spawn::SpawnPoint;
     use crate::registry::command_registry::CommandResult;
     use crate::registry::item_registry::ItemRegistry;
-    use crate::world::container::{CHEST_SIZE, CONTAINER_WINDOW, ContainerStore, OpenContainer, chest_from_nbt, chest_to_nbt};
+    use crate::world::container::{
+        CHEST_SIZE, CONTAINER_WINDOW, ChestPair, ContainerKey, ContainerKind, ContainerStore, DOUBLE_CHEST_SIZE, OpenContainer, chest_pair, container_from_nbt, container_to_nbt,
+    };
     use bedrock::protocol::ProtoVersionPackets;
     use bedrock::protocol::v662::enums::SpawnPositionType;
     use bedrock::protocol::v662::enums::{ActorFlags, ContainerID, PlayerActionType, TextProcessingEventOrigin};
@@ -1299,22 +1301,35 @@ mod tests {
 
     const CHEST_POSITION: IVec3 = IVec3::new(2, GROUND_TOP + 1, 0);
 
-    fn place_chest(server: &mut TestServer, contents: &[(usize, ItemStack)]) {
-        let chest = server.block_id("minecraft:chest");
-        let mut inventory = Inventory::new(CHEST_SIZE);
+    fn place_container(server: &mut TestServer, kind: ContainerKind, position: IVec3, pair: Option<ChestPair>, contents: &[(usize, ItemStack)]) {
+        let block = server.block_id(kind.identifier());
+        let mut inventory = Inventory::new(if pair.is_some() { DOUBLE_CHEST_SIZE } else { CHEST_SIZE });
         for (slot, stack) in contents {
             inventory.set(*slot, stack.clone());
         }
-        let nbt = chest_to_nbt(CHEST_POSITION, &inventory, server.world().resource::<ItemRegistry>(), server.world().resource::<BlockRegistry>());
+        let nbt = container_to_nbt(kind, position, pair, &inventory, server.world().resource::<ItemRegistry>(), server.world().resource::<BlockRegistry>());
         let mut level = server.world_mut().resource_mut::<Level>();
         let dimension = level.dimension_mut(0).unwrap();
-        assert!(dimension.set_block(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, 0, chest));
-        assert!(dimension.set_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, nbt));
+        assert!(dimension.set_block(position.x, position.y, position.z, 0, block));
+        assert!(dimension.set_block_entity(position.x, position.y, position.z, nbt));
+    }
+
+    fn place_chest(server: &mut TestServer, contents: &[(usize, ItemStack)]) {
+        place_container(server, ContainerKind::Chest, CHEST_POSITION, None, contents);
+    }
+
+    fn saved_container(server: &TestServer, position: IVec3, size: usize) -> Option<Inventory> {
+        let nbt = server.level().dimension(0).unwrap().get_block_entity(position.x, position.y, position.z)?;
+        Some(container_from_nbt(nbt, size, server.world().resource::<ItemRegistry>(), server.level()))
     }
 
     fn saved_chest(server: &TestServer) -> Option<Inventory> {
-        let nbt = server.level().dimension(0).unwrap().get_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z)?;
-        Some(chest_from_nbt(nbt, server.world().resource::<ItemRegistry>(), server.level()))
+        saved_container(server, CHEST_POSITION, CHEST_SIZE)
+    }
+
+    fn open_at(server: &mut TestServer, client: &FakeClient, position: IVec3) {
+        use_item_on(server, client, position, FACE_UP, None);
+        server.tick(1);
     }
 
     fn use_item_on(server: &mut TestServer, client: &FakeClient, position: IVec3, face: i32, slot: Option<u8>) {
@@ -1331,8 +1346,7 @@ mod tests {
     }
 
     fn open_chest(server: &mut TestServer, client: &FakeClient) {
-        use_item_on(server, client, CHEST_POSITION, FACE_UP, None);
-        server.tick(1);
+        open_at(server, client, CHEST_POSITION);
     }
 
     fn is_viewing(server: &TestServer, client: &FakeClient) -> bool {
@@ -1340,7 +1354,12 @@ mod tests {
     }
 
     fn chest_stack_id(server: &TestServer, slot: usize) -> i32 {
-        server.world().resource::<ContainerStore>().get(&(0, CHEST_POSITION)).expect("chest is open").stack_id(slot)
+        server
+            .world()
+            .resource::<ContainerStore>()
+            .get(&ContainerKey::Block(0, CHEST_POSITION))
+            .expect("chest is open")
+            .stack_id(slot)
     }
 
     fn slot_info(container: ContainerEnumName, slot: i8, raw_id: i32) -> ItemStackRequestSlotInfo<BedrockProtocol> {
@@ -1539,7 +1558,7 @@ mod tests {
         server.tick(2);
 
         assert!(!is_viewing(&server, &bob));
-        assert!(server.world().resource::<ContainerStore>().get(&(0, CHEST_POSITION)).is_none());
+        assert!(server.world().resource::<ContainerStore>().get(&ContainerKey::Block(0, CHEST_POSITION)).is_none());
         assert_eq!(lid_events(&alice.drain(&mut server)), vec![0]);
     }
 
@@ -1600,6 +1619,424 @@ mod tests {
 
         let content = chest_content(&alice.drain(&mut server)).expect("the chest content is sent");
         assert_eq!(content[0], (apples.id, 8));
+    }
+
+    const SECOND_CHEST_POSITION: IVec3 = IVec3::new(3, GROUND_TOP + 1, 0);
+
+    fn face_player(server: &mut TestServer, client: &FakeClient, pitch: f32, yaw: f32) {
+        server.world_mut().get_mut::<Transform>(client.entity).unwrap().rotation = glam::Vec2::new(pitch, yaw);
+    }
+
+    fn place_by_hand(server: &mut TestServer, client: &FakeClient, kind: ContainerKind, position: IVec3) {
+        let block = server.block_id(kind.identifier());
+        give(server, client, 0, block);
+        let runtime = runtime_id(server, client);
+        client.send(server, equip_packet(runtime, 0, block));
+        use_item_on(server, client, position - IVec3::Y, FACE_UP, Some(0));
+        server.tick(1);
+    }
+
+    fn pair_at(server: &TestServer, position: IVec3) -> Option<ChestPair> {
+        server.level().dimension(0).unwrap().get_block_entity(position.x, position.y, position.z).and_then(chest_pair)
+    }
+
+    fn chest_with_facing(server: &TestServer, identifier: &str, facing: &str) -> i32 {
+        server
+            .world()
+            .resource::<BlockRegistry>()
+            .get_block_id_with_states(
+                identifier,
+                &[("minecraft:cardinal_direction", crate::block::state::block_state::BlockState::Enum(facing.to_string().into()))],
+            )
+            .expect("block with facing")
+    }
+
+    fn block_at(server: &TestServer, position: IVec3) -> Option<i32> {
+        server.level().get_block(0, position.x, position.y, position.z, 0)
+    }
+
+    fn actor_data_updates(packets: &[BedrockProtocol]) -> usize {
+        packets.iter().filter(|packet| matches!(packet, BedrockProtocol::BlockActorDataPacket(_))).count()
+    }
+
+    fn place_double_chest(server: &mut TestServer, lead_contents: &[(usize, ItemStack)]) {
+        let lead = ChestPair {
+            lead: true,
+            partner: SECOND_CHEST_POSITION,
+        };
+        let follower = ChestPair { lead: false, partner: CHEST_POSITION };
+        place_container(server, ContainerKind::Chest, CHEST_POSITION, Some(lead), lead_contents);
+        place_container(server, ContainerKind::Chest, SECOND_CHEST_POSITION, Some(follower), &[]);
+    }
+
+    #[test]
+    fn placed_chests_face_the_player_and_adjacent_ones_with_the_same_facing_pair_up() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        face_player(&mut server, &alice, 0.0, 0.0);
+
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+        assert_eq!(block_at(&server, CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "north")));
+        assert_eq!(pair_at(&server, CHEST_POSITION), None);
+        alice.drain(&mut server);
+
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+
+        assert_eq!(block_at(&server, SECOND_CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "north")));
+        assert_eq!(
+            pair_at(&server, CHEST_POSITION),
+            Some(ChestPair {
+                lead: true,
+                partner: SECOND_CHEST_POSITION
+            })
+        );
+        assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), Some(ChestPair { lead: false, partner: CHEST_POSITION }));
+        assert_eq!(actor_data_updates(&alice.drain(&mut server)), 2);
+    }
+
+    #[test]
+    fn chests_facing_different_ways_or_of_different_kinds_stay_single() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        face_player(&mut server, &alice, 0.0, 0.0);
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+
+        face_player(&mut server, &alice, 0.0, 180.0);
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        assert_eq!(block_at(&server, SECOND_CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "south")));
+        assert_eq!(pair_at(&server, CHEST_POSITION), None);
+        assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), None);
+
+        let third = SECOND_CHEST_POSITION + IVec3::X;
+        place_by_hand(&mut server, &alice, ContainerKind::TrappedChest, third);
+        assert_eq!(pair_at(&server, third), None);
+        assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), None);
+    }
+
+    #[test]
+    fn a_chest_that_already_holds_items_keeps_them_when_it_is_paired() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        face_player(&mut server, &alice, 0.0, 0.0);
+        let apples = stack_of(&server, "minecraft:apple", 6);
+        place_chest(&mut server, &[(2, apples.clone())]);
+        let facing = chest_with_facing(&server, "minecraft:chest", "north");
+        let nbt = server
+            .level()
+            .dimension(0)
+            .unwrap()
+            .get_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z)
+            .unwrap()
+            .clone();
+        let dimension = server.world_mut().resource_mut::<Level>().dimension_mut(0).unwrap().id();
+        let mut level = server.world_mut().resource_mut::<Level>();
+        let dimension = level.dimension_mut(dimension).unwrap();
+        dimension.set_block(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, 0, facing);
+        dimension.set_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, nbt);
+
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        alice.drain(&mut server);
+        open_at(&mut server, &alice, SECOND_CHEST_POSITION);
+
+        let content = chest_content(&alice.drain(&mut server)).expect("the double chest content is sent");
+        assert_eq!(content.len(), DOUBLE_CHEST_SIZE);
+        assert_eq!(content[2], (apples.id, 6));
+    }
+
+    #[test]
+    fn opening_either_half_of_a_double_chest_shows_all_54_slots_and_lifts_both_lids() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let apples = stack_of(&server, "minecraft:apple", 5);
+        let bread = stack_of(&server, "minecraft:bread", 3);
+        place_double_chest(&mut server, &[(0, apples.clone()), (30, bread.clone())]);
+        alice.drain(&mut server);
+
+        open_at(&mut server, &alice, SECOND_CHEST_POSITION);
+
+        let packets = alice.drain(&mut server);
+        let opened_at = packets.iter().find_map(|packet| match packet {
+            BedrockProtocol::ContainerOpenPacket(open) => Some((open.position.x, open.position.y, open.position.z)),
+            _ => None,
+        });
+        assert_eq!(opened_at, Some((CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z)));
+        let content = chest_content(&packets).expect("the content is sent");
+        assert_eq!(content.len(), DOUBLE_CHEST_SIZE);
+        assert_eq!(content[0], (apples.id, 5));
+        assert_eq!(content[30], (bread.id, 3));
+        assert_eq!(lid_events(&packets), vec![1, 1]);
+        assert_eq!(server.world().get::<OpenContainer>(alice.entity).unwrap().key(), ContainerKey::Block(0, CHEST_POSITION));
+    }
+
+    #[test]
+    fn items_moved_in_a_double_chest_are_saved_in_the_lead_half() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bread = stack_of(&server, "minecraft:bread", 3);
+        place_double_chest(&mut server, &[(30, bread.clone())]);
+        open_at(&mut server, &alice, CHEST_POSITION);
+        alice.drain(&mut server);
+
+        let source = slot_info(ContainerEnumName::LevelEntityContainer, 30, chest_stack_id(&server, 30));
+        alice.send(&mut server, take_request(2, source, slot_info(ContainerEnumName::HotbarContainer, 0, 0)));
+        server.tick(1);
+
+        assert_eq!(
+            server.world().get::<PlayerInventory>(alice.entity).unwrap().main().get(0),
+            Some(&ItemStack { count: 2, ..bread.clone() })
+        );
+        let saved = saved_container(&server, CHEST_POSITION, DOUBLE_CHEST_SIZE).unwrap();
+        assert_eq!(saved.get(30), Some(&ItemStack { count: 1, ..bread }));
+        assert!(pair_at(&server, CHEST_POSITION).is_some_and(|pair| pair.lead));
+    }
+
+    #[test]
+    fn breaking_the_follower_half_drops_its_half_and_leaves_a_single_chest() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Creative);
+        let apples = stack_of(&server, "minecraft:apple", 5);
+        let bread = stack_of(&server, "minecraft:bread", 3);
+        place_double_chest(&mut server, &[(0, apples.clone()), (30, bread)]);
+        open_at(&mut server, &bob, CHEST_POSITION);
+        bob.drain(&mut server);
+        let runtime = runtime_id(&server, &alice);
+
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::CreativeDestroyBlock, SECOND_CHEST_POSITION, FACE_UP));
+        server.tick(2);
+
+        assert_eq!(dropped_items(&mut server), 1);
+        assert_eq!(pair_at(&server, CHEST_POSITION), None);
+        assert!(
+            server
+                .level()
+                .dimension(0)
+                .unwrap()
+                .get_block_entity(SECOND_CHEST_POSITION.x, SECOND_CHEST_POSITION.y, SECOND_CHEST_POSITION.z)
+                .is_none()
+        );
+        assert_eq!(saved_chest(&server).unwrap().get(0), Some(&apples));
+        assert!(!is_viewing(&server, &bob));
+        assert!(actor_data_updates(&bob.drain(&mut server)) >= 1);
+    }
+
+    #[test]
+    fn breaking_the_lead_half_hands_the_other_half_to_the_survivor() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Creative);
+        let bread = stack_of(&server, "minecraft:bread", 3);
+        let apples = stack_of(&server, "minecraft:apple", 5);
+        place_double_chest(&mut server, &[(0, apples), (30, bread.clone())]);
+        let runtime = runtime_id(&server, &alice);
+
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::CreativeDestroyBlock, CHEST_POSITION, FACE_UP));
+        server.tick(2);
+
+        assert_eq!(dropped_items(&mut server), 1);
+        assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), None);
+        let survivor = saved_container(&server, SECOND_CHEST_POSITION, CHEST_SIZE).unwrap();
+        assert_eq!(survivor.get(3), Some(&bread));
+        alice.drain(&mut server);
+        open_at(&mut server, &alice, SECOND_CHEST_POSITION);
+        assert_eq!(chest_content(&alice.drain(&mut server)).expect("the single chest content is sent").len(), CHEST_SIZE);
+    }
+
+    #[test]
+    fn pairing_a_chest_somebody_has_open_closes_it_for_them() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        face_player(&mut server, &alice, 0.0, 0.0);
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+        open_at(&mut server, &bob, CHEST_POSITION);
+        assert!(is_viewing(&server, &bob));
+
+        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        server.tick(2);
+
+        assert!(!is_viewing(&server, &bob));
+    }
+
+    #[test]
+    fn a_trapped_chest_opens_like_a_chest() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let apples = stack_of(&server, "minecraft:apple", 5);
+        place_container(&mut server, ContainerKind::TrappedChest, CHEST_POSITION, None, &[(0, apples.clone())]);
+        alice.drain(&mut server);
+
+        open_chest(&mut server, &alice);
+
+        let packets = alice.drain(&mut server);
+        assert_eq!(chest_content(&packets).expect("content is sent")[0], (apples.id, 5));
+        assert_eq!(lid_events(&packets), vec![1]);
+    }
+
+    fn barrel_open_bit(server: &TestServer, position: IVec3) -> Option<bool> {
+        let block = block_at(server, position)?;
+        match server.world().resource::<BlockRegistry>().get_permutation(block)?.get_state_value("open_bit")? {
+            crate::block::state::block_state::BlockState::Bool(open) => Some(*open),
+            _ => None,
+        }
+    }
+
+    fn barrel_facing_direction(server: &TestServer, position: IVec3) -> Option<i32> {
+        let block = block_at(server, position)?;
+        match server.world().resource::<BlockRegistry>().get_permutation(block)?.get_state_value("facing_direction")? {
+            crate::block::state::block_state::BlockState::Int(facing) => Some(*facing),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_barrel_faces_the_player_opens_with_its_state_bit_and_keeps_its_items() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        face_player(&mut server, &alice, 80.0, 0.0);
+        place_by_hand(&mut server, &alice, ContainerKind::Barrel, CHEST_POSITION);
+        assert_eq!(barrel_facing_direction(&server, CHEST_POSITION), Some(1));
+        assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(false));
+        alice.drain(&mut server);
+
+        open_at(&mut server, &alice, CHEST_POSITION);
+        let packets = alice.drain(&mut server);
+        assert_eq!(chest_content(&packets).expect("content is sent").len(), CHEST_SIZE);
+        assert!(lid_events(&packets).is_empty());
+        assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(true));
+        assert_eq!(barrel_facing_direction(&server, CHEST_POSITION), Some(1));
+
+        let apples = stack_of(&server, "minecraft:apple", 4);
+        give_stack(&mut server, &alice, 5, apples.clone());
+        let source = slot_info(ContainerEnumName::HotbarContainer, 5, server.world().get::<PlayerInventory>(alice.entity).unwrap().main().stack_id(5));
+        alice.send(&mut server, take_request(4, source, slot_info(ContainerEnumName::LevelEntityContainer, 7, 0)));
+        alice.send(&mut server, close_packet());
+        server.tick(2);
+
+        assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(false));
+        let nbt = server.level().dimension(0).unwrap().get_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z).unwrap();
+        let nbtx::Value::Compound(tag) = nbt else { panic!("compound") };
+        assert_eq!(tag.get("id".as_bytes()), Some(&nbtx::Value::String("Barrel".into())));
+        assert_eq!(saved_container(&server, CHEST_POSITION, CHEST_SIZE).unwrap().get(7), Some(&apples));
+    }
+
+    #[test]
+    fn horizontal_barrels_face_back_at_the_player() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        face_player(&mut server, &alice, 0.0, 180.0);
+        place_by_hand(&mut server, &alice, ContainerKind::Barrel, CHEST_POSITION);
+        assert_eq!(barrel_facing_direction(&server, CHEST_POSITION), Some(3));
+    }
+
+    fn place_ender_chest(server: &mut TestServer) {
+        let ender = server.block_id("minecraft:ender_chest");
+        let mut level = server.world_mut().resource_mut::<Level>();
+        assert!(level.dimension_mut(0).unwrap().set_block(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, 0, ender));
+    }
+
+    #[test]
+    fn an_ender_chest_shows_the_players_own_inventory_and_saves_changes_to_it() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        let apples = stack_of(&server, "minecraft:apple", 5);
+        let bread = stack_of(&server, "minecraft:bread", 1);
+        place_ender_chest(&mut server);
+        server.world_mut().get_mut::<crate::player::inventory::EnderChest>(alice.entity).unwrap().0.set(1, apples.clone());
+        give_stack(&mut server, &alice, 0, bread.clone());
+        alice.drain(&mut server);
+        bob.drain(&mut server);
+
+        open_chest(&mut server, &alice);
+        let alice_packets = alice.drain(&mut server);
+        open_chest(&mut server, &bob);
+        let content = chest_content(&alice_packets).expect("content is sent");
+        assert_eq!(content.len(), CHEST_SIZE);
+        assert_eq!(content[1], (apples.id, 5));
+        assert_eq!(lid_events(&alice_packets), vec![1]);
+        assert!(chest_content(&bob.drain(&mut server)).expect("bob gets his own content").iter().all(|slot| *slot == (0, 0)));
+
+        let hotbar_id = server.world().get::<PlayerInventory>(alice.entity).unwrap().main().stack_id(0);
+        alice.send(
+            &mut server,
+            take_request(1, slot_info(ContainerEnumName::HotbarContainer, 0, hotbar_id), slot_info(ContainerEnumName::LevelEntityContainer, 3, 0)),
+        );
+        server.tick(1);
+
+        let ender = server.world().get::<crate::player::inventory::EnderChest>(alice.entity).unwrap();
+        assert_eq!(ender.0.get(3), Some(&bread));
+        assert!(server.world().get::<crate::player::inventory::EnderChest>(bob.entity).unwrap().0.get(3).unwrap().is_empty());
+        assert!(chest_content(&bob.drain(&mut server)).is_none(), "the other player's chest is unaffected");
+    }
+
+    #[test]
+    fn closing_the_last_ender_chest_viewer_closes_the_lid_and_releases_the_inventory() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_ender_chest(&mut server);
+        open_chest(&mut server, &alice);
+        alice.drain(&mut server);
+
+        alice.send(&mut server, close_packet());
+        server.tick(2);
+
+        assert!(!is_viewing(&server, &alice));
+        assert!(server.world().resource::<ContainerStore>().get(&ContainerKey::Ender(alice.entity)).is_none());
+        assert_eq!(lid_events(&alice.drain(&mut server)), vec![0]);
+    }
+
+    #[test]
+    fn dying_closes_the_open_chest() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_chest(&mut server, &[]);
+        open_chest(&mut server, &alice);
+        assert!(is_viewing(&server, &alice));
+
+        kill(&mut server, &alice);
+
+        assert!(!is_viewing(&server, &alice));
+    }
+
+    #[test]
+    fn leaving_with_a_barrel_open_closes_it() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_container(&mut server, ContainerKind::Barrel, CHEST_POSITION, None, &[]);
+        open_at(&mut server, &alice, CHEST_POSITION);
+        assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(true));
+
+        alice.disconnect(&mut server);
+        server.tick(1);
+
+        assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(false));
+    }
+
+    #[test]
+    fn broken_blocks_drop_the_plain_unlit_item() {
+        let server = TestServer::new();
+        let blocks = server.world().resource::<BlockRegistry>();
+        let items = server.world().resource::<ItemRegistry>();
+        let lit = blocks.get_block_id("minecraft:lit_furnace").unwrap();
+        let furnace = blocks.get_block_id("minecraft:furnace").unwrap();
+
+        let dropped = crate::network::handler::inventory::picked_item(blocks, items, lit).unwrap();
+
+        assert_eq!(dropped.id, items.get("minecraft:furnace").unwrap());
+        assert_eq!(dropped.block_runtime_id, furnace);
+        let open_barrel = blocks
+            .get_block_id_with_states(
+                "minecraft:barrel",
+                &[
+                    ("facing_direction", crate::block::state::block_state::BlockState::Int(3)),
+                    ("open_bit", crate::block::state::block_state::BlockState::Bool(true)),
+                ],
+            )
+            .unwrap();
+        let barrel = crate::network::handler::inventory::picked_item(blocks, items, open_barrel).unwrap();
+        assert_eq!(barrel.block_runtime_id, blocks.get_block_id("minecraft:barrel").unwrap());
     }
 
     fn flag_bits(items: &[bedrock::protocol::v662::types::DataItem<BedrockProtocol>]) -> Option<i64> {
@@ -2926,5 +3363,639 @@ mod tests {
             &descriptor.user_data_buffer,
         );
         assert_eq!(decoded, sword);
+    }
+
+    fn bucket_player(gamemode: Gamemode, identifier: &str) -> (TestServer, FakeClient) {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        *server.world_mut().get_mut::<Gamemode>(alice.entity).unwrap() = gamemode;
+        place(&mut server, &alice, Vec3::new(0.5, GROUND_TOP as f32 + 1.0, 0.5));
+        let bucket = stack_of(&server, identifier, 1);
+        give_stack(&mut server, &alice, 0, bucket);
+        (server, alice)
+    }
+
+    fn set_world_block(server: &mut TestServer, position: IVec3, block: i32) {
+        let mut level = server.world_mut().resource_mut::<Level>();
+        assert!(level.dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, block));
+    }
+
+    fn held_identifier(server: &TestServer, client: &FakeClient) -> String {
+        let held = server.world().get::<PlayerInventory>(client.entity).unwrap().held_item().id;
+        server.world().resource::<ItemRegistry>().identifier(held).unwrap().to_string()
+    }
+
+    fn fluid_in_world(server: &TestServer, position: IVec3) -> Option<crate::world::fluid::Fluid> {
+        let block = server.level().get_block(0, position.x, position.y, position.z, 0)?;
+        crate::world::fluid::fluid_at(server.world().resource::<BlockRegistry>(), block)
+    }
+
+    fn use_on(server: &mut TestServer, client: &FakeClient, position: IVec3, face: i32) {
+        use_item_on(server, client, position, face, None);
+        server.tick(1);
+    }
+
+    const POOL: IVec3 = IVec3::new(2, GROUND_TOP + 1, 2);
+
+    #[test]
+    fn a_survival_bucket_picks_up_a_source_and_places_it_back() {
+        use crate::world::fluid::{Fluid, FluidKind};
+        let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
+        let water = server.block_id("minecraft:water");
+        let air = server.block_id("minecraft:air");
+        set_world_block(&mut server, POOL, water);
+
+        use_on(&mut server, &alice, POOL, FACE_UP);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(air));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:water_bucket");
+
+        use_on(&mut server, &alice, POOL - IVec3::Y, FACE_UP);
+        assert_eq!(fluid_in_world(&server, POOL), Some(Fluid::source(FluidKind::Water)));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
+
+        server.tick(60);
+        assert_eq!(fluid_in_world(&server, POOL + IVec3::X), Some(Fluid { kind: FluidKind::Water, depth: 1 }));
+        assert_eq!(fluid_in_world(&server, POOL + IVec3::X * 3), Some(Fluid { kind: FluidKind::Water, depth: 3 }));
+    }
+
+    #[test]
+    fn a_creative_bucket_is_not_swapped() {
+        let (mut server, alice) = bucket_player(Gamemode::Creative, "minecraft:bucket");
+        let lava = server.block_id("minecraft:lava");
+        let air = server.block_id("minecraft:air");
+        set_world_block(&mut server, POOL, lava);
+        use_on(&mut server, &alice, POOL, FACE_UP);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(air));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
+
+        let lava_bucket = stack_of(&server, "minecraft:lava_bucket", 1);
+        give_stack(&mut server, &alice, 0, lava_bucket);
+        use_on(&mut server, &alice, POOL - IVec3::Y, FACE_UP);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(lava));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:lava_bucket");
+    }
+
+    #[test]
+    fn flowing_water_is_not_picked_up() {
+        use crate::world::fluid::{Fluid, FluidKind};
+        let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
+        let flowing = crate::world::fluid::fluid_block_id(server.world().resource::<BlockRegistry>(), Fluid { kind: FluidKind::Water, depth: 3 }).unwrap();
+        set_world_block(&mut server, POOL, flowing);
+        use_on(&mut server, &alice, POOL, FACE_UP);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(flowing));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
+    }
+
+    #[test]
+    fn clicking_the_air_raycasts_through_fluids_and_to_the_floor() {
+        use crate::network::handler::item_use::ItemUseKind;
+        use crate::world::fluid::{Fluid, FluidKind};
+        let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
+        server.world_mut().get_mut::<Transform>(alice.entity).unwrap().rotation = glam::Vec2::new(90.0, 0.0);
+        let spot = IVec3::new(0, GROUND_TOP + 1, 0);
+        let water = server.block_id("minecraft:water");
+        let air = server.block_id("minecraft:air");
+        set_world_block(&mut server, spot, water);
+
+        use_item(&mut server, &alice, ItemUseKind::Start);
+        server.tick(1);
+        assert_eq!(server.level().get_block(0, spot.x, spot.y, spot.z, 0), Some(air));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:water_bucket");
+
+        use_item(&mut server, &alice, ItemUseKind::Start);
+        server.tick(1);
+        assert_eq!(fluid_in_world(&server, spot), Some(Fluid::source(FluidKind::Water)));
+        assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
+    }
+
+    #[test]
+    fn water_from_a_bucket_turns_a_lava_source_into_obsidian() {
+        let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:water_bucket");
+        let lava = server.block_id("minecraft:lava");
+        let obsidian = server.block_id("minecraft:obsidian");
+        set_world_block(&mut server, POOL, lava);
+        use_on(&mut server, &alice, POOL - IVec3::Y, FACE_UP);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(lava), "a bucket does not replace the other fluid");
+        use_on(&mut server, &alice, POOL + IVec3::X - IVec3::Y, FACE_UP);
+        server.tick(40);
+        assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(obsidian));
+    }
+
+    const TABLE_POSITION: IVec3 = IVec3::new(2, GROUND_TOP + 1, 0);
+
+    fn place_workbench(server: &mut TestServer) {
+        let table = server.block_id("minecraft:crafting_table");
+        let mut level = server.world_mut().resource_mut::<Level>();
+        assert!(level.dimension_mut(0).unwrap().set_block(TABLE_POSITION.x, TABLE_POSITION.y, TABLE_POSITION.z, 0, table));
+    }
+
+    fn open_workbench(server: &mut TestServer, client: &FakeClient) {
+        use_item_on(server, client, TABLE_POSITION, FACE_UP, None);
+        server.tick(1);
+    }
+
+    fn table_recipe(server: &TestServer) -> u32 {
+        let items = server.world().resource::<ItemRegistry>();
+        let table = items.get("minecraft:crafting_table").unwrap();
+        items.recipes().iter().find(|recipe| recipe.output.id == table).unwrap().network_id
+    }
+
+    fn fill_grid(server: &mut TestServer, client: &FakeClient, slots: &[usize], stack: &ItemStack) {
+        let mut world = server.world_mut().entity_mut(client.entity);
+        let mut inventory = world.get_mut::<PlayerInventory>().unwrap();
+        for slot in slots {
+            inventory.craft_mut().set(*slot, stack.clone());
+        }
+    }
+
+    fn craft_request(server: &TestServer, client: &FakeClient, recipe: u32, times: i8, grid_slots: &[usize], consumed: i8, takes: i8) -> BedrockProtocol {
+        let inventory = server.world().get::<PlayerInventory>(client.entity).unwrap();
+        let mut actions = vec![ItemStackRequestActionType::CraftRecipe {
+            recipe_network_id: recipe,
+            number_of_requested_crafts: times,
+        }];
+        #[allow(deprecated)]
+        actions.push(ItemStackRequestActionType::CraftResults {
+            result_items: Vec::new(),
+            times_crafted: times,
+        });
+        for slot in grid_slots {
+            actions.push(ItemStackRequestActionType::Consume {
+                amount: consumed,
+                source: slot_info(ContainerEnumName::CraftingInputContainer, 32 + *slot as i8, inventory.craft().stack_id(*slot)),
+            });
+        }
+        actions.push(ItemStackRequestActionType::Take {
+            amount: takes,
+            source: slot_info(ContainerEnumName::CreatedOutputContainer, 50, 0),
+            destination: slot_info(ContainerEnumName::HotbarContainer, 0, 0),
+        });
+
+        BedrockProtocol::ItemStackRequestPacket(
+            ItemStackRequestPacket {
+                requests: vec![RequestsEntry {
+                    client_request_id: 9,
+                    actions,
+                    strings_to_filter: Vec::new(),
+                    strings_to_filter_origin: TextProcessingEventOrigin::Unknown,
+                }],
+            }
+            .into(),
+        )
+    }
+
+    fn request_succeeded(packets: &[BedrockProtocol]) -> bool {
+        packets.iter().any(|packet| match packet {
+            BedrockProtocol::ItemStackResponsePacket(response) => response.responses.iter().all(|info| matches!(info.result, ItemStackNetResult::Success)) && !response.responses.is_empty(),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn right_clicking_a_crafting_table_opens_the_workbench() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_workbench(&mut server);
+        alice.drain(&mut server);
+
+        open_workbench(&mut server, &alice);
+
+        let opened = alice
+            .drain(&mut server)
+            .iter()
+            .any(|packet| matches!(packet, BedrockProtocol::ContainerOpenPacket(open) if matches!(open.container_type, ContainerType::Workbench)));
+        assert!(opened);
+        assert!(server.world().get::<crate::world::workbench::OpenWorkbench>(alice.entity).is_some());
+    }
+
+    #[test]
+    fn crafting_consumes_the_grid_and_hands_over_the_output() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_workbench(&mut server);
+        open_workbench(&mut server, &alice);
+        let planks = stack_of(&server, "minecraft:oak_planks", 2);
+        fill_grid(&mut server, &alice, &[0, 1, 3, 4], &planks);
+        alice.drain(&mut server);
+        let recipe = table_recipe(&server);
+
+        let request = craft_request(&server, &alice, recipe, 1, &[0, 1, 3, 4], 1, 1);
+        alice.send(&mut server, request);
+        server.tick(1);
+
+        assert!(request_succeeded(&alice.drain(&mut server)));
+        let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
+        assert_eq!(inventory.main().get(0).map(|stack| stack.count), Some(1));
+        assert_eq!(inventory.main().get(0).map(|stack| stack.id), server.world().resource::<ItemRegistry>().get("minecraft:crafting_table"));
+        assert!(inventory.craft().slots().iter().filter(|stack| !stack.is_empty()).all(|stack| stack.count == 1));
+        assert_eq!(inventory.craft().slots().iter().filter(|stack| !stack.is_empty()).count(), 4);
+    }
+
+    #[test]
+    fn crafting_from_a_grid_that_does_not_match_is_refused() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_workbench(&mut server);
+        open_workbench(&mut server, &alice);
+        let planks = stack_of(&server, "minecraft:oak_planks", 1);
+        fill_grid(&mut server, &alice, &[0, 1, 3], &planks);
+        alice.drain(&mut server);
+        let recipe = table_recipe(&server);
+
+        let request = craft_request(&server, &alice, recipe, 1, &[0, 1, 3], 1, 1);
+        alice.send(&mut server, request);
+        server.tick(1);
+
+        assert!(!request_succeeded(&alice.drain(&mut server)));
+        let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
+        assert!(inventory.main().get(0).unwrap().is_empty());
+        assert_eq!(inventory.craft().slots().iter().filter(|stack| !stack.is_empty()).count(), 3);
+    }
+
+    #[test]
+    fn skipping_the_consumption_does_not_give_free_items() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_workbench(&mut server);
+        open_workbench(&mut server, &alice);
+        let planks = stack_of(&server, "minecraft:oak_planks", 1);
+        fill_grid(&mut server, &alice, &[0, 1, 3, 4], &planks);
+        alice.drain(&mut server);
+        let recipe = table_recipe(&server);
+
+        let request = craft_request(&server, &alice, recipe, 1, &[0, 1], 1, 1);
+        alice.send(&mut server, request);
+        server.tick(1);
+
+        assert!(!request_succeeded(&alice.drain(&mut server)));
+        let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
+        assert!(inventory.main().get(0).unwrap().is_empty());
+        assert_eq!(inventory.craft().slots().iter().filter(|stack| !stack.is_empty()).count(), 4);
+    }
+
+    #[test]
+    fn closing_the_workbench_returns_the_grid_to_the_inventory() {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_workbench(&mut server);
+        open_workbench(&mut server, &alice);
+        let planks = stack_of(&server, "minecraft:oak_planks", 3);
+        fill_grid(&mut server, &alice, &[0, 4], &planks);
+
+        alice.send(
+            &mut server,
+            BedrockProtocol::ContainerClosePacket(
+                ContainerClosePacket {
+                    container_id: crate::world::workbench::WORKBENCH_WINDOW,
+                    container_type: ContainerType::Workbench,
+                    server_initiated_close: false,
+                }
+                .into(),
+            ),
+        );
+        server.tick(1);
+
+        let inventory = server.world().get::<PlayerInventory>(alice.entity).unwrap();
+        assert!(inventory.craft().slots().iter().all(ItemStack::is_empty));
+        assert_eq!(inventory.main().get(0).map(|stack| stack.count), Some(6));
+        assert!(server.world().get::<crate::world::workbench::OpenWorkbench>(alice.entity).is_none());
+    }
+
+    fn give_item(server: &mut TestServer, client: &FakeClient, slot: usize, identifier: &str, count: u16) {
+        let stack = stack_of(server, identifier, count);
+        give_stack(server, client, slot, stack);
+    }
+
+    const FURNACE_POSITION: IVec3 = IVec3::new(2, GROUND_TOP + 1, 0);
+
+    fn place_furnace(server: &mut TestServer, kind: crate::world::furnace::FurnaceKind, lit: bool, state: &crate::world::furnace::FurnaceState) {
+        let block = server.block_id(kind.identifier(lit));
+        let nbt = crate::world::furnace::furnace_to_nbt(FURNACE_POSITION, kind, state, server.world().resource::<ItemRegistry>(), server.world().resource::<BlockRegistry>());
+        let mut level = server.world_mut().resource_mut::<Level>();
+        let dimension = level.dimension_mut(0).unwrap();
+        assert!(dimension.set_block(FURNACE_POSITION.x, FURNACE_POSITION.y, FURNACE_POSITION.z, 0, block));
+        assert!(dimension.set_block_entity(FURNACE_POSITION.x, FURNACE_POSITION.y, FURNACE_POSITION.z, nbt));
+    }
+
+    fn open_furnace(server: &mut TestServer, client: &FakeClient) {
+        use_item_on(server, client, FURNACE_POSITION, FACE_UP, None);
+        server.tick(1);
+    }
+
+    fn furnace_block_state(server: &TestServer) -> (crate::world::furnace::FurnaceKind, bool) {
+        let block = server.level().get_block(0, FURNACE_POSITION.x, FURNACE_POSITION.y, FURNACE_POSITION.z, 0).unwrap();
+        crate::world::furnace::furnace_block(server.world().resource::<BlockRegistry>(), block).expect("a furnace block")
+    }
+
+    fn furnace_slot(server: &TestServer, slot: usize) -> ItemStack {
+        let store = server.world().resource::<crate::world::furnace::FurnaceStore>();
+        store
+            .get(&crate::world::container::ContainerKey::Block(0, FURNACE_POSITION))
+            .expect("furnace is tracked")
+            .slots
+            .get(slot)
+            .cloned()
+            .unwrap()
+    }
+
+    fn furnace_stack_id(server: &TestServer, slot: usize) -> i32 {
+        let store = server.world().resource::<crate::world::furnace::FurnaceStore>();
+        store
+            .get(&crate::world::container::ContainerKey::Block(0, FURNACE_POSITION))
+            .expect("furnace is tracked")
+            .slots
+            .stack_id(slot)
+    }
+
+    fn saved_furnace(server: &TestServer) -> Option<crate::world::furnace::FurnaceState> {
+        let nbt = server.level().dimension(0).unwrap().get_block_entity(FURNACE_POSITION.x, FURNACE_POSITION.y, FURNACE_POSITION.z)?;
+        Some(crate::world::furnace::furnace_from_nbt(nbt, server.world().resource::<ItemRegistry>(), server.level()))
+    }
+
+    fn move_request(amount: i8, source: ItemStackRequestSlotInfo<BedrockProtocol>, destination: ItemStackRequestSlotInfo<BedrockProtocol>) -> BedrockProtocol {
+        BedrockProtocol::ItemStackRequestPacket(
+            ItemStackRequestPacket {
+                requests: vec![RequestsEntry {
+                    client_request_id: 11,
+                    actions: vec![ItemStackRequestActionType::Place { amount, source, destination }],
+                    strings_to_filter: Vec::new(),
+                    strings_to_filter_origin: TextProcessingEventOrigin::Unknown,
+                }],
+            }
+            .into(),
+        )
+    }
+
+    fn hotbar_to_furnace(server: &TestServer, client: &FakeClient, hotbar: usize, amount: i8, container: ContainerEnumName, slot: i8) -> BedrockProtocol {
+        let stack_id = server.world().get::<PlayerInventory>(client.entity).unwrap().main().stack_id(hotbar);
+        move_request(amount, slot_info(ContainerEnumName::HotbarContainer, hotbar as i8, stack_id), slot_info(container, slot, 0))
+    }
+
+    fn furnace_close_packet() -> BedrockProtocol {
+        BedrockProtocol::ContainerClosePacket(
+            ContainerClosePacket {
+                container_id: crate::world::furnace::FURNACE_WINDOW,
+                container_type: ContainerType::Furnace,
+                server_initiated_close: false,
+            }
+            .into(),
+        )
+    }
+
+    #[test]
+    fn right_clicking_a_furnace_opens_it_with_slots_and_progress() {
+        use crate::world::furnace::{FURNACE_WINDOW, FurnaceKind, FurnaceState};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let mut state = FurnaceState::new();
+        state.slots.set(0, stack_of(&server, "minecraft:iron_ore", 3));
+        state.slots.set(1, stack_of(&server, "minecraft:coal", 2));
+        place_furnace(&mut server, FurnaceKind::Furnace, false, &state);
+        alice.drain(&mut server);
+
+        open_furnace(&mut server, &alice);
+
+        let packets = alice.drain(&mut server);
+        assert!(
+            packets
+                .iter()
+                .any(|packet| matches!(packet, BedrockProtocol::ContainerOpenPacket(open) if open.container_id == FURNACE_WINDOW && matches!(open.container_type, ContainerType::Furnace)))
+        );
+        let slots: Vec<(u32, u16)> = packets
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::InventorySlotPacket(slot) if slot.container_id == FURNACE_WINDOW.0 as u32 => Some((slot.slot, slot.item.stack_size)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(slots, vec![(0, 3), (1, 2), (2, 0)]);
+        let data = packets.iter().filter(|packet| matches!(packet, BedrockProtocol::ContainerSetDataPacket(_))).count();
+        assert_eq!(data, 3);
+        assert!(server.world().get::<crate::world::furnace::OpenFurnace>(alice.entity).is_some());
+    }
+
+    #[test]
+    fn a_blast_furnace_and_a_smoker_open_with_their_own_window_type() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState};
+
+        for (kind, expected) in [(FurnaceKind::BlastFurnace, ContainerType::BlastFurnace), (FurnaceKind::Smoker, ContainerType::Smoker)] {
+            let mut server = TestServer::new();
+            let alice = server.connect("Alice");
+            place_furnace(&mut server, kind, false, &FurnaceState::new());
+            alice.drain(&mut server);
+
+            open_furnace(&mut server, &alice);
+
+            let opened = alice
+                .drain(&mut server)
+                .iter()
+                .any(|packet| matches!(packet, BedrockProtocol::ContainerOpenPacket(open) if std::mem::discriminant(&open.container_type) == std::mem::discriminant(&expected)));
+            assert!(opened);
+        }
+    }
+
+    #[test]
+    fn fuel_and_input_placed_through_requests_start_smelting_and_light_the_block() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_furnace(&mut server, FurnaceKind::Furnace, false, &FurnaceState::new());
+        give_item(&mut server, &alice, 0, "minecraft:iron_ore", 2);
+        give_item(&mut server, &alice, 1, "minecraft:coal", 1);
+        open_furnace(&mut server, &alice);
+        alice.drain(&mut server);
+
+        let ore = hotbar_to_furnace(&server, &alice, 0, 2, ContainerEnumName::FurnaceIngredientContainer, 0);
+        alice.send(&mut server, ore);
+        server.tick(1);
+        assert!(request_succeeded(&alice.drain(&mut server)));
+        assert_eq!(furnace_block_state(&server), (FurnaceKind::Furnace, false));
+
+        let coal = hotbar_to_furnace(&server, &alice, 1, 1, ContainerEnumName::FurnaceFuelContainer, 1);
+        alice.send(&mut server, coal);
+        server.tick(1);
+        assert!(request_succeeded(&alice.drain(&mut server)));
+        assert_eq!(furnace_block_state(&server), (FurnaceKind::Furnace, true));
+        assert!(furnace_slot(&server, 1).is_empty());
+
+        server.tick(10);
+        let progress: Vec<(i32, i32)> = alice
+            .drain(&mut server)
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::ContainerSetDataPacket(data) => Some((data.id, data.value)),
+                _ => None,
+            })
+            .collect();
+        assert!(progress.contains(&(0, 11)), "{progress:?}");
+        assert!(progress.contains(&(1, 1590)), "{progress:?}");
+
+        server.tick(189);
+        assert_eq!(furnace_slot(&server, 2).count, 1);
+        assert_eq!(furnace_slot(&server, 0).count, 1);
+        assert_eq!(furnace_slot(&server, 2).id, server.world().resource::<ItemRegistry>().get("minecraft:iron_ingot").unwrap());
+    }
+
+    #[test]
+    fn the_smelted_output_can_be_taken_but_nothing_can_be_put_in_its_slot() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let mut state = FurnaceState::new();
+        state.slots.set(2, stack_of(&server, "minecraft:iron_ingot", 3));
+        place_furnace(&mut server, FurnaceKind::Furnace, false, &state);
+        give_item(&mut server, &alice, 0, "minecraft:iron_ingot", 5);
+        open_furnace(&mut server, &alice);
+        alice.drain(&mut server);
+
+        let put = hotbar_to_furnace(&server, &alice, 0, 1, ContainerEnumName::FurnaceResultContainer, 2);
+        alice.send(&mut server, put);
+        server.tick(1);
+        assert!(!request_succeeded(&alice.drain(&mut server)));
+        assert_eq!(furnace_slot(&server, 2).count, 3);
+
+        let source = slot_info(ContainerEnumName::FurnaceResultContainer, 2, furnace_stack_id(&server, 2));
+        alice.send(&mut server, take_request(3, source, slot_info(ContainerEnumName::HotbarContainer, 4, 0)));
+        server.tick(1);
+
+        assert!(request_succeeded(&alice.drain(&mut server)));
+        assert!(furnace_slot(&server, 2).is_empty());
+        assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().main().get(4).map(|stack| stack.count), Some(3));
+    }
+
+    #[test]
+    fn only_fuel_goes_into_the_fuel_slot_and_only_smeltables_into_the_input() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_furnace(&mut server, FurnaceKind::BlastFurnace, false, &FurnaceState::new());
+        give_item(&mut server, &alice, 0, "minecraft:apple", 4);
+        give_item(&mut server, &alice, 1, "minecraft:sand", 4);
+        open_furnace(&mut server, &alice);
+        alice.drain(&mut server);
+
+        for (hotbar, container, slot) in [
+            (0, ContainerEnumName::FurnaceFuelContainer, 1),
+            (0, ContainerEnumName::BlastFurnaceIngredientContainer, 0),
+            (1, ContainerEnumName::BlastFurnaceIngredientContainer, 0),
+        ] {
+            let request = hotbar_to_furnace(&server, &alice, hotbar, 1, container, slot);
+            alice.send(&mut server, request);
+            server.tick(1);
+            assert!(!request_succeeded(&alice.drain(&mut server)));
+        }
+
+        assert!(furnace_slot(&server, 0).is_empty());
+        assert!(furnace_slot(&server, 1).is_empty());
+        assert_eq!(server.world().get::<PlayerInventory>(alice.entity).unwrap().main().get(0).map(|stack| stack.count), Some(4));
+    }
+
+    #[test]
+    fn closing_an_idle_furnace_saves_it_and_reopening_restores_it() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState, FurnaceStore};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        place_furnace(&mut server, FurnaceKind::Furnace, false, &FurnaceState::new());
+        give_item(&mut server, &alice, 0, "minecraft:sand", 6);
+        open_furnace(&mut server, &alice);
+        let request = hotbar_to_furnace(&server, &alice, 0, 6, ContainerEnumName::FurnaceIngredientContainer, 0);
+        alice.send(&mut server, request);
+        alice.send(&mut server, furnace_close_packet());
+        server.tick(2);
+
+        assert!(server.world().get::<crate::world::furnace::OpenFurnace>(alice.entity).is_none());
+        assert!(server.world().resource::<FurnaceStore>().is_empty());
+        assert_eq!(saved_furnace(&server).unwrap().slots.get(0).map(|stack| stack.count), Some(6));
+
+        alice.drain(&mut server);
+        open_furnace(&mut server, &alice);
+        let restored: Vec<u16> = alice
+            .drain(&mut server)
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::InventorySlotPacket(slot) if slot.slot == 0 => Some(slot.item.stack_size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(restored, vec![6]);
+    }
+
+    #[test]
+    fn a_furnace_keeps_burning_after_it_is_closed_and_goes_dark_when_done() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState, FurnaceStore};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let mut state = FurnaceState::new();
+        state.slots.set(0, stack_of(&server, "minecraft:iron_ore", 1));
+        state.slots.set(1, stack_of(&server, "minecraft:stick", 1));
+        place_furnace(&mut server, FurnaceKind::Furnace, false, &state);
+        open_furnace(&mut server, &alice);
+        alice.send(&mut server, furnace_close_packet());
+        server.tick(2);
+
+        assert_eq!(furnace_block_state(&server), (FurnaceKind::Furnace, true));
+        assert_eq!(server.world().resource::<FurnaceStore>().len(), 1);
+
+        server.tick(120);
+
+        assert_eq!(furnace_block_state(&server), (FurnaceKind::Furnace, false));
+        assert!(server.world().resource::<FurnaceStore>().is_empty());
+        let saved = saved_furnace(&server).unwrap();
+        assert_eq!(saved.slots.get(0).map(|stack| stack.count), Some(1));
+        assert!(saved.slots.get(1).unwrap().is_empty());
+        assert_eq!((saved.burn_time, saved.cook_time), (0, 98));
+    }
+
+    #[test]
+    fn a_burning_furnace_in_a_freshly_loaded_chunk_resumes() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState, FurnaceStore};
+
+        let mut server = TestServer::new();
+        let mut state = FurnaceState::new();
+        state.slots.set(0, stack_of(&server, "minecraft:iron_ore", 2));
+        state.burn_time = 30;
+        state.burn_duration = 100;
+        state.cook_time = 190;
+        place_furnace(&mut server, FurnaceKind::Smoker, true, &state);
+        server.world_mut().resource_mut::<FurnaceStore>().forget_known_chunks();
+
+        server.tick(25);
+        assert_eq!(server.world().resource::<FurnaceStore>().len(), 1);
+
+        server.tick(40);
+        assert!(server.world().resource::<FurnaceStore>().is_empty());
+        assert_eq!(furnace_block_state(&server), (FurnaceKind::Smoker, false));
+        assert_eq!(saved_furnace(&server).unwrap().slots.get(0).map(|stack| stack.count), Some(2));
+    }
+
+    #[test]
+    fn breaking_a_furnace_drops_its_items_and_closes_it() {
+        use crate::world::furnace::{FurnaceKind, FurnaceState};
+
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        let bob = server.connect("Bob");
+        server.world_mut().entity_mut(alice.entity).insert(Gamemode::Creative);
+        let mut state = FurnaceState::new();
+        state.slots.set(0, stack_of(&server, "minecraft:sand", 4));
+        state.slots.set(2, stack_of(&server, "minecraft:glass", 2));
+        place_furnace(&mut server, FurnaceKind::Furnace, true, &state);
+        open_furnace(&mut server, &bob);
+        bob.drain(&mut server);
+        let runtime = runtime_id(&server, &alice);
+
+        alice.send(&mut server, action_packet(runtime, PlayerActionType::CreativeDestroyBlock, FURNACE_POSITION, FACE_UP));
+        server.tick(2);
+
+        assert_eq!(dropped_items(&mut server), 2);
+        assert!(saved_furnace(&server).is_none());
+        assert!(server.world().get::<crate::world::furnace::OpenFurnace>(bob.entity).is_none());
+        assert!(bob.drain(&mut server).iter().any(|packet| matches!(packet, BedrockProtocol::ContainerClosePacket(_))));
     }
 }

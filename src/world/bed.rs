@@ -20,7 +20,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::world::announce::player_spawn_changed;
 use crate::world::behavior::{BlockBehavior, BlockContext, BlockUpdates};
-use crate::world::block::{BlockPlaceMessage, is_replaceable};
+use crate::world::block::{BlockPlaceMessage, placement_free, resync_block};
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -81,26 +81,6 @@ impl BedState {
         let offset = head_offset(self.direction);
         if self.head { (position - offset, position) } else { (position, position + offset) }
     }
-}
-
-fn resync_block(level: &Level, dimension: i32, position: IVec3, writer: &mut MessageWriter<BlockUpdatedMessage>) {
-    if let Some(block_id) = level.get_block(dimension, position.x, position.y, position.z, 0) {
-        writer.write(BlockUpdatedMessage {
-            dimension_id: dimension,
-            x: position.x,
-            y: position.y,
-            z: position.z,
-            layer: 0,
-            block_id,
-        });
-    }
-}
-
-fn placement_free(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
-    let air_id = registry.get_block_id("minecraft:air").unwrap_or(0);
-    level
-        .get_block(dimension, position.x, position.y, position.z, 0)
-        .is_some_and(|existing| existing == air_id || is_replaceable(registry, existing))
 }
 
 pub fn is_bed(registry: &BlockRegistry, block_id: i32) -> bool {

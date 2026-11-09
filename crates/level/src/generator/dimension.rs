@@ -14,6 +14,21 @@ use crate::storage::{LevelStorage, StorageResult, spawn_io};
 use chorus_core::config::ChunkSaving;
 use crossbeam_channel::{Receiver, Sender};
 
+const MAX_CHUNK_EVENTS: usize = 65536;
+const MAX_FAILED_SAVES: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChunkEvent {
+    Loaded(i32, i32),
+    Unloaded(i32, i32),
+}
+
+pub struct UnloadReport {
+    pub unloaded: usize,
+    pub saved: usize,
+    pub remaining: usize,
+}
+
 pub trait Generator: Send + Sync + Sized + 'static {
     type Terminal: Phase<Self, Output = Chunk>;
 
@@ -142,6 +157,9 @@ pub struct Dimension {
     cold_order: VecDeque<(i32, i32)>,
     cold_capacity: usize,
     chunk_cache: f64,
+    events: Vec<ChunkEvent>,
+    events_base: u64,
+    failed_saves: HashSet<(i32, i32)>,
 }
 
 type LoadResult = (i32, i32, StorageResult<Option<Chunk>>);
@@ -177,6 +195,9 @@ impl Dimension {
             cold_order: VecDeque::new(),
             cold_capacity: 0,
             chunk_cache: 0.0,
+            events: Vec::new(),
+            events_base: 0,
+            failed_saves: HashSet::new(),
         }
     }
 
@@ -204,6 +225,24 @@ impl Dimension {
 
     pub fn take_ticking_chunks(&mut self) -> Vec<(i32, i32)> {
         std::mem::take(&mut self.ticking)
+    }
+
+    fn record(&mut self, event: ChunkEvent) {
+        if self.events.len() >= MAX_CHUNK_EVENTS {
+            let drop = self.events.len() / 2;
+            self.events.drain(..drop);
+            self.events_base += drop as u64;
+        }
+        self.events.push(event);
+    }
+
+    pub fn chunk_event_cursor(&self) -> u64 {
+        self.events_base + self.events.len() as u64
+    }
+
+    pub fn chunk_events_since(&self, cursor: u64) -> Option<&[ChunkEvent]> {
+        let start = usize::try_from(cursor.checked_sub(self.events_base)?).ok()?;
+        self.events.get(start..)
     }
 
     pub fn set_pending_ticks(&mut self, x: i32, z: i32, ticks: Vec<PendingTick>) {
@@ -311,10 +350,13 @@ impl Dimension {
         match storage.save_chunk(self.dimension_type, chunk, self.current_tick) {
             Ok(()) => {
                 Arc::make_mut(chunk).mark_saved();
+                self.failed_saves.remove(&position);
                 true
             }
             Err(err) => {
-                error!("failed to save chunk ({}, {}) in {}: {err}", position.0, position.1, self.name());
+                if self.failed_saves.len() < MAX_FAILED_SAVES && self.failed_saves.insert(position) {
+                    error!("failed to save chunk ({}, {}) in {}, keeping it loaded: {err}", position.0, position.1, self.name());
+                }
                 false
             }
         }
@@ -399,7 +441,10 @@ impl Dimension {
                     if !chunk.pending_ticks().is_empty() && !self.chunks.contains_key(&(x, z)) {
                         self.ticking.push((x, z));
                     }
-                    self.chunks.entry((x, z)).or_insert_with(|| Arc::new(chunk));
+                    if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
+                        entry.insert(Arc::new(chunk));
+                        self.record(ChunkEvent::Loaded(x, z));
+                    }
                     self.persist.remove(&(x, z));
                     generated.push((x, z));
                 }
@@ -426,6 +471,7 @@ impl Dimension {
                         chunk.mark_dirty();
                     }
                     self.chunks.insert((x, z), Arc::new(chunk));
+                    self.record(ChunkEvent::Loaded(x, z));
                     generated.push((x, z));
                 }
                 Err(failure) => error!("failed to generate chunk ({x}, {z}) in {}: {failure}", self.name()),
@@ -436,39 +482,56 @@ impl Dimension {
     }
 
     pub fn unload_chunks(&mut self, keep: impl Fn(i32, i32) -> bool) -> usize {
+        let mut candidates: HashSet<(i32, i32)> = self.chunks.keys().copied().collect();
+        self.unload_candidates(&mut candidates, keep, usize::MAX).unloaded
+    }
+
+    pub fn unload_candidates(&mut self, candidates: &mut HashSet<(i32, i32)>, keep: impl Fn(i32, i32) -> bool, max_saves: usize) -> UnloadReport {
         if self.keep_loaded {
-            return 0;
+            return UnloadReport { unloaded: 0, saved: 0, remaining: 0 };
         }
         let persistent = self.storage.is_some();
-        let unloading: Vec<(i32, i32)> = self
-            .chunks
-            .iter()
-            .filter(|&(&(x, z), chunk)| !keep(x, z) && (persistent || !chunk.is_dirty()))
-            .map(|(&position, _)| position)
-            .collect();
-        let mut unloaded = 0;
-        let mut staged = false;
-        for position in unloading {
+        let mut report = UnloadReport { unloaded: 0, saved: 0, remaining: 0 };
+        let pending: Vec<(i32, i32)> = candidates.iter().copied().collect();
+        for position in pending {
+            let Some(chunk) = self.chunks.get(&position) else {
+                candidates.remove(&position);
+                continue;
+            };
+            if keep(position.0, position.1) || (!persistent && chunk.is_dirty()) {
+                candidates.remove(&position);
+                continue;
+            }
             self.snapshot_fluid_ticks(position);
             if self.chunks[&position].is_dirty() {
-                if !self.save_chunk(position) {
+                if report.saved >= max_saves {
+                    report.remaining += 1;
                     continue;
                 }
-                staged = true;
+                report.saved += 1;
+                if !self.save_chunk(position) {
+                    candidates.remove(&position);
+                    continue;
+                }
             }
+            candidates.remove(&position);
             if let Some(chunk) = self.chunks.remove(&position) {
                 self.keep_cold(position, chunk);
             }
             if let Some(fluids) = &mut self.fluids {
                 fluids.ticks.drop_chunk(position);
             }
+            self.failed_saves.remove(&position);
             self.unloaded.push(position);
-            unloaded += 1;
+            self.record(ChunkEvent::Unloaded(position.0, position.1));
+            report.unloaded += 1;
         }
-        if staged && let Some(storage) = &self.storage {
+        if report.saved > 0
+            && let Some(storage) = &self.storage
+        {
             storage.schedule_flush();
         }
-        unloaded
+        report
     }
 
     pub fn retention_report(&self) -> String {
@@ -547,6 +610,10 @@ impl Dimension {
         for _ in 0..=ticks {
             self.tick_fluids();
         }
+    }
+
+    pub fn loaded_chunks(&self) -> impl Iterator<Item = ((i32, i32), &Chunk)> {
+        self.chunks.iter().map(|(&position, chunk)| (position, &**chunk))
     }
 
     pub fn get_chunk(&self, x: i32, z: i32) -> Option<&Chunk> {

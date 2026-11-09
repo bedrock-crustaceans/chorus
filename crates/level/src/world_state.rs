@@ -178,6 +178,7 @@ impl Weather {
         if cycle {
             count_down(&mut self.rain_time, &mut self.raining, RAIN_DURATION, CLEAR_DURATION, rng);
             count_down(&mut self.lightning_time, &mut self.thundering, THUNDER_DURATION, CLEAR_DURATION, rng);
+            self.thundering &= self.raining;
         }
         approach(&mut self.rain_level, self.raining);
         approach(&mut self.lightning_level, self.thundering);
@@ -295,6 +296,18 @@ mod tests {
         state.tick();
         assert_eq!(state.time, 2);
         assert_eq!(state.world_ticks, 2);
+    }
+
+    #[test]
+    fn thunder_never_starts_without_rain() {
+        let mut rng = StdRng::seed_from_u64(1);
+        let mut weather = Weather {
+            lightning_time: 1,
+            ..Weather::default()
+        };
+        weather.tick(true, &mut rng);
+        assert!(!weather.is_thundering());
+        assert_eq!(weather.lightning_level, 0.0);
     }
 
     #[test]

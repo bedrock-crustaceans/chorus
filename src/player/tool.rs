@@ -187,9 +187,23 @@ const PICKAXE_PARTS: [&str; 33] = [
 ];
 
 const IRON_ORES: [&str; 4] = ["diamond_ore", "emerald_ore", "gold_ore", "redstone_ore"];
-const IRON_BLOCKS: [&str; 4] = ["diamond_block", "emerald_block", "gold_block", "redstone_block"];
+const IRON_BLOCKS: [&str; 4] = ["diamond_block", "emerald_block", "gold_block", "raw_gold_block"];
 const DIAMOND_BLOCKS: [&str; 5] = ["obsidian", "crying_obsidian", "respawn_anchor", "ancient_debris", "netherite_block"];
-const STONE_BLOCKS: [&str; 3] = ["iron_block", "lapis_block", "raw_iron_block"];
+const STONE_BLOCKS: [&str; 4] = ["iron_block", "lapis_block", "raw_iron_block", "raw_copper_block"];
+const WOOD_PICKAXE_BLOCKS: [&str; 1] = ["redstone_block"];
+const NOT_PICKAXE_BLOCKS: [&str; 7] = [
+    "redstone_torch",
+    "unlit_redstone_torch",
+    "redstone_wall_torch",
+    "redstone_wire",
+    "redstone_lamp",
+    "lit_redstone_lamp",
+    "glowstone",
+];
+
+fn is_exact_pickaxe_block(name: &str) -> bool {
+    IRON_BLOCKS.contains(&name) || DIAMOND_BLOCKS.contains(&name) || STONE_BLOCKS.contains(&name) || WOOD_PICKAXE_BLOCKS.contains(&name)
+}
 
 fn matches_any(name: &str, parts: &[&str]) -> bool {
     parts.iter().any(|part| name.contains(part))
@@ -282,7 +296,7 @@ impl BlockTool {
                 requirement: None,
             });
         }
-        if matches_any(name, &PICKAXE_PARTS) {
+        if is_exact_pickaxe_block(name) || (!NOT_PICKAXE_BLOCKS.contains(&name) && matches_any(name, &PICKAXE_PARTS)) {
             let requirement = pickaxe_requirement(name);
             return Some(Self { kind: ToolKind::Pickaxe, requirement });
         }
@@ -395,6 +409,30 @@ mod tests {
         assert!(mining("minecraft:deepslate_diamond_ore", tool("minecraft:iron_pickaxe")).can_harvest);
         assert!(!mining("minecraft:obsidian", tool("minecraft:iron_pickaxe")).can_harvest);
         assert!(mining("minecraft:obsidian", tool("minecraft:diamond_pickaxe")).can_harvest);
+    }
+
+    #[test]
+    fn metal_and_gem_blocks_need_their_pickaxe() {
+        assert!(!mining("minecraft:iron_block", None).can_harvest);
+        assert!(!mining("minecraft:iron_block", tool("minecraft:wooden_pickaxe")).can_harvest);
+        assert!(mining("minecraft:iron_block", tool("minecraft:stone_pickaxe")).can_harvest);
+        assert_eq!(mining("minecraft:iron_block", tool("minecraft:iron_pickaxe")).speed, 6.);
+        assert!(!mining("minecraft:diamond_block", tool("minecraft:stone_pickaxe")).can_harvest);
+        assert!(mining("minecraft:diamond_block", tool("minecraft:iron_pickaxe")).can_harvest);
+        assert!(!mining("minecraft:netherite_block", tool("minecraft:iron_pickaxe")).can_harvest);
+        assert!(mining("minecraft:netherite_block", tool("minecraft:diamond_pickaxe")).can_harvest);
+        assert!(!mining("minecraft:ancient_debris", None).can_harvest);
+        assert!(!mining("minecraft:redstone_block", None).can_harvest);
+        assert!(mining("minecraft:redstone_block", tool("minecraft:wooden_pickaxe")).can_harvest);
+    }
+
+    #[test]
+    fn redstone_components_and_glowstone_break_by_hand() {
+        for block in ["minecraft:redstone_torch", "minecraft:redstone_wire", "minecraft:glowstone", "minecraft:redstone_lamp"] {
+            assert_eq!(mining(block, None), Mining { speed: 1., can_harvest: true }, "{block}");
+        }
+        assert!(!mining("minecraft:redstone_ore", None).can_harvest);
+        assert!(!mining("minecraft:lodestone", None).can_harvest);
     }
 
     #[test]

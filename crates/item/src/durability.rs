@@ -23,7 +23,12 @@ const ARMOR_MULTIPLIERS: [(&str, i32); 7] = [
     ("copper_", 11),
 ];
 
-const FIXED: [(&str, i32); 8] = [
+const FIXED: [(&str, i32); 13] = [
+    ("crossbow", 465),
+    ("mace", 500),
+    ("carrot_on_a_stick", 25),
+    ("warped_fungus_on_a_stick", 100),
+    ("brush", 64),
     ("shears", 238),
     ("bow", 384),
     ("flint_and_steel", 64),

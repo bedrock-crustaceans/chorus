@@ -13,7 +13,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::hunger::Hunger;
 use crate::player::identity::PlayerIdentity;
-use crate::player::inventory::{Inventory, PlayerInventory};
+use crate::player::inventory::{EnderChest, Inventory, PlayerInventory};
 use crate::player::spawn::SpawnPoint;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -28,6 +28,7 @@ pub struct JoinState {
     pub dimension: i32,
     pub gamemode: Gamemode,
     pub inventory: PlayerInventory,
+    pub ender_chest: EnderChest,
     pub health: Health,
     pub hunger: Hunger,
     pub spawn: Option<SpawnPoint>,
@@ -49,6 +50,7 @@ impl JoinState {
             dimension: 0,
             gamemode: default_gamemode,
             inventory: PlayerInventory::new(),
+            ender_chest: EnderChest::new(),
             health: Health::default(),
             hunger: Hunger::default(),
             spawn: None,
@@ -63,12 +65,15 @@ impl JoinState {
         restore_slots(&data.armor, inventory.armor_mut(), items, level);
         restore_slots(&data.offhand, inventory.offhand_mut(), items, level);
         inventory.set_held_slot(data.selected_slot);
+        let mut ender_chest = EnderChest::new();
+        restore_slots(&data.ender_chest, &mut ender_chest.0, items, level);
         Self {
             position: data.position,
             rotation: data.rotation,
             dimension: data.dimension,
             gamemode: Gamemode::from_id(data.gamemode).unwrap_or_default(),
             inventory,
+            ender_chest,
             health: data.vitals.health.map_or_else(Health::default, Health::with_current),
             hunger: Hunger::restored(data.vitals.food, data.vitals.saturation, data.vitals.exhaustion),
             spawn: data.spawn.map(SpawnPoint::from),
@@ -147,6 +152,7 @@ type Snapshotted<'a> = (
     &'a DimensionId,
     &'a Gamemode,
     &'a PlayerInventory,
+    Option<&'a EnderChest>,
     &'a Health,
     &'a Hunger,
     &'a Effects,
@@ -160,6 +166,7 @@ type Persisted = (
     &'static DimensionId,
     &'static Gamemode,
     &'static PlayerInventory,
+    Option<&'static EnderChest>,
     &'static Health,
     &'static Hunger,
     &'static Effects,
@@ -167,16 +174,26 @@ type Persisted = (
     Option<&'static SpawnPoint>,
 );
 
-fn snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn): Snapshotted, items: &ItemRegistry, blocks: &BlockRegistry) -> PlayerData {
+fn main_with_pending(inventory: &PlayerInventory, items: &ItemRegistry) -> Inventory {
+    let mut main = inventory.main().clone();
+    let pending = inventory.craft().slots().iter().chain(inventory.cursor().slots()).filter(|stack| !stack.is_empty());
+    for stack in pending {
+        main.add(stack.clone(), items.max_stack_size(stack.id));
+    }
+    main
+}
+
+fn snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, items: &ItemRegistry, blocks: &BlockRegistry) -> PlayerData {
     PlayerData {
         position: transform.position,
         rotation: transform.rotation,
         dimension: dimension.0,
         gamemode: gamemode.id(),
         selected_slot: inventory.held_slot(),
-        inventory: stored_slots(inventory.main(), items, blocks),
+        inventory: stored_slots(&main_with_pending(inventory, items), items, blocks),
         armor: stored_slots(inventory.armor(), items, blocks),
         offhand: stored_slots(inventory.offhand(), items, blocks),
+        ender_chest: ender_chest.map(|chest| stored_slots(&chest.0, items, blocks)).unwrap_or_default(),
         vitals: StoredVitals {
             health: Some(health.current()),
             food: Some(hunger.food),
@@ -203,11 +220,11 @@ pub fn save_players(world: &mut World) {
     let (Some(items), Some(blocks)) = (world.get_resource::<ItemRegistry>(), world.get_resource::<BlockRegistry>()) else {
         return;
     };
-    for (identity, transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn) in players.iter(world) {
+    for (identity, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in players.iter(world) {
         store(
             &storage,
             identity,
-            &snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn), items, blocks),
+            &snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), items, blocks),
         );
     }
     storage.schedule_flush();
@@ -218,11 +235,11 @@ pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionMessage>, 
     let mut saved = false;
     for message in quits.read() {
         let PlayerConnectionMessage::Quit { entity, .. } = message else { continue };
-        if let Ok((identity, transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn)) = players.get(*entity) {
+        if let Ok((identity, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn)) = players.get(*entity) {
             store(
                 storage,
                 identity,
-                &snapshot((transform, dimension, gamemode, inventory, health, hunger, effects, experience, spawn), &items, &blocks),
+                &snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), &items, &blocks),
             );
             saved = true;
         }
@@ -240,6 +257,39 @@ mod tests {
     use crate::level::player_data::StoredEffect;
     use crate::player::Player;
     use bevy_ecs::system::RunSystemOnce;
+
+    #[test]
+    fn cursor_and_crafting_grid_items_are_saved_in_the_main_inventory() {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        let items = world.resource::<ItemRegistry>();
+        let stack = |name: &str, count: u16| ItemStack {
+            id: items.get(name).unwrap(),
+            count,
+            meta: 0,
+            block_runtime_id: 0,
+            data: None,
+        };
+        let mut inventory = PlayerInventory::new();
+        inventory.main_mut().set(0, stack("minecraft:apple", 60));
+        inventory.craft_mut().set(1, stack("minecraft:apple", 10));
+        inventory.craft_mut().set(4, stack("minecraft:stick", 3));
+        inventory.cursor_mut().set(0, stack("minecraft:coal", 5));
+
+        let main = main_with_pending(&inventory, items);
+
+        let total = |name: &str| {
+            main.slots()
+                .iter()
+                .filter(|slot| slot.id == items.get(name).unwrap() && !slot.is_empty())
+                .map(|slot| slot.count)
+                .sum::<u16>()
+        };
+        assert_eq!(total("minecraft:apple"), 70);
+        assert_eq!(total("minecraft:stick"), 3);
+        assert_eq!(total("minecraft:coal"), 5);
+        assert_eq!(inventory.main().slots().iter().filter(|slot| !slot.is_empty()).count(), 1);
+    }
 
     #[test]
     fn players_round_trip_through_storage() {

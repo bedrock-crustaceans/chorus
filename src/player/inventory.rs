@@ -1,4 +1,5 @@
 use crate::item::item_stack::ItemStack;
+use crate::item::recipe::GRID_SIZE;
 use bevy_ecs::prelude::Component;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -141,12 +142,30 @@ impl Inventory {
     }
 }
 
+pub const ENDER_CHEST_SIZE: usize = 27;
+
+#[derive(Component, Clone)]
+pub struct EnderChest(pub Inventory);
+
+impl EnderChest {
+    pub fn new() -> Self {
+        Self(Inventory::new(ENDER_CHEST_SIZE))
+    }
+}
+
+impl Default for EnderChest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[derive(Component, Clone)]
 pub struct PlayerInventory {
     main: Inventory,
     offhand: Inventory,
     armor: Inventory,
     cursor: Inventory,
+    craft: Inventory,
 
     held_slot: u8,
 }
@@ -164,6 +183,7 @@ impl PlayerInventory {
             offhand: Inventory::new(OFFHAND_SIZE),
             armor: Inventory::new(ARMOR_SIZE),
             cursor: Inventory::new(CURSOR_SIZE),
+            craft: Inventory::new(GRID_SIZE),
 
             held_slot: 0,
         }
@@ -201,8 +221,16 @@ impl PlayerInventory {
         &mut self.cursor
     }
 
+    pub fn craft(&self) -> &Inventory {
+        &self.craft
+    }
+
+    pub fn craft_mut(&mut self) -> &mut Inventory {
+        &mut self.craft
+    }
+
     pub fn take_all(&mut self) -> Vec<ItemStack> {
-        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.cursor]
+        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.cursor, &mut self.craft]
             .into_iter()
             .flat_map(Inventory::take_all)
             .collect()
@@ -283,12 +311,13 @@ mod tests {
         inventory.armor_mut().set(1, stack(3, 1));
         inventory.offhand_mut().set(0, stack(4, 1));
         inventory.cursor_mut().set(0, stack(5, 2));
+        inventory.craft_mut().set(4, stack(6, 3));
 
         let mut taken = inventory.take_all();
         taken.sort_by_key(|stack| stack.id);
-        assert_eq!(taken, vec![stack(1, 5), stack(2, 64), stack(3, 1), stack(4, 1), stack(5, 2)]);
+        assert_eq!(taken, vec![stack(1, 5), stack(2, 64), stack(3, 1), stack(4, 1), stack(5, 2), stack(6, 3)]);
 
-        for container in [inventory.main(), inventory.armor(), inventory.offhand(), inventory.cursor()] {
+        for container in [inventory.main(), inventory.armor(), inventory.offhand(), inventory.cursor(), inventory.craft()] {
             assert!(container.slots().iter().all(ItemStack::is_empty));
             assert!((0..container.size()).all(|slot| container.stack_id(slot) == 0));
         }

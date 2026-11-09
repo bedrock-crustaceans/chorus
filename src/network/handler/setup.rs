@@ -122,6 +122,7 @@ pub fn on_enter_setup(
             dimension,
             gamemode,
             inventory,
+            ender_chest,
             health,
             hunger,
             spawn,
@@ -145,6 +146,7 @@ pub fn on_enter_setup(
             DimensionId(dimension),
             gamemode,
             inventory,
+            ender_chest,
             health,
             hunger,
             effects,
@@ -345,6 +347,7 @@ fn handle_request_chunk_radius(
 
     session.send_play_status(PlayStatus::PlayerSpawn, false);
 
+    session.send(BedrockProtocol::CraftingDataPacket(items.to_crafting_packet().into()));
     session.send(BedrockProtocol::CreativeContentPacket(items.to_creative_packet().into()));
 }
 

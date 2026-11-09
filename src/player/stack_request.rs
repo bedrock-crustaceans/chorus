@@ -1,4 +1,5 @@
 use crate::item::item_stack::ItemStack;
+use crate::item::recipe::{GRID_SIZE, MAX_CRAFTS, Recipe};
 use crate::player::inventory::{Inventory, PlayerInventory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -8,6 +9,7 @@ pub enum Container {
     Offhand,
     Cursor,
     Open,
+    Crafting,
     CreatedOutput,
 }
 
@@ -38,6 +40,8 @@ pub enum StackAction {
     Drop { amount: u16, source: SlotRef, randomly: bool },
     Destroy { amount: u16, source: SlotRef },
     CraftCreative { item: ItemStack },
+    CraftRecipe { recipe: Recipe, times: u16 },
+    Consume { amount: u16, source: SlotRef },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,12 +53,16 @@ pub enum StackError {
     DifferentItem,
     StackFull,
     NotAllowed,
+    RecipeMismatch,
 }
+
+pub type OpenAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 
 pub struct RequestRules<'a> {
     pub creative: bool,
     pub can_drop: bool,
     pub max_stack: &'a dyn Fn(&ItemStack) -> u16,
+    pub open_accepts: Option<OpenAccepts<'a>>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -75,6 +83,7 @@ pub fn apply_with_open(inventory: &mut PlayerInventory, open: Option<&mut Invent
         scratch: inventory.clone(),
         open: open.as_deref().cloned(),
         created: ItemStack::air(),
+        crafting: None,
         applied: Applied::default(),
         rules,
     };
@@ -82,6 +91,7 @@ pub fn apply_with_open(inventory: &mut PlayerInventory, open: Option<&mut Invent
     for action in actions {
         context.process(action)?;
     }
+    context.finish_crafting()?;
 
     *inventory = context.scratch;
     if let (Some(open), Some(scratch)) = (open, context.open) {
@@ -94,8 +104,14 @@ struct RequestContext<'a> {
     scratch: PlayerInventory,
     open: Option<Inventory>,
     created: ItemStack,
+    crafting: Option<PendingCraft>,
     applied: Applied,
     rules: &'a RequestRules<'a>,
+}
+
+/// What a recipe request still has to take out of the crafting grid, per slot.
+struct PendingCraft {
+    owed: [u16; GRID_SIZE],
 }
 
 impl RequestContext<'_> {
@@ -106,6 +122,60 @@ impl RequestContext<'_> {
             StackAction::Drop { amount, source, randomly } => self.drop(*amount, source, *randomly),
             StackAction::Destroy { amount, source } => self.destroy(*amount, source),
             StackAction::CraftCreative { item } => self.craft_creative(item),
+            StackAction::CraftRecipe { recipe, times } => self.craft_recipe(recipe, *times),
+            StackAction::Consume { amount, source } => self.consume(*amount, source),
+        }
+    }
+
+    fn craft_recipe(&mut self, recipe: &Recipe, times: u16) -> Result<(), StackError> {
+        if self.crafting.is_some() || times == 0 || times > MAX_CRAFTS {
+            return Err(StackError::InvalidAmount);
+        }
+
+        let grid = self.scratch.craft().slots();
+        if !recipe.matches(grid) {
+            return Err(StackError::RecipeMismatch);
+        }
+
+        let mut owed = [0; GRID_SIZE];
+        for (slot, stack) in grid.iter().enumerate().take(GRID_SIZE) {
+            if stack.is_empty() {
+                continue;
+            }
+            if stack.count < times {
+                return Err(StackError::RecipeMismatch);
+            }
+            owed[slot] = times;
+        }
+
+        self.created = recipe.output_times(times);
+        self.crafting = Some(PendingCraft { owed });
+        Ok(())
+    }
+
+    fn consume(&mut self, amount: u16, source: &SlotRef) -> Result<(), StackError> {
+        if source.address.container != Container::Crafting {
+            return Err(StackError::InvalidSlot);
+        }
+        let Some(pending) = self.crafting.as_ref() else {
+            return Err(StackError::RecipeMismatch);
+        };
+        if pending.owed.get(source.address.slot).is_none_or(|owed| *owed < amount) {
+            return Err(StackError::RecipeMismatch);
+        }
+
+        let stack = self.checked_source(source, amount)?;
+        self.store(source.address, remaining(stack, amount));
+        if let Some(pending) = self.crafting.as_mut() {
+            pending.owed[source.address.slot] -= amount;
+        }
+        Ok(())
+    }
+
+    fn finish_crafting(&self) -> Result<(), StackError> {
+        match &self.crafting {
+            Some(pending) if pending.owed.iter().any(|owed| *owed != 0) || !self.created.is_empty() => Err(StackError::RecipeMismatch),
+            _ => Ok(()),
         }
     }
 
@@ -124,6 +194,7 @@ impl RequestContext<'_> {
         if held.count.checked_add(amount).is_none_or(|total| total > max) {
             return Err(StackError::StackFull);
         }
+        self.check_accepts(destination.address, &moved)?;
 
         let source_stack = self.stack(source)?;
         self.store(source.address, remaining(source_stack, amount));
@@ -140,6 +211,8 @@ impl RequestContext<'_> {
         let second = self.stack(destination)?;
         self.check_id(source)?;
         self.check_id(destination)?;
+        self.check_accepts(source.address, &second)?;
+        self.check_accepts(destination.address, &first)?;
 
         self.store(source.address, second);
         self.store(destination.address, first);
@@ -197,6 +270,12 @@ impl RequestContext<'_> {
         Ok(stack)
     }
 
+    fn check_accepts(&self, address: SlotAddress, stack: &ItemStack) -> Result<(), StackError> {
+        let accepted = address.container != Container::Open || stack.is_empty() || self.rules.open_accepts.is_none_or(|accepts| accepts(address.slot, stack));
+
+        if accepted { Ok(()) } else { Err(StackError::NotAllowed) }
+    }
+
     fn check_id(&mut self, slot: &SlotRef) -> Result<(), StackError> {
         let address = slot.address;
         if address.container == Container::CreatedOutput || self.applied.touched.contains(&address) {
@@ -214,6 +293,7 @@ impl RequestContext<'_> {
             Container::Armor => Some(self.scratch.armor()),
             Container::Offhand => Some(self.scratch.offhand()),
             Container::Cursor => Some(self.scratch.cursor()),
+            Container::Crafting => Some(self.scratch.craft()),
             Container::Open => self.open.as_ref(),
             Container::CreatedOutput => None,
         }
@@ -225,6 +305,7 @@ impl RequestContext<'_> {
             Container::Armor => Some(self.scratch.armor_mut()),
             Container::Offhand => Some(self.scratch.offhand_mut()),
             Container::Cursor => Some(self.scratch.cursor_mut()),
+            Container::Crafting => Some(self.scratch.craft_mut()),
             Container::Open => self.open.as_mut(),
             Container::CreatedOutput => None,
         }
@@ -269,12 +350,14 @@ mod tests {
         creative: true,
         can_drop: true,
         max_stack: &|_| 64,
+        open_accepts: None,
     };
 
     const SURVIVAL: RequestRules = RequestRules {
         creative: false,
         can_drop: true,
         max_stack: &|_| 64,
+        open_accepts: None,
     };
 
     fn stack(id: i16, count: u16) -> ItemStack {
@@ -695,5 +778,37 @@ mod tests {
         };
 
         assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[action], &SURVIVAL), Err(StackError::DifferentItem));
+    }
+
+    #[test]
+    fn an_open_container_can_refuse_items_per_slot() {
+        let only_ones = |slot: usize, item: &ItemStack| slot != 2 && item.id == 1;
+        let rules = RequestRules {
+            open_accepts: Some(&only_ones),
+            ..SURVIVAL
+        };
+        let mut inventory = with_slot(0, stack(1, 10));
+        inventory.main_mut().set(1, stack(5, 10));
+        let mut chest = Inventory::new(3);
+
+        let place = |slot: usize, source: usize, inventory: &PlayerInventory, chest: &Inventory| StackAction::Place {
+            amount: 1,
+            source: main(source, inventory),
+            destination: open(slot, chest),
+        };
+
+        let wrong_item = place(0, 1, &inventory, &chest);
+        let wrong_slot = place(2, 0, &inventory, &chest);
+        let fits = place(0, 0, &inventory, &chest);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[wrong_item], &rules), Err(StackError::NotAllowed));
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[wrong_slot], &rules), Err(StackError::NotAllowed));
+        apply_with_open(&mut inventory, Some(&mut chest), &[fits], &rules).unwrap();
+        assert_eq!(chest.get(0), Some(&stack(1, 1)));
+
+        let swap = StackAction::Swap {
+            source: main(1, &inventory),
+            destination: open(0, &chest),
+        };
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[swap], &rules), Err(StackError::NotAllowed));
     }
 }

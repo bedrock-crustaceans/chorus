@@ -1,5 +1,7 @@
 use crate::durability::max_durability;
 use crate::item_stack::ItemStack;
+use crate::recipe::{self, Recipe};
+use crate::smelting::SmeltingTable;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::protocol::ProtoVersionPackets;
@@ -19,6 +21,8 @@ use tracing::{info, warn};
 const ITEM_PALETTE: &str = include_str!("../resources/item_palette.json");
 const CREATIVE_ITEMS: &str = include_str!("../resources/creative_items.json");
 const ITEM_COMPONENTS: &[u8] = include_bytes!("../resources/item_components.nbt");
+const RECIPES: &str = include_str!("../resources/recipes.json");
+const SMELTING: &str = include_str!("../resources/smelting.json");
 
 #[derive(Deserialize)]
 struct ItemPalette {
@@ -75,6 +79,9 @@ pub struct ItemRegistry {
 
     creative: CreativeContent,
     creative_keys: HashSet<(i16, u32, i32)>,
+
+    recipes: Vec<Recipe>,
+    smelting: SmeltingTable,
 }
 
 #[derive(Default)]
@@ -106,8 +113,15 @@ impl ItemRegistry {
         registry.load_items();
         registry.load_components();
         registry.load_creative();
+        registry.load_recipes();
+        registry.load_smelting();
 
-        info!("registered {} items, {} creative entries", registry.items.len(), registry.creative.contents.len());
+        info!(
+            "registered {} items, {} creative entries, {} recipes",
+            registry.items.len(),
+            registry.creative.contents.len(),
+            registry.recipes.len()
+        );
 
         commands.insert_resource(registry);
     }
@@ -197,6 +211,61 @@ impl ItemRegistry {
             .collect();
     }
 
+    fn block_runtime_ids(&self) -> HashMap<i16, i32> {
+        self.creative
+            .contents
+            .iter()
+            .filter(|content| content.item_instance.aux_value == 0 && content.item_instance.block_runtime_id != 0)
+            .rev()
+            .map(|content| (content.item_instance.id as i16, content.item_instance.block_runtime_id))
+            .collect()
+    }
+
+    fn load_smelting(&mut self) {
+        let block_runtime_ids = self.block_runtime_ids();
+        let resolve = |name: &str| self.index.get(name).copied();
+        let output = |id: i16, count: u16| ItemStack {
+            id,
+            count,
+            meta: 0,
+            block_runtime_id: block_runtime_ids.get(&id).copied().unwrap_or(0),
+            data: None,
+        };
+
+        match SmeltingTable::parse(SMELTING, &resolve, &output) {
+            Ok((table, skipped)) => {
+                if skipped > 0 {
+                    warn!("skipped {} smelting entries that use unknown items", skipped);
+                }
+                self.smelting = table;
+            }
+            Err(err) => warn!("failed to read the smelting table: {}", err),
+        }
+    }
+
+    fn load_recipes(&mut self) {
+        let block_runtime_ids = self.block_runtime_ids();
+
+        let resolve = |name: &str| self.index.get(name).copied();
+        let output = |id: i16, count: u16| ItemStack {
+            id,
+            count,
+            meta: 0,
+            block_runtime_id: block_runtime_ids.get(&id).copied().unwrap_or(0),
+            data: None,
+        };
+
+        match recipe::parse_recipes(RECIPES, &resolve, &output) {
+            Ok((recipes, skipped)) => {
+                if skipped > 0 {
+                    warn!("skipped {} recipes that use unknown items", skipped);
+                }
+                self.recipes = recipes;
+            }
+            Err(err) => warn!("failed to read the recipes: {}", err),
+        }
+    }
+
     fn describe(&self, entry: &CreativeItemEntry) -> Option<NetworkItemInstanceDescriptor> {
         let runtime_id = *self.index.get(&entry.id)?;
 
@@ -258,6 +327,22 @@ impl ItemRegistry {
         }
     }
 
+    pub fn smelting(&self) -> &SmeltingTable {
+        &self.smelting
+    }
+
+    pub fn recipes(&self) -> &[Recipe] {
+        &self.recipes
+    }
+
+    pub fn recipe(&self, network_id: u32) -> Option<&Recipe> {
+        self.recipes.get(network_id.checked_sub(1)? as usize)
+    }
+
+    pub fn to_crafting_packet(&self) -> <BedrockProtocol as ProtoVersionPackets>::CraftingDataPacket {
+        recipe::crafting_packet(&self.recipes, &|id| self.identifier(id).map(str::to_string))
+    }
+
     pub fn to_creative_packet(&self) -> <BedrockProtocol as ProtoVersionPackets>::CreativeContentPacket {
         CreativeContentPacket {
             groups: self.creative.groups.clone(),
@@ -315,6 +400,8 @@ mod tests {
         registry.load_items();
         registry.load_components();
         registry.load_creative();
+        registry.load_recipes();
+        registry.load_smelting();
         registry
     }
 
@@ -435,7 +522,51 @@ mod tests {
         assert_eq!(registry.max_stack_size(id("minecraft:diamond_pickaxe")), 1);
         assert_eq!(registry.max_stack_size(id("minecraft:iron_chestplate")), 1);
         assert_eq!(registry.max_stack_size(id("minecraft:apple")), 64);
+        assert_eq!(registry.max_stack_size(id("minecraft:lava_bucket")), 1);
+        assert_eq!(registry.max_stack_size(id("minecraft:bucket")), 16);
+        assert_eq!(registry.max_stack_size(id("minecraft:snowball")), 16);
+        assert_eq!(registry.max_stack_size(id("minecraft:crossbow")), 1);
         assert_eq!(registry.max_durability(id("minecraft:diamond_pickaxe")), Some(1561));
+    }
+
+    #[test]
+    fn every_recipe_loads_with_registered_items() {
+        let registry = registry();
+        let expected = RECIPES.lines().filter(|line| line.contains("\"type\"")).count();
+        assert_eq!(registry.recipes().len(), expected);
+
+        let ids: HashSet<i16> = registry.items().iter().map(|item| item.runtime_id).collect();
+        for (index, recipe) in registry.recipes().iter().enumerate() {
+            assert_eq!(recipe.network_id as usize, index + 1);
+            assert!(ids.contains(&recipe.output.id));
+            assert!(recipe.output.count > 0);
+            assert_eq!(registry.recipe(recipe.network_id).map(|found| found.network_id), Some(recipe.network_id));
+        }
+        assert!(registry.recipe(0).is_none());
+
+        let packet = registry.to_crafting_packet();
+        assert_eq!(packet.shaped_recipes.len() + packet.shapeless_recipes.len(), expected);
+    }
+
+    #[test]
+    fn crafting_a_table_needs_four_planks() {
+        let registry = registry();
+        let planks = registry.get("minecraft:oak_planks").unwrap();
+        let table = registry.get("minecraft:crafting_table").unwrap();
+        let recipe = registry.recipes().iter().find(|recipe| recipe.output.id == table).unwrap();
+        assert_ne!(recipe.output.block_runtime_id, 0);
+
+        let mut grid = vec![ItemStack::air(); recipe::GRID_SIZE];
+        for slot in [0, 1, 3, 4] {
+            grid[slot] = ItemStack {
+                id: planks,
+                count: 1,
+                ..ItemStack::default()
+            };
+        }
+        assert!(recipe.matches(&grid));
+        grid[4] = ItemStack::air();
+        assert!(!recipe.matches(&grid));
     }
 
     #[test]
@@ -448,5 +579,25 @@ mod tests {
         assert_eq!(item.count, 1);
         assert!(registry.creative_item(0).is_none());
         assert!(registry.creative_item(u32::MAX).is_none());
+    }
+
+    #[test]
+    fn every_smelting_entry_loads_with_registered_items() {
+        let registry = registry();
+        let recipes = SMELTING.lines().filter(|line| line.contains("\"group\"")).count();
+        let fuels = SMELTING.lines().filter(|line| line.contains("\"ticks\"")).count();
+        assert_eq!(registry.smelting().recipe_count(), recipes);
+        assert_eq!(registry.smelting().fuel_count(), fuels);
+
+        let id = |name: &str| registry.get(name).unwrap();
+        let glass = registry.smelting().recipe(id("minecraft:sand")).unwrap();
+        assert_eq!(glass.output.id, id("minecraft:glass"));
+        assert_ne!(glass.output.block_runtime_id, 0);
+        assert_eq!(registry.smelting().fuel(id("minecraft:coal")).map(|fuel| fuel.ticks), Some(1600));
+        assert_eq!(
+            registry.smelting().fuel(id("minecraft:lava_bucket")).and_then(|fuel| fuel.remainder.as_ref()).map(|stack| stack.id),
+            Some(id("minecraft:bucket"))
+        );
+        assert!(registry.smelting().fuel(id("minecraft:stone")).is_none());
     }
 }

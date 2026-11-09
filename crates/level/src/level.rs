@@ -330,6 +330,16 @@ impl Level {
     }
 
     #[expect(clippy::too_many_arguments)]
+    pub fn set_block_keeping_entity(&mut self, dim: i32, x: i32, y: i32, z: i32, layer: usize, block_id: i32, writer: &mut MessageWriter<BlockUpdatedMessage>) -> bool {
+        let entity = self.get_block_entity(dim, x, y, z).cloned();
+        let changed = self.set_block(dim, x, y, z, layer, block_id, writer);
+        if changed && let Some(entity) = entity {
+            self.set_block_entity(dim, x, y, z, entity);
+        }
+        changed
+    }
+
+    #[expect(clippy::too_many_arguments)]
     pub fn set_block(&mut self, dim: i32, x: i32, y: i32, z: i32, layer: usize, block_id: i32, writer: &mut MessageWriter<BlockUpdatedMessage>) -> bool {
         let changed = match self.dimension_mut(dim) {
             Some(d) => d.set_block(x, y, z, layer, block_id),

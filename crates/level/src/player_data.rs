@@ -137,6 +137,7 @@ pub struct PlayerData {
     pub inventory: Vec<StoredSlot>,
     pub armor: Vec<StoredSlot>,
     pub offhand: Vec<StoredSlot>,
+    pub ender_chest: Vec<StoredSlot>,
     pub vitals: StoredVitals,
     pub spawn: Option<StoredSpawn>,
     pub effects: Vec<StoredEffect>,
@@ -277,6 +278,7 @@ impl PlayerData {
         tag.insert("Inventory".into(), slots_to_nbt(&self.inventory));
         tag.insert("Armor".into(), slots_to_nbt(&self.armor));
         tag.insert("Offhand".into(), slots_to_nbt(&self.offhand));
+        tag.insert("EnderChestInventory".into(), slots_to_nbt(&self.ender_chest));
         tag.insert("Attributes".into(), self.vitals.to_nbt());
         if !self.effects.is_empty() {
             tag.insert("ActiveEffects".into(), effects_to_nbt(&self.effects));
@@ -304,6 +306,7 @@ impl PlayerData {
             inventory: slots_from_nbt(tag, "Inventory"),
             armor: slots_from_nbt(tag, "Armor"),
             offhand: slots_from_nbt(tag, "Offhand"),
+            ender_chest: slots_from_nbt(tag, "EnderChestInventory"),
             vitals: StoredVitals::from_nbt(tag),
             spawn: StoredSpawn::from_nbt(tag),
             effects: effects_from_nbt(tag),
@@ -359,6 +362,10 @@ mod tests {
             offhand: vec![StoredSlot {
                 slot: 0,
                 item: item("minecraft:shield", 1),
+            }],
+            ender_chest: vec![StoredSlot {
+                slot: 4,
+                item: item("minecraft:diamond", 2),
             }],
             vitals: StoredVitals {
                 health: Some(13.5),

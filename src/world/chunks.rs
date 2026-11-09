@@ -2,7 +2,7 @@ use crate::core::config::NetworkConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::generator::dimension::Dimension;
+use crate::level::generator::dimension::{ChunkEvent, Dimension};
 use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
@@ -216,7 +216,7 @@ pub fn update_chunk_order(mut query: Query<(&mut Session, &Transform, &mut Chunk
         let pending: VecDeque<(i32, i32)> = wanted.into_iter().filter(|position| !view.sent.contains(position)).collect();
         view.pending = pending;
 
-        send_publisher_update(&mut session, transform, &view);
+        send_publisher_update(&mut session, transform, view.radius, view.sent.iter());
     }
 
     for (id, mut positions) in left_view {
@@ -279,31 +279,76 @@ const MAX_NEW_REQUESTS_PER_TICK: usize = 256;
 const MAX_OUTSTANDING_REQUESTS: usize = 128;
 const SCAN_WINDOW: usize = MAX_OUTSTANDING_REQUESTS * 2;
 const UNLOAD_INTERVAL_TICKS: u32 = 20;
+const UNLOAD_BACKLOG_INTERVAL_TICKS: u32 = 2;
+const MAX_SAVES_PER_UNLOAD: usize = 64;
 
-pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, mut ticks: Local<u32>) {
-    *ticks += 1;
-    if *ticks < UNLOAD_INTERVAL_TICKS {
-        return;
-    }
-    *ticks = 0;
+#[derive(Default)]
+struct DimensionUnload {
+    cursor: u64,
+    regions: Vec<((i32, i32), i32)>,
+    candidates: HashSet<(i32, i32)>,
+    backlog: bool,
+}
 
+#[derive(Default)]
+pub struct UnloadState {
+    ticks: u32,
+    dimensions: HashMap<i32, DimensionUnload>,
+}
+
+fn inside_regions(regions: &[((i32, i32), i32)], x: i32, z: i32) -> bool {
+    regions.iter().any(|&((center_x, center_z), radius)| (x - center_x).pow(2) + (z - center_z).pow(2) <= radius * radius)
+}
+
+pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, mut state: Local<UnloadState>) {
+    state.ticks = state.ticks.wrapping_add(1);
+    let ticks = state.ticks;
     for dimension in level.dimensions_mut() {
         let id = dimension.id();
-        let mut kept: HashSet<(i32, i32)> = HashSet::new();
-        for view in views.iter().filter(|view| view.dimension == id) {
-            let Some((center_x, center_z)) = view.center else { continue };
-            let radius = view.load_radius() + UNLOAD_MARGIN;
-            for dx in -radius..=radius {
-                for dz in -radius..=radius {
-                    if dx * dx + dz * dz <= radius * radius {
-                        kept.insert((center_x + dx, center_z + dz));
+        let tracked = state.dimensions.entry(id).or_default();
+
+        let end = dimension.chunk_event_cursor();
+        match dimension.chunk_events_since(tracked.cursor) {
+            Some(events) => {
+                for event in events {
+                    if let ChunkEvent::Loaded(x, z) = *event {
+                        tracked.candidates.insert((x, z));
                     }
                 }
             }
+            None => tracked.candidates.extend(dimension.loaded_chunks().map(|(position, _)| position)),
         }
-        let unloaded = dimension.unload_chunks(|x, z| kept.contains(&(x, z)));
-        if unloaded > 0 {
-            debug!("unloaded {unloaded} chunks no player is near in {}", dimension.name());
+        tracked.cursor = end;
+
+        let regions: Vec<((i32, i32), i32)> = views
+            .iter()
+            .filter(|view| view.dimension == id)
+            .filter_map(|view| Some((view.center?, view.radius + UNLOAD_MARGIN)))
+            .collect();
+        if regions != tracked.regions {
+            for &((center_x, center_z), radius) in &tracked.regions {
+                for dx in -radius..=radius {
+                    for dz in -radius..=radius {
+                        let position = (center_x + dx, center_z + dz);
+                        if dx * dx + dz * dz <= radius * radius && dimension.get_chunk(position.0, position.1).is_some() && !inside_regions(&regions, position.0, position.1) {
+                            tracked.candidates.insert(position);
+                        }
+                    }
+                }
+            }
+            tracked.regions = regions;
+        }
+
+        let interval = if tracked.backlog { UNLOAD_BACKLOG_INTERVAL_TICKS } else { UNLOAD_INTERVAL_TICKS };
+        if tracked.candidates.is_empty() || !ticks.is_multiple_of(interval) {
+            continue;
+        }
+        let regions = std::mem::take(&mut tracked.regions);
+        let report = dimension.unload_candidates(&mut tracked.candidates, |x, z| inside_regions(&regions, x, z), MAX_SAVES_PER_UNLOAD);
+        tracked.regions = regions;
+        tracked.backlog = report.remaining > 0;
+        if report.unloaded > 0 {
+            debug!("unloaded {} chunks no player is near in {}", report.unloaded, dimension.name());
         }
     }
 }
@@ -453,7 +498,7 @@ pub fn transmit_pending_chunks(
         let sent: HashSet<(i32, i32)> = sent.into_iter().collect();
         view.pending.retain(|position| !sent.contains(position));
 
-        send_publisher_update(&mut session, transform, &view);
+        send_publisher_update(&mut session, transform, view.radius, sent.iter());
     }
 
     if !sent_keys.is_empty() {
@@ -485,7 +530,7 @@ fn take_ready(pending: &VecDeque<(i32, i32)>, limit: usize, is_ready: impl Fn((i
     taken
 }
 
-fn send_publisher_update(session: &mut Session, transform: &Transform, view: &ChunkView) {
+fn send_publisher_update<'a>(session: &mut Session, transform: &Transform, radius: i32, built: impl Iterator<Item = &'a (i32, i32)>) {
     session.send(BedrockProtocol::NetworkChunkPublisherUpdatePacket(
         NetworkChunkPublisherUpdatePacket {
             new_view_position: BlockPos {
@@ -493,8 +538,8 @@ fn send_publisher_update(session: &mut Session, transform: &Transform, view: &Ch
                 y: transform.position.y.floor() as i32,
                 z: transform.position.z.floor() as i32,
             },
-            new_view_radius: (view.radius as u32) << 4,
-            server_built_chunks: Vec::new(),
+            new_view_radius: (radius as u32) << 4,
+            server_built_chunks: built.map(|&(x, z)| ChunkPos { x, z }).collect(),
         }
         .into(),
     ));

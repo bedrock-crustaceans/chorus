@@ -22,7 +22,9 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
-use crate::world::container::{OpenContainerRequest, is_chest};
+use crate::world::container::{OpenContainerRequest, is_container};
+use crate::world::furnace::{OpenFurnaceRequest, is_furnace};
+use crate::world::workbench::{OpenWorkbenchRequest, is_workbench};
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v662::packets::UpdateBlockPacket;
@@ -115,6 +117,26 @@ fn reject_action(action: &BlockActionMessage, writer: &mut MessageWriter<BlockEd
             reject(writer, action.entity, action.position, BlockActionKind::Break, RejectReason::NotAllowed);
         }
         _ => {}
+    }
+}
+
+pub(crate) fn placement_free(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
+    let air_id = registry.get_block_id("minecraft:air").unwrap_or(0);
+    level
+        .get_block(dimension, position.x, position.y, position.z, 0)
+        .is_some_and(|existing| existing == air_id || is_replaceable(registry, existing))
+}
+
+pub(crate) fn resync_block(level: &Level, dimension: i32, position: IVec3, writer: &mut MessageWriter<BlockUpdatedMessage>) {
+    if let Some(block_id) = level.get_block(dimension, position.x, position.y, position.z, 0) {
+        writer.write(BlockUpdatedMessage {
+            dimension_id: dimension,
+            x: position.x,
+            y: position.y,
+            z: position.z,
+            layer: 0,
+            block_id,
+        });
     }
 }
 
@@ -266,7 +288,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 position: position.as_vec3() + Vec3::splat(0.5),
                 data: edit.block_id,
             });
-            if !level.set_block(edit.dimension, position.x, position.y, position.z, 0, air_id, blocks) {
+            if !level.set_block_keeping_entity(edit.dimension, position.x, position.y, position.z, 0, air_id, blocks) {
                 reject(rejected, edit.entity, position, edit.kind, RejectReason::Stale);
                 return;
             }
@@ -291,6 +313,8 @@ pub fn handle_block_actions(
     mut event_writer: MessageWriter<LevelEventMessage>,
     mut rejected: MessageWriter<BlockEditRejected>,
     mut open_requests: MessageWriter<OpenContainerRequest>,
+    mut workbench_requests: MessageWriter<OpenWorkbenchRequest>,
+    mut furnace_requests: MessageWriter<OpenFurnaceRequest>,
     mut sleep_requests: MessageWriter<SleepRequest>,
 ) {
     for action in action_reader.read() {
@@ -304,8 +328,24 @@ pub fn handle_block_actions(
         if matches!(action.action, PlayerActionType::StartItemUseOn) && gamemode.allows_interaction() {
             let clicked = level.get_block(dimension, action.position.x, action.position.y, action.position.z, 0);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
-            if !places_instead && clicked.is_some_and(|block| is_chest(&registry, block)) {
+            if !places_instead && clicked.is_some_and(|block| is_container(&registry, block)) {
                 open_requests.write(OpenContainerRequest {
+                    entity: action.entity,
+                    dimension,
+                    position: action.position,
+                });
+                continue;
+            }
+            if !places_instead && clicked.is_some_and(|block| is_workbench(&registry, block)) {
+                workbench_requests.write(OpenWorkbenchRequest {
+                    entity: action.entity,
+                    dimension,
+                    position: action.position,
+                });
+                continue;
+            }
+            if !places_instead && clicked.is_some_and(|block| is_furnace(&registry, block)) {
+                furnace_requests.write(OpenFurnaceRequest {
                     entity: action.entity,
                     dimension,
                     position: action.position,
@@ -669,7 +709,7 @@ pub fn broadcast_level_sounds(mut reader: MessageReader<LevelSoundMessage>, mut 
     }
 }
 
-fn in_reach(transform: &Transform, position: IVec3) -> bool {
+pub(super) fn in_reach(transform: &Transform, position: IVec3) -> bool {
     let center = position.as_vec3() + Vec3::splat(0.5);
 
     transform.position.distance_squared(center) <= MAX_REACH_DISTANCE * MAX_REACH_DISTANCE

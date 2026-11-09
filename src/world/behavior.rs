@@ -3,6 +3,7 @@ use crate::block::block_id;
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdatedMessage;
 use crate::level::chunk::{Chunk, PendingTick};
+use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::player::chunk_view::ChunkView;
@@ -26,10 +27,11 @@ pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
 pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 pub const GRAVITY_TICK_DELAY: i64 = 2;
 const PRUNE_INTERVAL_TICKS: u32 = 20;
+const MAX_WAITING_CHUNKS: usize = 4096;
 
 const GRAVITY_IDENTIFIERS: [&str; 3] = [block_id::SAND, block_id::RED_SAND, block_id::GRAVEL];
 const GRAVITY_SUFFIXES: [&str; 1] = ["_concrete_powder"];
-const SUPPORTED_PLANT_IDENTIFIERS: [&str; 5] = [block_id::DANDELION, block_id::POPPY, block_id::SHORT_GRASS, block_id::TALL_GRASS, block_id::FERN];
+pub(super) const SUPPORTED_PLANT_IDENTIFIERS: [&str; 5] = [block_id::DANDELION, block_id::POPPY, block_id::SHORT_GRASS, block_id::TALL_GRASS, block_id::FERN];
 
 const GRASS_SPREAD_DOWN: i32 = 3;
 const GRASS_SPREAD_UP: i32 = 1;
@@ -44,6 +46,7 @@ pub struct BlockContext<'a> {
     registry: &'a BlockRegistry,
     edits: Vec<(IVec3, i32)>,
     schedules: Vec<(IVec3, i32, i64)>,
+    waits: Vec<IVec3>,
     random_state: u64,
 }
 
@@ -90,6 +93,7 @@ impl<'a> BlockContext<'a> {
             registry,
             edits: Vec::new(),
             schedules: Vec::new(),
+            waits: Vec::new(),
             random_state: 0,
         }
     }
@@ -133,6 +137,10 @@ impl<'a> BlockContext<'a> {
 
     pub fn set_block(&mut self, position: IVec3, block_id: i32) {
         self.edits.push((position, block_id));
+    }
+
+    pub fn wait_for_chunk_of(&mut self, cell: IVec3) {
+        self.waits.push(cell);
     }
 
     pub fn schedule(&mut self, delay: i64) {
@@ -193,6 +201,9 @@ impl BlockBehaviors {
             behaviors.register_suffix(suffix, gravity);
         }
         behaviors.register(block_id::BED, crate::world::bed::bed_behavior());
+        for fluid in [block_id::WATER, block_id::FLOWING_WATER, block_id::LAVA, block_id::FLOWING_LAVA] {
+            behaviors.register(fluid, crate::world::fluid::fluid_behavior());
+        }
         behaviors.register(block_id::GRASS_BLOCK, BlockBehavior::default().on_random_tick(grass_random_tick));
         let plant = BlockBehavior::default().on_neighbor_change(plant_neighbor_change);
         for identifier in SUPPORTED_PLANT_IDENTIFIERS {
@@ -229,26 +240,34 @@ pub struct ScheduledTick {
     pub block_id: i32,
 }
 
+type ChunkKey = (i32, i32);
+type TickKey = ([i32; 3], i32);
+
 #[derive(Default)]
 pub struct ScheduledTicks {
     heap: BinaryHeap<Reverse<ScheduledTick>>,
-    pending: HashSet<([i32; 3], i32)>,
-    dirty_chunks: HashSet<(i32, i32)>,
+    by_chunk: HashMap<ChunkKey, HashMap<TickKey, (i64, u64)>>,
+    count: usize,
+    dirty_chunks: HashSet<ChunkKey>,
     sequence: u64,
 }
 
-fn chunk_of(position: [i32; 3]) -> (i32, i32) {
+fn chunk_of(position: [i32; 3]) -> ChunkKey {
     (position[0] >> 4, position[2] >> 4)
 }
 
 impl ScheduledTicks {
     pub fn schedule(&mut self, position: IVec3, block_id: i32, target: i64) -> bool {
         let position = position.to_array();
-        if !self.pending.insert((position, block_id)) {
+        let chunk = chunk_of(position);
+        let entries = self.by_chunk.entry(chunk).or_default();
+        if entries.contains_key(&(position, block_id)) {
             return false;
         }
         self.sequence += 1;
-        self.dirty_chunks.insert(chunk_of(position));
+        entries.insert((position, block_id), (target, self.sequence));
+        self.count += 1;
+        self.dirty_chunks.insert(chunk);
         self.heap.push(Reverse(ScheduledTick {
             target,
             sequence: self.sequence,
@@ -259,39 +278,79 @@ impl ScheduledTicks {
     }
 
     pub fn pop_due(&mut self, now: i64) -> Option<ScheduledTick> {
-        if self.heap.peek()?.0.target > now {
-            return None;
+        loop {
+            if self.heap.peek()?.0.target > now {
+                return None;
+            }
+            let Reverse(tick) = self.heap.pop()?;
+            let chunk = chunk_of(tick.position);
+            let Some(entries) = self.by_chunk.get_mut(&chunk) else {
+                continue;
+            };
+            let key = (tick.position, tick.block_id);
+            if entries.get(&key).is_none_or(|&(_, sequence)| sequence != tick.sequence) {
+                continue;
+            }
+            entries.remove(&key);
+            if entries.is_empty() {
+                self.by_chunk.remove(&chunk);
+            }
+            self.count -= 1;
+            self.dirty_chunks.insert(chunk);
+            return Some(tick);
         }
-        let Reverse(tick) = self.heap.pop()?;
-        self.pending.remove(&(tick.position, tick.block_id));
-        self.dirty_chunks.insert(chunk_of(tick.position));
-        Some(tick)
     }
 
-    pub fn take_dirty_chunks(&mut self) -> Vec<(i32, i32)> {
+    pub fn take_dirty_chunks(&mut self) -> Vec<ChunkKey> {
         self.dirty_chunks.drain().collect()
     }
 
-    pub fn retain_chunks(&mut self, keep: impl Fn(i32, i32) -> bool) -> usize {
-        let before = self.heap.len();
+    pub fn chunks_with_ticks(&self) -> Vec<ChunkKey> {
+        self.by_chunk.keys().copied().collect()
+    }
+
+    pub fn remove_chunk(&mut self, chunk: ChunkKey) -> usize {
+        let removed = self.by_chunk.remove(&chunk).map_or(0, |entries| entries.len());
+        self.count -= removed;
+        self.dirty_chunks.remove(&chunk);
+        if self.heap.len() > self.count * 2 + 1024 {
+            self.compact_heap();
+        }
+        removed
+    }
+
+    fn compact_heap(&mut self) {
+        let by_chunk = &self.by_chunk;
         self.heap.retain(|Reverse(tick)| {
-            let (x, z) = chunk_of(tick.position);
-            keep(x, z)
+            by_chunk
+                .get(&chunk_of(tick.position))
+                .and_then(|entries| entries.get(&(tick.position, tick.block_id)))
+                .is_some_and(|&(_, sequence)| sequence == tick.sequence)
         });
-        self.pending = self.heap.iter().map(|Reverse(tick)| (tick.position, tick.block_id)).collect();
-        before - self.heap.len()
     }
 
     pub fn len(&self) -> usize {
-        self.heap.len()
+        self.count
     }
 
     pub fn is_empty(&self) -> bool {
-        self.heap.is_empty()
+        self.count == 0
+    }
+
+    pub fn entries_in_chunk(&self, chunk: ChunkKey) -> Vec<ScheduledTick> {
+        let mut entries: Vec<ScheduledTick> = self
+            .by_chunk
+            .get(&chunk)
+            .into_iter()
+            .flatten()
+            .map(|(&(position, block_id), &(target, sequence))| ScheduledTick { target, sequence, position, block_id })
+            .collect();
+        entries.sort_unstable();
+        entries
     }
 
     pub fn entries(&self) -> Vec<ScheduledTick> {
-        let mut entries: Vec<ScheduledTick> = self.heap.iter().map(|Reverse(tick)| *tick).collect();
+        let mut entries: Vec<ScheduledTick> = self.by_chunk.keys().flat_map(|&chunk| self.entries_in_chunk(chunk)).collect();
         entries.sort_unstable();
         entries
     }
@@ -300,11 +359,23 @@ impl ScheduledTicks {
 #[derive(Resource, Default)]
 pub struct BlockTicks {
     dimensions: HashMap<i32, ScheduledTicks>,
+    cursors: HashMap<i32, u64>,
+    waiting: HashMap<(i32, ChunkKey), HashSet<IVec3>>,
 }
 
 impl BlockTicks {
     pub fn schedule(&mut self, dimension: i32, position: IVec3, block_id: i32, target: i64) -> bool {
         self.dimensions.entry(dimension).or_default().schedule(position, block_id, target)
+    }
+
+    pub fn wait_for_chunk(&mut self, dimension: i32, chunk: ChunkKey, position: IVec3) {
+        if self.waiting.len() < MAX_WAITING_CHUNKS || self.waiting.contains_key(&(dimension, chunk)) {
+            self.waiting.entry((dimension, chunk)).or_default().insert(position);
+        }
+    }
+
+    pub fn take_waiting(&mut self, dimension: i32, chunk: ChunkKey) -> Vec<IVec3> {
+        self.waiting.remove(&(dimension, chunk)).map(|positions| positions.into_iter().collect()).unwrap_or_default()
     }
 
     pub fn dimension(&self, dimension: i32) -> Option<&ScheduledTicks> {
@@ -431,7 +502,10 @@ impl Runner<'_> {
 
         let mut context = BlockContext::new(self.level, self.registry, dimension, position, block_id).with_random_state(self.rng.next_u64());
         handler(&mut context);
-        let BlockContext { edits, schedules, .. } = context;
+        let BlockContext { edits, schedules, waits, .. } = context;
+        for cell in waits {
+            self.ticks.wait_for_chunk(dimension, (cell.x >> 4, cell.z >> 4), position);
+        }
 
         for (target, block_id, delay) in schedules {
             self.ticks.schedule(dimension, target, block_id, self.now + delay);
@@ -566,21 +640,20 @@ pub fn sync_pending_ticks(level: &mut Level, ticks: &mut BlockTicks) {
         if dirty.is_empty() {
             continue;
         }
-        let mut grouped: HashMap<(i32, i32), Vec<PendingTick>> = dirty.into_iter().map(|chunk| (chunk, Vec::new())).collect();
-        for tick in scheduled.entries() {
-            if let Some(list) = grouped.get_mut(&chunk_of(tick.position)) {
-                list.push(PendingTick {
-                    position: tick.position,
-                    block_id: tick.block_id,
-                    time: tick.target,
-                });
-            }
-        }
         let Some(dimension) = level.dimension_mut(id) else {
             continue;
         };
-        for ((x, z), list) in grouped {
-            dimension.set_pending_ticks(x, z, list);
+        for chunk in dirty {
+            let list = scheduled
+                .entries_in_chunk(chunk)
+                .into_iter()
+                .map(|tick| PendingTick {
+                    position: tick.position,
+                    block_id: tick.block_id,
+                    time: tick.target,
+                })
+                .collect();
+            dimension.set_pending_ticks(chunk.0, chunk.1, list);
         }
     }
 }
@@ -588,7 +661,29 @@ pub fn sync_pending_ticks(level: &mut Level, ticks: &mut BlockTicks) {
 pub fn prune_unloaded_ticks(level: &Level, ticks: &mut BlockTicks) {
     for (&id, scheduled) in ticks.dimensions.iter_mut() {
         let dimension = level.dimension(id);
-        scheduled.retain_chunks(|x, z| dimension.is_some_and(|dimension| dimension.get_chunk(x, z).is_some()));
+        for chunk in scheduled.chunks_with_ticks() {
+            if dimension.is_none_or(|dimension| dimension.get_chunk(chunk.0, chunk.1).is_none()) {
+                scheduled.remove_chunk(chunk);
+            }
+        }
+    }
+}
+
+pub fn wake_waiting_fluids(level: &Level, ticks: &mut BlockTicks, updates: &mut BlockUpdates) {
+    for dimension in level.dimensions() {
+        let id = dimension.id();
+        let cursor = ticks.cursors.get(&id).copied().unwrap_or(0);
+        let end = dimension.chunk_event_cursor();
+        if let Some(events) = dimension.chunk_events_since(cursor) {
+            for event in events {
+                if let ChunkEvent::Loaded(x, z) = *event {
+                    for position in ticks.take_waiting(id, (x, z)) {
+                        updates.notify(id, position);
+                    }
+                }
+            }
+        }
+        ticks.cursors.insert(id, end);
     }
 }
 
@@ -641,6 +736,7 @@ pub fn run_block_behaviors(mut level: ResMut<Level>, mechanics: BlockMechanics, 
     let changes = process_block_behaviors(&mut level, &registry, &behaviors, &mut ticks, &mut updates, world_state.world_ticks);
     writer.write_batch(changes);
     sync_pending_ticks(&mut level, &mut ticks);
+    wake_waiting_fluids(&level, &mut ticks, &mut updates);
     *prune_countdown += 1;
     if *prune_countdown >= PRUNE_INTERVAL_TICKS {
         *prune_countdown = 0;
@@ -1137,6 +1233,58 @@ mod tests {
                 "{covering}"
             );
         }
+    }
+
+    #[test]
+    fn removing_a_chunk_drops_its_ticks_and_ignores_stale_heap_entries() {
+        let mut scheduled = ScheduledTicks::default();
+        scheduled.schedule(IVec3::new(1, 5, 1), 7, 3);
+        scheduled.schedule(IVec3::new(90, 5, 90), 7, 4);
+        assert_eq!(scheduled.remove_chunk((0, 0)), 1);
+        assert_eq!(scheduled.len(), 1);
+        assert!(scheduled.entries_in_chunk((0, 0)).is_empty());
+        scheduled.schedule(IVec3::new(1, 5, 1), 7, 10);
+        let first = scheduled.pop_due(5).unwrap();
+        assert_eq!(first.position, [90, 5, 90]);
+        assert!(scheduled.pop_due(5).is_none());
+        assert_eq!(scheduled.pop_due(10).unwrap().target, 10);
+        assert!(scheduled.is_empty());
+    }
+
+    #[test]
+    fn dirty_chunk_sync_only_lists_that_chunks_ticks() {
+        let mut scheduled = ScheduledTicks::default();
+        for x in 0..50 {
+            scheduled.schedule(IVec3::new(x * 16, 5, 0), 7, 1);
+        }
+        scheduled.take_dirty_chunks();
+        scheduled.schedule(IVec3::new(3, 6, 3), 7, 2);
+        assert_eq!(scheduled.take_dirty_chunks(), vec![(0, 0)]);
+        assert_eq!(scheduled.entries_in_chunk((0, 0)).len(), 2);
+    }
+
+    #[test]
+    fn waiting_positions_are_handed_back_once() {
+        let mut ticks = BlockTicks::default();
+        ticks.wait_for_chunk(0, (4, 4), IVec3::new(63, 5, 70));
+        ticks.wait_for_chunk(0, (4, 4), IVec3::new(63, 5, 70));
+        assert_eq!(ticks.take_waiting(0, (4, 4)), vec![IVec3::new(63, 5, 70)]);
+        assert!(ticks.take_waiting(0, (4, 4)).is_empty());
+    }
+
+    #[test]
+    fn chunk_events_and_candidate_unloading_follow_the_loaded_set() {
+        let mut fixture = Fixture::new();
+        let dimension = fixture.level.overworld_mut();
+        let events = dimension.chunk_events_since(0).unwrap().to_vec();
+        assert!(events.contains(&ChunkEvent::Loaded(0, 0)));
+        let cursor = dimension.chunk_event_cursor();
+        let mut candidates = HashSet::from([(0, 0), (500, 500)]);
+        let report = dimension.unload_candidates(&mut candidates, |_, _| false, 8);
+        assert_eq!(report.unloaded, 1);
+        assert!(candidates.is_empty());
+        assert!(dimension.get_chunk(0, 0).is_none());
+        assert_eq!(dimension.chunk_events_since(cursor).unwrap(), [ChunkEvent::Unloaded(0, 0)]);
     }
 
     #[test]
