@@ -17,41 +17,6 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub const EAT_TICKS: u32 = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Food {
-    pub nutrition: f32,
-    pub saturation: f32,
-}
-
-const FOODS: &[(&str, f32, f32)] = &[
-    ("minecraft:apple", 4.0, 2.4),
-    ("minecraft:baked_potato", 5.0, 6.0),
-    ("minecraft:beef", 3.0, 1.8),
-    ("minecraft:beetroot", 1.0, 1.2),
-    ("minecraft:bread", 5.0, 6.0),
-    ("minecraft:carrot", 3.0, 3.6),
-    ("minecraft:cooked_beef", 8.0, 12.8),
-    ("minecraft:cooked_chicken", 6.0, 7.2),
-    ("minecraft:cooked_cod", 5.0, 6.0),
-    ("minecraft:cooked_mutton", 6.0, 9.6),
-    ("minecraft:cooked_porkchop", 8.0, 12.8),
-    ("minecraft:cooked_rabbit", 5.0, 6.0),
-    ("minecraft:cooked_salmon", 6.0, 9.6),
-    ("minecraft:cookie", 2.0, 0.4),
-    ("minecraft:golden_carrot", 6.0, 14.4),
-    ("minecraft:melon_slice", 2.0, 1.2),
-    ("minecraft:mushroom_stew", 6.0, 7.2),
-    ("minecraft:mutton", 2.0, 1.2),
-    ("minecraft:porkchop", 3.0, 1.8),
-    ("minecraft:potato", 1.0, 0.6),
-    ("minecraft:pumpkin_pie", 8.0, 4.8),
-    ("minecraft:sweet_berries", 2.0, 0.4),
-];
-
-pub fn food_of(identifier: &str) -> Option<Food> {
-    FOODS.iter().find(|(name, _, _)| *name == identifier).map(|&(_, nutrition, saturation)| Food { nutrition, saturation })
-}
-
 pub fn can_eat(gamemode: Gamemode, hunger: &Hunger) -> bool {
     drains_hunger(gamemode) && hunger.food < MAX_FOOD
 }
@@ -101,7 +66,7 @@ pub fn start_eating(mut reader: MessageReader<ItemUseMessage>, items: Res<ItemRe
             ItemUseKind::Release => eater.0 = None,
             ItemUseKind::Start => {
                 let held = inventory.held_item();
-                let edible = !held.is_empty() && items.identifier(held.id).and_then(food_of).is_some();
+                let edible = !held.is_empty() && items.food(held.id).is_some();
                 if eater.0.is_none() && !dead && edible && can_eat(*gamemode, hunger) {
                     eater.0 = Some(Eating::start(inventory.held_slot(), held.id));
                 }
@@ -136,7 +101,7 @@ pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<Chewing, With<Pl
         }
         eater.0 = None;
 
-        let Some(food) = items.identifier(held.id).and_then(food_of) else { continue };
+        let Some(food) = items.food(held.id) else { continue };
         hunger.eat(food.nutrition, food.saturation);
 
         let remaining = ItemStack { count: held.count - 1, ..held };
@@ -153,23 +118,26 @@ mod tests {
     use bevy_ecs::system::RunSystemOnce;
     use bevy_ecs::world::World;
 
-    #[test]
-    fn known_foods_resolve_and_others_do_not() {
-        assert_eq!(food_of("minecraft:cooked_beef"), Some(Food { nutrition: 8.0, saturation: 12.8 }));
-        assert_eq!(food_of("minecraft:bread"), Some(Food { nutrition: 5.0, saturation: 6.0 }));
-        assert_eq!(food_of("minecraft:stone"), None);
-        assert_eq!(food_of("bread"), None);
+    use crate::item::item_registry::ItemFood;
+
+    fn registry() -> ItemRegistry {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.remove_resource::<ItemRegistry>().unwrap()
+    }
+
+    fn food(items: &ItemRegistry, name: &str) -> Option<ItemFood> {
+        items.get(name).and_then(|id| items.food(id))
     }
 
     #[test]
-    fn every_listed_food_is_a_registered_item() {
-        let mut world = World::new();
-        world.run_system_once(ItemRegistry::init).unwrap();
-        let items = world.resource::<ItemRegistry>();
-        for (name, nutrition, saturation) in FOODS {
-            assert!(items.get(name).is_some(), "{name} is not an item");
-            assert!(*nutrition > 0.0 && *saturation > 0.0);
-        }
+    fn foods_come_from_the_item_components() {
+        let items = registry();
+        let beef = food(&items, "minecraft:cooked_beef").unwrap();
+        assert!((beef.nutrition - 8.0).abs() < 1e-3 && (beef.saturation - 12.8).abs() < 1e-3);
+        let bread = food(&items, "minecraft:bread").unwrap();
+        assert!((bread.nutrition - 5.0).abs() < 1e-3 && (bread.saturation - 6.0).abs() < 1e-3);
+        assert_eq!(food(&items, "minecraft:stone"), None);
     }
 
     #[test]

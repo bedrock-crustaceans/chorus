@@ -1,6 +1,6 @@
 use crate::Tick;
 use crate::actor::item::spawn_item;
-use crate::block::block_id;
+use crate::block::component::furnace_component::{FurnaceComponent, FurnaceType};
 use crate::block::state::block_state::BlockState;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -61,24 +61,11 @@ pub enum FurnaceKind {
 }
 
 impl FurnaceKind {
-    pub const ALL: [FurnaceKind; 3] = [FurnaceKind::Furnace, FurnaceKind::BlastFurnace, FurnaceKind::Smoker];
-
-    pub fn from_identifier(identifier: &str) -> Option<(Self, bool)> {
-        Self::ALL.into_iter().find_map(|kind| match identifier {
-            _ if identifier == kind.identifier(false) => Some((kind, false)),
-            _ if identifier == kind.identifier(true) => Some((kind, true)),
-            _ => None,
-        })
-    }
-
-    pub fn identifier(self, lit: bool) -> &'static str {
-        match (self, lit) {
-            (Self::Furnace, false) => block_id::FURNACE,
-            (Self::Furnace, true) => block_id::LIT_FURNACE,
-            (Self::BlastFurnace, false) => block_id::BLAST_FURNACE,
-            (Self::BlastFurnace, true) => block_id::LIT_BLAST_FURNACE,
-            (Self::Smoker, false) => block_id::SMOKER,
-            (Self::Smoker, true) => block_id::LIT_SMOKER,
+    pub const fn from_type(kind: FurnaceType) -> Self {
+        match kind {
+            FurnaceType::Furnace => Self::Furnace,
+            FurnaceType::Blast => Self::BlastFurnace,
+            FurnaceType::Smoker => Self::Smoker,
         }
     }
 
@@ -134,7 +121,17 @@ impl FurnaceKind {
 }
 
 pub fn furnace_block(blocks: &BlockRegistry, block_id: i32) -> Option<(FurnaceKind, bool)> {
-    FurnaceKind::from_identifier(blocks.get_permutation(block_id)?.get_identifier())
+    let component = blocks.component::<FurnaceComponent>(block_id)?;
+    Some((FurnaceKind::from_type(component.kind), component.lit))
+}
+
+#[cfg(test)]
+pub fn furnace_block_id(blocks: &BlockRegistry, kind: FurnaceKind, lit: bool) -> Option<i32> {
+    blocks
+        .permutations()
+        .filter_map(|permutation| blocks.component::<FurnaceComponent>(permutation.get_hash()))
+        .find(|component| FurnaceKind::from_type(component.kind) == kind)
+        .and_then(|component| blocks.get_block_id(component.identifier(lit)))
 }
 
 pub fn is_furnace(blocks: &BlockRegistry, block_id: i32) -> bool {
@@ -148,11 +145,12 @@ fn furnace_at(level: &Level, blocks: &BlockRegistry, dimension: i32, position: I
         .map(|(kind, _)| kind)
 }
 
-fn block_variant(blocks: &BlockRegistry, block_id: i32, kind: FurnaceKind, lit: bool) -> Option<i32> {
+fn block_variant(blocks: &BlockRegistry, block_id: i32, lit: bool) -> Option<i32> {
+    let identifier = blocks.component::<FurnaceComponent>(block_id)?.identifier(lit);
     let permutation = blocks.get_permutation(block_id)?;
     let states: Vec<(&str, BlockState)> = permutation.get_states().iter().map(|(name, value)| (&**name, value.clone())).collect();
 
-    blocks.get_block_id_with_states(kind.identifier(lit), &states)
+    blocks.get_block_id_with_states(identifier, &states)
 }
 
 pub fn accepts(kind: FurnaceKind, table: &SmeltingTable, slot: usize, stack: &ItemStack) -> bool {
@@ -653,7 +651,7 @@ pub fn tick_furnaces(
         let lit = state.is_lit();
         let mut dirty = change.items || edits.iter().any(|(edited, _)| *edited == key) || (lit && persist_due);
         if lit != lit_block
-            && let Some(variant) = block_variant(&blocks, block_id, kind, lit)
+            && let Some(variant) = block_variant(&blocks, block_id, lit)
         {
             level.set_block(dimension, position.x, position.y, position.z, 0, variant, &mut block_writer);
             dirty = true;
@@ -899,10 +897,12 @@ mod tests {
 
     #[test]
     fn block_identifiers_map_to_kinds_and_lit_state() {
-        assert_eq!(FurnaceKind::from_identifier("minecraft:furnace"), Some((FurnaceKind::Furnace, false)));
-        assert_eq!(FurnaceKind::from_identifier("minecraft:lit_smoker"), Some((FurnaceKind::Smoker, true)));
-        assert_eq!(FurnaceKind::from_identifier("minecraft:lit_blast_furnace"), Some((FurnaceKind::BlastFurnace, true)));
-        assert_eq!(FurnaceKind::from_identifier("minecraft:chest"), None);
+        let (_, blocks) = registries();
+        let furnace = |identifier: &str| furnace_block(&blocks, blocks.get_block_id(identifier).unwrap());
+        assert_eq!(furnace("minecraft:furnace"), Some((FurnaceKind::Furnace, false)));
+        assert_eq!(furnace("minecraft:lit_smoker"), Some((FurnaceKind::Smoker, true)));
+        assert_eq!(furnace("minecraft:lit_blast_furnace"), Some((FurnaceKind::BlastFurnace, true)));
+        assert_eq!(furnace("minecraft:chest"), None);
     }
 
     fn registries() -> (ItemRegistry, BlockRegistry) {
@@ -958,15 +958,15 @@ mod tests {
     fn lit_and_unlit_blocks_keep_their_facing() {
         let (_, blocks) = registries();
         let unlit = blocks.get_block_id("minecraft:furnace").unwrap();
-        let lit = block_variant(&blocks, unlit, FurnaceKind::Furnace, true).unwrap();
+        let lit = block_variant(&blocks, unlit, true).unwrap();
         assert_eq!(furnace_block(&blocks, lit), Some((FurnaceKind::Furnace, true)));
-        assert_eq!(block_variant(&blocks, lit, FurnaceKind::Furnace, false), Some(unlit));
+        assert_eq!(block_variant(&blocks, lit, false), Some(unlit));
 
         let east = blocks
             .get_block_id_with_states("minecraft:smoker", &[("minecraft:cardinal_direction", BlockState::Enum("east".into()))])
             .unwrap();
-        let lit_east = block_variant(&blocks, east, FurnaceKind::Smoker, true).unwrap();
+        let lit_east = block_variant(&blocks, east, true).unwrap();
         assert_ne!(lit_east, lit);
-        assert_eq!(block_variant(&blocks, lit_east, FurnaceKind::Smoker, false), Some(east));
+        assert_eq!(block_variant(&blocks, lit_east, false), Some(east));
     }
 }

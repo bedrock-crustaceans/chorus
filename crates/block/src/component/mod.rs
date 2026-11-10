@@ -1,9 +1,14 @@
 pub mod block_component;
 pub mod block_components;
+pub mod block_entity_component;
+pub mod block_mechanic_component;
 pub mod collision_box_component;
 pub mod flammable_component;
+pub mod fluid_component;
 pub mod friction_component;
+pub mod furnace_component;
 pub mod internal_friction_component;
+pub mod inventory_component;
 pub mod light_dampening_component;
 pub mod light_emission_component;
 pub mod liquid_detection_component;

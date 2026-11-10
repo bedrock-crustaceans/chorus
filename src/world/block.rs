@@ -303,9 +303,21 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
 }
 
 #[allow(clippy::too_many_arguments)]
+type Actor = (
+    &'static Session,
+    &'static Transform,
+    &'static mut BlockBreaking,
+    &'static mut PlayerInventory,
+    &'static ChunkView,
+    &'static Gamemode,
+    Has<Dead>,
+    &'static PlayerFlags,
+    &'static Effects,
+);
+
 pub fn handle_block_actions(
     mut action_reader: MessageReader<BlockActionMessage>,
-    mut query: Query<(&Session, &Transform, &mut BlockBreaking, &mut PlayerInventory, &ChunkView, &Gamemode, Has<Dead>, &PlayerFlags, &Effects)>,
+    mut query: Query<Actor>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
     items: Res<ItemRegistry>,

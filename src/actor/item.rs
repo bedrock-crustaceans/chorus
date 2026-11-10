@@ -31,7 +31,7 @@ use bedrock::protocol::v662::packets::{AddItemActorPacket, TakeItemActorPacket};
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID};
 use bedrock::protocol::v975::enums::ActorEvent;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Bundle, Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, Without, World};
+use bevy_ecs::prelude::{Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, Without, World};
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
 use std::f32::consts::TAU;

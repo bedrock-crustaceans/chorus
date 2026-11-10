@@ -1,6 +1,8 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::block_entity_component::BlockEntityComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::inventory_component::InventoryComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
@@ -15,6 +17,8 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
     identifier: block_id::ENDER_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        BlockEntityComponent::movable("EnderChest"),
+        InventoryComponent::ender_chest(),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 7 },

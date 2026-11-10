@@ -1,6 +1,7 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::fluid_component::{FluidComponent, FluidType};
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
@@ -18,6 +19,7 @@ pub static LAVA: BlockDefinition = const_block! {
     identifier: block_id::LAVA,
     states: [LIQUID_DEPTH],
     components: [
+        FluidComponent { kind: FluidType::Lava },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },

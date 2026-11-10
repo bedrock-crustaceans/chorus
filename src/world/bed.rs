@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::actor::player::flags_packet;
 use crate::block::block_id;
+use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::block::state::block_state::BlockState;
 use crate::chat::translated_text;
 use crate::entity::components::actor_id::ActorId;
@@ -52,7 +53,7 @@ pub struct BedState {
 impl BedState {
     pub fn read(registry: &BlockRegistry, block_id: i32) -> Option<Self> {
         let permutation = registry.get_permutation(block_id)?;
-        if permutation.get_identifier() != block_id::BED {
+        if !registry.component::<BlockMechanicComponent>(block_id).is_some_and(|component| component.mechanic == BlockMechanic::Bed) {
             return None;
         }
         let BlockState::Int(direction) = permutation.get_state_value("direction")? else {

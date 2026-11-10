@@ -68,6 +68,12 @@ pub struct ItemDefinition {
     pub component_based: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ItemFood {
+    pub nutrition: f32,
+    pub saturation: f32,
+}
+
 #[derive(Resource, Default)]
 pub struct ItemRegistry {
     items: Vec<ItemDefinition>,
@@ -325,6 +331,28 @@ impl ItemRegistry {
                 })
                 .collect(),
         }
+    }
+
+    pub fn food(&self, runtime_id: i16) -> Option<ItemFood> {
+        let identifier = self.identifier(runtime_id)?;
+        let nbtx::Value::Compound(components) = self.components.get(identifier)? else {
+            return None;
+        };
+        let nbtx::Value::Compound(food) = components.get("minecraft:food".as_bytes())? else {
+            return None;
+        };
+        let number = |key: &str| match food.get(key.as_bytes())? {
+            nbtx::Value::Byte(value) => Some(f32::from(*value)),
+            nbtx::Value::Short(value) => Some(f32::from(*value)),
+            nbtx::Value::Int(value) => Some(*value as f32),
+            nbtx::Value::Float(value) => Some(*value),
+            _ => None,
+        };
+        let nutrition = number("nutrition")?;
+        Some(ItemFood {
+            nutrition,
+            saturation: nutrition * number("saturation_modifier").unwrap_or(0.0) * 2.0,
+        })
     }
 
     pub fn smelting(&self) -> &SmeltingTable {

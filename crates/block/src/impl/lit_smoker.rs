@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::furnace_component::{FurnaceComponent, FurnaceType};
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
@@ -11,6 +12,12 @@ pub static LIT_SMOKER: BlockDefinition = const_block! {
     identifier: block_id::LIT_SMOKER,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        FurnaceComponent {
+            kind: FurnaceType::Smoker,
+            lit: true,
+            unlit_block: block_id::SMOKER,
+            lit_block: block_id::LIT_SMOKER,
+        },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 13 },
         MineableComponent::hardness(3.5),

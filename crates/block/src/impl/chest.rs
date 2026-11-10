@@ -1,6 +1,8 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::block_entity_component::BlockEntityComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::inventory_component::InventoryComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::liquid_detection_component::LiquidDetectionComponent;
 use crate::component::map_color_component::MapColorComponent;
@@ -14,6 +16,8 @@ pub static CHEST: BlockDefinition = const_block! {
     identifier: block_id::CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        BlockEntityComponent::movable("Chest"),
+        InventoryComponent::chest(),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 1 },

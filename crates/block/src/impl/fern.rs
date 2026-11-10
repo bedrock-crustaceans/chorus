@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::flammable_component::FlammableComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
@@ -18,6 +19,7 @@ pub static FERN: BlockDefinition = const_block! {
     identifier: block_id::FERN,
     states: [],
     components: [
+        BlockMechanicComponent::new(BlockMechanic::SupportedPlant),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

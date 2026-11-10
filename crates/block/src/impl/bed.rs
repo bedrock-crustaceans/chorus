@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::liquid_detection_component::LiquidDetectionComponent;
@@ -14,6 +15,7 @@ pub static BED: BlockDefinition = const_block! {
     identifier: block_id::BED,
     states: [DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT],
     components: [
+        BlockMechanicComponent::new(BlockMechanic::Bed),
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 1 },
         MineableComponent::hardness(0.2),

@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_permutation::BlockPermutation;
+use crate::component::block_component::BlockComponent;
 use crate::component::block_components::BlockComponents;
 use crate::r#impl::DEFINITIONS;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
@@ -128,6 +129,14 @@ impl BlockRegistry {
         let index = BlockPermutation::compute_index(&values, definition.states.as_ref());
         self.indexed_hash.get(&(definition.identifier.clone(), index)).copied()
     }
+    pub fn component<T: BlockComponent>(&self, hash: i32) -> Option<&T> {
+        self.components.get(&hash)?.get::<T>()
+    }
+
+    pub fn has_component<T: BlockComponent>(&self, hash: i32) -> bool {
+        self.components.get(&hash).is_some_and(|components| components.contains::<T>())
+    }
+
     pub fn get_components(&self, hash: i32) -> Option<&BlockComponents> {
         self.components.get(&hash)
     }

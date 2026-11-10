@@ -1,7 +1,9 @@
 use crate::block::block_id;
+use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::block::component::fluid_component::{FluidComponent, FluidType};
 use crate::block::state::block_state::BlockState;
 use crate::registry::block_registry::BlockRegistry;
-use crate::world::behavior::{BlockBehavior, BlockContext, SUPPORTED_PLANT_IDENTIFIERS};
+use crate::world::behavior::{BlockBehavior, BlockContext};
 use crate::world::block::is_replaceable;
 use glam::IVec3;
 use std::cell::RefCell;
@@ -59,11 +61,10 @@ impl FluidKind {
         }
     }
 
-    pub fn from_identifier(identifier: &str) -> Option<Self> {
-        match identifier {
-            block_id::WATER | block_id::FLOWING_WATER => Some(Self::Water),
-            block_id::LAVA | block_id::FLOWING_LAVA => Some(Self::Lava),
-            _ => None,
+    pub const fn from_type(kind: FluidType) -> Self {
+        match kind {
+            FluidType::Water => Self::Water,
+            FluidType::Lava => Self::Lava,
         }
     }
 }
@@ -334,8 +335,8 @@ fn step_memoized(world: &impl FluidWorld, position: IVec3) -> Vec<Change> {
 }
 
 pub fn fluid_at(registry: &BlockRegistry, block: i32) -> Option<Fluid> {
+    let kind = FluidKind::from_type(registry.component::<FluidComponent>(block)?.kind);
     let permutation = registry.get_permutation(block)?;
-    let kind = FluidKind::from_identifier(permutation.get_identifier())?;
     let depth = match permutation.get_state_value(LIQUID_DEPTH_STATE) {
         Some(BlockState::Int(depth)) => (*depth).clamp(0, 15) as u8,
         _ => 0,
@@ -356,7 +357,10 @@ pub fn classify(registry: &BlockRegistry, block: i32) -> Cell {
         return Cell::Solid;
     };
     let identifier = permutation.get_identifier();
-    if identifier == block_id::AIR || SUPPORTED_PLANT_IDENTIFIERS.contains(&identifier) || is_replaceable(registry, block) {
+    let is_plant = registry
+        .component::<BlockMechanicComponent>(block)
+        .is_some_and(|component| component.mechanic == BlockMechanic::SupportedPlant);
+    if identifier == block_id::AIR || is_plant || is_replaceable(registry, block) {
         Cell::Open
     } else {
         Cell::Solid
@@ -699,10 +703,11 @@ mod tests {
             let mut registry = BlockRegistry::new();
             registry.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
             let level = flat_level(&registry);
+            let behaviors = BlockBehaviors::vanilla(&registry);
             Self {
                 level,
                 registry,
-                behaviors: BlockBehaviors::vanilla(),
+                behaviors,
                 ticks: BlockTicks::default(),
                 updates: BlockUpdates::default(),
             }

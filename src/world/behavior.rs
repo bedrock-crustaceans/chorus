@@ -1,5 +1,7 @@
 use crate::Tick;
 use crate::block::block_id;
+use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::block::component::fluid_component::FluidComponent;
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdatedMessage;
 use crate::level::chunk::{Chunk, PendingTick};
@@ -9,10 +11,9 @@ use crate::level::world_state::WorldState;
 use crate::player::chunk_view::ChunkView;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
-use crate::server::ServerState;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Local, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Local, Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::IVec3;
@@ -28,10 +29,6 @@ pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 pub const GRAVITY_TICK_DELAY: i64 = 2;
 const PRUNE_INTERVAL_TICKS: u32 = 20;
 const MAX_WAITING_CHUNKS: usize = 4096;
-
-const GRAVITY_IDENTIFIERS: [&str; 3] = [block_id::SAND, block_id::RED_SAND, block_id::GRAVEL];
-const GRAVITY_SUFFIXES: [&str; 1] = ["_concrete_powder"];
-pub(super) const SUPPORTED_PLANT_IDENTIFIERS: [&str; 5] = [block_id::DANDELION, block_id::POPPY, block_id::SHORT_GRASS, block_id::TALL_GRASS, block_id::FERN];
 
 const GRASS_SPREAD_DOWN: i32 = 3;
 const GRASS_SPREAD_UP: i32 = 1;
@@ -111,6 +108,11 @@ impl<'a> BlockContext<'a> {
         self.registry
     }
 
+    pub fn mechanic_at(&self, position: IVec3) -> Option<BlockMechanic> {
+        let block = self.block_at(position)?;
+        self.registry.component::<BlockMechanicComponent>(block).map(|component| component.mechanic)
+    }
+
     pub fn block_id_of(&self, identifier: &str) -> Option<i32> {
         self.registry.get_block_id(identifier)
     }
@@ -182,6 +184,7 @@ impl BlockBehavior {
 
 #[derive(Resource, Default)]
 pub struct BlockBehaviors {
+    by_block: HashMap<i32, BlockBehavior>,
     exact: HashMap<String, BlockBehavior>,
     suffixes: Vec<(String, BlockBehavior)>,
 }
@@ -191,23 +194,15 @@ impl BlockBehaviors {
         Self::default()
     }
 
-    pub fn vanilla() -> Self {
+    pub fn vanilla(registry: &BlockRegistry) -> Self {
         let mut behaviors = Self::new();
-        let gravity = BlockBehavior::default().on_neighbor_change(gravity_neighbor_change).on_scheduled_tick(gravity_scheduled_tick);
-        for identifier in GRAVITY_IDENTIFIERS {
-            behaviors.register(identifier, gravity);
-        }
-        for suffix in GRAVITY_SUFFIXES {
-            behaviors.register_suffix(suffix, gravity);
-        }
-        behaviors.register(block_id::BED, crate::world::bed::bed_behavior());
-        for fluid in [block_id::WATER, block_id::FLOWING_WATER, block_id::LAVA, block_id::FLOWING_LAVA] {
-            behaviors.register(fluid, crate::world::fluid::fluid_behavior());
-        }
-        behaviors.register(block_id::GRASS_BLOCK, BlockBehavior::default().on_random_tick(grass_random_tick));
-        let plant = BlockBehavior::default().on_neighbor_change(plant_neighbor_change);
-        for identifier in SUPPORTED_PLANT_IDENTIFIERS {
-            behaviors.register(identifier, plant);
+        for permutation in registry.permutations() {
+            let block = permutation.get_hash();
+            if let Some(component) = registry.component::<BlockMechanicComponent>(block) {
+                behaviors.by_block.insert(block, mechanic_behavior(component.mechanic));
+            } else if registry.has_component::<FluidComponent>(block) {
+                behaviors.by_block.insert(block, crate::world::fluid::fluid_behavior());
+            }
         }
         behaviors
     }
@@ -228,6 +223,12 @@ impl BlockBehaviors {
     }
 
     pub fn for_block(&self, registry: &BlockRegistry, block_id: i32) -> Option<BlockBehavior> {
+        if let Some(behavior) = self.by_block.get(&block_id) {
+            return Some(*behavior);
+        }
+        if self.exact.is_empty() && self.suffixes.is_empty() {
+            return None;
+        }
         self.resolve(registry.get_permutation(block_id)?.get_identifier())
     }
 }
@@ -762,25 +763,39 @@ fn gravity_scheduled_tick(context: &mut BlockContext) {
     context.set_block(landing, context.block_id);
 }
 
-fn lets_light_through(identifier: &str) -> bool {
-    identifier == block_id::AIR
+fn lets_light_through(identifier: &str, plant: bool) -> bool {
+    plant
+        || identifier == block_id::AIR
         || identifier == block_id::WATER
         || identifier == block_id::FLOWING_WATER
         || identifier == block_id::SNOW_LAYER
-        || SUPPORTED_PLANT_IDENTIFIERS.contains(&identifier)
         || identifier.ends_with("_leaves")
         || identifier.contains("glass")
 }
 
+fn mechanic_behavior(mechanic: BlockMechanic) -> BlockBehavior {
+    match mechanic {
+        BlockMechanic::Falling => BlockBehavior::default().on_neighbor_change(gravity_neighbor_change).on_scheduled_tick(gravity_scheduled_tick),
+        BlockMechanic::SupportedPlant => BlockBehavior::default().on_neighbor_change(plant_neighbor_change),
+        BlockMechanic::GrassSpread { .. } => BlockBehavior::default().on_random_tick(grass_random_tick),
+        BlockMechanic::Bed => crate::world::bed::bed_behavior(),
+    }
+}
+
 fn grass_random_tick(context: &mut BlockContext) {
+    let Some(BlockMechanic::GrassSpread { bare }) = context.mechanic_at(context.position) else {
+        return;
+    };
     let above = context.position + IVec3::Y;
     let Some(covering) = context.identifier_at(above) else {
         return;
     };
-    let (Some(dirt), Some(grass)) = (context.block_id_of(block_id::DIRT), context.block_id_of(block_id::GRASS_BLOCK)) else {
+    let Some(dirt) = context.block_id_of(bare) else {
         return;
     };
-    if !lets_light_through(covering) {
+    let grass = context.block_id;
+    let covered_by_plant = context.mechanic_at(above) == Some(BlockMechanic::SupportedPlant);
+    if !lets_light_through(covering, covered_by_plant) {
         context.set_block(context.position, dirt);
         return;
     }
@@ -801,6 +816,10 @@ fn plant_neighbor_change(context: &mut BlockContext) {
     }
 }
 
+fn init_behaviors(registry: Res<BlockRegistry>, mut commands: Commands) {
+    commands.insert_resource(BlockBehaviors::vanilla(&registry));
+}
+
 pub struct BlockBehaviorPlugin;
 
 impl Plugin for BlockBehaviorPlugin {
@@ -808,7 +827,7 @@ impl Plugin for BlockBehaviorPlugin {
         app.init_resource::<BlockTicks>()
             .init_resource::<BlockUpdates>()
             .init_resource::<RandomTickRng>()
-            .insert_resource(BlockBehaviors::vanilla())
+            .add_systems(bevy_app::Startup, init_behaviors.after(BlockRegistry::init))
             .add_systems(
                 Tick,
                 (run_random_ticks, run_block_behaviors).chain().in_set(GameSet::World).after(crate::world::block::handle_block_actions),
@@ -837,10 +856,11 @@ mod tests {
             let mut blocks = BlockRegistry::new();
             blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
             let level = flat_level(&blocks);
+            let behaviors = BlockBehaviors::vanilla(&blocks);
             Self {
                 level,
                 blocks,
-                behaviors: BlockBehaviors::vanilla(),
+                behaviors,
                 ticks: BlockTicks::default(),
                 updates: BlockUpdates::default(),
             }

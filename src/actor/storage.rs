@@ -29,6 +29,8 @@ fn identifier(nbt: &nbtx::Value) -> Option<String> {
     }
 }
 
+type AvailableChunks = (DimensionType, i32, Vec<(i32, i32)>);
+
 pub fn has_available_chunks(level: Option<Res<Level>>) -> bool {
     level.is_some_and(|level| level.dimensions().any(Dimension::has_available))
 }
@@ -41,7 +43,7 @@ pub fn load_chunk_actors(world: &mut World) {
     world.init_resource::<StoredActorChunks>();
     let Some(mut level) = world.get_resource_mut::<Level>() else { return };
     let Some(storage) = level.storage().cloned() else { return };
-    let available: Vec<(DimensionType, i32, Vec<(i32, i32)>)> = level
+    let available: Vec<AvailableChunks> = level
         .dimensions_mut()
         .map(|dimension| (dimension.dimension_type, dimension.id(), dimension.take_available()))
         .filter(|(_, id, _)| DimensionType::from_id(*id).is_some())

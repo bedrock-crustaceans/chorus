@@ -42,8 +42,19 @@ pub enum PlayerConnectionMessage {
     Quit { entity: Entity, name: String },
 }
 
+type Entering = (
+    &'static mut Session,
+    &'static ActorId,
+    &'static PlayerIdentity,
+    &'static Gamemode,
+    &'static FlySpeed,
+    &'static Health,
+    &'static Hunger,
+    &'static Experience,
+);
+
 pub fn on_enter_play(
-    mut sessions: Query<(&mut Session, &ActorId, &PlayerIdentity, &Gamemode, &FlySpeed, &Health, &Hunger, &Experience)>,
+    mut sessions: Query<Entering>,
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
     world_state: Res<WorldState>,

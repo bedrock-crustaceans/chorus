@@ -218,7 +218,7 @@ mod tests {
     use crate::registry::command_registry::CommandResult;
     use crate::registry::item_registry::ItemRegistry;
     use crate::world::container::{
-        CHEST_SIZE, CONTAINER_WINDOW, ChestPair, ContainerKey, ContainerKind, ContainerStore, DOUBLE_CHEST_SIZE, OpenContainer, chest_pair, container_from_nbt, container_to_nbt,
+        CHEST_SIZE, CONTAINER_WINDOW, ChestPair, ContainerKey, ContainerStore, DOUBLE_CHEST_SIZE, OpenContainer, chest_pair, container_from_nbt, container_kind, container_to_nbt,
     };
     use bedrock::protocol::ProtoVersionPackets;
     use bedrock::protocol::v662::enums::SpawnPositionType;
@@ -1301,8 +1301,9 @@ mod tests {
 
     const CHEST_POSITION: IVec3 = IVec3::new(2, GROUND_TOP + 1, 0);
 
-    fn place_container(server: &mut TestServer, kind: ContainerKind, position: IVec3, pair: Option<ChestPair>, contents: &[(usize, ItemStack)]) {
-        let block = server.block_id(kind.identifier());
+    fn place_container(server: &mut TestServer, identifier: &str, position: IVec3, pair: Option<ChestPair>, contents: &[(usize, ItemStack)]) {
+        let block = server.block_id(identifier);
+        let kind = container_kind(server.world().resource::<BlockRegistry>(), block).unwrap();
         let mut inventory = Inventory::new(if pair.is_some() { DOUBLE_CHEST_SIZE } else { CHEST_SIZE });
         for (slot, stack) in contents {
             inventory.set(*slot, stack.clone());
@@ -1315,7 +1316,7 @@ mod tests {
     }
 
     fn place_chest(server: &mut TestServer, contents: &[(usize, ItemStack)]) {
-        place_container(server, ContainerKind::Chest, CHEST_POSITION, None, contents);
+        place_container(server, "minecraft:chest", CHEST_POSITION, None, contents);
     }
 
     fn saved_container(server: &TestServer, position: IVec3, size: usize) -> Option<Inventory> {
@@ -1627,8 +1628,8 @@ mod tests {
         server.world_mut().get_mut::<Transform>(client.entity).unwrap().rotation = glam::Vec2::new(pitch, yaw);
     }
 
-    fn place_by_hand(server: &mut TestServer, client: &FakeClient, kind: ContainerKind, position: IVec3) {
-        let block = server.block_id(kind.identifier());
+    fn place_by_hand(server: &mut TestServer, client: &FakeClient, identifier: &str, position: IVec3) {
+        let block = server.block_id(identifier);
         give(server, client, 0, block);
         let runtime = runtime_id(server, client);
         client.send(server, equip_packet(runtime, 0, block));
@@ -1665,8 +1666,8 @@ mod tests {
             partner: SECOND_CHEST_POSITION,
         };
         let follower = ChestPair { lead: false, partner: CHEST_POSITION };
-        place_container(server, ContainerKind::Chest, CHEST_POSITION, Some(lead), lead_contents);
-        place_container(server, ContainerKind::Chest, SECOND_CHEST_POSITION, Some(follower), &[]);
+        place_container(server, "minecraft:chest", CHEST_POSITION, Some(lead), lead_contents);
+        place_container(server, "minecraft:chest", SECOND_CHEST_POSITION, Some(follower), &[]);
     }
 
     #[test]
@@ -1675,12 +1676,12 @@ mod tests {
         let alice = server.connect("Alice");
         face_player(&mut server, &alice, 0.0, 0.0);
 
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", CHEST_POSITION);
         assert_eq!(block_at(&server, CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "north")));
         assert_eq!(pair_at(&server, CHEST_POSITION), None);
         alice.drain(&mut server);
 
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", SECOND_CHEST_POSITION);
 
         assert_eq!(block_at(&server, SECOND_CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "north")));
         assert_eq!(
@@ -1699,16 +1700,16 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         face_player(&mut server, &alice, 0.0, 0.0);
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", CHEST_POSITION);
 
         face_player(&mut server, &alice, 0.0, 180.0);
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", SECOND_CHEST_POSITION);
         assert_eq!(block_at(&server, SECOND_CHEST_POSITION), Some(chest_with_facing(&server, "minecraft:chest", "south")));
         assert_eq!(pair_at(&server, CHEST_POSITION), None);
         assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), None);
 
         let third = SECOND_CHEST_POSITION + IVec3::X;
-        place_by_hand(&mut server, &alice, ContainerKind::TrappedChest, third);
+        place_by_hand(&mut server, &alice, "minecraft:trapped_chest", third);
         assert_eq!(pair_at(&server, third), None);
         assert_eq!(pair_at(&server, SECOND_CHEST_POSITION), None);
     }
@@ -1734,7 +1735,7 @@ mod tests {
         dimension.set_block(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, 0, facing);
         dimension.set_block_entity(CHEST_POSITION.x, CHEST_POSITION.y, CHEST_POSITION.z, nbt);
 
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", SECOND_CHEST_POSITION);
         alice.drain(&mut server);
         open_at(&mut server, &alice, SECOND_CHEST_POSITION);
 
@@ -1849,11 +1850,11 @@ mod tests {
         let alice = server.connect("Alice");
         let bob = server.connect("Bob");
         face_player(&mut server, &alice, 0.0, 0.0);
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", CHEST_POSITION);
         open_at(&mut server, &bob, CHEST_POSITION);
         assert!(is_viewing(&server, &bob));
 
-        place_by_hand(&mut server, &alice, ContainerKind::Chest, SECOND_CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:chest", SECOND_CHEST_POSITION);
         server.tick(2);
 
         assert!(!is_viewing(&server, &bob));
@@ -1864,7 +1865,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         let apples = stack_of(&server, "minecraft:apple", 5);
-        place_container(&mut server, ContainerKind::TrappedChest, CHEST_POSITION, None, &[(0, apples.clone())]);
+        place_container(&mut server, "minecraft:trapped_chest", CHEST_POSITION, None, &[(0, apples.clone())]);
         alice.drain(&mut server);
 
         open_chest(&mut server, &alice);
@@ -1895,7 +1896,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         face_player(&mut server, &alice, 80.0, 0.0);
-        place_by_hand(&mut server, &alice, ContainerKind::Barrel, CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:barrel", CHEST_POSITION);
         assert_eq!(barrel_facing_direction(&server, CHEST_POSITION), Some(1));
         assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(false));
         alice.drain(&mut server);
@@ -1926,7 +1927,7 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         face_player(&mut server, &alice, 0.0, 180.0);
-        place_by_hand(&mut server, &alice, ContainerKind::Barrel, CHEST_POSITION);
+        place_by_hand(&mut server, &alice, "minecraft:barrel", CHEST_POSITION);
         assert_eq!(barrel_facing_direction(&server, CHEST_POSITION), Some(3));
     }
 
@@ -2004,7 +2005,7 @@ mod tests {
     fn leaving_with_a_barrel_open_closes_it() {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
-        place_container(&mut server, ContainerKind::Barrel, CHEST_POSITION, None, &[]);
+        place_container(&mut server, "minecraft:barrel", CHEST_POSITION, None, &[]);
         open_at(&mut server, &alice, CHEST_POSITION);
         assert_eq!(barrel_open_bit(&server, CHEST_POSITION), Some(true));
 
@@ -3669,7 +3670,7 @@ mod tests {
     const FURNACE_POSITION: IVec3 = IVec3::new(2, GROUND_TOP + 1, 0);
 
     fn place_furnace(server: &mut TestServer, kind: crate::world::furnace::FurnaceKind, lit: bool, state: &crate::world::furnace::FurnaceState) {
-        let block = server.block_id(kind.identifier(lit));
+        let block = crate::world::furnace::furnace_block_id(server.world().resource::<BlockRegistry>(), kind, lit).unwrap();
         let nbt = crate::world::furnace::furnace_to_nbt(FURNACE_POSITION, kind, state, server.world().resource::<ItemRegistry>(), server.world().resource::<BlockRegistry>());
         let mut level = server.world_mut().resource_mut::<Level>();
         let dimension = level.dimension_mut(0).unwrap();
