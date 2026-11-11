@@ -2,6 +2,7 @@ use bedrock::network::raknet::RakNetGamePacket;
 use bedrock::protocol::ProtoVersion;
 use bevy_app::{App, Plugin, PostUpdate, PreUpdate, Startup};
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use bevy_raknet::prelude::{RakDisconnectReason, RakPriority, RakReliability, RakServer, RakServerConfig, RakServerEvent, RakServerPlugin, RakServerSet, RakSessionId};
 use chorus_core::config::{AppConfigExt, ConfigSection, NetworkConfig, ServerConfig};
 use chorus_core::protocol::BedrockProtocol;
@@ -99,16 +100,19 @@ fn log_disconnect(id: RakSessionId, reason: RakDisconnectReason) {
     }
 }
 
-fn accept(
-    mut events: MessageReader<RakServerEvent>,
-    settings: Res<RakNetSettings>,
-    server: Res<ServerConfig>,
-    network: Res<NetworkConfig>,
-    oidc: Option<Res<Auth>>,
-    mut state: ResMut<NetworkState>,
-    mut commands: Commands,
-    mut sessions: Query<&mut Session>,
-) {
+#[derive(SystemParam)]
+struct Accept<'w, 's> {
+    settings: Res<'w, RakNetSettings>,
+    server: Res<'w, ServerConfig>,
+    network: Res<'w, NetworkConfig>,
+    oidc: Option<Res<'w, Auth>>,
+    state: ResMut<'w, NetworkState>,
+    commands: Commands<'w, 's>,
+    sessions: Query<'w, 's, &'static mut Session>,
+}
+
+fn accept(mut events: MessageReader<RakServerEvent>, accept: Accept) {
+    let Accept { settings, server, network, oidc, mut state, mut commands, mut sessions } = accept;
     let options = |id: &SessionId| login_config(&server, &network, oidc.as_deref(), id);
 
     for event in events.read() {

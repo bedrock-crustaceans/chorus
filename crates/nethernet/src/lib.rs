@@ -1,6 +1,7 @@
 use bedrock::network::nethernet::IdentityStore;
 use bevy_app::{App, Plugin, PostUpdate, PreUpdate, Startup};
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use bevy_nethernet::prelude::*;
 use chorus_core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfig, ServerConfig};
 use chorus_core::schedule::{Tick, TickSet};
@@ -115,16 +116,22 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<Level
     }
 }
 
+#[derive(SystemParam)]
+struct Accept<'w, 's> {
+    server: Res<'w, ServerConfig>,
+    network: Res<'w, NetworkConfig>,
+    oidc: Option<Res<'w, Auth>>,
+    state: ResMut<'w, NetworkState>,
+    commands: Commands<'w, 's>,
+    sessions: Query<'w, 's, &'static mut Session>,
+}
+
 fn accept(
     mut lan_events: MessageReader<NetherServerEvent>,
     mut http_events: MessageReader<NetherHttpServerEvent>,
-    server: Res<ServerConfig>,
-    network: Res<NetworkConfig>,
-    oidc: Option<Res<Auth>>,
-    mut state: ResMut<NetworkState>,
-    mut commands: Commands,
-    mut sessions: Query<&mut Session>,
+    accept: Accept,
 ) {
+    let Accept { server, network, oidc, mut state, mut commands, mut sessions } = accept;
     let options = |id: &SessionId| login_config(&server, &network, oidc.as_deref(), id);
 
     for event in lan_events.read() {
