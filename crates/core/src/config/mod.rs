@@ -7,7 +7,7 @@ pub use app::{AppConfigExt, ConfigPlugin};
 pub use load::ConfigError;
 pub use sections::{
     BudgetConfig, DatabaseConfig, LevelConfig, LogConfig, MovementConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PackConfig, PermissionConfig, PlayerPermission,
-    PlayerPermissionDetails, ServerConfig, SnappyConfig, ZLibConfig,
+    PlayerPermissionDetails, RedstoneConfig, ServerConfig, SnappyConfig, ZLibConfig,
 };
 pub use values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, ThreadMode, Threads};
 

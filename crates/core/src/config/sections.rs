@@ -359,3 +359,25 @@ impl ConfigSection for LogConfig {
 impl ConfigSection for PermissionConfig {
     const NAME: &'static str = "permissions";
 }
+
+#[derive(Resource, Serialize, Deserialize, Clone, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct RedstoneConfig {
+    pub enabled: bool,
+    pub updates_per_tick: usize,
+    pub wire_network_limit: usize,
+}
+
+impl Default for RedstoneConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            updates_per_tick: 4096,
+            wire_network_limit: 2048,
+        }
+    }
+}
+
+impl ConfigSection for RedstoneConfig {
+    const NAME: &'static str = "redstone";
+}
