@@ -702,7 +702,7 @@ pub fn run_random_ticks(
     if speed <= 0 {
         return;
     }
-    let distance = config.tick_distance.min(config.max_view_distance).max(0);
+    let distance = config.tick_distance.min(config.view_distance).max(0);
     let chunks = simulated_chunks(views.iter().filter_map(|view| Some((view.dimension, view.center?))), distance);
     let plan = RandomTickPlan {
         chunks: &chunks,
