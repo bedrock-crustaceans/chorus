@@ -155,7 +155,7 @@ impl Chunk {
         changed
     }
 
-    // TODO: remove this later it's stupid
+    /// The highest non-air sub-chunk index, relative to `min_sub_chunk_y`.
     pub fn highest_non_air_sub_chunk_y_relative(&self) -> i8 {
         for i in (0..self.sub_chunks.len()).rev() {
             if !self.sub_chunks[i].is_all_air() {
@@ -165,6 +165,7 @@ impl Chunk {
         self.min_sub_chunk_y
     }
 
+    /// The highest non-air sub-chunk index, counted from the bottom of the column.
     pub fn highest_non_air_sub_chunk_y(&self) -> i8 {
         for (i, sub_chunk) in self.sub_chunks.iter().enumerate().rev() {
             if !sub_chunk.is_all_air() {

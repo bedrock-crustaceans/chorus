@@ -6,6 +6,7 @@ fn sample() -> LevelData {
         seed: 42,
         spawn: IVec3::new(1, 70, -3),
         start_count: 3,
+        chorus: nbtx::Compound::new(),
         state: WorldState {
             time: 13000,
             world_ticks: 987654,

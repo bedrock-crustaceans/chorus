@@ -37,6 +37,7 @@ use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource};
+use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 
@@ -464,17 +465,29 @@ type Opening = (
     Has<OpenFurnace>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub fn open_furnaces(
-    mut requests: MessageReader<OpenFurnaceRequest>,
-    level: Res<Level>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut store: ResMut<FurnaceStore>,
-    mut players: Query<Opening>,
-    mut commands: Commands,
-    mut inventory_writer: MessageWriter<InventoryMessage>,
-) {
+#[derive(SystemParam)]
+pub struct OpenFurnacesParams<'w, 's> {
+    requests: MessageReader<'w, 's, OpenFurnaceRequest>,
+    level: Res<'w, Level>,
+    blocks: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    store: ResMut<'w, FurnaceStore>,
+    players: Query<'w, 's, Opening>,
+    commands: Commands<'w, 's>,
+    inventory_writer: MessageWriter<'w, InventoryMessage>,
+}
+
+pub fn open_furnaces(params: OpenFurnacesParams) {
+    let OpenFurnacesParams {
+        mut requests,
+        level,
+        blocks,
+        items,
+        mut store,
+        mut players,
+        mut commands,
+        mut inventory_writer,
+    } = params;
     for request in requests.read() {
         let Ok((entity, mut session, transform, view, actor, dead, chest_open, workbench_open, furnace_open)) = players.get_mut(request.entity) else {
             continue;
@@ -527,17 +540,29 @@ pub fn close_unreachable_furnaces(mut players: Query<FurnaceViewer>, level: Res<
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn drop_broken_furnaces(
-    mut reader: MessageReader<BlockBreakMessage>,
-    views: Query<&ChunkView>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut store: ResMut<FurnaceStore>,
-    mut level: ResMut<Level>,
-    mut server_state: ResMut<ServerState>,
-    mut commands: Commands,
-) {
+#[derive(SystemParam)]
+pub struct DropBrokenFurnacesParams<'w, 's> {
+    reader: MessageReader<'w, 's, BlockBreakMessage>,
+    views: Query<'w, 's, &'static ChunkView>,
+    blocks: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    store: ResMut<'w, FurnaceStore>,
+    level: ResMut<'w, Level>,
+    server_state: ResMut<'w, ServerState>,
+    commands: Commands<'w, 's>,
+}
+
+pub fn drop_broken_furnaces(params: DropBrokenFurnacesParams) {
+    let DropBrokenFurnacesParams {
+        mut reader,
+        views,
+        blocks,
+        items,
+        mut store,
+        mut level,
+        mut server_state,
+        mut commands,
+    } = params;
     for message in reader.read() {
         if !is_furnace(&blocks, message.block_id) {
             continue;
@@ -623,7 +648,6 @@ pub fn track_loaded_furnaces(level: Res<Level>, items: Res<ItemRegistry>, mut st
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn tick_furnaces(
     mut store: ResMut<FurnaceStore>,
     mut level: ResMut<Level>,

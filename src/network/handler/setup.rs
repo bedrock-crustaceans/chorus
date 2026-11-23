@@ -31,7 +31,7 @@ use bedrock::protocol::v2225::types::{EditorLevelMigrationVersion, GameRuleLegac
 use bedrock::protocol::{ProtoVersion, ProtoVersionPackets};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Query};
-use bevy_ecs::system::{Res, ResMut};
+use bevy_ecs::system::{Res, ResMut, SystemParam};
 use glam::{IVec3, Vec2, Vec3};
 use indexmap::IndexMap;
 use nbtx::ValueList;
@@ -68,16 +68,30 @@ fn decode_block_definitions(bytes: &[u8]) -> Vec<BlockProperty> {
         .collect()
 }
 
-pub fn on_enter_setup(
-    mut sessions: Query<(&mut Session, &PlayerIdentity)>,
-    mut server_state: ResMut<ServerState>,
-    items: Res<ItemRegistry>,
-    level: Res<Level>,
-    properties: Option<Res<ActorPropertyRegistry>>,
-    world_state: Res<WorldState>,
-    mut state_reader: MessageReader<SessionStateChangedMessage>,
-    mut commands: Commands,
-) {
+#[derive(SystemParam)]
+pub struct SetupParams<'w, 's> {
+    sessions: Query<'w, 's, (&'static mut Session, &'static PlayerIdentity)>,
+    server_state: ResMut<'w, ServerState>,
+    items: Res<'w, ItemRegistry>,
+    level: Res<'w, Level>,
+    properties: Option<Res<'w, ActorPropertyRegistry>>,
+    world_state: Res<'w, WorldState>,
+    state_reader: MessageReader<'w, 's, SessionStateChangedMessage>,
+    commands: Commands<'w, 's>,
+}
+
+pub fn on_enter_setup(params: SetupParams) {
+    let SetupParams {
+        mut sessions,
+        mut server_state,
+        items,
+        level,
+        properties,
+        world_state,
+        mut state_reader,
+        mut commands,
+    } = params;
+
     for ev in state_reader.read() {
         if ev.to != SessionState::Setup {
             continue;

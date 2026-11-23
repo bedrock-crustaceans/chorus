@@ -35,6 +35,7 @@ use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource};
+use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 
@@ -465,20 +466,35 @@ type Opening = (
     Option<&'static EnderChest>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub fn open_containers(
-    mut requests: MessageReader<OpenContainerRequest>,
-    mut level: ResMut<Level>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut store: ResMut<ContainerStore>,
-    mut players: Query<Opening>,
-    mut commands: Commands,
-    mut lids: MessageWriter<BlockEventMessage>,
-    mut closed: MessageWriter<ContainerClosedMessage>,
-    mut inventory_writer: MessageWriter<InventoryMessage>,
-    mut block_writer: MessageWriter<BlockUpdatedMessage>,
-) {
+#[derive(SystemParam)]
+pub struct OpenContainersParams<'w, 's> {
+    requests: MessageReader<'w, 's, OpenContainerRequest>,
+    level: ResMut<'w, Level>,
+    blocks: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    store: ResMut<'w, ContainerStore>,
+    players: Query<'w, 's, Opening>,
+    commands: Commands<'w, 's>,
+    lids: MessageWriter<'w, BlockEventMessage>,
+    closed: MessageWriter<'w, ContainerClosedMessage>,
+    inventory_writer: MessageWriter<'w, InventoryMessage>,
+    block_writer: MessageWriter<'w, BlockUpdatedMessage>,
+}
+
+pub fn open_containers(params: OpenContainersParams) {
+    let OpenContainersParams {
+        mut requests,
+        mut level,
+        blocks,
+        items,
+        mut store,
+        mut players,
+        mut commands,
+        mut lids,
+        mut closed,
+        mut inventory_writer,
+        mut block_writer,
+    } = params;
     for request in requests.read() {
         let Ok((entity, mut session, transform, view, actor, dead, current, ender)) = players.get_mut(request.entity) else {
             continue;
@@ -611,18 +627,31 @@ pub fn settle_closed_containers(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn drop_broken_containers(
-    mut reader: MessageReader<BlockBreakMessage>,
-    views: Query<&ChunkView>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut store: ResMut<ContainerStore>,
-    mut level: ResMut<Level>,
-    mut server_state: ResMut<ServerState>,
-    mut commands: Commands,
-    mut changed: MessageWriter<BlockEntityChangedMessage>,
-) {
+#[derive(SystemParam)]
+pub struct DropBrokenContainersParams<'w, 's> {
+    reader: MessageReader<'w, 's, BlockBreakMessage>,
+    views: Query<'w, 's, &'static ChunkView>,
+    blocks: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    store: ResMut<'w, ContainerStore>,
+    level: ResMut<'w, Level>,
+    server_state: ResMut<'w, ServerState>,
+    commands: Commands<'w, 's>,
+    changed: MessageWriter<'w, BlockEntityChangedMessage>,
+}
+
+pub fn drop_broken_containers(params: DropBrokenContainersParams) {
+    let DropBrokenContainersParams {
+        mut reader,
+        views,
+        blocks,
+        items,
+        mut store,
+        mut level,
+        mut server_state,
+        mut commands,
+        mut changed,
+    } = params;
     for message in reader.read() {
         let Some(kind) = container_kind(&blocks, message.block_id) else { continue };
         if kind.is_personal() {

@@ -302,7 +302,6 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 type Actor = (
     &'static Session,
     &'static Transform,
@@ -315,20 +314,37 @@ type Actor = (
     &'static Effects,
 );
 
-pub fn handle_block_actions(
-    mut action_reader: MessageReader<BlockActionMessage>,
-    mut query: Query<Actor>,
-    level: Res<Level>,
-    registry: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut commands: Commands,
-    mut event_writer: MessageWriter<LevelEventMessage>,
-    mut rejected: MessageWriter<BlockEditRejected>,
-    mut open_requests: MessageWriter<OpenContainerRequest>,
-    mut workbench_requests: MessageWriter<OpenWorkbenchRequest>,
-    mut furnace_requests: MessageWriter<OpenFurnaceRequest>,
-    mut sleep_requests: MessageWriter<SleepRequest>,
-) {
+#[derive(SystemParam)]
+pub struct BlockActionParams<'w, 's> {
+    action_reader: MessageReader<'w, 's, BlockActionMessage>,
+    query: Query<'w, 's, Actor>,
+    level: Res<'w, Level>,
+    registry: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    commands: Commands<'w, 's>,
+    event_writer: MessageWriter<'w, LevelEventMessage>,
+    rejected: MessageWriter<'w, BlockEditRejected>,
+    open_requests: MessageWriter<'w, OpenContainerRequest>,
+    workbench_requests: MessageWriter<'w, OpenWorkbenchRequest>,
+    furnace_requests: MessageWriter<'w, OpenFurnaceRequest>,
+    sleep_requests: MessageWriter<'w, SleepRequest>,
+}
+
+pub fn handle_block_actions(params: BlockActionParams) {
+    let BlockActionParams {
+        mut action_reader,
+        mut query,
+        level,
+        registry,
+        items,
+        mut commands,
+        mut event_writer,
+        mut rejected,
+        mut open_requests,
+        mut workbench_requests,
+        mut furnace_requests,
+        mut sleep_requests,
+    } = params;
     for action in action_reader.read() {
         let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects)) = query.get_mut(action.entity) else {
             continue;

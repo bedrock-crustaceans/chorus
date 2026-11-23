@@ -33,6 +33,7 @@ use bedrock::protocol::v2193::types::{ItemStackResponseInfo, ItemStackResponseSl
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType, ItemStackRequestActionType};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut};
+use bevy_ecs::system::SystemParam;
 use tracing::debug;
 
 use crate::block::state::block_state::BlockState;
@@ -104,19 +105,33 @@ pub fn send_initial_inventory(mut sessions: Query<(&mut Session, &mut PlayerInve
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn handle_inventory_packets(
-    mut packet_reader: MessageReader<PacketReceivedMessage>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    level: Res<Level>,
-    mut store: ResMut<ContainerStore>,
-    mut furnaces: ResMut<FurnaceStore>,
-    mut query: Query<InventoryActor>,
-    mut commands: Commands,
-    mut writer: MessageWriter<InventoryMessage>,
-    mut closed_writer: MessageWriter<ContainerClosedMessage>,
-) {
+#[derive(SystemParam)]
+pub struct InventoryPacketsParams<'w, 's> {
+    packet_reader: MessageReader<'w, 's, PacketReceivedMessage>,
+    blocks: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    level: Res<'w, Level>,
+    store: ResMut<'w, ContainerStore>,
+    furnaces: ResMut<'w, FurnaceStore>,
+    query: Query<'w, 's, InventoryActor>,
+    commands: Commands<'w, 's>,
+    writer: MessageWriter<'w, InventoryMessage>,
+    closed_writer: MessageWriter<'w, ContainerClosedMessage>,
+}
+
+pub fn handle_inventory_packets(params: InventoryPacketsParams) {
+    let InventoryPacketsParams {
+        mut packet_reader,
+        blocks,
+        items,
+        level,
+        mut store,
+        mut furnaces,
+        mut query,
+        mut commands,
+        mut writer,
+        mut closed_writer,
+    } = params;
     for ev in packet_reader.read() {
         let Ok((mut session, mut inventory, actor, gamemode, view, dead, open, workbench, furnace)) = query.get_mut(ev.entity) else {
             continue;

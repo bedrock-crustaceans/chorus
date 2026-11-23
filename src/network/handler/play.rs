@@ -28,6 +28,7 @@ use bedrock::protocol::v2168::enums::PlayerAuthInputData;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Without};
+use bevy_ecs::system::SystemParam;
 use glam::{Vec2, Vec3};
 use tracing::{debug, info};
 
@@ -172,21 +173,37 @@ type PlayingActor = (
     &'static Effects,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub fn handle_play(
-    network: Res<NetworkConfig>,
-    server: Res<ServerConfig>,
-    server_state: Res<ServerState>,
-    mut packet_reader: MessageReader<PacketReceivedMessage>,
-    mut chat_ids: ResMut<ChatIds>,
-    mut chat_writer: MessageWriter<ChatRequest>,
-    mut command_preprocess_writer: MessageWriter<CommandPreprocessMessage>,
-    mut command_writer: MessageWriter<CommandRequestedMessage>,
-    mut input_writer: MessageWriter<PlayerInputMessage>,
-    mut form_writer: MessageWriter<FormResponseMessage>,
-    mut respawn_writer: MessageWriter<RespawnRequestMessage>,
-    mut query: Query<PlayingActor>,
-) {
+#[derive(SystemParam)]
+pub struct PlayParams<'w, 's> {
+    network: Res<'w, NetworkConfig>,
+    server: Res<'w, ServerConfig>,
+    server_state: Res<'w, ServerState>,
+    packet_reader: MessageReader<'w, 's, PacketReceivedMessage>,
+    chat_ids: ResMut<'w, ChatIds>,
+    chat_writer: MessageWriter<'w, ChatRequest>,
+    command_preprocess_writer: MessageWriter<'w, CommandPreprocessMessage>,
+    command_writer: MessageWriter<'w, CommandRequestedMessage>,
+    input_writer: MessageWriter<'w, PlayerInputMessage>,
+    form_writer: MessageWriter<'w, FormResponseMessage>,
+    respawn_writer: MessageWriter<'w, RespawnRequestMessage>,
+    query: Query<'w, 's, PlayingActor>,
+}
+
+pub fn handle_play(params: PlayParams) {
+    let PlayParams {
+        network,
+        server,
+        server_state,
+        mut packet_reader,
+        mut chat_ids,
+        mut chat_writer,
+        mut command_preprocess_writer,
+        mut command_writer,
+        mut input_writer,
+        mut form_writer,
+        mut respawn_writer,
+        mut query,
+    } = params;
     for ev in packet_reader.read() {
         let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut flags, effects)) = query.get_mut(ev.entity) else {
             continue;

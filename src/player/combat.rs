@@ -25,6 +25,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Has, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
 use glam::{Vec2, Vec3};
 
 pub const FIST_DAMAGE: f32 = 1.0;
@@ -217,19 +218,33 @@ fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
         })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn resolve_attacks(
-    mut attacks: MessageReader<AttackMessage>,
-    state: Res<ServerState>,
-    world_state: Res<WorldState>,
-    index: Res<ActorIndex>,
-    items: Res<ItemRegistry>,
-    mut ids: ResMut<DamageIds>,
-    mut requests: MessageWriter<DamageRequest>,
-    mut wear_writer: MessageWriter<ItemWearMessage>,
-    mut attackers: Query<Attacker, (With<Player>, Without<Dead>)>,
-    targets: Query<Target, (With<Health>, Without<Dead>)>,
-) {
+#[derive(SystemParam)]
+pub struct ResolveAttacksParams<'w, 's> {
+    attacks: MessageReader<'w, 's, AttackMessage>,
+    state: Res<'w, ServerState>,
+    world_state: Res<'w, WorldState>,
+    index: Res<'w, ActorIndex>,
+    items: Res<'w, ItemRegistry>,
+    ids: ResMut<'w, DamageIds>,
+    requests: MessageWriter<'w, DamageRequest>,
+    wear_writer: MessageWriter<'w, ItemWearMessage>,
+    attackers: Query<'w, 's, Attacker, (With<Player>, Without<Dead>)>,
+    targets: Query<'w, 's, Target, (With<Health>, Without<Dead>)>,
+}
+
+pub fn resolve_attacks(params: ResolveAttacksParams) {
+    let ResolveAttacksParams {
+        mut attacks,
+        state,
+        world_state,
+        index,
+        items,
+        mut ids,
+        mut requests,
+        mut wear_writer,
+        mut attackers,
+        targets,
+    } = params;
     let tick = state.tick();
     for attack in attacks.read() {
         let Ok((transform, dimension, gamemode, inventory, hunger, tracker, mut cooldown, effects)) = attackers.get_mut(attack.entity) else {

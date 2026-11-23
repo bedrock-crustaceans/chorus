@@ -126,12 +126,15 @@ struct Accept<'w, 's> {
     sessions: Query<'w, 's, &'static mut Session>,
 }
 
-fn accept(
-    mut lan_events: MessageReader<NetherServerEvent>,
-    mut http_events: MessageReader<NetherHttpServerEvent>,
-    accept: Accept,
-) {
-    let Accept { server, network, oidc, mut state, mut commands, mut sessions } = accept;
+fn accept(mut lan_events: MessageReader<NetherServerEvent>, mut http_events: MessageReader<NetherHttpServerEvent>, accept: Accept) {
+    let Accept {
+        server,
+        network,
+        oidc,
+        mut state,
+        mut commands,
+        mut sessions,
+    } = accept;
     let options = |id: &SessionId| login_config(&server, &network, oidc.as_deref(), id);
 
     for event in lan_events.read() {

@@ -112,7 +112,15 @@ struct Accept<'w, 's> {
 }
 
 fn accept(mut events: MessageReader<RakServerEvent>, accept: Accept) {
-    let Accept { settings, server, network, oidc, mut state, mut commands, mut sessions } = accept;
+    let Accept {
+        settings,
+        server,
+        network,
+        oidc,
+        mut state,
+        mut commands,
+        mut sessions,
+    } = accept;
     let options = |id: &SessionId| login_config(&server, &network, oidc.as_deref(), id);
 
     for event in events.read() {

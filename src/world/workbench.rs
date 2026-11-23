@@ -86,7 +86,6 @@ type Opening = (
     Option<&'static OpenWorkbench>,
 );
 
-#[allow(clippy::too_many_arguments)]
 pub fn open_workbenches(
     mut requests: MessageReader<OpenWorkbenchRequest>,
     level: Res<Level>,
@@ -147,7 +146,6 @@ type WorkbenchViewer = (
     &'static OpenWorkbench,
 );
 
-#[allow(clippy::too_many_arguments)]
 pub fn close_unreachable_workbenches(
     mut players: Query<WorkbenchViewer>,
     level: Res<Level>,

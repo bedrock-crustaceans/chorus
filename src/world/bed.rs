@@ -27,6 +27,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 
@@ -292,17 +293,29 @@ type Sleepable = (
     Has<Sleeper>,
 );
 
-#[allow(clippy::too_many_arguments)]
-pub fn start_sleeping(
-    mut requests: MessageReader<SleepRequest>,
-    mut players: Query<Sleepable, With<Player>>,
-    sleepers: Query<&Sleeper>,
-    mut level: ResMut<Level>,
-    registry: Res<BlockRegistry>,
-    world_state: Res<WorldState>,
-    mut block_writer: MessageWriter<BlockUpdatedMessage>,
-    mut commands: Commands,
-) {
+#[derive(SystemParam)]
+pub struct StartSleepingParams<'w, 's> {
+    requests: MessageReader<'w, 's, SleepRequest>,
+    players: Query<'w, 's, Sleepable, With<Player>>,
+    sleepers: Query<'w, 's, &'static Sleeper>,
+    level: ResMut<'w, Level>,
+    registry: Res<'w, BlockRegistry>,
+    world_state: Res<'w, WorldState>,
+    block_writer: MessageWriter<'w, BlockUpdatedMessage>,
+    commands: Commands<'w, 's>,
+}
+
+pub fn start_sleeping(params: StartSleepingParams) {
+    let StartSleepingParams {
+        mut requests,
+        mut players,
+        sleepers,
+        mut level,
+        registry,
+        world_state,
+        mut block_writer,
+        mut commands,
+    } = params;
     for request in requests.read() {
         let Ok((mut session, actor, transform, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
             continue;
@@ -361,7 +374,6 @@ type Resting = (
     Has<Dead>,
 );
 
-#[allow(clippy::too_many_arguments)]
 pub fn update_sleepers(
     mut damage: MessageReader<DamageDealtMessage>,
     mut players: Query<Resting, With<Player>>,

@@ -20,6 +20,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::HashSet;
 
@@ -131,7 +132,6 @@ fn can_hold(level: &Level, registry: &BlockRegistry, dimension: i32, position: I
 
 type BucketUser = (&'static Transform, &'static PlayerInventory, &'static ChunkView, &'static Gamemode, Has<Dead>);
 
-#[allow(clippy::too_many_arguments)]
 pub fn request_bucket_use(
     mut actions: MessageReader<BlockActionMessage>,
     mut uses: MessageReader<ItemUseMessage>,
@@ -215,19 +215,33 @@ fn exchange_held(inventory: &mut PlayerInventory, replacement: ItemStack, items:
     inventory.main_mut().set(slot, held) && inventory.main_mut().add(replacement, items.max_stack_size(replacement_id))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn apply_bucket_requests(
-    mut requests: MessageReader<BucketRequest>,
-    mut players: Query<(&mut PlayerInventory, &Gamemode)>,
-    mut level: ResMut<Level>,
-    registry: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut block_writer: MessageWriter<BlockUpdatedMessage>,
-    mut sound_writer: MessageWriter<LevelSoundMessage>,
-    mut break_writer: MessageWriter<BlockBreakMessage>,
-    mut place_writer: MessageWriter<BlockPlaceMessage>,
-    mut updates: ResMut<BlockUpdates>,
-) {
+#[derive(SystemParam)]
+pub struct ApplyBucketRequestsParams<'w, 's> {
+    requests: MessageReader<'w, 's, BucketRequest>,
+    players: Query<'w, 's, (&'static mut PlayerInventory, &'static Gamemode)>,
+    level: ResMut<'w, Level>,
+    registry: Res<'w, BlockRegistry>,
+    items: Res<'w, ItemRegistry>,
+    block_writer: MessageWriter<'w, BlockUpdatedMessage>,
+    sound_writer: MessageWriter<'w, LevelSoundMessage>,
+    break_writer: MessageWriter<'w, BlockBreakMessage>,
+    place_writer: MessageWriter<'w, BlockPlaceMessage>,
+    updates: ResMut<'w, BlockUpdates>,
+}
+
+pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
+    let ApplyBucketRequestsParams {
+        mut requests,
+        mut players,
+        mut level,
+        registry,
+        items,
+        mut block_writer,
+        mut sound_writer,
+        mut break_writer,
+        mut place_writer,
+        mut updates,
+    } = params;
     for request in requests.read() {
         let position = request.position;
         let dimension = request.dimension;

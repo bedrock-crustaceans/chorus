@@ -172,7 +172,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("LastPlayed".into(), nbtx::Value::Long(last_played));
     tag.insert("worldStartCount".into(), nbtx::Value::Long(data.start_count));
     if data.chorus.is_empty() {
-        tag.remove(CHORUS_KEY);
+        tag.shift_remove(CHORUS_KEY.as_bytes());
     } else {
         tag.insert(CHORUS_KEY.into(), nbtx::Value::Compound(data.chorus.clone()));
     }
@@ -1156,7 +1156,7 @@ mod tests {
         let mut chunk = Chunk::new(0, 0, definition.min_sub_chunk_y(), definition.sub_chunk_count(), air, 1);
         chunk.set_block(3, -20, 4, 0, stone);
         chunk.set_block(5, 100, 6, 0, stone);
-        storage.save_chunk(DimensionType::Overworld, &chunk).unwrap();
+        storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
         let loaded = storage.load_chunk(DimensionType::Overworld, definition, 0, 0, 0).unwrap().expect("chunk was saved");
         assert_eq!((loaded.min_sub_chunk_y(), loaded.sub_chunk_count()), (-2, 10));
@@ -1180,6 +1180,7 @@ mod tests {
                 ),
                 ("extra".into(), nbtx::Value::Int(7)),
             ]),
+            state: WorldState::default(),
         };
         storage.write_level_data(&data).unwrap();
         let read = storage.read_level_data().unwrap().unwrap().chorus;
@@ -1475,11 +1476,11 @@ mod tests {
             },
         ]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
-        let loaded = storage.load_chunk(DimensionType::Overworld, 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
         assert_eq!(loaded.pending_ticks().len(), 1);
 
         storage.put(pending_ticks_key(0, 0, 0), vec![1, 2, 3]);
-        let loaded = storage.load_chunk(DimensionType::Overworld, 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
         assert!(loaded.pending_ticks().is_empty());
         assert_eq!(loaded.get_block(1, 10, 1, 0), Some(sand));
     }

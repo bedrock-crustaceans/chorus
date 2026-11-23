@@ -148,7 +148,7 @@ pub struct Dimension {
     persist: HashSet<(i32, i32)>,
     available: Vec<(i32, i32)>,
     unloaded: Vec<(i32, i32)>,
-    ticking: Vec<(i32, i32)>,
+    block_tick_chunks: Vec<(i32, i32)>,
     current_tick: i64,
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
@@ -186,7 +186,7 @@ impl Dimension {
             persist: HashSet::new(),
             available: Vec::new(),
             unloaded: Vec::new(),
-            ticking: Vec::new(),
+            block_tick_chunks: Vec::new(),
             current_tick: 0,
             loading: HashSet::new(),
             cancelled: HashSet::new(),
@@ -224,7 +224,7 @@ impl Dimension {
     }
 
     pub fn take_ticking_chunks(&mut self) -> Vec<(i32, i32)> {
-        std::mem::take(&mut self.ticking)
+        std::mem::take(&mut self.block_tick_chunks)
     }
 
     fn record(&mut self, event: ChunkEvent) {
@@ -439,7 +439,7 @@ impl Dimension {
                         }
                     }
                     if !chunk.pending_ticks().is_empty() && !self.chunks.contains_key(&(x, z)) {
-                        self.ticking.push((x, z));
+                        self.block_tick_chunks.push((x, z));
                     }
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
                         entry.insert(Arc::new(chunk));
