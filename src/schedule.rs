@@ -7,7 +7,7 @@ pub enum GameSet {
     Connection,
     Input,
     World,
-    Fluids,
+    Ticks,
     Actors,
     Chat,
     Chunks,

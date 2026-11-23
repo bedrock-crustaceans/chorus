@@ -5,12 +5,14 @@ use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::support_component::SupportComponent;
 use crate::const_block;
+use crate::tick::{FallingTick, TickComponent};
 
 pub static CYAN_CONCRETE_POWDER: BlockDefinition = const_block! {
     identifier: block_id::CYAN_CONCRETE_POWDER,
     states: [],
     components: [
         BlockMechanicComponent::new(BlockMechanic::Falling),
+        TickComponent::new(2, &FallingTick),
         MapColorComponent { r: 76, g: 127, b: 153, a: 255 },
         MineableComponent::hardness(0.5),
         SupportComponent::ALL,

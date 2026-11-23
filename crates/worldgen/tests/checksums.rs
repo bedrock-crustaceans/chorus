@@ -14,7 +14,7 @@ mod overworld {
         let elapsed = start.elapsed();
         let total = order.iter().fold(FNV_OFFSET_BASIS, |total, cell| fnv1a_mix(total, hashes[cell]));
         println!("bedrock checksum {total:016x} over {} chunks in {elapsed:?}", order.len());
-        assert_eq!(total, 0x1ae4a0d54dc07430);
+        assert_eq!(total, 0x8fc3d83a42a8b56a);
     }
 }
 
@@ -60,7 +60,7 @@ mod end {
 }
 
 mod nether {
-    use crate::common::nether::settled;
+    use crate::common::nether::generated;
     use crate::common::registry;
     const HEIGHT: i32 = chorus_level::dimension_definition::DimensionDefinition::NETHER.height;
     use std::time::Instant;
@@ -73,7 +73,7 @@ mod nether {
         let registry = registry();
         let order = [(9, -10), (30, -8), (0, -13), (10, -8), (-4, -4), (0, 0), (-40, -4), (-12, -28), (12, 12), (-25, 18)];
         let start = Instant::now();
-        let dimension = settled(&registry, &order);
+        let dimension = generated(&registry, &order);
         let mut total = FNV_OFFSET_BASIS;
         for &(chunk_x, chunk_z) in &order {
             let chunk = dimension.get_chunk(chunk_x, chunk_z).expect("generated");
@@ -87,6 +87,6 @@ mod nether {
             }
         }
         println!("nether checksum {total:016x} over {} chunks in {:?}", order.len(), start.elapsed());
-        assert_eq!(total, 0xed4e9c724bd435b3);
+        assert_eq!(total, 0x865afe074619b3fc);
     }
 }

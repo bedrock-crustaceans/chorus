@@ -9,6 +9,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+rustc-hash.workspace = true
 chorus_core.workspace = true
 chorus_block_schema.workspace = true
 atomicow.workspace = true

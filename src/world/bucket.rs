@@ -1,10 +1,10 @@
 use crate::Tick;
 use crate::block::block_id;
 use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::block::tick::vanilla::liquid as vanilla_liquid;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
-use crate::level::fluid::Liquid;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, LevelSoundMessage};
 use crate::network::handler::item_use::{ItemUseKind, ItemUseMessage};
@@ -41,10 +41,6 @@ pub enum FluidKind {
 }
 
 impl FluidKind {
-    const fn of(liquid: Liquid) -> Self {
-        if liquid.lava { Self::Lava } else { Self::Water }
-    }
-
     const fn source_identifier(self) -> &'static str {
         match self {
             Self::Water => block_id::WATER,
@@ -57,7 +53,7 @@ impl FluidKind {
 enum Cell {
     Open,
     Solid,
-    Liquid(Liquid),
+    Liquid { kind: FluidKind, depth: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,8 +123,15 @@ fn cell_at(level: &Level, registry: &BlockRegistry, dimension: i32, position: IV
     let Some(block) = level.get_block(dimension, position.x, position.y, position.z, 0) else {
         return Cell::Solid;
     };
-    if let Some(liquid) = level.dimension(dimension).and_then(|dimension| dimension.liquid_at(position)) {
-        return Cell::Liquid(liquid);
+    if let Some(liquid) = level.dimension(dimension).and_then(|dimension| crate::world::fluid::liquid_at(dimension, registry, position)) {
+        let kind = match liquid.flow.liquid {
+            vanilla_liquid::WATER => Some(FluidKind::Water),
+            vanilla_liquid::LAVA => Some(FluidKind::Lava),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            return Cell::Liquid { kind, depth: liquid.depth };
+        }
     }
     let is_plant = registry
         .component::<BlockMechanicComponent>(block)
@@ -138,7 +141,7 @@ fn cell_at(level: &Level, registry: &BlockRegistry, dimension: i32, position: IV
 }
 
 fn is_source_of(cell: Cell, kind: Option<FluidKind>) -> bool {
-    matches!(cell, Cell::Liquid(liquid) if liquid.depth == 0 && kind.is_none_or(|kind| FluidKind::of(liquid) == kind))
+    matches!(cell, Cell::Liquid { kind: held, depth: 0 } if kind.is_none_or(|kind| held == kind))
 }
 
 pub fn ray_source(level: &Level, registry: &BlockRegistry, dimension: i32, cells: &[IVec3]) -> Option<IVec3> {
@@ -166,7 +169,7 @@ pub fn ray_free_cell(level: &Level, registry: &BlockRegistry, dimension: i32, ce
 }
 
 fn can_hold(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3, kind: FluidKind) -> bool {
-    placement_free(level, registry, dimension, position) && !matches!(cell_at(level, registry, dimension, position), Cell::Liquid(liquid) if FluidKind::of(liquid) != kind)
+    placement_free(level, registry, dimension, position) && !matches!(cell_at(level, registry, dimension, position), Cell::Liquid { kind: held, .. } if held != kind)
 }
 
 type BucketUser = (&'static Transform, &'static PlayerInventory, &'static ChunkView, &'static Gamemode, Has<Dead>);
@@ -222,7 +225,7 @@ pub fn request_bucket_use(
             continue;
         };
         let action = match (action, cell_at(&level, &registry, dimension, position)) {
-            (BucketAction::Fill(_), Cell::Liquid(liquid)) if liquid.depth == 0 => BucketAction::Fill(FluidKind::of(liquid)),
+            (BucketAction::Fill(_), Cell::Liquid { kind, depth: 0 }) => BucketAction::Fill(kind),
             (BucketAction::Fill(_), _) => continue,
             (empty, _) => empty,
         };

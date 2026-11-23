@@ -31,9 +31,16 @@ impl Stages for Graph {
 
 const DIMENSION_SEED: i64 = DIMENSIONS_1;
 
-pub fn settled(registry: &BlockRegistry, order: &[(i32, i32)]) -> Dimension {
+pub fn generated(registry: &BlockRegistry, order: &[(i32, i32)]) -> Dimension {
+    generated_with(registry, order, true)
+}
+
+pub fn generated_with(registry: &BlockRegistry, order: &[(i32, i32)], prune: bool) -> Dimension {
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     let mut dimension = Dimension::new(DimensionType::Nether, NetherGenerator::new(DIMENSION_SEED, registry));
+    if !prune {
+        dimension = dimension.without_tick_pruning();
+    }
     let requested = with_ring(order);
     dimension.request_chunks(&requested);
     let start = Instant::now();
@@ -41,6 +48,5 @@ pub fn settled(registry: &BlockRegistry, order: &[(i32, i32)]) -> Dimension {
         dimension.tick();
         assert!(start.elapsed() < Duration::from_secs(600), "the chunks never generated");
     }
-    dimension.settle_fluids(chorus_level::fluid::SETTLE_TICKS);
     dimension
 }

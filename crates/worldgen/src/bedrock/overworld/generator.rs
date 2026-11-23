@@ -26,7 +26,6 @@ use crate::shared::structure::{Adjustments, Probed, Reaching, Remembering, Start
 use crate::shared::terrain::{CornerColumns, NoiseChunk, OverworldSettings, SettingsError};
 use chorus_block::block_id::{LAVA, STONE, WATER};
 use chorus_block::block_registry::BlockRegistry;
-use chorus_level::chunk::Chunk;
 use chorus_level::dimension_definition::DimensionDefinition;
 use chorus_level::generator::phase::{PhaseContext, Request};
 
@@ -49,7 +48,6 @@ pub struct OverworldGenerator {
     liquids: Liquids,
     structures: Option<Structures>,
     moss_carpet: MossCarpet,
-    fluid_rules: std::sync::OnceLock<chorus_level::fluid::FluidRules>,
 }
 
 impl OverworldGenerator {
@@ -123,7 +121,6 @@ impl OverworldGenerator {
             liquids,
             structures,
             moss_carpet,
-            fluid_rules: std::sync::OnceLock::new(),
         })
     }
 
@@ -293,15 +290,5 @@ impl OverworldGenerator {
         let base = BedrockProbe::reading(self, context);
         let probe = Remembering::new(&base);
         structures.postprocess(&probe, &self.blocks, reaching, chunk)
-    }
-
-    pub fn fluid_rules(&self) -> Option<chorus_level::fluid::FluidRules> {
-        Some(self.liquids.rules(&self.blocks))
-    }
-
-    pub(crate) fn active_fluid_ticks(&self, chunk: &mut Chunk) {
-        let rules = self.fluid_rules.get_or_init(|| self.liquids.rules(&self.blocks));
-        let updates = chunk.take_fluid_updates();
-        chunk.set_fluid_updates(chorus_level::fluid::retain_active(chunk, rules, updates));
     }
 }

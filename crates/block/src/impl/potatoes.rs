@@ -3,7 +3,6 @@ use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
-use crate::component::liquid_detection_component::LiquidDetectionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
@@ -11,6 +10,7 @@ use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
 use crate::state::common::GROWTH_8;
+use crate::tick::vanilla::liquid;
 
 pub static POTATOES: BlockDefinition = const_block! {
     identifier: block_id::POTATOES,
@@ -24,7 +24,7 @@ pub static POTATOES: BlockDefinition = const_block! {
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
-        LiquidDetectionComponent::BROKEN_BY_WATER,
+        liquid::BROKEN_BY_WATER,
     ],
     permutations: [],
 };

@@ -11,15 +11,11 @@ use glam::IVec2;
 use std::sync::Arc;
 
 impl NetherGenerator {
-    pub(in super::super) fn fluid_updates(&self, target: (i32, i32), around: &[Arc<SourceChanges>; 9]) -> Vec<chorus_level::fluid::PendingUpdate> {
+    pub(in super::super) fn fluid_updates(&self, target: (i32, i32), around: &[Arc<SourceChanges>; 9]) -> Vec<chorus_level::tick::PendingTick> {
         let mut updates = Vec::new();
         for source in sources_near(target) {
             let mailed = &around[offset_slot(target, source)][offset_slot(source, target)];
-            updates.extend(mailed.routed_ticks.iter().map(|tick| chorus_level::fluid::PendingUpdate {
-                pos: tick.pos,
-                lava: tick.lava,
-                delay: tick.delay,
-            }));
+            updates.extend(mailed.routed_ticks.iter().map(|tick| chorus_level::tick::PendingTick { pos: tick.pos, delay: tick.delay }));
         }
         updates
     }
@@ -46,8 +42,7 @@ impl Phase<NetherGenerator> for ChunkPhase {
         let dense = generator.assemble((cell.x, cell.y), &structured, &around);
         let biomes = context.get::<BiomePhase>(cell)?;
         let mut chunk = generator.dense_chunk(cell.x, cell.y, &dense, &biomes);
-        chunk.set_fluid_updates(updates);
-        generator.active_fluid_ticks(&mut chunk);
+        chunk.set_pending_ticks(updates);
         Ok(chunk)
     }
 }

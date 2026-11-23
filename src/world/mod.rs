@@ -1,4 +1,3 @@
-use crate::level::level::Level;
 use crate::schedule::GameSet;
 use crate::{Priority, Scheduler, Tick, TickSet};
 use bevy_app::{App, Plugin};
@@ -12,6 +11,7 @@ pub mod block;
 pub mod bucket;
 pub mod chunks;
 pub mod container;
+pub mod fluid;
 pub mod furnace;
 pub mod tick_area;
 pub mod time;
@@ -28,13 +28,14 @@ impl Plugin for WorldPlugin {
             container::ContainerPlugin,
             bed::BedPlugin,
             bucket::BucketPlugin,
+            fluid::FluidPlugin,
             workbench::WorkbenchPlugin,
             furnace::FurnacePlugin,
         ))
         .add_message::<block::BlockActionMessage>()
         .add_message::<block::BlockEditRejected>()
         .init_resource::<chunks::ChunkSerializer>()
-        .add_systems(Tick, (tick_area::update_tick_areas, Level::tick_fluids, behavior::wake_drained_fluids).chain().in_set(GameSet::Fluids))
+        .add_systems(Tick, (tick_area::update_tick_areas, behavior::run_scheduled_ticks).chain().in_set(GameSet::Ticks))
         .add_systems(
             Tick,
             (

@@ -8,12 +8,13 @@ use super::tags::Tag;
 use chorus_block::block_id::*;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
-use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch, LiquidType};
+use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch};
 use chorus_block::component::placement_filter_component::{PlacementFace, PlacementFilterComponent, PlacementRule};
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT};
+use chorus_block::tick::vanilla::liquid as vanilla_liquid;
 
 pub type BlockId = u16;
 
@@ -63,6 +64,7 @@ pub struct Entry {
     pub top_centre: bool,
     pub raised_top: bool,
     pub liquid: bool,
+    pub fluid: Option<chorus_block::tick::Liquid>,
     pub waterloggable: bool,
     pub water_touch: LiquidTouch,
     pub lava_touch: LiquidTouch,
@@ -264,11 +266,12 @@ impl<'a> BlockTable<'a> {
             top_centre: face_support != SupportFaces::None,
             raised_top: face_support == SupportFaces::Top,
             liquid,
+            fluid: chorus_block::tick::liquid_of(self.registry, runtime),
             waterloggable: components
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
-                .is_some_and(|rules| rules.can_contain(LiquidType::Water)),
-            water_touch: touch(LiquidType::Water),
-            lava_touch: touch(LiquidType::Lava),
+                .is_some_and(|rules| rules.can_contain(vanilla_liquid::WATER)),
+            water_touch: touch(vanilla_liquid::WATER),
+            lava_touch: touch(vanilla_liquid::LAVA),
             flooded,
             upper: upper_half(states),
             support,

@@ -5,7 +5,7 @@ use chorus_worldgen::bedrock::nether::NetherGenerator;
 const HEIGHT: i32 = chorus_level::dimension_definition::DimensionDefinition::NETHER.height;
 use chorus_level::dimension_type::DimensionType;
 use chorus_level::generator::dimension::Dimension;
-use common::nether::settled;
+use common::nether::generated;
 use common::registry;
 use common::seeds::DIMENSIONS_1;
 
@@ -39,7 +39,7 @@ const DIMENSION_CHUNKS: [(i32, i32); 4] = [(9, -10), (30, -8), (-4, -4), (0, 0)]
 fn the_nether_dimension_carries_its_biomes_without_block_entities() {
     let registry = registry();
     let reference = NetherGenerator::new(DIMENSION_SEED, &registry);
-    let dimension = settled(&registry, &DIMENSION_CHUNKS);
+    let dimension = generated(&registry, &DIMENSION_CHUNKS);
     assert_eq!(dimension.name(), DimensionType::Nether.name());
     assert_eq!(dimension.id(), DimensionType::Nether.id());
     assert!(DIMENSION_CHUNKS.iter().all(|&(x, z)| dimension.get_chunk(x, z).is_some_and(|chunk| chunk.block_entities().is_empty())));
@@ -64,8 +64,8 @@ fn the_nether_dimension_carries_its_biomes_without_block_entities() {
 fn nether_dimension_chunks_do_not_depend_on_request_order() {
     let registry = registry();
     let backward_positions: Vec<(i32, i32)> = DIMENSION_CHUNKS.iter().rev().copied().collect();
-    let forward = settled(&registry, &DIMENSION_CHUNKS);
-    let backward = settled(&registry, &backward_positions);
+    let forward = generated(&registry, &DIMENSION_CHUNKS);
+    let backward = generated(&registry, &backward_positions);
     for &(chunk_x, chunk_z) in &DIMENSION_CHUNKS {
         let first = forward.get_chunk(chunk_x, chunk_z).expect("generated");
         let second = backward.get_chunk(chunk_x, chunk_z).expect("generated");

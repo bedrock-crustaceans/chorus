@@ -8,14 +8,13 @@ use chorus_block::block_id::{
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{
-    DRAG_DOWN, LIQUID_DEPTH, MINECRAFT_CARDINAL_DIRECTION, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST, MINECRAFT_CORNER,
-    TWISTING_VINES_AGE, UPSIDE_DOWN_BIT, WEEPING_VINES_AGE, WEIRDO_DIRECTION,
+    LIQUID_DEPTH, MINECRAFT_CARDINAL_DIRECTION, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST, MINECRAFT_CORNER, TWISTING_VINES_AGE,
+    UPSIDE_DOWN_BIT, WEEPING_VINES_AGE, WEIRDO_DIRECTION,
 };
 
 use crate::shared::blocks::{self, AIR, BlockId, BlockTable, Blocks};
 use crate::shared::structure::{PaletteBlocks, StructureData};
 use chorus_level::chunk::Chunk;
-use chorus_level::fluid::{CellRules, DEPTHS, FluidBlocks, FluidRules, Liquid, LiquidMotion};
 use chorus_level::generator::dimension::Generator;
 use chorus_level::generator::engine::LocateJob;
 
@@ -79,7 +78,6 @@ pub struct NetherBlocks {
     pub lava_levels: [BlockId; LAVA_LEVELS],
     pub obsidian: BlockId,
     pub cobblestone: BlockId,
-    pub bubble_column: BlockId,
 }
 
 fn vine_ages(table: &mut BlockTable, name: &'static str, age: &'static BlockStateDefinition) -> [BlockId; VINE_AGES] {
@@ -110,7 +108,6 @@ pub struct NetherGenerator {
     pub(super) data: Option<Arc<StructureData>>,
     pub palette: Option<PaletteBlocks>,
     pub definition: DimensionDefinition,
-    fluid_rules: std::sync::OnceLock<FluidRules>,
 }
 
 impl NetherGenerator {
@@ -196,7 +193,6 @@ impl NetherGenerator {
             lava_levels: liquid_levels(&mut table, lava),
             obsidian: table.name(chorus_block::block_id::OBSIDIAN),
             cobblestone: table.name(chorus_block::block_id::COBBLESTONE),
-            bubble_column: table.get_flooded(chorus_block::block_id::BUBBLE_COLUMN, &[blocks::state(&DRAG_DOWN, blocks::flag(true))]),
         };
         let ores = decorate::LegacyOres::new(&mut table);
         let rules = rules::NetherRules::new(&mut table);
@@ -215,56 +211,11 @@ impl NetherGenerator {
             data,
             palette,
             definition,
-            fluid_rules: std::sync::OnceLock::new(),
         })
     }
 
     pub fn blocks(&self) -> &Blocks {
         &self.blocks
-    }
-
-    pub(crate) fn active_fluid_ticks(&self, chunk: &mut chorus_level::chunk::Chunk) {
-        let rules = self.fluid_rules.get_or_init(|| self.fluid_rules());
-        let updates = chunk.take_fluid_updates();
-        chunk.set_fluid_updates(chorus_level::fluid::retain_active(chunk, rules, updates));
-    }
-
-    pub fn fluid_rules(&self) -> FluidRules {
-        let blocks = &self.blocks;
-        let mut cells = rustc_hash::FxHashMap::default();
-        for (runtime, id) in blocks.canonical_runtime_ids() {
-            let name = blocks.name_of(id);
-            let lava = name == LAVA;
-            let water = name == WATER;
-            let solid = decorate::solid(blocks, id);
-            let depth = blocks.int(id, &LIQUID_DEPTH).unwrap_or(0).clamp(0, 15) as u8;
-            cells.insert(
-                runtime,
-                CellRules {
-                    liquid: (lava || water).then_some(Liquid { lava, depth }),
-                    waterlogged: false,
-                    stops_water: solid,
-                    stops_lava: solid,
-                    solid,
-                    water_source: water && depth == 0,
-                    magma: false,
-                },
-            );
-        }
-        FluidRules::new(
-            FluidBlocks {
-                air: blocks.runtime(AIR),
-                stone: blocks.runtime(self.ids.stone),
-                obsidian: blocks.runtime(self.ids.obsidian),
-                cobblestone: blocks.runtime(self.ids.cobblestone),
-                bubble_column: blocks.runtime(self.ids.bubble_column),
-                water: [blocks.runtime(self.ids.water); DEPTHS],
-                lava: self.ids.lava_levels.map(|block| blocks.runtime(block)),
-                water_motion: LiquidMotion::WATER,
-                lava_motion: LiquidMotion::FAST_LAVA,
-            },
-            cells,
-        )
     }
 
     pub fn seed(&self) -> u32 {
@@ -301,10 +252,6 @@ impl NetherGenerator {
 
 impl Generator for NetherGenerator {
     type Terminal = ChunkPhase;
-
-    fn fluid_rules(&self) -> Option<chorus_level::fluid::FluidRules> {
-        Some(NetherGenerator::fluid_rules(self))
-    }
 
     fn locate_job(self: &Arc<Self>, name: &str, from: (i32, i32), radius: i32) -> Option<Box<dyn LocateJob<Self>>> {
         super::locate::job(self.clone(), name, from, radius)

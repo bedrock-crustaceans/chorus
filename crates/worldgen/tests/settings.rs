@@ -148,7 +148,7 @@ fn the_overworld_follows_a_custom_height() {
     let bedrock = registry.get_block_id("minecraft:bedrock").unwrap();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 256), (-128, 512)] {
-        let definition = DimensionDefinition { min_y, height };
+        let definition = DimensionDefinition::new(min_y, height);
         let dimension = generate_defined(SEED, &region, &OverworldSettings::default(), definition, &registry);
         let chunk = dimension.get_chunk(0, 0).expect("generated");
         assert_eq!(chunk.sub_chunk_count(), definition.sub_chunk_count(), "{min_y} {height}");
@@ -180,7 +180,7 @@ fn the_nether_follows_a_custom_height() {
     let air = registry.get_block_id("minecraft:air").unwrap();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 256), (-32, 192)] {
-        let definition = DimensionDefinition { min_y, height };
+        let definition = DimensionDefinition::new(min_y, height);
         let generator = chorus_worldgen::NetherGenerator::with_definition(SEED, &registry, definition).unwrap();
         let dimension = settle(DimensionType::Nether, definition, generator, &region);
         let chunk = dimension.get_chunk(0, 0).expect("generated");
@@ -204,7 +204,7 @@ fn the_end_follows_a_custom_height() {
     let end_stone = registry.get_block_id("minecraft:end_stone").unwrap();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 384), (-64, 320)] {
-        let definition = DimensionDefinition { min_y, height };
+        let definition = DimensionDefinition::new(min_y, height);
         let generator = chorus_worldgen::EndGenerator::with_definition(SEED, &registry, definition).unwrap();
         let dimension = settle(DimensionType::End, definition, generator, &region);
         let chunk = dimension.get_chunk(0, 0).expect("generated");

@@ -3,13 +3,13 @@ use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
-use crate::component::liquid_detection_component::LiquidDetectionComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::replaceable_component::ReplaceableComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::state::common::VINE_DIRECTION_BITS;
+use crate::tick::vanilla::liquid;
 use crate::{const_block, const_permutation};
 use glam::Vec3;
 
@@ -25,7 +25,7 @@ pub static VINE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.0, 0.9375, 0.0), size: Vec3::new(1.0, 0.0625, 1.0), enabled: false },
-        LiquidDetectionComponent::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
     ],
     permutations: [
         const_permutation! {

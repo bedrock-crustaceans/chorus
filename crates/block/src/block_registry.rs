@@ -7,9 +7,12 @@ use crate::state::block_state::{BlockState, BlockStateDefinition};
 use atomicow::CowArc;
 use bevy_ecs::prelude::{Commands, Resource};
 use rand::prelude::IteratorRandom;
+use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{info, warn};
+
+pub type PermutationTable = FxHashMap<i32, BlockPermutation>;
 
 #[derive(Resource)]
 pub struct BlockRegistry {
@@ -18,8 +21,8 @@ pub struct BlockRegistry {
     default_hash: HashMap<CowArc<'static, str>, i32>,
     indexed_hash: HashMap<(CowArc<'static, str>, u16), i32>,
 
-    permutations: Arc<HashMap<i32, BlockPermutation>>,
-    components: HashMap<i32, BlockComponents>,
+    permutations: Arc<PermutationTable>,
+    components: FxHashMap<i32, BlockComponents>,
 }
 
 impl Default for BlockRegistry {
@@ -36,8 +39,8 @@ impl BlockRegistry {
             default_hash: HashMap::new(),
             indexed_hash: HashMap::new(),
 
-            permutations: Arc::new(HashMap::new()),
-            components: HashMap::new(),
+            permutations: Arc::new(PermutationTable::default()),
+            components: FxHashMap::default(),
         }
     }
 
@@ -145,7 +148,7 @@ impl BlockRegistry {
         self.permutations.get(&hash)
     }
 
-    pub fn permutation_table(&self) -> Arc<HashMap<i32, BlockPermutation>> {
+    pub fn permutation_table(&self) -> Arc<PermutationTable> {
         Arc::clone(&self.permutations)
     }
 

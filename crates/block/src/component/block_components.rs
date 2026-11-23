@@ -1,13 +1,13 @@
 use crate::component::block_component::BlockComponent;
 use atomicow::CowArc;
+use rustc_hash::FxHashMap;
 use std::any::TypeId;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 // yeah, most permutations of a block end up with the exact same set, so clones share one map
 #[derive(Clone, Debug)]
 pub struct BlockComponents {
-    map: Arc<HashMap<TypeId, CowArc<'static, dyn BlockComponent>>>,
+    map: Arc<FxHashMap<TypeId, CowArc<'static, dyn BlockComponent>>>,
 }
 
 impl Default for BlockComponents {
@@ -18,7 +18,7 @@ impl Default for BlockComponents {
 
 impl BlockComponents {
     pub fn new() -> Self {
-        Self { map: Arc::new(HashMap::new()) }
+        Self { map: Arc::default() }
     }
 
     pub fn insert(&mut self, component: CowArc<'static, dyn BlockComponent>) {

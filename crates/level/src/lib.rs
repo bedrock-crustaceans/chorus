@@ -4,7 +4,6 @@ pub mod chunk;
 pub mod chunk_state;
 pub mod dimension_definition;
 pub mod dimension_type;
-pub mod fluid;
 pub mod generator;
 pub mod level;
 pub mod palette;
@@ -12,6 +11,9 @@ pub mod player_data;
 pub mod section_store;
 pub mod storage;
 pub mod sub_chunk;
+pub mod tick;
+pub mod tick_probe;
+pub mod tick_world;
 pub mod world_state;
 
 #[cfg(test)]

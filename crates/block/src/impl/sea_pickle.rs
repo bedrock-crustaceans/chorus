@@ -4,13 +4,13 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
-use crate::component::liquid_detection_component::LiquidDetectionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::state::common::{CLUSTER_COUNT, DEAD_BIT};
+use crate::tick::vanilla::liquid;
 use crate::{const_block, const_permutation};
 
 pub static SEA_PICKLE: BlockDefinition = const_block! {
@@ -25,7 +25,7 @@ pub static SEA_PICKLE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
-        LiquidDetectionComponent::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
     ],
     permutations: [
         const_permutation! {

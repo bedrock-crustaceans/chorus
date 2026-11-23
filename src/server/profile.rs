@@ -22,14 +22,14 @@ const GAME_SETS: [GameSet; 8] = [
     GameSet::Connection,
     GameSet::Input,
     GameSet::World,
-    GameSet::Fluids,
+    GameSet::Ticks,
     GameSet::Actors,
     GameSet::Chat,
     GameSet::Chunks,
     GameSet::Broadcast,
 ];
 const PHASE_COUNT: usize = GAME_SETS.len() + 2;
-const PHASE_NAMES: [&str; PHASE_COUNT] = ["Start", "Connection", "Input", "World", "Fluids", "Actors", "Chat", "Chunks", "Broadcast", "Finish"];
+const PHASE_NAMES: [&str; PHASE_COUNT] = ["Start", "Connection", "Input", "World", "Ticks", "Actors", "Chat", "Chunks", "Broadcast", "Finish"];
 const MARK_COUNT: usize = PHASE_COUNT - 1;
 
 pub fn profile_seconds(seconds: u32) -> u32 {
@@ -361,7 +361,7 @@ mod tests {
                 GameSet::Connection,
                 GameSet::Input,
                 GameSet::World,
-                GameSet::Fluids,
+                GameSet::Ticks,
                 GameSet::Actors,
                 GameSet::Chat,
                 GameSet::Chunks,

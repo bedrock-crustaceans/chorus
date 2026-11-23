@@ -3,7 +3,6 @@ use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
-use crate::component::liquid_detection_component::LiquidDetectionComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::placement_filter_component::PlacementFilterComponent;
@@ -12,6 +11,7 @@ use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
 use crate::placement;
+use crate::tick::vanilla::liquid;
 
 pub static SHORT_DRY_GRASS: BlockDefinition = const_block! {
     identifier: block_id::SHORT_DRY_GRASS,
@@ -25,7 +25,7 @@ pub static SHORT_DRY_GRASS: BlockDefinition = const_block! {
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
-        LiquidDetectionComponent::BROKEN_BY_WATER_AND_LAVA,
+        liquid::BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::new(placement::DRY_VEGETATION),
     ],
     permutations: [],

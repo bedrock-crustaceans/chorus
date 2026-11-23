@@ -1,5 +1,5 @@
-use crate::fluid::PendingUpdate;
 use crate::sub_chunk::SubChunk;
+use crate::tick::PendingTick;
 
 #[derive(Clone)]
 pub struct Chunk {
@@ -8,16 +8,8 @@ pub struct Chunk {
     sub_chunks: Vec<SubChunk>,
     min_sub_chunk_y: i8,
     block_entities: Vec<BlockEntity>,
-    fluid_updates: Vec<PendingUpdate>,
     pending_ticks: Vec<PendingTick>,
     dirty: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PendingTick {
-    pub position: [i32; 3],
-    pub block_id: i32,
-    pub time: i64,
 }
 
 #[derive(Clone)]
@@ -43,7 +35,6 @@ impl Chunk {
             sub_chunks: (0..count).map(|_| SubChunk::new(air_id, biome)).collect(),
             min_sub_chunk_y,
             block_entities: Vec::new(),
-            fluid_updates: Vec::new(),
             pending_ticks: Vec::new(),
             dirty: false,
         }
@@ -56,15 +47,9 @@ impl Chunk {
             sub_chunks,
             min_sub_chunk_y,
             block_entities,
-            fluid_updates: Vec::new(),
             pending_ticks: Vec::new(),
             dirty: false,
         }
-    }
-
-    pub fn with_pending_ticks(mut self, pending_ticks: Vec<PendingTick>) -> Self {
-        self.pending_ticks = pending_ticks;
-        self
     }
 
     pub fn pending_ticks(&self) -> &[PendingTick] {
@@ -72,10 +57,11 @@ impl Chunk {
     }
 
     pub fn set_pending_ticks(&mut self, pending_ticks: Vec<PendingTick>) {
-        if self.pending_ticks != pending_ticks {
-            self.pending_ticks = pending_ticks;
-            self.dirty = true;
-        }
+        self.pending_ticks = pending_ticks;
+    }
+
+    pub fn take_pending_ticks(&mut self) -> Vec<PendingTick> {
+        std::mem::take(&mut self.pending_ticks)
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -208,18 +194,6 @@ impl Chunk {
         let removed = self.block_entities.len() != before;
         self.dirty |= removed;
         removed
-    }
-
-    pub fn fluid_updates(&self) -> &[PendingUpdate] {
-        &self.fluid_updates
-    }
-
-    pub fn set_fluid_updates(&mut self, updates: Vec<PendingUpdate>) {
-        self.fluid_updates = updates;
-    }
-
-    pub fn take_fluid_updates(&mut self) -> Vec<PendingUpdate> {
-        std::mem::take(&mut self.fluid_updates)
     }
 
     pub fn sub_chunk_count(&self) -> usize {

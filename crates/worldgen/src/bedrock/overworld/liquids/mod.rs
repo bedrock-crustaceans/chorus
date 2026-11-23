@@ -2,17 +2,16 @@ mod freeze;
 mod kinds;
 
 use crate::shared::CHUNK_WIDTH;
-use crate::shared::blocks::{AIR, BlockId, BlockTable, Blocks, flag, int, state};
+use crate::shared::blocks::{BlockId, BlockTable, Blocks, flag, int, state};
 use crate::shared::chunk::proto::RoutedTick;
 use crate::shared::chunk::region::{Heightmap, Region};
 use chorus_block::block_id::*;
 use chorus_block::state::common::{DRAG_DOWN, LIQUID_DEPTH};
-use chorus_level::fluid::{CellRules, FluidBlocks, FluidRules, LiquidMotion};
 use glam::IVec3;
 use kinds::Kinds;
 use std::sync::OnceLock;
 
-const DEPTHS: usize = chorus_level::fluid::DEPTHS;
+const DEPTHS: usize = chorus_block::tick::VANILLA_DEPTHS.max as usize + 1;
 const BLOCK_SOURCE_CLOCK: u64 = 1;
 const AQUIFER_TICK_DELAY: u64 = 1;
 const BORDER_TICK_DELAY: u64 = 1;
@@ -35,14 +34,8 @@ const SNOWABLE_PLANTS: [&str; 14] = [
 
 pub struct Liquids {
     water: [BlockId; DEPTHS],
-    lava: [BlockId; DEPTHS],
     ice: BlockId,
     snow_layer: BlockId,
-    obsidian: BlockId,
-    cobblestone: BlockId,
-    stone: BlockId,
-    bubble_column: BlockId,
-    magma: BlockId,
     snowable: Vec<BlockId>,
     kinds: OnceLock<Kinds>,
 }
@@ -54,16 +47,19 @@ fn depth_variants(table: &mut BlockTable, name: &'static str) -> [BlockId; DEPTH
 
 impl Liquids {
     pub fn new(table: &mut BlockTable) -> Self {
+        let water = depth_variants(table, WATER);
+        depth_variants(table, LAVA);
+        let ice = table.name(ICE);
+        let snow_layer = table.name(SNOW_LAYER);
+        table.name(OBSIDIAN);
+        table.name(COBBLESTONE);
+        table.name(STONE);
+        table.get_flooded(BUBBLE_COLUMN, &[state(&DRAG_DOWN, flag(true))]);
+        table.name(MAGMA);
         Self {
-            water: depth_variants(table, WATER),
-            lava: depth_variants(table, LAVA),
-            ice: table.name(ICE),
-            snow_layer: table.name(SNOW_LAYER),
-            obsidian: table.name(OBSIDIAN),
-            cobblestone: table.name(COBBLESTONE),
-            stone: table.name(STONE),
-            bubble_column: table.get_flooded(BUBBLE_COLUMN, &[state(&DRAG_DOWN, flag(true))]),
-            magma: table.name(MAGMA),
+            water,
+            ice,
+            snow_layer,
             snowable: SNOWABLE_PLANTS.iter().map(|name| table.name(*name)).collect(),
             kinds: OnceLock::new(),
         }
@@ -131,39 +127,6 @@ impl Liquids {
         } else {
             region.route_tick(tick);
         }
-    }
-
-    pub fn rules(&self, blocks: &Blocks) -> FluidRules {
-        let kinds = self.kinds(blocks);
-        let mut cells = rustc_hash::FxHashMap::default();
-        for (runtime, id) in blocks.canonical_runtime_ids() {
-            cells.insert(
-                runtime,
-                CellRules {
-                    liquid: kinds.liquid(id),
-                    waterlogged: kinds.is_waterlogged(id),
-                    stops_water: kinds.stops(id, false),
-                    stops_lava: kinds.stops(id, true),
-                    solid: kinds.is_solid(id),
-                    water_source: kinds.is_water_source_block(id),
-                    magma: id == self.magma,
-                },
-            );
-        }
-        FluidRules::new(
-            FluidBlocks {
-                air: blocks.runtime(AIR),
-                stone: blocks.runtime(self.stone),
-                obsidian: blocks.runtime(self.obsidian),
-                cobblestone: blocks.runtime(self.cobblestone),
-                bubble_column: blocks.runtime(self.bubble_column),
-                water: self.water.map(|block| blocks.runtime(block)),
-                lava: self.lava.map(|block| blocks.runtime(block)),
-                water_motion: LiquidMotion::WATER,
-                lava_motion: LiquidMotion::LAVA,
-            },
-            cells,
-        )
     }
 
     fn reset_border_water(&self, region: &mut Region, kinds: &Kinds, pending: &mut Vec<RoutedTick>) {

@@ -254,22 +254,6 @@ impl Level {
         }
     }
 
-    pub fn tick_fluids(mut level: ResMut<Level>, mut writer: MessageWriter<BlockUpdatedMessage>) {
-        for dimension in level.dimensions.values_mut() {
-            let id = dimension.id();
-            for &(pos, block) in dimension.tick_fluids() {
-                writer.write(BlockUpdatedMessage {
-                    dimension_id: id,
-                    x: pos.x,
-                    y: pos.y,
-                    z: pos.z,
-                    layer: 0,
-                    block_id: block,
-                });
-            }
-        }
-    }
-
     pub fn save(&mut self) -> usize {
         let saved = self.dimensions.values_mut().map(Dimension::save).sum();
         self.save_level_data();

@@ -212,10 +212,7 @@ impl ProtoChunk {
     }
 
     pub fn definition(&self) -> DimensionDefinition {
-        DimensionDefinition {
-            min_y: self.min_y,
-            height: self.height,
-        }
+        DimensionDefinition::new(self.min_y, self.height)
     }
 
     pub fn max_y(&self) -> i32 {
@@ -514,17 +511,9 @@ impl ProtoChunk {
                 data: entity.to_nbt(self.x, self.z),
             })
             .collect();
-        let updates = self
-            .pending_fluid
-            .iter()
-            .map(|tick| chorus_level::fluid::PendingUpdate {
-                pos: tick.pos,
-                lava: tick.lava,
-                delay: tick.delay,
-            })
-            .collect();
+        let updates = self.pending_fluid.iter().map(|tick| chorus_level::tick::PendingTick { pos: tick.pos, delay: tick.delay }).collect();
         let mut chunk = Chunk::from_sub_chunks(self.x, self.z, (self.min_y >> 4) as i8, sub_chunks, entities);
-        chunk.set_fluid_updates(updates);
+        chunk.set_pending_ticks(updates);
         chunk
     }
 }

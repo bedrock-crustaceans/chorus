@@ -202,12 +202,13 @@ fn insert_flat_level(mut commands: Commands, blocks: Res<BlockRegistry>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::component::liquid_detection_component::LiquidType;
+    use crate::block::tick::vanilla::liquid as vanilla_liquid;
     use crate::chat::{CancelChat, ChatEdit, ChatRequest, ChatSet};
     use crate::command::command_definition::CommandDefinition;
     use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandRequest, CommandSet};
     use crate::entity::components::transform::Transform;
     use crate::item::item_stack::ItemStack;
-    use crate::level::fluid::Liquid;
     use crate::player::PlayerFlags;
     use crate::player::block_break::BlockBreaking;
     use crate::player::chunk_view::ChunkView;
@@ -3403,12 +3404,14 @@ mod tests {
         server.world().resource::<ItemRegistry>().identifier(held).unwrap().to_string()
     }
 
-    fn fluid_in_world(server: &TestServer, position: IVec3) -> Option<Liquid> {
-        server.level().dimension(0)?.liquid_at(position)
+    fn fluid_in_world(server: &TestServer, position: IVec3) -> Option<(LiquidType, u8)> {
+        let registry = server.world().resource::<BlockRegistry>();
+        let liquid = crate::world::fluid::liquid_at(server.level().dimension(0)?, registry, position)?;
+        Some((liquid.flow.liquid, liquid.depth))
     }
 
-    fn water_of(depth: u8) -> Liquid {
-        Liquid { lava: false, depth }
+    fn water_of(depth: u8) -> (LiquidType, u8) {
+        (vanilla_liquid::WATER, depth)
     }
 
     fn use_on(server: &mut TestServer, client: &FakeClient, position: IVec3, face: i32) {

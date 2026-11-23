@@ -1,12 +1,11 @@
-use crate::chunk::{BlockEntity, Chunk, PendingTick};
+use crate::chunk::{BlockEntity, Chunk};
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
-use crate::fluid::PendingUpdate;
 use crate::player_data::PlayerData;
 use crate::sub_chunk::SubChunk;
+use crate::tick::PendingTick;
 use crate::world_state::{Difficulty, GameRules, TICKS_PER_DAY, Weather, WorldState};
 use bedrock::level::db::{CompactionMode, Database, OpenOptions, WriteBatch};
-use chorus_block::block_permutation::BlockPermutation;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::block_upgrade::{UpgradedBlockState, upgrade_block_state};
 use chorus_block::hash_utils::HashUtils;
@@ -276,7 +275,7 @@ pub struct LevelStorage {
     compaction: Mutex<CompactionProgress>,
     air_id: i32,
     unknown_id: i32,
-    permutations: Arc<HashMap<i32, BlockPermutation>>,
+    permutations: Arc<chorus_block::block_registry::PermutationTable>,
     default_block_ids: HashMap<String, i32>,
     block_nbt: HashMap<i32, OnceLock<Arc<[u8]>>>,
     block_ids: Mutex<HashMap<Vec<u8>, i32>>,
@@ -560,112 +559,37 @@ impl LevelStorage {
         }
 
         let ticks_key = key(id, x, z, TAG_PENDING_TICKS, None);
-        if chunk.fluid_updates().is_empty() {
-            self.remove(ticks_key);
-        } else {
-            self.put(ticks_key, self.encode_pending_ticks(chunk)?);
-        }
-
-        let ticks_key = pending_ticks_key(id, x, z);
         if chunk.pending_ticks().is_empty() {
             self.remove(ticks_key);
         } else {
-            self.put(ticks_key, self.encode_block_ticks(chunk.pending_ticks(), current_tick)?);
+            self.put(ticks_key, self.encode_pending_ticks(chunk, current_tick)?);
         }
 
         self.put(key(id, x, z, TAG_FINALIZED_STATE, None), FINALIZED.to_le_bytes().to_vec());
         Ok(())
     }
 
-    fn encode_pending_ticks(&self, chunk: &Chunk) -> StorageResult<Vec<u8>> {
-        let mut ticks = Vec::with_capacity(chunk.fluid_updates().len());
-        for update in chunk.fluid_updates() {
-            let block = chunk.get_block((update.pos.x & 15) as u8, update.pos.y, (update.pos.z & 15) as u8, 0).unwrap_or(self.air_id);
-            let id = if self.permutations.contains_key(&block) { block } else { self.air_id };
-            let mut tick = nbtx::Compound::new();
-            tick.insert("blockState".into(), self.permutations.get(&id).expect("air is registered").to_nbt());
-            tick.insert("time".into(), nbtx::Value::Long(update.delay as i64));
-            tick.insert("x".into(), nbtx::Value::Int(update.pos.x));
-            tick.insert("y".into(), nbtx::Value::Int(update.pos.y));
-            tick.insert("z".into(), nbtx::Value::Int(update.pos.z));
-            ticks.push(tick);
+    fn encode_pending_ticks(&self, chunk: &Chunk, current_tick: i64) -> StorageResult<Vec<u8>> {
+        let mut list = Vec::with_capacity(chunk.pending_ticks().len());
+        for tick in chunk.pending_ticks() {
+            let local = ((tick.pos.x & 15) as u8, tick.pos.y, (tick.pos.z & 15) as u8);
+            let liquid = chunk.get_block(local.0, local.1, local.2, 1).filter(|&id| id != self.air_id);
+            let id = liquid.or_else(|| chunk.get_block(local.0, local.1, local.2, 0)).unwrap_or(self.air_id);
+            let permutation = self.permutations.get(&id).or_else(|| self.permutations.get(&self.air_id)).expect("air is registered");
+            let mut entry = nbtx::Compound::new();
+            entry.insert("blockState".into(), permutation.to_nbt());
+            entry.insert("time".into(), nbtx::Value::Long(current_tick.saturating_add(tick.delay as i64)));
+            entry.insert("x".into(), nbtx::Value::Int(tick.pos.x));
+            entry.insert("y".into(), nbtx::Value::Int(tick.pos.y));
+            entry.insert("z".into(), nbtx::Value::Int(tick.pos.z));
+            list.push(entry);
         }
         let mut root = nbtx::Compound::new();
-        root.insert("currentTick".into(), nbtx::Value::Int(0));
-        root.insert("tickList".into(), nbtx::Value::List(nbtx::ValueList::Compound(ticks)));
+        root.insert("currentTick".into(), i32::try_from(current_tick).map_or(nbtx::Value::Long(current_tick), nbtx::Value::Int));
+        root.insert("tickList".into(), nbtx::Value::List(nbtx::ValueList::Compound(list)));
         let mut bytes = Vec::new();
         nbtx::to_le_bytes_in(&mut bytes, &nbtx::Value::Compound(root))?;
         Ok(bytes)
-    }
-
-    fn encode_block_ticks(&self, ticks: &[PendingTick], current_tick: i64) -> StorageResult<Vec<u8>> {
-        let mut list = Vec::with_capacity(ticks.len());
-        let mut dropped = 0usize;
-        for tick in ticks {
-            let state = self
-                .block_nbt
-                .contains_key(&tick.block_id)
-                .then(|| self.block_nbt(tick.block_id).ok())
-                .flatten()
-                .and_then(|bytes| nbtx::from_le_bytes::<nbtx::Value>(&mut &*bytes).ok());
-            let Some(state) = state else {
-                dropped += 1;
-                continue;
-            };
-            let mut entry = nbtx::Compound::new();
-            entry.insert("x".into(), nbtx::Value::Int(tick.position[0]));
-            entry.insert("y".into(), nbtx::Value::Int(tick.position[1]));
-            entry.insert("z".into(), nbtx::Value::Int(tick.position[2]));
-            entry.insert("time".into(), nbtx::Value::Long(tick.time));
-            entry.insert("blockState".into(), state);
-            list.push(entry);
-        }
-        if dropped > 0 {
-            warn!("dropped {dropped} pending ticks with unknown blocks while saving a chunk");
-        }
-        let mut root = nbtx::Compound::new();
-        root.insert("currentTick".into(), nbtx::Value::Long(current_tick));
-        root.insert("tickList".into(), nbtx::Value::List(nbtx::ValueList::Compound(list)));
-        Ok(nbtx::to_le_bytes(&nbtx::Value::Compound(root))?)
-    }
-
-    fn decode_block_ticks(&self, data: &[u8], current_tick: i64) -> StorageResult<Vec<PendingTick>> {
-        let nbtx::Value::Compound(root) = nbtx::from_le_bytes(&mut &*data)? else {
-            return Err(StorageError::Malformed("pending ticks"));
-        };
-        let saved_at = match root.get("currentTick".as_bytes()) {
-            Some(nbtx::Value::Long(tick)) => *tick,
-            _ => return Err(StorageError::Malformed("pending ticks clock")),
-        };
-        let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = root.get("tickList".as_bytes()) else {
-            return Ok(Vec::new());
-        };
-        let mut ticks = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let coordinate = |name: &str| match entry.get(name.as_bytes()) {
-                Some(nbtx::Value::Int(value)) => Ok(*value),
-                _ => Err(StorageError::Malformed("pending tick position")),
-            };
-            let Some(nbtx::Value::Long(time)) = entry.get("time".as_bytes()) else {
-                return Err(StorageError::Malformed("pending tick time"));
-            };
-            let Some(nbtx::Value::Compound(state)) = entry.get("blockState".as_bytes()) else {
-                return Err(StorageError::Malformed("pending tick block"));
-            };
-            let Some(nbtx::Value::String(name)) = state.get("name".as_bytes()) else {
-                return Err(StorageError::Malformed("pending tick block name"));
-            };
-            let states = match state.get("states".as_bytes()) {
-                Some(nbtx::Value::Compound(states)) => states.clone(),
-                _ => nbtx::Compound::new(),
-            };
-            ticks.push(PendingTick {
-                position: [coordinate("x")?, coordinate("y")?, coordinate("z")?],
-                block_id: HashUtils::hash_block_nbt(&name.to_string(), states),
-                time: rebase_tick(*time, saved_at, current_tick),
-            });
-        }
-        Ok(ticks)
     }
 
     fn encode_sub_chunk(&self, sub_chunk: &SubChunk, index: i8) -> StorageResult<Vec<u8>> {
@@ -719,7 +643,7 @@ impl LevelStorage {
         heights
     }
 
-    pub fn load_chunk(&self, dimension: DimensionType, definition: DimensionDefinition, x: i32, z: i32, current_tick: i64) -> StorageResult<Option<Chunk>> {
+    pub fn load_chunk(&self, dimension: DimensionType, definition: DimensionDefinition, x: i32, z: i32) -> StorageResult<Option<Chunk>> {
         let id = dimension.id();
         if self.get(&key(id, x, z, TAG_VERSION, None))?.is_none() {
             return Ok(None);
@@ -762,21 +686,13 @@ impl LevelStorage {
             }
         }
 
-        let fluid_updates = match self.get(&key(id, x, z, TAG_PENDING_TICKS, None))? {
+        let pending_ticks = match self.get(&key(id, x, z, TAG_PENDING_TICKS, None))? {
             Some(data) => decode_pending_ticks(&data),
             None => Vec::new(),
         };
 
-        let pending_ticks = match self.get(&pending_ticks_key(id, x, z))? {
-            Some(data) => self.decode_block_ticks(&data, current_tick).unwrap_or_else(|err| {
-                warn!("dropping the pending ticks of chunk ({x}, {z}): {err}");
-                Vec::new()
-            }),
-            None => Vec::new(),
-        };
-
-        let mut chunk = Chunk::from_sub_chunks(x, z, min, sub_chunks, block_entities).with_pending_ticks(pending_ticks);
-        chunk.set_fluid_updates(fluid_updates);
+        let mut chunk = Chunk::from_sub_chunks(x, z, min, sub_chunks, block_entities);
+        chunk.set_pending_ticks(pending_ticks);
         Ok(Some(chunk))
     }
 
@@ -886,13 +802,14 @@ impl LevelStorage {
     }
 }
 
-fn decode_pending_ticks(data: &[u8]) -> Vec<PendingUpdate> {
+fn decode_pending_ticks(data: &[u8]) -> Vec<PendingTick> {
     let mut reader = data;
     let Ok(nbtx::Value::Compound(root)) = nbtx::from_le_bytes::<nbtx::Value>(&mut reader) else {
         return Vec::new();
     };
     let current = match root.get("currentTick".as_bytes()) {
         Some(nbtx::Value::Int(tick)) => i64::from(*tick),
+        Some(nbtx::Value::Long(tick)) => *tick,
         _ => 0,
     };
     let Some(nbtx::Value::List(nbtx::ValueList::Compound(ticks))) = root.get("tickList".as_bytes()) else {
@@ -905,21 +822,10 @@ fn decode_pending_ticks(data: &[u8]) -> Vec<PendingUpdate> {
     ticks
         .iter()
         .filter_map(|tick| {
-            let time = match tick.get("time".as_bytes()) {
-                Some(nbtx::Value::Long(time)) => *time,
-                _ => return None,
-            };
-            let lava = match tick.get("blockState".as_bytes()) {
-                Some(nbtx::Value::Compound(state)) => match state.get("name".as_bytes()) {
-                    Some(nbtx::Value::String(name)) => String::from_utf8_lossy(name.as_ref()).contains("lava"),
-                    _ => false,
-                },
-                _ => false,
-            };
-            Some(PendingUpdate {
+            let Some(nbtx::Value::Long(time)) = tick.get("time".as_bytes()) else { return None };
+            Some(PendingTick {
                 pos: glam::IVec3::new(int(tick, "x")?, int(tick, "y")?, int(tick, "z")?),
-                lava,
-                delay: (time - current).max(0) as u64,
+                delay: time.saturating_sub(current).max(0) as u64,
             })
         })
         .collect()
@@ -933,20 +839,6 @@ fn digp_key(dimension: i32, x: i32, z: i32) -> Vec<u8> {
         key.extend(dimension.to_le_bytes());
     }
     key
-}
-
-fn pending_ticks_key(dimension: i32, x: i32, z: i32) -> Vec<u8> {
-    let mut key = b"chorusticks".to_vec();
-    key.extend(x.to_le_bytes());
-    key.extend(z.to_le_bytes());
-    if dimension != 0 {
-        key.extend(dimension.to_le_bytes());
-    }
-    key
-}
-
-pub fn rebase_tick(time: i64, saved_at: i64, current_tick: i64) -> i64 {
-    current_tick + (time - saved_at).max(0)
 }
 
 fn actor_key(id: &[u8]) -> Vec<u8> {
@@ -1152,13 +1044,13 @@ mod tests {
         let air = registry.get_block_id("minecraft:air").unwrap();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
-        let definition = DimensionDefinition { min_y: -32, height: 160 };
+        let definition = DimensionDefinition::new(-32, 160);
         let mut chunk = Chunk::new(0, 0, definition.min_sub_chunk_y(), definition.sub_chunk_count(), air, 1);
         chunk.set_block(3, -20, 4, 0, stone);
         chunk.set_block(5, 100, 6, 0, stone);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
-        let loaded = storage.load_chunk(DimensionType::Overworld, definition, 0, 0, 0).unwrap().expect("chunk was saved");
+        let loaded = storage.load_chunk(DimensionType::Overworld, definition, 0, 0).unwrap().expect("chunk was saved");
         assert_eq!((loaded.min_sub_chunk_y(), loaded.sub_chunk_count()), (-2, 10));
         assert_eq!(loaded.get_block(3, -20, 4, 0), Some(stone));
         assert_eq!(loaded.get_block(5, 100, 6, 0), Some(stone));
@@ -1210,7 +1102,7 @@ mod tests {
 
         for original in &originals {
             let loaded = storage
-                .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), original.x, original.z, 0)
+                .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), original.x, original.z)
                 .unwrap()
                 .expect("chunk was saved");
             assert_same(&loaded, original);
@@ -1230,10 +1122,7 @@ mod tests {
         let (water_at, lava_at) = (IVec3::new(35, 20, -40), IVec3::new(37, -50, -41));
         chunk.set_block(3, 20, 8, 0, water);
         chunk.set_block(5, -50, 7, 0, lava);
-        chunk.set_fluid_updates(vec![
-            crate::fluid::PendingUpdate { pos: water_at, lava: false, delay: 5 },
-            crate::fluid::PendingUpdate { pos: lava_at, lava: true, delay: 30 },
-        ]);
+        chunk.set_pending_ticks(vec![PendingTick { pos: water_at, delay: 5 }, PendingTick { pos: lava_at, delay: 30 }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1253,19 +1142,57 @@ mod tests {
         assert!(matches!(state.get("name".as_bytes()), Some(nbtx::Value::String(name)) if name.as_slice() == b"minecraft:water"));
 
         let mut loaded = storage
-            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3, 0)
+            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3)
             .unwrap()
             .expect("chunk was saved");
-        let mut updates = loaded.take_fluid_updates();
-        updates.sort_by_key(|update| update.delay);
-        assert_eq!(updates.len(), 2);
-        assert_eq!((updates[0].pos, updates[0].lava, updates[0].delay), (water_at, false, 5));
-        assert_eq!((updates[1].pos, updates[1].lava, updates[1].delay), (lava_at, true, 30));
+        let mut ticks = loaded.take_pending_ticks();
+        ticks.sort_by_key(|tick| tick.delay);
+        assert_eq!(ticks.len(), 2);
+        assert_eq!((ticks[0].pos, ticks[0].delay), (water_at, 5));
+        assert_eq!((ticks[1].pos, ticks[1].delay), (lava_at, 30));
 
-        chunk.set_fluid_updates(Vec::new());
+        chunk.set_pending_ticks(Vec::new());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
         assert!(storage.get(&key(0, 2, -3, TAG_PENDING_TICKS, None)).unwrap().is_none());
+    }
+
+    #[test]
+    fn liquid_on_the_second_layer_and_its_pending_tick_survive_a_save_and_load() {
+        let world = TempWorld::new("layer-one-liquid");
+        let registry = registry();
+        let air = registry.get_block_id("minecraft:air").unwrap();
+        let water = registry.get_block_id("minecraft:water").unwrap();
+        let carpet = registry.get_block_id("minecraft:blue_carpet").unwrap();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        let mut chunk = Chunk::new(2, -3, -4, 24, air, 1);
+        let at = IVec3::new(35, 20, -40);
+        chunk.set_block(3, 20, 8, 0, carpet);
+        chunk.set_block(3, 20, 8, 1, water);
+        chunk.set_pending_ticks(vec![PendingTick { pos: at, delay: 5 }]);
+        storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
+        storage.flush_blocking().unwrap();
+
+        let raw = storage.get(&key(0, 2, -3, TAG_PENDING_TICKS, None)).unwrap().expect("the ticks are stored");
+        let mut reader = raw.as_slice();
+        let nbtx::Value::Compound(root) = nbtx::from_le_bytes::<nbtx::Value>(&mut reader).unwrap() else {
+            panic!("a compound")
+        };
+        let Some(nbtx::Value::List(nbtx::ValueList::Compound(list))) = root.get("tickList".as_bytes()) else {
+            panic!("a tick list")
+        };
+        let Some(nbtx::Value::Compound(state)) = list[0].get("blockState".as_bytes()) else {
+            panic!("a block state")
+        };
+        assert!(matches!(state.get("name".as_bytes()), Some(nbtx::Value::String(name)) if name.as_slice() == b"minecraft:water"));
+
+        let mut loaded = storage
+            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3)
+            .unwrap()
+            .expect("chunk was saved");
+        assert_eq!(loaded.get_block(3, 20, 8, 0), Some(carpet));
+        assert_eq!(loaded.get_block(3, 20, 8, 1), Some(water));
+        assert_eq!(loaded.take_pending_ticks().len(), 1);
     }
 
     #[test]
@@ -1285,7 +1212,7 @@ mod tests {
 
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
         let loaded = storage
-            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 7, 8, 0)
+            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 7, 8)
             .unwrap()
             .expect("chunk was saved");
         assert_same(&loaded, &original);
@@ -1302,7 +1229,7 @@ mod tests {
         storage.save_chunk(DimensionType::Overworld, &original, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert_same(&loaded, &original);
         assert_eq!(loaded.highest_non_air_sub_chunk_y_relative(), -4);
     }
@@ -1330,7 +1257,7 @@ mod tests {
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        let mut loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -1, 0).unwrap().unwrap();
+        let mut loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -1).unwrap().unwrap();
         assert_eq!(loaded.block_entity_at(33, 70, -9), Some(&block_entity(33, 70, -9, 1)));
         assert_eq!(loaded.block_entity_at(34, -20, -10), Some(&block_entity(34, -20, -10, 2)));
         assert_eq!(loaded.block_entity_at(33, 71, -9), None);
@@ -1339,7 +1266,7 @@ mod tests {
         storage.save_chunk(DimensionType::Overworld, &loaded, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        let reloaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -1, 0).unwrap().unwrap();
+        let reloaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -1).unwrap().unwrap();
         assert_eq!(reloaded.block_entity_at(33, 70, -9), None);
         assert_eq!(reloaded.block_entities().len(), 1);
     }
@@ -1348,7 +1275,7 @@ mod tests {
     fn a_chunk_that_was_never_saved_loads_as_none() {
         let world = TempWorld::new("missing");
         let storage = LevelStorage::open(&world.0, &registry(), 4).unwrap();
-        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 12, 12, 0).unwrap().is_none());
+        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 12, 12).unwrap().is_none());
     }
 
     #[test]
@@ -1367,8 +1294,8 @@ mod tests {
         storage.save_chunk(DimensionType::Nether, &nether, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().is_none());
-        let loaded = storage.load_chunk(DimensionType::Nether, DimensionType::Nether.definition(), 0, 0, 0).unwrap().unwrap();
+        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().is_none());
+        let loaded = storage.load_chunk(DimensionType::Nether, DimensionType::Nether.definition(), 0, 0).unwrap().unwrap();
         assert_eq!(loaded.sub_chunk_count(), 8);
         assert_eq!(loaded.get_block(1, 2, 3, 0), Some(stone));
         assert_eq!(loaded.get_biome(0, 0, 0), Some(8));
@@ -1387,7 +1314,7 @@ mod tests {
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert_eq!(loaded.get_block(1, 100, 3, 0), Some(stone));
     }
 
@@ -1408,13 +1335,13 @@ mod tests {
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert_eq!(loaded.get_block(0, 100, 0, 0), Some(air));
         assert_eq!(loaded.highest_non_air_sub_chunk_y_relative(), -4);
     }
 
     #[test]
-    fn pending_ticks_round_trip_and_rebase_onto_the_current_tick() {
+    fn ticks_round_trip_by_position_with_the_block_as_state_and_the_remaining_delay() {
         let world = TempWorld::new("pending-block-ticks");
         let registry = registry();
         let air = registry.get_block_id("minecraft:air").unwrap();
@@ -1422,34 +1349,44 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let mut chunk = Chunk::new(2, -3, -4, 24, air, 1);
+        chunk.set_block(1, 70, 8, 0, sand);
         let ticks = vec![
             PendingTick {
-                position: [33, 70, -40],
-                block_id: sand,
-                time: 130,
+                pos: IVec3::new(33, 70, -40),
+                delay: 30,
             },
             PendingTick {
-                position: [34, 5, -41],
-                block_id: air,
-                time: 90,
+                pos: IVec3::new(34, 5, -41),
+                delay: 0,
             },
         ];
         chunk.set_pending_ticks(ticks.clone());
-        assert!(chunk.is_dirty());
         storage.save_chunk(DimensionType::Overworld, &chunk, 100).unwrap();
         storage.flush_blocking().unwrap();
 
-        let same_clock = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3, 100).unwrap().unwrap();
-        assert_eq!(same_clock.pending_ticks(), [ticks[0], PendingTick { time: 100, ..ticks[1] }]);
+        let raw = storage.get(&key(0, 2, -3, TAG_PENDING_TICKS, None)).unwrap().expect("the vanilla key holds the ticks");
+        let mut reader = raw.as_slice();
+        let nbtx::Value::Compound(root) = nbtx::from_le_bytes::<nbtx::Value>(&mut reader).unwrap() else {
+            panic!("a compound")
+        };
+        assert!(matches!(root.get("currentTick".as_bytes()), Some(nbtx::Value::Int(100))));
+        let Some(nbtx::Value::List(nbtx::ValueList::Compound(list))) = root.get("tickList".as_bytes()) else {
+            panic!("a tick list")
+        };
+        assert!(matches!(list[0].get("time".as_bytes()), Some(nbtx::Value::Long(130))));
+        let Some(nbtx::Value::Compound(state)) = list[0].get("blockState".as_bytes()) else {
+            panic!("a block state")
+        };
+        assert!(matches!(state.get("name".as_bytes()), Some(nbtx::Value::String(name)) if name.as_slice() == b"minecraft:sand"));
 
-        let later_clock = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3, 5000).unwrap().unwrap();
-        assert_eq!(later_clock.pending_ticks()[0].time, 5030);
-        assert_eq!(later_clock.pending_ticks()[1].time, 5000);
-        assert_eq!(later_clock.pending_ticks()[0].block_id, sand);
+        let mut loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3).unwrap().unwrap();
+        let mut loaded_ticks = loaded.take_pending_ticks();
+        loaded_ticks.sort_by_key(|tick| tick.pos.x);
+        assert_eq!(loaded_ticks, ticks);
 
         chunk.set_pending_ticks(Vec::new());
         storage.save_chunk(DimensionType::Overworld, &chunk, 100).unwrap();
-        let cleared = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3, 100).unwrap().unwrap();
+        let cleared = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3).unwrap().unwrap();
         assert!(cleared.pending_ticks().is_empty());
     }
 
@@ -1463,33 +1400,15 @@ mod tests {
 
         let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
         chunk.set_block(1, 10, 1, 0, sand);
-        chunk.set_pending_ticks(vec![
-            PendingTick {
-                position: [1, 10, 1],
-                block_id: sand,
-                time: 5,
-            },
-            PendingTick {
-                position: [2, 10, 2],
-                block_id: i32::MIN,
-                time: 6,
-            },
-        ]);
+        chunk.set_pending_ticks(vec![PendingTick { pos: IVec3::new(1, 10, 1), delay: 5 }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
-        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert_eq!(loaded.pending_ticks().len(), 1);
 
-        storage.put(pending_ticks_key(0, 0, 0), vec![1, 2, 3]);
-        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0).unwrap().unwrap();
+        storage.put(key(0, 0, 0, TAG_PENDING_TICKS, None), vec![1, 2, 3]);
+        let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert!(loaded.pending_ticks().is_empty());
         assert_eq!(loaded.get_block(1, 10, 1, 0), Some(sand));
-    }
-
-    #[test]
-    fn rebase_keeps_the_remaining_delay_and_never_goes_negative() {
-        assert_eq!(rebase_tick(130, 100, 1000), 1030);
-        assert_eq!(rebase_tick(100, 100, 1000), 1000);
-        assert_eq!(rebase_tick(50, 100, 1000), 1000);
     }
 
     #[test]
@@ -1659,7 +1578,7 @@ mod tests {
         storage.put(key(DimensionType::Overworld.id(), 0, 0, TAG_SUB_CHUNK, Some(0)), sub_chunk);
 
         let chunk = storage
-            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0, 0)
+            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
             .unwrap()
             .expect("chunk was written");
         assert_eq!(chunk.get_block(0, 0, 0, 0), registry.get_block_id("minecraft:trip_wire"));

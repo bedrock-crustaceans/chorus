@@ -11,6 +11,8 @@ const HIGHEST_HEIGHT: i32 = 4064;
 pub struct DimensionDefinition {
     pub min_y: i32,
     pub height: i32,
+    #[serde(default)]
+    pub ultrawarm: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,9 +27,18 @@ impl fmt::Display for DefinitionError {
 impl std::error::Error for DefinitionError {}
 
 impl DimensionDefinition {
-    pub const OVERWORLD: Self = Self { min_y: -64, height: 384 };
-    pub const NETHER: Self = Self { min_y: 0, height: 128 };
-    pub const END: Self = Self { min_y: 0, height: 256 };
+    pub const OVERWORLD: Self = Self::new(-64, 384);
+    pub const NETHER: Self = Self::new(0, 128).ultrawarm();
+    pub const END: Self = Self::new(0, 256);
+
+    pub const fn new(min_y: i32, height: i32) -> Self {
+        Self { min_y, height, ultrawarm: false }
+    }
+
+    pub const fn ultrawarm(mut self) -> Self {
+        self.ultrawarm = true;
+        self
+    }
 
     pub const fn top(self) -> i32 {
         self.min_y + self.height
@@ -83,7 +94,7 @@ mod tests {
         let overworld = DimensionDefinition::OVERWORLD;
         assert_eq!((overworld.min_sub_chunk_y(), overworld.max_sub_chunk_y(), overworld.sub_chunk_count()), (-4, 19, 24));
         assert_eq!((overworld.top(), overworld.max_y()), (320, 319));
-        let deep = DimensionDefinition { min_y: -2032, height: 4064 };
+        let deep = DimensionDefinition::new(-2032, 4064);
         assert_eq!(deep.validate(), Ok(deep));
         assert_eq!((deep.min_sub_chunk_y(), deep.max_sub_chunk_y(), deep.sub_chunk_count()), (-127, 126, 254));
     }
@@ -91,7 +102,7 @@ mod tests {
     #[test]
     fn bad_ranges_are_rejected() {
         for (min_y, height) in [(-60, 384), (-64, 380), (-2048, 400), (0, 0), (0, 4080), (1024, 2048), (-64, -16)] {
-            assert!(DimensionDefinition { min_y, height }.validate().is_err(), "{min_y} {height}");
+            assert!(DimensionDefinition::new(min_y, height).validate().is_err(), "{min_y} {height}");
         }
     }
 }

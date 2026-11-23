@@ -20,10 +20,6 @@ impl Generator for OverworldGenerator {
     fn locate_job(self: &Arc<Self>, name: &str, from: (i32, i32), radius: i32) -> Option<Box<dyn LocateJob<Self>>> {
         super::locate::job(self.clone(), name, from, radius)
     }
-
-    fn fluid_rules(&self) -> Option<chorus_level::fluid::FluidRules> {
-        OverworldGenerator::fluid_rules(self)
-    }
 }
 
 pub(crate) fn chain<P: Phase<OverworldGenerator>>(offsets: &'static [(i32, i32)]) -> Dependency<OverworldGenerator> {

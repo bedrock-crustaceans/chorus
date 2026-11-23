@@ -1,0 +1,60 @@
+use crate::Tick;
+use crate::block::tick::{Liquid, liquid_of};
+use crate::level::BlockUpdatedMessage;
+use crate::level::generator::dimension::Dimension;
+use crate::level::level::Level;
+use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::GameSet;
+use crate::world::behavior::{self, BlockBehaviors, NEIGHBOR_OFFSETS};
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::MessageReader;
+use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use glam::IVec3;
+
+pub struct FluidPlugin;
+
+impl Plugin for FluidPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(bevy_app::Startup, install_hooks.after(behavior::init_behaviors))
+            .add_systems(Tick, wake_drained_fluids.in_set(GameSet::Ticks).after(behavior::run_scheduled_ticks));
+    }
+}
+
+fn install_hooks(mut behaviors: ResMut<BlockBehaviors>) {
+    install(&mut behaviors);
+}
+
+pub fn install(behaviors: &mut BlockBehaviors) {
+    behaviors.on_neighbor_update(wake_fluid);
+}
+
+pub fn liquid_at(dimension: &Dimension, registry: &BlockRegistry, pos: IVec3) -> Option<Liquid> {
+    let block = dimension.get_block(pos.x, pos.y, pos.z, 0)?;
+    liquid_of(registry, block)
+}
+
+pub fn wake_fluid(dimension: &mut Dimension, registry: &BlockRegistry, pos: IVec3) {
+    let Some(liquid) = liquid_at(dimension, registry, pos) else { return };
+    let delay = liquid.flow.speed_in(dimension.info()).delay;
+    dimension.schedule_tick(pos, delay);
+}
+
+pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdatedMessage>, mut level: ResMut<Level>, registry: Res<BlockRegistry>) {
+    if reader.is_empty() {
+        return;
+    }
+    for message in reader.read() {
+        let Some(dimension) = level.dimension_mut(message.dimension_id) else { continue };
+        wake_fluids_around_drain(dimension, &registry, IVec3::new(message.x, message.y, message.z));
+    }
+}
+
+pub fn wake_fluids_around_drain(dimension: &mut Dimension, registry: &BlockRegistry, position: IVec3) {
+    if liquid_at(dimension, registry, position).is_some() {
+        return;
+    }
+    for offset in NEIGHBOR_OFFSETS {
+        wake_fluid(dimension, registry, position + offset);
+    }
+}

@@ -3,14 +3,19 @@ use std::sync::Arc;
 
 use tracing::{error, warn};
 
-use crate::chunk::{Chunk, PendingTick};
+use crate::chunk::Chunk;
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
-use crate::fluid::{FluidRules, FluidTicks, Grid, Liquid};
 use crate::generator::engine::{Engine, Immediate, LocateJob, Located};
 use crate::generator::error::PhaseFailure;
 use crate::generator::phase::Phase;
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
+use crate::tick::{TickArea, TickScheduler};
+use crate::tick_probe::TickProbe;
+use crate::tick_world::{ChunkWorld, Gate, TickChange, chunk_is_tickable};
+use chorus_block::block_registry::BlockRegistry;
+use chorus_block::tick::DimensionInfo;
+use chorus_block::tick::TickComponent;
 use chorus_core::config::ChunkSaving;
 use crossbeam_channel::{Receiver, Sender};
 
@@ -38,10 +43,6 @@ pub trait Generator: Send + Sync + Sized + 'static {
 
     fn locate_job(self: &Arc<Self>, name: &str, from: (i32, i32), radius: i32) -> Option<Box<dyn LocateJob<Self>>> {
         Some(Box::new(Immediate(self.locate_structure(name, from, radius).map(|(x, z)| Located { x, z, y: None, position: None }))))
-    }
-
-    fn fluid_rules(&self) -> Option<FluidRules> {
-        None
     }
 }
 
@@ -89,50 +90,6 @@ pub trait WorldGenerator: Send + Sync {
     }
 }
 
-struct Fluids {
-    rules: FluidRules,
-    ticks: FluidTicks,
-}
-
-struct ChunkGrid<'a> {
-    chunks: &'a mut HashMap<(i32, i32), Arc<Chunk>>,
-    ticking: Option<&'a HashSet<(i32, i32)>>,
-    changed: &'a mut Vec<(glam::IVec3, i32)>,
-}
-
-impl Grid for ChunkGrid<'_> {
-    fn read(&self, pos: glam::IVec3) -> Option<i32> {
-        self.chunks.get(&(pos.x >> 4, pos.z >> 4))?.get_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, 0)
-    }
-
-    fn write(&mut self, pos: glam::IVec3, block: i32) -> bool {
-        let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) else { return false };
-        if chunk.get_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, 0) == Some(block) {
-            return false;
-        }
-        let changed = Arc::make_mut(chunk).set_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, 0, block);
-        if changed {
-            self.changed.push((pos, block));
-        }
-        changed
-    }
-
-    fn is_loaded(&self, pos: glam::IVec3) -> bool {
-        self.chunks.contains_key(&(pos.x >> 4, pos.z >> 4))
-    }
-
-    fn can_tick(&self, pos: glam::IVec3) -> bool {
-        if !self.chunks.contains_key(&(pos.x >> 4, pos.z >> 4)) {
-            return false;
-        }
-        let (cx, cz) = (pos.x >> 4, pos.z >> 4);
-        if self.ticking.is_some_and(|ticking| !ticking.contains(&(cx, cz))) {
-            return false;
-        }
-        (-1..=1).all(|dx| (-1..=1).all(|dz| self.chunks.contains_key(&(cx + dx, cz + dz))))
-    }
-}
-
 pub struct Dimension {
     pub dimension_type: DimensionType,
     definition: DimensionDefinition,
@@ -140,15 +97,18 @@ pub struct Dimension {
     keep_loaded: bool,
     generator: Box<dyn WorldGenerator>,
     chunks: HashMap<(i32, i32), Arc<Chunk>>,
-    fluids: Option<Fluids>,
-    fluid_changes: Vec<(glam::IVec3, i32)>,
-    ticking: Option<HashSet<(i32, i32)>>,
+    info: DimensionInfo,
+    ticks: TickScheduler,
+    unpruned: Vec<(i32, i32)>,
+    prune_generated_ticks: bool,
+    tick_changes: Vec<TickChange>,
+    random_positions: Vec<glam::IVec3>,
+    area: TickArea,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
     persist: HashSet<(i32, i32)>,
     available: Vec<(i32, i32)>,
     unloaded: Vec<(i32, i32)>,
-    block_tick_chunks: Vec<(i32, i32)>,
     current_tick: i64,
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
@@ -170,7 +130,6 @@ impl Dimension {
     }
 
     pub fn with_definition<G: Generator>(dimension_type: DimensionType, definition: DimensionDefinition, generator: G) -> Self {
-        let fluids = generator.fluid_rules().map(|rules| Fluids { rules, ticks: FluidTicks::default() });
         Self {
             dimension_type,
             definition,
@@ -178,15 +137,18 @@ impl Dimension {
             keep_loaded: false,
             generator: Box::new(Engine::new(generator)),
             chunks: HashMap::new(),
-            fluids,
-            fluid_changes: Vec::new(),
-            ticking: None,
+            info: DimensionInfo::new(dimension_type.id(), definition.min_y, definition.height).ultrawarm(definition.ultrawarm),
+            ticks: TickScheduler::new(),
+            unpruned: Vec::new(),
+            prune_generated_ticks: true,
+            tick_changes: Vec::new(),
+            random_positions: Vec::new(),
+            area: TickArea::default(),
             storage: None,
             chunk_saving: ChunkSaving::default(),
             persist: HashSet::new(),
             available: Vec::new(),
             unloaded: Vec::new(),
-            block_tick_chunks: Vec::new(),
             current_tick: 0,
             loading: HashSet::new(),
             cancelled: HashSet::new(),
@@ -203,6 +165,15 @@ impl Dimension {
 
     pub fn definition(&self) -> DimensionDefinition {
         self.definition
+    }
+
+    pub fn info(&self) -> &DimensionInfo {
+        &self.info
+    }
+
+    pub fn without_tick_pruning(mut self) -> Self {
+        self.prune_generated_ticks = false;
+        self
     }
 
     pub fn with_world_id(mut self, world_id: i32) -> Self {
@@ -223,10 +194,6 @@ impl Dimension {
         self.current_tick = tick;
     }
 
-    pub fn take_ticking_chunks(&mut self) -> Vec<(i32, i32)> {
-        std::mem::take(&mut self.block_tick_chunks)
-    }
-
     fn record(&mut self, event: ChunkEvent) {
         if self.events.len() >= MAX_CHUNK_EVENTS {
             let drop = self.events.len() / 2;
@@ -243,12 +210,6 @@ impl Dimension {
     pub fn chunk_events_since(&self, cursor: u64) -> Option<&[ChunkEvent]> {
         let start = usize::try_from(cursor.checked_sub(self.events_base)?).ok()?;
         self.events.get(start..)
-    }
-
-    pub fn set_pending_ticks(&mut self, x: i32, z: i32, ticks: Vec<PendingTick>) {
-        if let Some(chunk) = self.chunks.get_mut(&(x, z)) {
-            Arc::make_mut(chunk).set_pending_ticks(ticks);
-        }
     }
 
     pub fn set_chunk_saving(&mut self, chunk_saving: ChunkSaving) {
@@ -333,17 +294,17 @@ impl Dimension {
         saved
     }
 
-    fn snapshot_fluid_ticks(&mut self, position: (i32, i32)) {
-        let (Some(fluids), Some(chunk)) = (&self.fluids, self.chunks.get_mut(&position)) else { return };
-        let updates = fluids.ticks.peek_chunk(position);
-        if updates.is_empty() && chunk.fluid_updates().is_empty() {
+    fn snapshot_ticks(&mut self, position: (i32, i32)) {
+        let Some(chunk) = self.chunks.get_mut(&position) else { return };
+        let ticks = self.ticks.snapshot_chunk(position);
+        if ticks.is_empty() && chunk.pending_ticks().is_empty() {
             return;
         }
-        Arc::make_mut(chunk).set_fluid_updates(updates);
+        Arc::make_mut(chunk).set_pending_ticks(ticks);
     }
 
     fn save_chunk(&mut self, position: (i32, i32)) -> bool {
-        self.snapshot_fluid_ticks(position);
+        self.snapshot_ticks(position);
         let (Some(storage), Some(chunk)) = (&self.storage, self.chunks.get_mut(&position)) else {
             return false;
         };
@@ -397,9 +358,9 @@ impl Dimension {
         if !self.loading.insert((x, z)) {
             return;
         }
-        let (storage, sender, dimension_type, definition, current_tick) = (storage.clone(), self.loads.0.clone(), self.dimension_type, self.definition, self.current_tick);
+        let (storage, sender, dimension_type, definition) = (storage.clone(), self.loads.0.clone(), self.dimension_type, self.definition);
         spawn_io(move || {
-            let _ = sender.send((x, z, storage.load_chunk(dimension_type, definition, x, z, current_tick)));
+            let _ = sender.send((x, z, storage.load_chunk(dimension_type, definition, x, z)));
         });
     }
 
@@ -433,15 +394,8 @@ impl Dimension {
             let cancelled = self.cancelled.remove(&(x, z));
             match result {
                 Ok(Some(mut chunk)) => {
-                    if let Some(fluids) = &mut self.fluids {
-                        for update in chunk.take_fluid_updates() {
-                            fluids.ticks.add(update.pos, update.lava, update.delay);
-                        }
-                    }
-                    if !chunk.pending_ticks().is_empty() && !self.chunks.contains_key(&(x, z)) {
-                        self.block_tick_chunks.push((x, z));
-                    }
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
+                        self.ticks.attach(chunk.take_pending_ticks());
                         entry.insert(Arc::new(chunk));
                         self.record(ChunkEvent::Loaded(x, z));
                     }
@@ -461,10 +415,9 @@ impl Dimension {
         for (x, z, result) in self.generator.tick() {
             match result {
                 Ok(mut chunk) => {
-                    if let Some(fluids) = &mut self.fluids {
-                        for update in chunk.take_fluid_updates() {
-                            fluids.ticks.add(update.pos, update.lava, update.delay);
-                        }
+                    self.ticks.attach(chunk.take_pending_ticks());
+                    if self.prune_generated_ticks {
+                        self.unpruned.push((x, z));
                     }
                     chunk.mark_saved();
                     if self.persist.remove(&(x, z)) || self.chunk_saving == ChunkSaving::All {
@@ -502,7 +455,7 @@ impl Dimension {
                 candidates.remove(&position);
                 continue;
             }
-            self.snapshot_fluid_ticks(position);
+            self.snapshot_ticks(position);
             if self.chunks[&position].is_dirty() {
                 if report.saved >= max_saves {
                     report.remaining += 1;
@@ -518,9 +471,7 @@ impl Dimension {
             if let Some(chunk) = self.chunks.remove(&position) {
                 self.keep_cold(position, chunk);
             }
-            if let Some(fluids) = &mut self.fluids {
-                fluids.ticks.drop_chunk(position);
-            }
+            self.ticks.drop_chunk(position);
             self.failed_saves.remove(&position);
             self.unloaded.push(position);
             self.record(ChunkEvent::Unloaded(position.0, position.1));
@@ -567,74 +518,105 @@ impl Dimension {
         self.generator.has_pending_work() || !self.loading.is_empty()
     }
 
-    pub fn tick_fluids(&mut self) -> &[(glam::IVec3, i32)] {
-        self.fluid_changes.clear();
-        let Self {
-            fluids,
-            chunks,
-            fluid_changes,
-            ticking,
-            ..
-        } = self;
-        if let Some(fluids) = fluids {
-            let mut grid = ChunkGrid {
-                chunks,
-                ticking: ticking.as_ref(),
-                changed: fluid_changes,
-            };
-            fluids.ticks.advance(&mut grid, &fluids.rules);
+    fn prune_generated(&mut self, registry: &BlockRegistry) {
+        let Self { chunks, ticks, unpruned, info, .. } = self;
+        for position in unpruned.drain(..) {
+            let Some(chunk) = chunks.get(&position) else { continue };
+            let mut probe = TickProbe::new(chunk, registry, info);
+            ticks.retain_in_chunk(position, |pos| probe.is_active(pos));
         }
-        &self.fluid_changes
     }
 
-    pub fn set_tick_area(&mut self, centres: &[(i32, i32)], distance: i32) {
-        let distance = distance.max(0);
-        let mut area = HashSet::with_capacity(centres.len() * ((2 * distance + 1) * (2 * distance + 1)) as usize);
-        if distance > 0 {
-            for &(cx, cz) in centres {
-                for dx in -distance..=distance {
-                    for dz in -distance..=distance {
-                        area.insert((cx + dx, cz + dz));
+    pub fn tick_scheduled(&mut self, registry: &BlockRegistry, random: &mut u64) -> &[TickChange] {
+        self.tick_changes.clear();
+        self.prune_generated(registry);
+        let Self {
+            chunks,
+            tick_changes,
+            area,
+            ticks,
+            info,
+            ..
+        } = self;
+        ticks.advance(&Gate { chunks, area });
+        ChunkWorld::new(chunks, ticks, registry, info, tick_changes).run_due(random);
+        &self.tick_changes
+    }
+
+    pub fn random_ticks(&mut self, registry: &BlockRegistry, speed: i32, budget: usize, random: &mut u64) -> &[TickChange] {
+        self.tick_changes.clear();
+        self.random_positions.clear();
+        let mut chunks = Vec::new();
+        self.tickable_chunks(&mut chunks);
+        let picks = speed.max(0) as usize;
+        'collect: for (x, z) in chunks {
+            let Some(chunk) = self.chunks.get(&(x, z)) else { continue };
+            for (offset, sub_chunk) in chunk.sub_chunks().iter().enumerate() {
+                if sub_chunk.is_all_air() {
+                    continue;
+                }
+                let base_y = (chunk.min_sub_chunk_y() as i32 + offset as i32) * 16;
+                for _ in 0..picks {
+                    if self.random_positions.len() >= budget {
+                        break 'collect;
                     }
+                    let mut below = |bound: u64| ((chorus_block::tick::splitmix64(random) >> 32) * bound) >> 32;
+                    let (dx, dy, dz) = (below(16) as i32, below(16) as i32, below(16) as i32);
+                    self.random_positions.push(glam::IVec3::new(x * 16 + dx, base_y + dy, z * 16 + dz));
                 }
             }
         }
-        self.ticking = Some(area);
-    }
-
-    pub fn has_fluid_rules(&self) -> bool {
-        self.fluids.is_some()
-    }
-
-    pub fn set_fluid_rules(&mut self, rules: FluidRules) {
-        match &mut self.fluids {
-            Some(fluids) => fluids.rules = rules,
-            None => self.fluids = Some(Fluids { rules, ticks: FluidTicks::default() }),
+        let Self {
+            chunks,
+            tick_changes,
+            ticks,
+            info,
+            random_positions,
+            ..
+        } = self;
+        let mut world = ChunkWorld::new(chunks, ticks, registry, info, tick_changes);
+        for &pos in random_positions.iter() {
+            world.random_tick(pos, random);
         }
+        &self.tick_changes
     }
 
-    pub fn liquid_at(&self, pos: glam::IVec3) -> Option<Liquid> {
-        let block = self.get_block(pos.x, pos.y, pos.z, 0)?;
-        self.fluids.as_ref()?.rules.liquid(block)
+    pub fn set_tick_area(&mut self, centres: &[(i32, i32)], distance: i32) {
+        self.area.set(centres, distance);
     }
 
-    pub fn wake_fluid(&mut self, pos: glam::IVec3) {
-        let Some(block) = self.get_block(pos.x, pos.y, pos.z, 0) else { return };
-        let Some(fluids) = &mut self.fluids else { return };
-        let Some(liquid) = fluids.rules.liquid(block) else { return };
-        let delay = fluids.rules.motion(liquid.lava).delay;
-        if !fluids.ticks.is_scheduled(pos, liquid.lava, delay) {
-            fluids.ticks.add(pos, liquid.lava, delay);
+    pub fn tickable_chunks(&self, out: &mut Vec<(i32, i32)>) {
+        out.clear();
+        let tickable = |&(cx, cz): &(i32, i32)| chunk_is_tickable(&self.chunks, &self.area, cx, cz);
+        match self.area.chunks() {
+            Some(area) => out.extend(area.filter(tickable)),
+            None => out.extend(self.chunks.keys().copied().filter(tickable)),
         }
+        out.sort_unstable();
     }
 
-    pub fn pending_fluid_ticks(&self) -> usize {
-        self.fluids.as_ref().map_or(0, |fluids| fluids.ticks.len())
+    pub fn schedule_tick(&mut self, pos: glam::IVec3, delay: u64) -> bool {
+        self.ticks.schedule(pos, delay)
     }
 
-    pub fn settle_fluids(&mut self, ticks: usize) {
+    pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, delay: Option<u64>) -> bool {
+        let Some(block) = self.get_block(pos.x, pos.y, pos.z, 0) else { return false };
+        let Some(component) = registry.component::<TickComponent>(block) else { return false };
+        let scheduled = self.ticks.schedule_with_priority(pos, delay.unwrap_or(component.delay), component.priority);
+        if scheduled && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) {
+            Arc::make_mut(chunk).mark_dirty();
+        }
+        scheduled
+    }
+
+    pub fn pending_ticks(&self) -> usize {
+        self.ticks.len()
+    }
+
+    pub fn run_ticks(&mut self, registry: &BlockRegistry, ticks: usize) {
+        let mut random = 0;
         for _ in 0..=ticks {
-            self.tick_fluids();
+            self.tick_scheduled(registry, &mut random);
         }
     }
 

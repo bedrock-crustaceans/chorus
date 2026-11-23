@@ -192,8 +192,7 @@ impl Phase<OverworldGenerator> for ChunkPhase {
     }
 
     fn run(generator: &OverworldGenerator, cell: IVec2, context: &mut PhaseContext<OverworldGenerator>) -> Result<Chunk, PhaseError> {
-        let mut chunk = context.take::<PostProcessPhase>(cell)?.into_chunk(&generator.blocks);
-        generator.active_fluid_ticks(&mut chunk);
+        let chunk = context.take::<PostProcessPhase>(cell)?.into_chunk(&generator.blocks);
         Ok(chunk)
     }
 }

@@ -234,7 +234,7 @@ pub(crate) fn configure_tick_schedule(app: &mut App) {
             schedule::GameSet::Connection,
             schedule::GameSet::Input,
             schedule::GameSet::World,
-            schedule::GameSet::Fluids,
+            schedule::GameSet::Ticks,
             schedule::GameSet::Actors,
             schedule::GameSet::Chat,
             schedule::GameSet::Chunks,

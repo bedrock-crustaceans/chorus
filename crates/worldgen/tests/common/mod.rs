@@ -36,9 +36,16 @@ pub fn with_ring(order: &[(i32, i32)]) -> Vec<(i32, i32)> {
 }
 
 pub fn generate(seed: i64, order: &[(i32, i32)], registry: &BlockRegistry) -> Dimension {
+    generate_with(seed, order, registry, true)
+}
+
+pub fn generate_with(seed: i64, order: &[(i32, i32)], registry: &BlockRegistry, prune: bool) -> Dimension {
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     let generator = OverworldGenerator::new(seed, registry).expect("the generator builds");
     let mut dimension = Dimension::new(DimensionType::Overworld, generator);
+    if !prune {
+        dimension = dimension.without_tick_pruning();
+    }
     let settle_order = with_ring(order);
     dimension.request_chunks(&settle_order);
     let mut done = 0;
@@ -46,7 +53,6 @@ pub fn generate(seed: i64, order: &[(i32, i32)], registry: &BlockRegistry) -> Di
         done += dimension.tick().len();
         std::thread::yield_now();
     }
-    dimension.settle_fluids(chorus_level::fluid::SETTLE_TICKS);
     dimension
 }
 
