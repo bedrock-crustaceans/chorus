@@ -1,4 +1,5 @@
 mod flow;
+mod registry;
 mod ticks;
 
 use crate::chunk::Chunk;

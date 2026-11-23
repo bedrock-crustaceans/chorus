@@ -1415,7 +1415,7 @@ mod tests {
 
     #[test]
     fn pending_ticks_round_trip_and_rebase_onto_the_current_tick() {
-        let world = TempWorld::new("pending-ticks");
+        let world = TempWorld::new("pending-block-ticks");
         let registry = registry();
         let air = registry.get_block_id("minecraft:air").unwrap();
         let sand = registry.get_block_id("minecraft:sand").unwrap();

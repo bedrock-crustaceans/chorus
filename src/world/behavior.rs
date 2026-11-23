@@ -1,18 +1,18 @@
 use crate::Tick;
 use crate::block::block_id;
 use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
-use crate::block::component::fluid_component::FluidComponent;
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdatedMessage;
 use crate::level::chunk::{Chunk, PendingTick};
-use crate::level::generator::dimension::ChunkEvent;
+use crate::level::fluid::FluidRules;
+use crate::level::generator::dimension::Dimension;
 use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::player::chunk_view::ChunkView;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::MessageWriter;
+use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Local, Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
@@ -28,7 +28,6 @@ pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
 pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 pub const GRAVITY_TICK_DELAY: i64 = 2;
 const PRUNE_INTERVAL_TICKS: u32 = 20;
-const MAX_WAITING_CHUNKS: usize = 4096;
 
 const GRASS_SPREAD_DOWN: i32 = 3;
 const GRASS_SPREAD_UP: i32 = 1;
@@ -43,7 +42,6 @@ pub struct BlockContext<'a> {
     registry: &'a BlockRegistry,
     edits: Vec<(IVec3, i32)>,
     schedules: Vec<(IVec3, i32, i64)>,
-    waits: Vec<IVec3>,
     random_state: u64,
 }
 
@@ -90,7 +88,6 @@ impl<'a> BlockContext<'a> {
             registry,
             edits: Vec::new(),
             schedules: Vec::new(),
-            waits: Vec::new(),
             random_state: 0,
         }
     }
@@ -139,10 +136,6 @@ impl<'a> BlockContext<'a> {
 
     pub fn set_block(&mut self, position: IVec3, block_id: i32) {
         self.edits.push((position, block_id));
-    }
-
-    pub fn wait_for_chunk_of(&mut self, cell: IVec3) {
-        self.waits.push(cell);
     }
 
     pub fn schedule(&mut self, delay: i64) {
@@ -200,8 +193,6 @@ impl BlockBehaviors {
             let block = permutation.get_hash();
             if let Some(component) = registry.component::<BlockMechanicComponent>(block) {
                 behaviors.by_block.insert(block, mechanic_behavior(component.mechanic));
-            } else if registry.has_component::<FluidComponent>(block) {
-                behaviors.by_block.insert(block, crate::world::fluid::fluid_behavior());
             }
         }
         behaviors
@@ -360,23 +351,11 @@ impl ScheduledTicks {
 #[derive(Resource, Default)]
 pub struct BlockTicks {
     dimensions: HashMap<i32, ScheduledTicks>,
-    cursors: HashMap<i32, u64>,
-    waiting: HashMap<(i32, ChunkKey), HashSet<IVec3>>,
 }
 
 impl BlockTicks {
     pub fn schedule(&mut self, dimension: i32, position: IVec3, block_id: i32, target: i64) -> bool {
         self.dimensions.entry(dimension).or_default().schedule(position, block_id, target)
-    }
-
-    pub fn wait_for_chunk(&mut self, dimension: i32, chunk: ChunkKey, position: IVec3) {
-        if self.waiting.len() < MAX_WAITING_CHUNKS || self.waiting.contains_key(&(dimension, chunk)) {
-            self.waiting.entry((dimension, chunk)).or_default().insert(position);
-        }
-    }
-
-    pub fn take_waiting(&mut self, dimension: i32, chunk: ChunkKey) -> Vec<IVec3> {
-        self.waiting.remove(&(dimension, chunk)).map(|positions| positions.into_iter().collect()).unwrap_or_default()
     }
 
     pub fn dimension(&self, dimension: i32) -> Option<&ScheduledTicks> {
@@ -489,6 +468,11 @@ impl Runner<'_> {
         if expected.is_some_and(|expected| expected != block_id) {
             return;
         }
+        if matches!(trigger, Trigger::NeighborChange)
+            && let Some(dim) = self.level.dimension_mut(dimension)
+        {
+            dim.wake_fluid(position);
+        }
         let Some(behavior) = self.behaviors.for_block(self.registry, block_id) else {
             return;
         };
@@ -503,11 +487,7 @@ impl Runner<'_> {
 
         let mut context = BlockContext::new(self.level, self.registry, dimension, position, block_id).with_random_state(self.rng.next_u64());
         handler(&mut context);
-        let BlockContext { edits, schedules, waits, .. } = context;
-        for cell in waits {
-            self.ticks.wait_for_chunk(dimension, (cell.x >> 4, cell.z >> 4), position);
-        }
-
+        let BlockContext { edits, schedules, .. } = context;
         for (target, block_id, delay) in schedules {
             self.ticks.schedule(dimension, target, block_id, self.now + delay);
         }
@@ -528,7 +508,38 @@ impl Runner<'_> {
     }
 }
 
+pub fn install_fluid_rules(level: &mut Level, registry: &BlockRegistry) {
+    for dimension in level.dimensions_mut() {
+        if dimension.has_fluid_rules() {
+            continue;
+        }
+        if let Some(rules) = FluidRules::from_registry(registry) {
+            dimension.set_fluid_rules(rules);
+        }
+    }
+}
+
+pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdatedMessage>, mut level: ResMut<Level>) {
+    if reader.is_empty() {
+        return;
+    }
+    for message in reader.read() {
+        let Some(dimension) = level.dimension_mut(message.dimension_id) else { continue };
+        wake_fluids_around_drain(dimension, IVec3::new(message.x, message.y, message.z));
+    }
+}
+
+fn wake_fluids_around_drain(dimension: &mut Dimension, position: IVec3) {
+    if dimension.liquid_at(position).is_some() {
+        return;
+    }
+    for offset in NEIGHBOR_OFFSETS {
+        dimension.wake_fluid(position + offset);
+    }
+}
+
 pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, behaviors: &BlockBehaviors, ticks: &mut BlockTicks, updates: &mut BlockUpdates, now: i64) -> Vec<BlockUpdatedMessage> {
+    install_fluid_rules(level, registry);
     Runner {
         level,
         registry,
@@ -670,24 +681,6 @@ pub fn prune_unloaded_ticks(level: &Level, ticks: &mut BlockTicks) {
     }
 }
 
-pub fn wake_waiting_fluids(level: &Level, ticks: &mut BlockTicks, updates: &mut BlockUpdates) {
-    for dimension in level.dimensions() {
-        let id = dimension.id();
-        let cursor = ticks.cursors.get(&id).copied().unwrap_or(0);
-        let end = dimension.chunk_event_cursor();
-        if let Some(events) = dimension.chunk_events_since(cursor) {
-            for event in events {
-                if let ChunkEvent::Loaded(x, z) = *event {
-                    for position in ticks.take_waiting(id, (x, z)) {
-                        updates.notify(id, position);
-                    }
-                }
-            }
-        }
-        ticks.cursors.insert(id, end);
-    }
-}
-
 #[derive(SystemParam)]
 pub struct BlockMechanics<'w> {
     registry: Res<'w, BlockRegistry>,
@@ -709,7 +702,7 @@ pub fn run_random_ticks(
     if speed <= 0 {
         return;
     }
-    let distance = config.simulation_distance.min(config.max_view_distance).max(0);
+    let distance = config.tick_distance.min(config.max_view_distance).max(0);
     let chunks = simulated_chunks(views.iter().filter_map(|view| Some((view.dimension, view.center?))), distance);
     let plan = RandomTickPlan {
         chunks: &chunks,
@@ -737,7 +730,6 @@ pub fn run_block_behaviors(mut level: ResMut<Level>, mechanics: BlockMechanics, 
     let changes = process_block_behaviors(&mut level, &registry, &behaviors, &mut ticks, &mut updates, world_state.world_ticks);
     writer.write_batch(changes);
     sync_pending_ticks(&mut level, &mut ticks);
-    wake_waiting_fluids(&level, &mut ticks, &mut updates);
     *prune_countdown += 1;
     if *prune_countdown >= PRUNE_INTERVAL_TICKS {
         *prune_countdown = 0;
@@ -839,6 +831,8 @@ impl Plugin for BlockBehaviorPlugin {
 mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
+    use crate::level::fluid::Liquid;
+    use crate::level::generator::dimension::ChunkEvent;
     use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
     use crate::world::block::tests::flat_level;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1284,15 +1278,6 @@ mod tests {
     }
 
     #[test]
-    fn waiting_positions_are_handed_back_once() {
-        let mut ticks = BlockTicks::default();
-        ticks.wait_for_chunk(0, (4, 4), IVec3::new(63, 5, 70));
-        ticks.wait_for_chunk(0, (4, 4), IVec3::new(63, 5, 70));
-        assert_eq!(ticks.take_waiting(0, (4, 4)), vec![IVec3::new(63, 5, 70)]);
-        assert!(ticks.take_waiting(0, (4, 4)).is_empty());
-    }
-
-    #[test]
     fn chunk_events_and_candidate_unloading_follow_the_loaded_set() {
         let mut fixture = Fixture::new();
         let dimension = fixture.level.overworld_mut();
@@ -1377,5 +1362,88 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].position, [1, 10, 1]);
         assert!(fixture.ticks.schedule(0, IVec3::new(40, 10, 1), glass, 5), "pruned entries can be scheduled again");
+    }
+
+    fn fluid_fixture() -> Fixture {
+        let mut fixture = Fixture::new();
+        let dimension = fixture.level.dimension_mut(0).unwrap();
+        for x in -1..=1 {
+            for z in -1..=1 {
+                dimension.request_chunk(x, z);
+            }
+        }
+        while dimension.loaded_chunks().count() < 9 {
+            dimension.tick();
+            std::thread::yield_now();
+        }
+        fixture
+    }
+
+    fn run_fluids(fixture: &mut Fixture, from: i64, to: i64) {
+        for now in from..=to {
+            fixture.step(now);
+            let dimension = fixture.level.dimension_mut(0).unwrap();
+            let changed: Vec<IVec3> = dimension.tick_fluids().iter().map(|&(position, _)| position).collect();
+            for position in changed {
+                wake_fluids_around_drain(dimension, position);
+            }
+        }
+    }
+
+    fn liquid_at(fixture: &Fixture, position: IVec3) -> Option<Liquid> {
+        fixture.level.dimension(0).unwrap().liquid_at(position)
+    }
+
+    #[test]
+    fn a_placed_source_spreads_through_the_levels_fluid_ticks() {
+        let mut fixture = fluid_fixture();
+        let origin = IVec3::new(8, 4, 8);
+        fixture.place(origin, "minecraft:water");
+        fixture.step(0);
+        assert_eq!(liquid_at(&fixture, origin + IVec3::X), None);
+        run_fluids(&mut fixture, 1, 80);
+        assert_eq!(liquid_at(&fixture, origin + IVec3::X), Some(Liquid { lava: false, depth: 1 }));
+        assert_eq!(liquid_at(&fixture, origin + IVec3::X * 7), Some(Liquid { lava: false, depth: 7 }));
+        assert_eq!(liquid_at(&fixture, origin + IVec3::NEG_Z * 7), Some(Liquid { lava: false, depth: 7 }));
+        assert_eq!(fixture.level.dimension(0).unwrap().pending_fluid_ticks(), 0);
+    }
+
+    #[test]
+    fn a_pool_dries_up_after_the_source_is_removed() {
+        let mut fixture = fluid_fixture();
+        let origin = IVec3::new(8, 4, 8);
+        fixture.place(origin, "minecraft:water");
+        run_fluids(&mut fixture, 0, 80);
+        fixture.place(origin, "minecraft:air");
+        run_fluids(&mut fixture, 81, 400);
+        assert_eq!(liquid_at(&fixture, origin + IVec3::X), None);
+        assert_eq!(liquid_at(&fixture, origin + IVec3::X * 7), None);
+    }
+
+    #[test]
+    fn lava_next_to_water_turns_into_obsidian() {
+        let mut fixture = fluid_fixture();
+        let origin = IVec3::new(8, 4, 8);
+        let obsidian = fixture.id("minecraft:obsidian");
+        fixture.place(origin, "minecraft:lava");
+        fixture.place(origin + IVec3::X, "minecraft:water");
+        run_fluids(&mut fixture, 0, 60);
+        assert_eq!(fixture.at(origin.x, origin.y, origin.z), Some(obsidian));
+    }
+
+    #[test]
+    fn registry_rules_classify_liquids_air_plants_and_stone() {
+        let fixture = Fixture::new();
+        let rules = FluidRules::from_registry(&fixture.blocks).unwrap();
+        assert_eq!(rules.liquid(fixture.id("minecraft:water")), Some(Liquid { lava: false, depth: 0 }));
+        assert_eq!(rules.liquid(fixture.id("minecraft:lava")), Some(Liquid { lava: true, depth: 0 }));
+        assert!(!rules.cell(fixture.id("minecraft:air")).stops_water);
+        assert!(!rules.cell(fixture.id("minecraft:poppy")).stops_water);
+        assert!(rules.cell(fixture.id("minecraft:stone")).stops_water);
+        assert!(rules.cell(fixture.id("minecraft:stone")).solid);
+        for depth in 0..16u8 {
+            assert_eq!(rules.liquid(rules.liquid_block(false, depth)), Some(Liquid { lava: false, depth }));
+            assert_eq!(rules.liquid(rules.liquid_block(true, depth)), Some(Liquid { lava: true, depth }));
+        }
     }
 }

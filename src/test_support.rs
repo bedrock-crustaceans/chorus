@@ -207,6 +207,7 @@ mod tests {
     use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandRequest, CommandSet};
     use crate::entity::components::transform::Transform;
     use crate::item::item_stack::ItemStack;
+    use crate::level::fluid::Liquid;
     use crate::player::PlayerFlags;
     use crate::player::block_break::BlockBreaking;
     use crate::player::chunk_view::ChunkView;
@@ -3370,10 +3371,26 @@ mod tests {
         let mut server = TestServer::new();
         let alice = server.connect("Alice");
         *server.world_mut().get_mut::<Gamemode>(alice.entity).unwrap() = gamemode;
+        server.world_mut().get_mut::<ChunkView>(alice.entity).unwrap().radius = 4;
+        load_chunks_around_origin(&mut server);
         place(&mut server, &alice, Vec3::new(0.5, GROUND_TOP as f32 + 1.0, 0.5));
         let bucket = stack_of(&server, identifier, 1);
         give_stack(&mut server, &alice, 0, bucket);
         (server, alice)
+    }
+
+    fn load_chunks_around_origin(server: &mut TestServer) {
+        let mut level = server.world_mut().resource_mut::<Level>();
+        let dimension = level.dimension_mut(0).unwrap();
+        for x in -1..=1 {
+            for z in -1..=1 {
+                dimension.request_chunk(x, z);
+            }
+        }
+        while dimension.loaded_chunks().count() < 9 {
+            dimension.tick();
+            std::thread::yield_now();
+        }
     }
 
     fn set_world_block(server: &mut TestServer, position: IVec3, block: i32) {
@@ -3386,9 +3403,12 @@ mod tests {
         server.world().resource::<ItemRegistry>().identifier(held).unwrap().to_string()
     }
 
-    fn fluid_in_world(server: &TestServer, position: IVec3) -> Option<crate::world::fluid::Fluid> {
-        let block = server.level().get_block(0, position.x, position.y, position.z, 0)?;
-        crate::world::fluid::fluid_at(server.world().resource::<BlockRegistry>(), block)
+    fn fluid_in_world(server: &TestServer, position: IVec3) -> Option<Liquid> {
+        server.level().dimension(0)?.liquid_at(position)
+    }
+
+    fn water_of(depth: u8) -> Liquid {
+        Liquid { lava: false, depth }
     }
 
     fn use_on(server: &mut TestServer, client: &FakeClient, position: IVec3, face: i32) {
@@ -3400,23 +3420,22 @@ mod tests {
 
     #[test]
     fn a_survival_bucket_picks_up_a_source_and_places_it_back() {
-        use crate::world::fluid::{Fluid, FluidKind};
         let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
-        let water = server.block_id("minecraft:water");
+        let water_block = server.block_id("minecraft:water");
         let air = server.block_id("minecraft:air");
-        set_world_block(&mut server, POOL, water);
+        set_world_block(&mut server, POOL, water_block);
 
         use_on(&mut server, &alice, POOL, FACE_UP);
         assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(air));
         assert_eq!(held_identifier(&server, &alice), "minecraft:water_bucket");
 
         use_on(&mut server, &alice, POOL - IVec3::Y, FACE_UP);
-        assert_eq!(fluid_in_world(&server, POOL), Some(Fluid::source(FluidKind::Water)));
+        assert_eq!(fluid_in_world(&server, POOL), Some(water_of(0)));
         assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
 
         server.tick(60);
-        assert_eq!(fluid_in_world(&server, POOL + IVec3::X), Some(Fluid { kind: FluidKind::Water, depth: 1 }));
-        assert_eq!(fluid_in_world(&server, POOL + IVec3::X * 3), Some(Fluid { kind: FluidKind::Water, depth: 3 }));
+        assert_eq!(fluid_in_world(&server, POOL + IVec3::X), Some(water_of(1)));
+        assert_eq!(fluid_in_world(&server, POOL + IVec3::X * 3), Some(water_of(3)));
     }
 
     #[test]
@@ -3438,9 +3457,12 @@ mod tests {
 
     #[test]
     fn flowing_water_is_not_picked_up() {
-        use crate::world::fluid::{Fluid, FluidKind};
         let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
-        let flowing = crate::world::fluid::fluid_block_id(server.world().resource::<BlockRegistry>(), Fluid { kind: FluidKind::Water, depth: 3 }).unwrap();
+        let flowing = server
+            .world()
+            .resource::<BlockRegistry>()
+            .get_block_id_with_states("minecraft:flowing_water", &[("liquid_depth", crate::block::state::block_state::BlockState::Int(3))])
+            .unwrap();
         set_world_block(&mut server, POOL, flowing);
         use_on(&mut server, &alice, POOL, FACE_UP);
         assert_eq!(server.level().get_block(0, POOL.x, POOL.y, POOL.z, 0), Some(flowing));
@@ -3450,7 +3472,6 @@ mod tests {
     #[test]
     fn clicking_the_air_raycasts_through_fluids_and_to_the_floor() {
         use crate::network::handler::item_use::ItemUseKind;
-        use crate::world::fluid::{Fluid, FluidKind};
         let (mut server, alice) = bucket_player(Gamemode::Survival, "minecraft:bucket");
         server.world_mut().get_mut::<Transform>(alice.entity).unwrap().rotation = glam::Vec2::new(90.0, 0.0);
         let spot = IVec3::new(0, GROUND_TOP + 1, 0);
@@ -3465,7 +3486,7 @@ mod tests {
 
         use_item(&mut server, &alice, ItemUseKind::Start);
         server.tick(1);
-        assert_eq!(fluid_in_world(&server, spot), Some(Fluid::source(FluidKind::Water)));
+        assert_eq!(fluid_in_world(&server, spot), Some(water_of(0)));
         assert_eq!(held_identifier(&server, &alice), "minecraft:bucket");
     }
 

@@ -6,7 +6,7 @@ use tracing::{error, warn};
 use crate::chunk::{Chunk, PendingTick};
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
-use crate::fluid::{FluidRules, FluidTicks, Grid};
+use crate::fluid::{FluidRules, FluidTicks, Grid, Liquid};
 use crate::generator::engine::{Engine, Immediate, LocateJob, Located};
 use crate::generator::error::PhaseFailure;
 use crate::generator::phase::Phase;
@@ -600,6 +600,32 @@ impl Dimension {
             }
         }
         self.ticking = Some(area);
+    }
+
+    pub fn has_fluid_rules(&self) -> bool {
+        self.fluids.is_some()
+    }
+
+    pub fn set_fluid_rules(&mut self, rules: FluidRules) {
+        match &mut self.fluids {
+            Some(fluids) => fluids.rules = rules,
+            None => self.fluids = Some(Fluids { rules, ticks: FluidTicks::default() }),
+        }
+    }
+
+    pub fn liquid_at(&self, pos: glam::IVec3) -> Option<Liquid> {
+        let block = self.get_block(pos.x, pos.y, pos.z, 0)?;
+        self.fluids.as_ref()?.rules.liquid(block)
+    }
+
+    pub fn wake_fluid(&mut self, pos: glam::IVec3) {
+        let Some(block) = self.get_block(pos.x, pos.y, pos.z, 0) else { return };
+        let Some(fluids) = &mut self.fluids else { return };
+        let Some(liquid) = fluids.rules.liquid(block) else { return };
+        let delay = fluids.rules.motion(liquid.lava).delay;
+        if !fluids.ticks.is_scheduled(pos, liquid.lava, delay) {
+            fluids.ticks.add(pos, liquid.lava, delay);
+        }
     }
 
     pub fn pending_fluid_ticks(&self) -> usize {
