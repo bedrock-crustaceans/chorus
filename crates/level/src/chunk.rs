@@ -210,7 +210,7 @@ impl Chunk {
             buf.extend(sc.serialize_biomes())
         }
 
-        buf.push(0u8); // border blocks
+        buf.push(0u8);
         buf.extend(self.serialize_block_entities(None));
 
         buf

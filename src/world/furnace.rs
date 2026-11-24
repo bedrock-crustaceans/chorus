@@ -599,16 +599,14 @@ fn burning_furnaces(chunk: &chorus_level::chunk::Chunk) -> impl Iterator<Item = 
 
 pub fn track_loaded_furnaces(level: Res<Level>, items: Res<ItemRegistry>, mut store: ResMut<FurnaceStore>) {
     store.ticks = store.ticks.wrapping_add(1);
-    if store.ticks % SCAN_INTERVAL_TICKS != 1 {
-        return;
-    }
+    let full_scan_due = store.ticks % SCAN_INTERVAL_TICKS == 1;
 
     let mut found = Vec::new();
     let mut unloaded: HashSet<(i32, i32, i32)> = HashSet::new();
     for dimension in level.dimensions() {
         let id = dimension.id();
-        let cursor = store.cursors.get(&id).copied().unwrap_or(0);
-        match dimension.chunk_events_since(cursor) {
+        let known_cursor = store.cursors.get(&id).copied();
+        match dimension.chunk_events_since(known_cursor.unwrap_or(0)) {
             Some(events) => {
                 for event in events {
                     match *event {
@@ -623,6 +621,7 @@ pub fn track_loaded_furnaces(level: Res<Level>, items: Res<ItemRegistry>, mut st
                     }
                 }
             }
+            None if known_cursor.is_some() && !full_scan_due => continue,
             None => {
                 for (_, chunk) in dimension.loaded_chunks() {
                     found.extend(burning_furnaces(chunk).map(|position| (id, position)));
@@ -648,6 +647,23 @@ pub fn track_loaded_furnaces(level: Res<Level>, items: Res<ItemRegistry>, mut st
     }
 }
 
+fn sorted_keys<V>(furnaces: &HashMap<ContainerKey, V>) -> Vec<ContainerKey> {
+    let mut keys: Vec<ContainerKey> = furnaces.keys().copied().collect();
+    keys.sort_by_key(|key| match *key {
+        ContainerKey::Block(dimension, position) => Some((dimension, position.x, position.y, position.z)),
+        ContainerKey::Ender(_) => None,
+    });
+    keys
+}
+
+fn group_by_key<T>(entries: impl Iterator<Item = (ContainerKey, T)>) -> HashMap<ContainerKey, Vec<T>> {
+    let mut grouped: HashMap<ContainerKey, Vec<T>> = HashMap::new();
+    for (key, value) in entries {
+        grouped.entry(key).or_default().push(value);
+    }
+    grouped
+}
+
 pub fn tick_furnaces(
     mut store: ResMut<FurnaceStore>,
     mut level: ResMut<Level>,
@@ -660,7 +676,11 @@ pub fn tick_furnaces(
     let max_stack = |id: i16| items.max_stack_size(id);
     let edits = std::mem::take(&mut store.edited);
     let persist_due = store.ticks.is_multiple_of(PERSIST_INTERVAL_TICKS);
-    let keys: Vec<ContainerKey> = store.furnaces.keys().copied().collect();
+    let keys = sorted_keys(&store.furnaces);
+    let viewers_by_key = group_by_key(viewers.iter().map(|(viewer, open)| (open.key(), (viewer, open.window))));
+    let editors_by_key = group_by_key(edits.iter().copied());
+    let no_viewers = Vec::new();
+    let no_editors = Vec::new();
 
     for key in keys {
         let ContainerKey::Block(dimension, position) = key else { continue };
@@ -673,7 +693,7 @@ pub fn tick_furnaces(
 
         let change = state.tick(kind, items.smelting(), &max_stack);
         let lit = state.is_lit();
-        let mut dirty = change.items || edits.iter().any(|(edited, _)| *edited == key) || (lit && persist_due);
+        let mut dirty = change.items || editors_by_key.contains_key(&key) || (lit && persist_due);
         if lit != lit_block
             && let Some(variant) = block_variant(&blocks, block_id, lit)
         {
@@ -681,11 +701,12 @@ pub fn tick_furnaces(
             dirty = true;
         }
 
-        let watching: Vec<(Entity, ContainerID)> = viewers.iter().filter(|(_, open)| open.key() == key).map(|(viewer, open)| (viewer, open.window)).collect();
-        for (viewer, window) in &watching {
+        let watching = viewers_by_key.get(&key).unwrap_or(&no_viewers);
+        let editors = editors_by_key.get(&key).unwrap_or(&no_editors);
+        for (viewer, window) in watching {
             let Ok(mut session) = sessions.get_mut(*viewer) else { continue };
-            let edited_by_viewer = edits.iter().any(|(edited, by)| *edited == key && by == viewer);
-            if change.items || (!edited_by_viewer && edits.iter().any(|(edited, _)| *edited == key)) {
+            let edited_by_viewer = editors.contains(viewer);
+            if change.items || (!edited_by_viewer && !editors.is_empty()) {
                 send_furnace_slots(&mut session, *window, kind, state);
             }
             if change.progress {
@@ -769,6 +790,48 @@ mod tests {
 
     fn count(state: &FurnaceState, slot: usize) -> u16 {
         state.stack(slot).count
+    }
+
+    #[test]
+    fn furnaces_are_visited_in_dimension_then_coordinate_order_whatever_the_insertion_order() {
+        let positions = [
+            (0, IVec3::new(5, 64, 1)),
+            (-1, IVec3::new(9, 10, 9)),
+            (0, IVec3::new(5, 63, 7)),
+            (0, IVec3::new(-3, 70, 2)),
+            (1, IVec3::new(0, 0, 0)),
+        ];
+        let expected = vec![
+            (-1, IVec3::new(9, 10, 9)),
+            (0, IVec3::new(-3, 70, 2)),
+            (0, IVec3::new(5, 63, 7)),
+            (0, IVec3::new(5, 64, 1)),
+            (1, IVec3::new(0, 0, 0)),
+        ];
+        for rotation in 0..positions.len() {
+            let mut map = HashMap::new();
+            for (dimension, position) in positions.iter().cycle().skip(rotation).take(positions.len()) {
+                map.insert(ContainerKey::Block(*dimension, *position), ());
+            }
+            let order: Vec<(i32, IVec3)> = sorted_keys(&map)
+                .into_iter()
+                .map(|key| match key {
+                    ContainerKey::Block(dimension, position) => (dimension, position),
+                    ContainerKey::Ender(_) => unreachable!(),
+                })
+                .collect();
+            assert_eq!(order, expected);
+        }
+    }
+
+    #[test]
+    fn grouping_by_key_keeps_the_order_within_each_key() {
+        let first = ContainerKey::Block(0, IVec3::new(1, 2, 3));
+        let second = ContainerKey::Block(0, IVec3::new(4, 5, 6));
+        let grouped = group_by_key([(first, 'a'), (second, 'b'), (first, 'c')].into_iter());
+        assert_eq!(grouped[&first], vec!['a', 'c']);
+        assert_eq!(grouped[&second], vec!['b']);
+        assert_eq!(grouped.len(), 2);
     }
 
     #[test]

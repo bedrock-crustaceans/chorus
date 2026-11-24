@@ -51,8 +51,6 @@ pub struct Session {
     encryption: Option<Encryption>,
 
     out_q: Vec<BedrockProtocol>,
-    // already-encoded batches waiting to go out ahead of `out_q`, e.g. immediate sends
-    // made under compression/encryption settings that have since changed
     pending_wire: Vec<Batch>,
 
     pub unhandled_packets: HashMap<&'static str, usize>,

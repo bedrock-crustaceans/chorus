@@ -339,7 +339,6 @@ fn handle_request_chunk_radius(
     let radius = clamp_chunk_radius(packet.chunk_radius, level.view_distance);
     debug!("RequestChunkRadius: requested={}, capped={}", packet.chunk_radius, radius);
 
-    // the queue itself is filled by update_chunk_order, which also keeps it following the player
     if view.radius != radius {
         view.center = None;
     }

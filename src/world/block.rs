@@ -389,7 +389,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 continue;
             }
         }
-        // the abilities already stop the client from trying, this catches the ones that don't listen
         if !gamemode.allows_editing() {
             stop_break(&mut breaking, dimension, &mut event_writer);
             reject_action(action, &mut rejected);
@@ -405,8 +404,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
             debug!("block action {:?} at {} face {}", action.action, action.position, action.face);
 
             match action.action {
-                // the client repeats CrackBlock while mining, it only tells us which face the
-                // punch particles should come out of
                 PlayerActionType::CrackBlock => {
                     if let Some(handler) = breaking.current.as_mut()
                         && handler.targets(action.position)
@@ -420,9 +417,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 PlayerActionType::AbortDestroyBlock | PlayerActionType::StopDestroyBlock => {
                     stop_break(&mut breaking, dimension, &mut event_writer);
                 }
-                // vanilla treats this as telemetry, but it is the only placement signal chorus can
-                // read: the item use transaction it belongs to arrives in a packet bedrock-rs
-                // cannot decode yet
                 PlayerActionType::StartItemUseOn => {
                     place_block(action.entity, action, transform, &inventory, dimension, &level, &registry, &items, &mut commands, &mut rejected);
                 }
@@ -464,7 +458,6 @@ fn place_block(
     };
     let position = action.position + face.get_unit_vec().as_ivec3();
 
-    // the block comes from the server's own inventory, never from what the client claims
     let Some(block_id) = placeable_block(inventory.held_item(), registry, items) else {
         debug!("nothing placeable in the held slot");
         reject(rejected, player_entity, position, BlockActionKind::Place, RejectReason::NotPlaceable);
@@ -532,7 +525,6 @@ fn attack_block(
     let tool_speed = efficiency_speed(mining.speed, inventory.held_item().enchantment_level(enchantment::EFFICIENCY));
     let speed = break_speed(hardness, tool_speed * effects.mining_multiplier(), mining.can_harvest);
 
-    // already mining this block, restarting would reset the animation
     if breaking.current.as_ref().is_some_and(|handler| handler.targets(action.position)) {
         return;
     }

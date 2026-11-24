@@ -164,8 +164,6 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     container_id: PLAYER_WINDOW.0 as u32,
                 });
             }
-            // the client expects an ACK for every close, otherwise it refuses to open
-            // another window afterwards. interesting
             BedrockProtocol::ContainerClosePacket(packet) => {
                 let workbench_open = workbench.filter(|workbench| workbench.window == packet.container_id);
                 if workbench_open.is_some() {
@@ -201,7 +199,6 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                 });
             }
             BedrockProtocol::MobEquipmentPacket(packet) => {
-                // the offhand uses the same packet, only the main inventory changes the held slot
                 if !matches!(packet.container_id, ContainerID::INVENTORY) {
                     continue;
                 }
@@ -232,7 +229,6 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     send_held_item(&mut session, &inventory, actor);
                 }
             }
-            // middle click - the client asks the server to hand it the block it is looking at
             BedrockProtocol::BlockPickRequestPacket(packet) => {
                 if !gamemode.allows_interaction() {
                     continue;
@@ -251,7 +247,6 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     continue;
                 };
 
-                // only creative players get a stack they do not own yet
                 let allow_new = *gamemode == Gamemode::Creative;
                 if !inventory.pick_item(item, allow_new) {
                     continue;

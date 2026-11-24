@@ -272,7 +272,6 @@ impl PlayerInventory {
         match self.main.first_empty() {
             None => self.main.set(self.held_slot as usize, item),
             Some(slot) if slot < HOTBAR_SIZE => self.main.set(slot, item) && self.set_held_slot(slot as u8),
-            // the hand is emptied into the free slot so nothing is lost
             Some(slot) => self.main.swap(self.held_slot as usize, slot) && self.main.set(self.held_slot as usize, item),
         }
     }
