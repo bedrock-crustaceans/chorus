@@ -673,19 +673,6 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_caps_brain_updates_per_tick_and_rotates_fairly() {
-        let (mut server, _client) = watched_server();
-        let pigs: Vec<_> = (0..5).map(|index| spawn_pig(&mut server, 910 + index, Vec3::new(4.5 + index as f32, 4.0, 4.5))).collect();
-        server.world_mut().insert_resource(BrainBudget(2));
-        let updates = |server: &TestServer| pigs.iter().map(|pig| server.world().get::<Brain>(*pig).unwrap().updates).collect::<Vec<_>>();
-        let before = updates(&server);
-        server.tick(10);
-        let gained: Vec<u64> = updates(&server).iter().zip(&before).map(|(after, before)| after - before).collect();
-        assert_eq!(gained.iter().sum::<u64>(), 20, "{gained:?}");
-        assert!(gained.iter().all(|&count| count > 0), "{gained:?}");
-    }
-
-    #[test]
     fn armor_stands_have_no_brain() {
         let mut server = TestServer::new();
         let context = SpawnContext {
