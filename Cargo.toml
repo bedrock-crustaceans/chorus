@@ -117,6 +117,7 @@ nbtx.workspace = true
 atomicow.workspace = true
 crossbeam-channel.workspace = true
 indexmap.workspace = true
+rustc-hash.workspace = true
 facet.workspace = true
 facet-json.workspace = true
 serde.workspace = true

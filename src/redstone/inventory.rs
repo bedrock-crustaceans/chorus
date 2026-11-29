@@ -1,0 +1,345 @@
+use super::engine::Cell;
+use super::table::RedstoneBlocks;
+use crate::block::component::block_entity_component::BlockEntityComponent;
+use crate::block::component::inventory_component::{InsertFrom, InventoryComponent, InventorySharing, ItemRole, SlotAccess};
+use crate::core::math::enums::block_face::BlockFace;
+use crate::item::stack_size::max_stack_size;
+use crate::level::level::Level;
+use crate::level::player_data::{StoredItem, StoredSlot, slots_from_nbt, slots_to_nbt};
+use crate::registry::item_registry::ItemRegistry;
+use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
+use crate::world::container::container_from_nbt;
+use bevy_ecs::message::Message;
+use bevy_ecs::prelude::Entity;
+use glam::IVec3;
+use nbtx::{Compound, Value};
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ContainerChangedMessage {
+    pub dimension_id: i32,
+    pub position: IVec3,
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    position: IVec3,
+    offset: usize,
+    size: usize,
+    entity: Option<BlockEntityComponent>,
+}
+
+pub struct Contents {
+    segments: Vec<Segment>,
+    access: &'static [SlotAccess],
+    slots: Vec<Option<StoredItem>>,
+}
+
+fn same_kind(first: &StoredItem, second: &StoredItem) -> bool {
+    first.name == second.name && first.damage == second.damage && first.block == second.block && first.tag == second.tag
+}
+
+fn capacity(item: &StoredItem) -> u8 {
+    max_stack_size(&item.name).clamp(1, 64) as u8
+}
+
+fn pair_partner(tag: &Compound, position: IVec3) -> Option<(IVec3, bool)> {
+    let (Some(Value::Int(x)), Some(Value::Int(z))) = (tag.get("pairx".as_bytes()), tag.get("pairz".as_bytes())) else {
+        return None;
+    };
+    let lead = matches!(tag.get("pairlead".as_bytes()), Some(Value::Byte(value)) if *value != 0);
+    Some((IVec3::new(*x, position.y, *z), lead))
+}
+
+fn entity_tag(level: &Level, dimension: i32, position: IVec3) -> Option<&Compound> {
+    match level.get_block_entity(dimension, position.x, position.y, position.z) {
+        Some(Value::Compound(tag)) => Some(tag),
+        _ => None,
+    }
+}
+
+fn segment_at(level: &Level, blocks: &RedstoneBlocks, dimension: i32, position: IVec3) -> Option<(Segment, InventoryComponent)> {
+    let block = level.get_block(dimension, position.x, position.y, position.z, 0)?;
+    let inventory = blocks.inventory(block)?;
+    let segment = Segment {
+        position,
+        offset: 0,
+        size: inventory.slots as usize,
+        entity: blocks.block_entity(block),
+    };
+    Some((segment, inventory))
+}
+
+impl Contents {
+    pub fn read(level: &Level, blocks: &RedstoneBlocks, dimension: i32, position: IVec3) -> Option<Contents> {
+        let (own, inventory) = segment_at(level, blocks, dimension, position)?;
+        let partner = entity_tag(level, dimension, position)
+            .filter(|_| inventory.sharing == InventorySharing::Paired)
+            .and_then(|tag| pair_partner(tag, position))
+            .and_then(|(partner, own_is_lead)| segment_at(level, blocks, dimension, partner).map(|(segment, _)| (segment, own_is_lead)));
+        let segments = match partner {
+            Some((partner, own_is_lead)) => {
+                let (first, second) = if own_is_lead { (own, partner) } else { (partner, own) };
+                vec![first, Segment { offset: first.size, ..second }]
+            }
+            None => vec![own],
+        };
+        let mut slots = vec![None; segments.iter().map(|segment| segment.size).sum()];
+        for segment in &segments {
+            let stored = entity_tag(level, dimension, segment.position).map(|tag| slots_from_nbt(tag, "Items")).unwrap_or_default();
+            for StoredSlot { slot, item } in stored {
+                if (slot as usize) < segment.size {
+                    slots[segment.offset + slot as usize] = Some(item);
+                }
+            }
+        }
+        Some(Contents {
+            segments,
+            access: inventory.access,
+            slots,
+        })
+    }
+
+    pub fn lead(&self) -> IVec3 {
+        self.segments[0].position
+    }
+
+    pub fn positions(&self) -> impl Iterator<Item = IVec3> + '_ {
+        self.segments.iter().map(|segment| segment.position)
+    }
+
+    pub fn write(&self, level: &mut Level, dimension: i32) {
+        for segment in &self.segments {
+            let position = segment.position;
+            let mut tag = entity_tag(level, dimension, position)
+                .cloned()
+                .unwrap_or_else(|| segment.entity.map_or_else(Compound::new, |entity| entity.base_tag(position.x, position.y, position.z)));
+            let stored: Vec<StoredSlot> = self.slots[segment.offset..segment.offset + segment.size]
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, item)| {
+                    Some(StoredSlot {
+                        slot: slot as u8,
+                        item: item.clone()?,
+                    })
+                })
+                .collect();
+            tag.insert("Items".into(), slots_to_nbt(&stored));
+            level.set_block_entity(dimension, position.x, position.y, position.z, Value::Compound(tag));
+        }
+    }
+
+    pub fn signal(&self) -> u8 {
+        let fill: f32 = self.slots.iter().flatten().map(|item| item.count as f32 / capacity(item) as f32).sum();
+        if fill <= 0.0 {
+            return 0;
+        }
+        (fill / self.slots.len() as f32 * 14.0).floor() as u8 + 1
+    }
+
+    pub fn first_removable(&self, from_below: bool) -> Option<usize> {
+        let removable = |slot: usize| self.access.is_empty() || (from_below && matches!(self.access.get(slot), Some(SlotAccess::Extract)));
+        self.slots.iter().enumerate().find(|(slot, item)| item.is_some() && removable(*slot)).map(|(slot, _)| slot)
+    }
+
+    pub fn random_occupied(&self, roll: u64) -> Option<usize> {
+        let occupied: Vec<usize> = self.slots.iter().enumerate().filter(|(_, item)| item.is_some()).map(|(slot, _)| slot).collect();
+        (!occupied.is_empty()).then(|| occupied[(roll % occupied.len() as u64) as usize])
+    }
+
+    pub fn count_of(&self, name: &str) -> u32 {
+        self.slots.iter().flatten().filter(|item| item.name == name).map(|item| item.count as u32).sum()
+    }
+
+    pub fn item(&self, slot: usize) -> Option<&StoredItem> {
+        self.slots.get(slot)?.as_ref()
+    }
+
+    pub fn wear_one(&mut self, slot: usize, durability: i16) {
+        let Some(item) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
+            return;
+        };
+        item.damage += 1;
+        if item.damage >= durability {
+            self.slots[slot] = None;
+        }
+    }
+
+    pub fn take_one(&mut self, slot: usize) -> Option<StoredItem> {
+        let item = self.slots.get_mut(slot)?.as_mut()?;
+        let mut single = item.clone();
+        single.count = 1;
+        item.count -= 1;
+        if item.count == 0 {
+            self.slots[slot] = None;
+        }
+        Some(single)
+    }
+
+    fn accepts(&self, blocks: &RedstoneBlocks, item: &StoredItem, slot: usize, side: BlockFace) -> bool {
+        if self.access.is_empty() {
+            return true;
+        }
+        let Some(SlotAccess::Insert { from, role }) = self.access.get(slot) else {
+            return false;
+        };
+        let entering = match from {
+            InsertFrom::Above => side == BlockFace::Up,
+            InsertFrom::Beside => side.is_horizontal(),
+        };
+        entering
+            && match role {
+                ItemRole::Smeltable => blocks.is_smeltable(&item.name),
+                ItemRole::Fuel => blocks.is_fuel(&item.name),
+            }
+    }
+
+    pub fn insert_one(&mut self, blocks: &RedstoneBlocks, item: &StoredItem, entering: BlockFace) -> bool {
+        let merge = self
+            .slots
+            .iter()
+            .enumerate()
+            .find(|(slot, existing)| self.accepts(blocks, item, *slot, entering) && existing.as_ref().is_some_and(|existing| same_kind(existing, item) && existing.count < capacity(existing)))
+            .map(|(slot, _)| slot);
+        let target = merge.or_else(|| {
+            self.slots
+                .iter()
+                .enumerate()
+                .find(|(slot, existing)| existing.is_none() && self.accepts(blocks, item, *slot, entering))
+                .map(|(slot, _)| slot)
+        });
+        let Some(slot) = target else {
+            return false;
+        };
+        match &mut self.slots[slot] {
+            Some(existing) => existing.count += 1,
+            empty => {
+                let mut single = item.clone();
+                single.count = 1;
+                *empty = Some(single);
+            }
+        }
+        true
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.iter().all(Option::is_none)
+    }
+}
+
+pub fn move_one(level: &mut Level, blocks: &RedstoneBlocks, dimension: i32, from: IVec3, to: IVec3, entering: BlockFace) -> Option<Vec<IVec3>> {
+    let mut source = Contents::read(level, blocks, dimension, from)?;
+    let mut target = Contents::read(level, blocks, dimension, to)?;
+    if source.lead() == target.lead() {
+        return None;
+    }
+    let slot = source.first_removable(entering == BlockFace::Up)?;
+    let candidate = source.slots[slot].clone()?;
+    if !target.insert_one(blocks, &candidate, entering) {
+        return None;
+    }
+    source.take_one(slot);
+    source.write(level, dimension);
+    target.write(level, dimension);
+    Some(source.positions().chain(target.positions()).collect())
+}
+
+pub fn sync_active_containers(level: &Level, blocks: &RedstoneBlocks, items: &ItemRegistry, active: &mut ActiveBlockEntities, changed: &[Cell]) {
+    for &(dimension, position) in changed {
+        let key = BlockEntityKey::new(dimension, position);
+        if !active.contains(&key) {
+            continue;
+        }
+        let Some(nbt) = level.get_block_entity(dimension, position.x, position.y, position.z) else {
+            continue;
+        };
+        let Some(size) = level
+            .get_block(dimension, position.x, position.y, position.z, 0)
+            .and_then(|block| blocks.inventory(block))
+            .map(|inventory| inventory.slots as usize)
+        else {
+            continue;
+        };
+        if let Some(inventory) = active.inventory_mut(&key) {
+            *inventory = container_from_nbt(nbt, size, items, level);
+            active.mark_edited(key, Entity::PLACEHOLDER);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FURNACE_INPUT: usize = 0;
+    const FURNACE_FUEL: usize = 1;
+
+    fn item(name: &str, count: u8) -> StoredItem {
+        StoredItem {
+            name: name.into(),
+            count,
+            damage: 0,
+            block: None,
+            tag: None,
+        }
+    }
+
+    fn contents(slots: usize) -> Contents {
+        Contents {
+            segments: vec![Segment {
+                position: IVec3::ZERO,
+                offset: 0,
+                size: slots,
+                entity: None,
+            }],
+            access: &[],
+            slots: vec![None; slots],
+        }
+    }
+
+    #[test]
+    fn an_empty_container_has_no_signal_and_one_item_gives_one() {
+        let mut chest = contents(27);
+        assert_eq!(chest.signal(), 0);
+        chest.slots[0] = Some(item("minecraft:stone", 1));
+        assert_eq!(chest.signal(), 1);
+    }
+
+    #[test]
+    fn a_full_container_gives_fifteen() {
+        let mut chest = contents(27);
+        chest.slots.iter_mut().for_each(|slot| *slot = Some(item("minecraft:stone", 64)));
+        assert_eq!(chest.signal(), 15);
+    }
+
+    #[test]
+    fn inserting_merges_before_taking_an_empty_slot() {
+        let mut chest = contents(3);
+        chest.slots[1] = Some(item("minecraft:stone", 5));
+        assert!(chest.insert_one(&RedstoneBlocks::default(), &item("minecraft:stone", 1), BlockFace::Up));
+        assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(6));
+        assert!(chest.slots[0].is_none());
+    }
+
+    #[test]
+    fn a_full_stack_overflows_into_the_next_slot() {
+        let mut chest = contents(2);
+        chest.slots[0] = Some(item("minecraft:stone", 64));
+        assert!(chest.insert_one(&RedstoneBlocks::default(), &item("minecraft:stone", 1), BlockFace::Up));
+        assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(1));
+    }
+
+    #[test]
+    fn a_furnace_only_takes_fuel_from_the_side_and_input_from_above() {
+        let mut rules = RedstoneBlocks::default();
+        rules.add_rules("minecraft:iron_ore", "minecraft:coal");
+        let mut furnace = Contents {
+            access: InventoryComponent::furnace().access,
+            ..contents(3)
+        };
+        assert!(furnace.insert_one(&rules, &item("minecraft:coal", 1), BlockFace::North));
+        assert!(furnace.slots[FURNACE_FUEL].is_some());
+        assert!(furnace.insert_one(&rules, &item("minecraft:iron_ore", 1), BlockFace::Up));
+        assert!(furnace.slots[FURNACE_INPUT].is_some());
+        assert!(!furnace.insert_one(&rules, &item("minecraft:stone", 1), BlockFace::Down));
+    }
+}

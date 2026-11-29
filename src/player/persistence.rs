@@ -101,7 +101,7 @@ pub(crate) fn restore_slots(slots: &[StoredSlot], inventory: &mut Inventory, ite
     }
 }
 
-fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<ItemStack> {
+pub fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<ItemStack> {
     let block_runtime_id = item.block.as_ref().and_then(|block| level.resolve_block_tag(block)).unwrap_or(0);
     let data = item.tag.as_ref().map(ItemData::from_tag);
     Some(
@@ -116,7 +116,7 @@ fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<
     )
 }
 
-fn stored_item(stack: &ItemStack, items: &ItemRegistry, blocks: &BlockRegistry) -> Option<StoredItem> {
+pub fn stored_item(stack: &ItemStack, items: &ItemRegistry, blocks: &BlockRegistry) -> Option<StoredItem> {
     if stack.is_empty() {
         return None;
     }

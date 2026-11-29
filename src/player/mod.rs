@@ -49,6 +49,7 @@ pub mod tool;
 pub mod wear;
 
 pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
+pub const PLAYER_WIDTH: f32 = 0.6;
 
 const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
 

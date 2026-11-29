@@ -44,6 +44,7 @@ impl Plugin for ActorPlugin {
                     crate::player::persistence::save_quitting_players,
                     (
                         item::spawn_block_drops,
+                        item::spawn_destroyed_block_drops,
                         item::spawn_player_drops,
                         item::drop_inventory_on_death,
                         orb::spawn_block_experience,

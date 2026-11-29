@@ -1,3 +1,4 @@
+use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
 use crate::core::math::enums::block_face::BlockFace;
@@ -22,6 +23,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
+use crate::world::interaction::BlockUseMessage;
 use crate::world::window::{OpenWindowRequest, has_window};
 use crate::world::workbench::{OpenWorkbenchRequest, is_workbench};
 use bedrock::protocol::v662::enums::PlayerActionType;
@@ -57,6 +59,13 @@ pub struct BlockActionMessage {
 #[derive(Message, Clone, Debug)]
 pub struct BlockBreakMessage {
     pub entity: Entity,
+    pub position: IVec3,
+    pub block_id: i32,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockDestroyedMessage {
+    pub dimension: i32,
     pub position: IVec3,
     pub block_id: i32,
 }
@@ -117,6 +126,10 @@ fn reject_action(action: &BlockActionMessage, writer: &mut MessageWriter<BlockEd
         }
         _ => {}
     }
+}
+
+fn responds_to_use(registry: &BlockRegistry, block: i32, held: Option<&str>) -> bool {
+    registry.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.responds_to(held))
 }
 
 pub(crate) fn placement_free(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
@@ -326,6 +339,7 @@ pub struct BlockActionParams<'w, 's> {
     workbench_requests: MessageWriter<'w, OpenWorkbenchRequest>,
     window_requests: MessageWriter<'w, OpenWindowRequest>,
     sleep_requests: MessageWriter<'w, SleepRequest>,
+    uses: MessageWriter<'w, BlockUseMessage>,
 }
 
 pub fn handle_block_actions(params: BlockActionParams) {
@@ -341,6 +355,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut workbench_requests,
         mut window_requests,
         mut sleep_requests,
+        mut uses,
     } = params;
     for action in action_reader.read() {
         let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects)) = query.get_mut(action.entity) else {
@@ -374,6 +389,16 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     entity: action.entity,
                     dimension,
                     position: action.position,
+                });
+                continue;
+            }
+            let held = items.identifier(inventory.held_item().id);
+            if !places_instead && clicked.is_some_and(|block| responds_to_use(&registry, block, held)) {
+                uses.write(BlockUseMessage {
+                    entity: action.entity,
+                    dimension,
+                    position: action.position,
+                    face: action.face,
                 });
                 continue;
             }
@@ -919,5 +944,27 @@ pub(crate) mod tests {
         submit(&mut setup, BlockActionKind::Place, IVec3::new(8, 2, 8), dirt);
         assert_eq!(rejections(&mut setup), vec![RejectReason::Occupied]);
         assert_eq!(block_at(&setup, IVec3::new(8, 2, 8)), Some(stone));
+    }
+
+    #[test]
+    fn interactable_blocks_respond_to_their_items_only() {
+        let setup = setup();
+        let registry = setup.world.resource::<BlockRegistry>();
+        let id = |name: &str| registry.get_block_id(name).expect(name);
+        assert!(responds_to_use(registry, id("minecraft:lever"), None));
+        assert!(responds_to_use(registry, id("minecraft:lever"), Some("minecraft:stone")));
+        assert!(!responds_to_use(registry, id("minecraft:tnt"), None));
+        assert!(!responds_to_use(registry, id("minecraft:tnt"), Some("minecraft:stone")));
+        assert!(responds_to_use(registry, id("minecraft:tnt"), Some("minecraft:flint_and_steel")));
+        assert!(!responds_to_use(registry, id("minecraft:stone"), None));
+    }
+
+    #[test]
+    fn items_place_the_blocks_that_name_them() {
+        let setup = setup();
+        let registry = setup.world.resource::<BlockRegistry>();
+        assert_eq!(registry.block_for_item("minecraft:redstone"), registry.get_block_id("minecraft:redstone_wire"));
+        assert_eq!(registry.block_for_item("minecraft:bed"), registry.get_block_id("minecraft:bed"));
+        assert_eq!(registry.block_for_item("minecraft:stick"), None);
     }
 }

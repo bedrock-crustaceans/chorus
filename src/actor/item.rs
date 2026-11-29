@@ -25,7 +25,7 @@ use crate::player::tool::mining;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::world::block::{BlockBreakMessage, held_tool};
+use crate::world::block::{BlockBreakMessage, BlockDestroyedMessage, held_tool};
 use bedrock::protocol::ProtoVersionPackets;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::{AddItemActorPacket, TakeItemActorPacket};
@@ -165,6 +165,26 @@ pub fn spawn_block_drops(
     }
 }
 
+pub fn spawn_destroyed_block_drops(
+    mut reader: MessageReader<BlockDestroyedMessage>,
+    blocks: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
+    mut server_state: ResMut<ServerState>,
+    mut commands: Commands,
+) {
+    for message in reader.read() {
+        if let Some(stack) = block_drop(&blocks, &items, message.block_id) {
+            spawn_item(
+                &mut commands,
+                &mut server_state,
+                ItemEntity::new(stack),
+                message.position.as_vec3() + Vec3::splat(0.5),
+                message.dimension,
+            );
+        }
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug)]
 pub struct MobDrop {
     pub item: &'static str,
@@ -266,7 +286,7 @@ fn scatter_velocity() -> Vec3 {
 }
 
 /// The stack a broken block leaves behind, following its `LootComponent` when it has one.
-fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Option<ItemStack> {
+pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Option<ItemStack> {
     let Some(loot) = blocks.get_components(block_id).and_then(|components| components.get::<LootComponent>()) else {
         return picked_item(blocks, items, block_id);
     };
