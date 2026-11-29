@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod benchmark;
 pub mod diagnostics;
 pub mod input_queue;
 pub mod message;

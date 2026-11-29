@@ -20,6 +20,7 @@ cargo clippy --workspace --all-targets --features debug   # as CI does, warnings
 cargo nextest run --workspace              # as CI does
 cargo test --workspace --doc
 cargo test --release -p chorus_worldgen -- --ignored output_checksum --nocapture   # worldgen output checksums
+cargo run --features profile                # per-system tick timings, logged at warn on overload
 
 cargo run -p xtask -- block-upgrade-schemas        # network
 cargo run -p xtask -- item-data [branch]           # network

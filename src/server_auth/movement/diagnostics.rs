@@ -36,6 +36,7 @@ pub struct StepTrace {
     ticks_since_correction: u32,
     last_tick: Option<u64>,
     last_client_feet: Option<Vec3>,
+    ticks_since_detail: Option<u32>,
 }
 
 impl StepTrace {
@@ -53,6 +54,15 @@ impl StepTrace {
         }
         self.records.push_back(step);
         self.ticks_since_correction = self.ticks_since_correction.saturating_add(1);
+        self.ticks_since_detail = self.ticks_since_detail.map(|ticks| ticks.saturating_add(1));
+    }
+
+    pub fn detail_due(&mut self) -> bool {
+        let due = self.ticks_since_detail.is_none_or(|ticks| ticks > CONSECUTIVE_WINDOW_TICKS);
+        if due {
+            self.ticks_since_detail = Some(0);
+        }
+        due
     }
 
     pub fn note_correction(&mut self) {
@@ -145,6 +155,23 @@ fn active_flags(flags: &InputFlags) -> String {
 }
 
 impl CorrectionReport<'_> {
+    pub fn summary(&self) -> String {
+        let error = self.server_feet - self.client_feet;
+        format!(
+            "{} #{} tick={} error={:.3} (horizontal {:.3} y={:+.3}) client_feet={} server_feet={} in a row={} cooldown={}",
+            self.label,
+            self.trace.corrections(),
+            self.tick,
+            error.length(),
+            horizontal(error),
+            error.y,
+            vector(self.client_feet),
+            vector(self.server_feet),
+            self.trace.consecutive(),
+            self.cooldown
+        )
+    }
+
     pub fn lines(&self) -> Vec<String> {
         let error = self.server_feet - self.client_feet;
         let client_velocity = self.input.delta;
@@ -341,5 +368,93 @@ mod tests {
         assert!(lines[2].contains("velocity ratio=1.30"));
         assert!(lines.iter().any(|line| line.contains("tick 7 step=1 error_h=0.620")));
         assert!(lines.iter().any(|line| line.contains("client_position_fits=true")));
+    }
+
+    #[test]
+    fn the_full_detail_is_due_once_per_streak() {
+        let mut trace = StepTrace::default();
+        assert!(trace.detail_due());
+        for tick in 0..5 {
+            trace.record(record(tick, 0.6));
+            assert!(!trace.detail_due());
+        }
+        for tick in 5..20 {
+            trace.record(record(tick, 0.6));
+        }
+        assert!(trace.detail_due());
+    }
+
+    #[test]
+    fn the_summary_is_a_single_compact_line() {
+        let mut trace = StepTrace::default();
+        trace.record(record(7, 0.62));
+        trace.note_correction();
+        let state = MovementState::default();
+        let input = MovementInput::default();
+        let report = CorrectionReport {
+            label: "correction suppressed by cooldown",
+            tick: 7,
+            client_feet: Vec3::ZERO,
+            server_feet: Vec3::new(0.62, 0.0, 0.0),
+            velocity_before: Vec3::ZERO,
+            velocity_after: Vec3::ZERO,
+            on_ground_before: true,
+            medium: MovementMedium::Ground,
+            state: &state,
+            input: &input,
+            feet_cell: BlockProperties::with_friction(0.6),
+            below_cell: BlockProperties::with_friction(0.6),
+            client_position_fits: true,
+            server_position_fits: true,
+            threshold: 0.5,
+            cooldown: 3,
+            trace: &trace,
+        };
+        let summary = report.summary();
+        assert!(!summary.contains('\n'));
+        assert!(summary.starts_with("correction suppressed by cooldown #1 tick=7 error=0.620"));
+        assert!(summary.len() < report.lines()[0].len() + 40);
+    }
+
+    #[test]
+    #[ignore]
+    fn building_the_full_report_costs() {
+        let mut trace = StepTrace::default();
+        for tick in 0..12 {
+            trace.record(record(tick, 0.62));
+        }
+        trace.note_correction();
+        let state = MovementState::default();
+        let input = MovementInput::default();
+        let report = CorrectionReport {
+            label: "correction",
+            tick: 7,
+            client_feet: Vec3::ZERO,
+            server_feet: Vec3::new(0.62, 0.0, 0.0),
+            velocity_before: Vec3::ZERO,
+            velocity_after: Vec3::ZERO,
+            on_ground_before: true,
+            medium: MovementMedium::Ground,
+            state: &state,
+            input: &input,
+            feet_cell: BlockProperties::with_friction(0.6),
+            below_cell: BlockProperties::with_friction(0.6),
+            client_position_fits: true,
+            server_position_fits: true,
+            threshold: 0.5,
+            cooldown: 0,
+            trace: &trace,
+        };
+        let runs = 20_000;
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(report.lines());
+        }
+        println!("full report: {:?} per build", started.elapsed() / runs);
+        let started = std::time::Instant::now();
+        for _ in 0..runs {
+            std::hint::black_box(report.summary());
+        }
+        println!("summary: {:?} per build", started.elapsed() / runs);
     }
 }

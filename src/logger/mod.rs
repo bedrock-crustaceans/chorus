@@ -1,9 +1,12 @@
+mod async_sink;
+
 use crate::core::config::LogConfig;
 
 use bedrock::protocol::ProtoVersion;
 use bevy_ecs::prelude::Resource;
 use bevy_ecs::system::Res;
 use chrono::Local;
+use std::sync::Mutex;
 
 use tracing::level_filters::LevelFilter;
 use tracing::{Event, Level, Subscriber};
@@ -16,7 +19,6 @@ use tracing_subscriber::{
     EnvFilter,
     fmt::{self, FmtContext, FormatEvent, FormatFields},
     layer::SubscriberExt,
-    util::SubscriberInitExt,
 };
 
 fn plain_tag(tags: &str) -> String {
@@ -69,34 +71,82 @@ where
     }
 }
 
-pub fn setup_logger(log: Res<LogConfig>) {
+fn env_filter(log: &LogConfig) -> EnvFilter {
     let filter = EnvFilter::builder()
         .with_default_directive(LevelFilter::INFO.into())
         .parse_lossy(log.level.clone())
         .add_directive("reqwest=warn".parse().unwrap())
         .add_directive("hyper=warn".parse().unwrap())
         .add_directive("h2=warn".parse().unwrap());
+    #[cfg(feature = "profile")]
+    let filter = filter.add_directive("bevy_ecs=warn".parse().unwrap());
+    filter
+}
 
+pub fn setup_logger(log: Res<LogConfig>) {
+    let (subscriber, guards) = build_subscriber(&log);
+    if tracing::subscriber::set_global_default(subscriber).is_ok() {
+        *GUARDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(guards);
+    }
+    crate::console::banner(
+        &format!("Chorus v{}", env!("CARGO_PKG_VERSION")),
+        &format!("{} ({})", crate::network::BedrockProtocol::GAME_VERSION, crate::network::BedrockProtocol::PROTOCOL_VERSION),
+    );
+}
+
+static GUARDS: Mutex<Option<LogGuards>> = Mutex::new(None);
+
+pub struct LogGuards {
+    console: async_sink::AsyncSink,
+    _file: Option<tracing_appender::non_blocking::WorkerGuard>,
+}
+
+impl Drop for LogGuards {
+    fn drop(&mut self) {
+        self.console.flush();
+    }
+}
+
+pub fn flush() {
+    GUARDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+}
+
+const CONSOLE_BUFFERED_LINES: usize = 8192;
+const FILE_BUFFERED_LINES: usize = 8192;
+
+fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static, LogGuards) {
+    let console = async_sink::AsyncSink::spawn(CONSOLE_BUFFERED_LINES, crate::console::print);
     let console_layer = fmt::layer()
         .event_format(PrettyFormatter { with_target: false })
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
-        .with_writer(crate::console::ConsoleWriter::default);
+        .with_writer(console.clone());
+    #[cfg(feature = "profile")]
+    let console_layer = console_layer.map_writer(|writer| crate::profiler::Timed::new(crate::profiler::LogSink::Console, writer));
 
+    let mut file_guard = None;
     let file_layer = if log.to_file && std::fs::create_dir_all(&log.directory).is_ok() {
         let file_path = format!("{}.log", Local::now().format("%Y-%m-%d_%H-%M-%S"));
 
         let appender = rolling::never(log.directory.display().to_string(), file_path);
 
+        let (appender, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+            .buffered_lines_limit(FILE_BUFFERED_LINES)
+            .lossy(true)
+            .finish(appender);
+        file_guard = Some(guard);
+        #[cfg(feature = "profile")]
+        let appender = crate::profiler::Timed::new(crate::profiler::LogSink::File, appender);
         Some(fmt::layer().with_writer(appender).with_ansi(false).event_format(PrettyFormatter { with_target: true }))
     } else {
         None
     };
 
-    let _ = tracing_subscriber::registry().with(filter).with(console_layer).with(file_layer).try_init();
-    crate::console::banner(
-        &format!("Chorus v{}", env!("CARGO_PKG_VERSION")),
-        &format!("{} ({})", crate::network::BedrockProtocol::GAME_VERSION, crate::network::BedrockProtocol::PROTOCOL_VERSION),
-    );
+    let registry = tracing_subscriber::registry()
+        .with(console_layer.with_filter(env_filter(log)))
+        .with(file_layer.map(|layer| layer.with_filter(env_filter(log))));
+    #[cfg(feature = "profile")]
+    let registry = registry.with(crate::profiler::layer());
+    (registry, LogGuards { console, _file: file_guard })
 }
 
 #[derive(Resource, Clone)]
@@ -161,4 +211,59 @@ pub fn capture_layer(app: &mut bevy_app::App) -> Option<Box<dyn Layer<Registry> 
     app.init_resource::<ConsoleLog>();
     let log = app.world().resource::<ConsoleLog>().clone();
     Some(Box::new(fmt::layer().event_format(PrettyFormatter { with_target: false }).with_ansi(true).with_writer(log)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn burst_line(index: usize) -> String {
+        format!(
+            "  tick {index} step=1 error_h=0.123 error_y=+0.000 client_move_h=0.456 server_move_h=0.321 client_move_y=+0.000 server_move_y=+0.000 medium=Air ground=false pose=Standing action=Corrected extra padding to reach typical width of a line"
+        )
+    }
+
+    fn measure(level: &str, to_file: bool, lines_per_tick: usize, ticks: usize) -> (Duration, Duration, Duration) {
+        let directory = std::env::temp_dir().join(format!("chorus-logcost-{}", std::process::id()));
+        let log = LogConfig {
+            level: level.to_owned(),
+            to_file,
+            directory,
+        };
+        let (subscriber, _guards) = build_subscriber(&log);
+        let mut samples = Vec::with_capacity(ticks);
+        tracing::subscriber::with_default(subscriber, || {
+            for tick in 0..ticks {
+                let started = Instant::now();
+                for line in 0..lines_per_tick {
+                    tracing::debug!("{}", burst_line(line + tick));
+                }
+                samples.push(started.elapsed());
+            }
+        });
+        samples.sort_unstable();
+        let total: Duration = samples.iter().sum();
+        (total / ticks as u32, samples[ticks * 99 / 100], samples[ticks - 1])
+    }
+
+    #[test]
+    #[ignore]
+    fn logging_cost_of_a_correction_streak() {
+        for (label, level, to_file) in [("filtered out", "info", true), ("debug, file and console", "debug", true), ("debug, console only", "debug", false)] {
+            let (average, p99, worst) = measure(level, to_file, 15, 400);
+            let result = format!(
+                "{label}: per tick (15 lines) avg {average:?} p99 {p99:?} max {worst:?}
+"
+            );
+            match std::env::var_os("LOGCOST_OUT") {
+                Some(path) => {
+                    use std::io::Write;
+                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+                    file.write_all(result.as_bytes()).unwrap();
+                }
+                None => print!("{result}"),
+            }
+        }
+    }
 }

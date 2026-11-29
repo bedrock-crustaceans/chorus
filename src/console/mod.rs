@@ -12,7 +12,7 @@ use tracing::{info, warn};
 mod complete;
 mod prompt;
 
-pub use prompt::ConsoleWriter;
+pub use prompt::{ConsoleWriter, print};
 
 pub fn progress_bar(len: u64, template: &str) -> indicatif::ProgressBar {
     let bar = indicatif::ProgressBar::with_draw_target(Some(len), prompt::draw_target());

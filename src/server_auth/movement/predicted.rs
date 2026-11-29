@@ -9,7 +9,7 @@ use crate::network::handler::play::PlayerInputMessage;
 use crate::player::gamemode::Gamemode;
 use bevy_ecs::entity::Entity;
 use glam::Vec3;
-use tracing::debug;
+use tracing::{Level, debug};
 
 const RESYNC_DISTANCE_SQ: f32 = 16.0;
 
@@ -111,33 +111,40 @@ impl MovementStrategy for PredictedMovement {
                 if action != StepAction::KeptServer {
                     movement.trace.note_correction();
                 }
-                let bounds = movement.state.dimensions.bounds();
-                let cell_at = |position: Vec3| world.properties(position.floor().as_ivec3());
-                let report = CorrectionReport {
-                    label: match action {
-                        StepAction::Resynced => "resync",
-                        StepAction::Corrected => "correction",
-                        _ => "correction suppressed by cooldown",
-                    },
-                    tick: input.tick,
-                    client_feet: reported,
-                    server_feet: output.position,
-                    velocity_before,
-                    velocity_after: output.velocity,
-                    on_ground_before,
-                    medium: output.medium,
-                    state: &movement.state,
-                    input: &input,
-                    feet_cell: cell_at(output.position),
-                    below_cell: cell_at(output.position - Vec3::new(0.0, 0.01, 0.0)),
-                    client_position_fits: fits(&world, bounds, reported),
-                    server_position_fits: fits(&world, bounds, output.position),
-                    threshold,
-                    cooldown,
-                    trace: &movement.trace,
-                };
-                for line in report.lines() {
-                    debug!("{line}");
+                if tracing::enabled!(Level::DEBUG) {
+                    let detailed = movement.trace.detail_due();
+                    let bounds = movement.state.dimensions.bounds();
+                    let cell_at = |position: Vec3| world.properties(position.floor().as_ivec3());
+                    let report = CorrectionReport {
+                        label: match action {
+                            StepAction::Resynced => "resync",
+                            StepAction::Corrected => "correction",
+                            _ => "correction suppressed by cooldown",
+                        },
+                        tick: input.tick,
+                        client_feet: reported,
+                        server_feet: output.position,
+                        velocity_before,
+                        velocity_after: output.velocity,
+                        on_ground_before,
+                        medium: output.medium,
+                        state: &movement.state,
+                        input: &input,
+                        feet_cell: cell_at(output.position),
+                        below_cell: cell_at(output.position - Vec3::new(0.0, 0.01, 0.0)),
+                        client_position_fits: fits(&world, bounds, reported),
+                        server_position_fits: fits(&world, bounds, output.position),
+                        threshold,
+                        cooldown,
+                        trace: &movement.trace,
+                    };
+                    if detailed || tracing::enabled!(Level::TRACE) {
+                        for line in report.lines() {
+                            debug!("{line}");
+                        }
+                    } else {
+                        debug!("{}", report.summary());
+                    }
                 }
             }
 
