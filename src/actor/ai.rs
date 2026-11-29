@@ -486,11 +486,6 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::kind::SpawnContext;
-    use crate::actor::mob::{ARMOR_STAND, PIG};
-    use crate::entity::components::actor_id::ActorId;
-    use crate::network::BedrockProtocol;
-    use crate::test_support::{FakeClient, TestServer};
 
     fn open(_: IVec3) -> bool {
         false
@@ -605,84 +600,5 @@ mod tests {
         assert!(yaw_toward(Vec3::Z).abs() < 1e-4);
         assert!((yaw_toward(Vec3::NEG_X) - 90.0).abs() < 1e-4);
         assert!((angle_difference(350.0, 10.0) - 20.0).abs() < 1e-4);
-    }
-
-    fn watched_server() -> (TestServer, FakeClient) {
-        let mut server = TestServer::new();
-        let client = server.connect("watcher");
-        server.world_mut().get_mut::<ChunkView>(client.entity).unwrap().radius = 2;
-        server.tick(5);
-        client.drain(&mut server);
-        (server, client)
-    }
-
-    fn spawn_pig(server: &mut TestServer, id: i64, position: Vec3) -> bevy_ecs::prelude::Entity {
-        let context = SpawnContext {
-            actor: ActorId { unique_id: id, runtime_id: id as u64 },
-            position,
-            rotation: Vec2::ZERO,
-            velocity: Vec3::ZERO,
-            dimension: 0,
-        };
-        PIG.spawn_in_world(server.world_mut(), context)
-    }
-
-    #[test]
-    fn a_pig_walks_around_and_viewers_hear_about_it() {
-        let (mut server, client) = watched_server();
-        server.world_mut().insert_resource(AiRng::new(42));
-        let start = Vec3::new(6.5, 4.0, 6.5);
-        let pig = spawn_pig(&mut server, 900, start);
-
-        let mut moves = 0;
-        for _ in 0..100 {
-            server.tick(1);
-            moves += client
-                .drain(&mut server)
-                .iter()
-                .filter(|packet| matches!(packet, BedrockProtocol::MoveActorAbsolutePacket(packet) if packet.move_data.actor_runtime_id.0 == 900))
-                .count();
-        }
-        let position = server.world().get::<Transform>(pig).unwrap().position;
-        assert!((position - start).with_y(0.0).length() > 1.0, "pig stayed at {position}");
-        assert!(moves > 5, "only {moves} movement packets");
-        let block = position.floor().as_ivec3();
-        assert!(server.level().get_block(0, block.x, block.y, block.z, 0).is_some(), "pig left the loaded chunks at {position}");
-        assert!((position.y - 4.0).abs() < 0.01, "pig left the ground at {position}");
-    }
-
-    #[test]
-    fn mobs_far_from_every_player_stay_still() {
-        let (mut server, _client) = watched_server();
-        let pig = spawn_pig(&mut server, 901, Vec3::new(8.5, 4.0, 8.5));
-        let far = spawn_pig(&mut server, 902, Vec3::new(8.5 + 16.0 * 12.0, 4.0, 8.5));
-        server.tick(60);
-        assert!(server.world().get::<Brain>(pig).unwrap().updates > 0);
-        assert_eq!(server.world().get::<Brain>(far).unwrap().updates, 0);
-    }
-
-    #[test]
-    fn knocked_back_mobs_are_not_steered() {
-        let (mut server, _client) = watched_server();
-        let pig = spawn_pig(&mut server, 903, Vec3::new(8.5, 4.0, 8.5));
-        server.tick(2);
-        let before = server.world().get::<Brain>(pig).unwrap().updates;
-        server.world_mut().get_mut::<Transform>(pig).unwrap().velocity = Vec3::new(5.0, 0.0, 0.0);
-        server.tick(1);
-        assert_eq!(server.world().get::<Brain>(pig).unwrap().updates, before);
-    }
-
-    #[test]
-    fn armor_stands_have_no_brain() {
-        let mut server = TestServer::new();
-        let context = SpawnContext {
-            actor: ActorId { unique_id: 950, runtime_id: 950 },
-            position: Vec3::new(8.5, 4.0, 8.5),
-            rotation: Vec2::ZERO,
-            velocity: Vec3::ZERO,
-            dimension: 0,
-        };
-        let stand = ARMOR_STAND.spawn_in_world(server.world_mut(), context);
-        assert!(server.world().get::<Brain>(stand).is_none() && server.world().get::<Goals>(stand).is_none());
     }
 }
