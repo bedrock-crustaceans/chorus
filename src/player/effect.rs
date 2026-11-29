@@ -14,7 +14,7 @@ use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
 use bedrock::protocol::v898::packets::{MobEffectEvent, MobEffectPacket};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Component, Entity, Mut, Query, Res, ResMut, Without};
+use bevy_ecs::prelude::{Added, Component, Entity, Has, Mut, Query, Res, ResMut, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use std::collections::BTreeMap;
 
@@ -539,9 +539,13 @@ pub(crate) fn movement_attribute_packet(actor: &ActorId, multiplier: f32) -> Bed
 
 type Instant = (Entity, &'static mut Effects, &'static mut Health, Option<&'static mut Session>, Option<&'static ActorId>);
 
-pub fn apply_instant_effects(mut targets: Query<Instant, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
-    for (entity, mut effects, mut health, mut session, actor) in &mut targets {
+pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
+    for ((entity, mut effects, mut health, mut session, actor), dead) in &mut targets {
         if effects.instants.is_empty() {
+            continue;
+        }
+        if dead {
+            effects.instants.clear();
             continue;
         }
         for (kind, amplifier) in effects.take_instants() {

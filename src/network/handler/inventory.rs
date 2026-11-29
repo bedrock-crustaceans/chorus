@@ -7,6 +7,7 @@ use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::player::chunk_view::ChunkView;
+use crate::player::combat::armor_slot;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::inventory::{ARMOR_SIZE, CURSOR_SIZE, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory};
@@ -265,11 +266,13 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     let kind = furnace.kind;
                     move |slot: usize, stack: &ItemStack| furnace::accepts(kind, smelting, slot, stack)
                 });
+                let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && items.identifier(stack.id).is_some_and(|identifier| armor_slot(identifier) == Some(slot));
                 let rules = RequestRules {
                     creative: *gamemode == Gamemode::Creative,
                     can_drop: gamemode.allows_interaction(),
                     max_stack: &|stack| items.max_stack_size(stack.id),
                     open_accepts: furnace_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
+                    armor_accepts: Some(&armor_accepts),
                 };
                 let mut responses = Vec::with_capacity(packet.requests.len());
                 let mut rejected = false;

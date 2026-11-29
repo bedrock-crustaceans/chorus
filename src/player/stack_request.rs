@@ -57,12 +57,14 @@ pub enum StackError {
 }
 
 pub type OpenAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
+pub type ArmorAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 
 pub struct RequestRules<'a> {
     pub creative: bool,
     pub can_drop: bool,
     pub max_stack: &'a dyn Fn(&ItemStack) -> u16,
     pub open_accepts: Option<OpenAccepts<'a>>,
+    pub armor_accepts: Option<ArmorAccepts<'a>>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -271,7 +273,12 @@ impl RequestContext<'_> {
     }
 
     fn check_accepts(&self, address: SlotAddress, stack: &ItemStack) -> Result<(), StackError> {
-        let accepted = address.container != Container::Open || stack.is_empty() || self.rules.open_accepts.is_none_or(|accepts| accepts(address.slot, stack));
+        let accepts = match address.container {
+            Container::Open => self.rules.open_accepts,
+            Container::Armor => self.rules.armor_accepts,
+            _ => None,
+        };
+        let accepted = stack.is_empty() || accepts.is_none_or(|accepts| accepts(address.slot, stack));
 
         if accepted { Ok(()) } else { Err(StackError::NotAllowed) }
     }
@@ -351,6 +358,7 @@ mod tests {
         can_drop: true,
         max_stack: &|_| 64,
         open_accepts: None,
+        armor_accepts: None,
     };
 
     const SURVIVAL: RequestRules = RequestRules {
@@ -358,6 +366,7 @@ mod tests {
         can_drop: true,
         max_stack: &|_| 64,
         open_accepts: None,
+        armor_accepts: None,
     };
 
     fn stack(id: i16, count: u16) -> ItemStack {
@@ -810,5 +819,28 @@ mod tests {
             destination: open(0, &chest),
         };
         assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[swap], &rules), Err(StackError::NotAllowed));
+    }
+
+    #[test]
+    fn an_armor_slot_refuses_items_that_do_not_belong_in_it() {
+        let helmet_only = |slot: usize, item: &ItemStack| slot == 0 && item.id == 1;
+        let rules = RequestRules {
+            armor_accepts: Some(&helmet_only),
+            ..SURVIVAL
+        };
+        let mut inventory = with_slot(0, stack(1, 1));
+        let place = |slot: usize, inventory: &PlayerInventory| StackAction::Place {
+            amount: 1,
+            source: main(0, inventory),
+            destination: SlotRef {
+                address: SlotAddress::new(Container::Armor, slot),
+                stack_id: inventory.armor().stack_id(slot),
+            },
+        };
+        let wrong_slot = place(1, &inventory);
+        assert_eq!(apply_with_open(&mut inventory, None, &[wrong_slot], &rules), Err(StackError::NotAllowed));
+        let right_slot = place(0, &inventory);
+        apply_with_open(&mut inventory, None, &[right_slot], &rules).unwrap();
+        assert_eq!(inventory.armor().get(0), Some(&stack(1, 1)));
     }
 }

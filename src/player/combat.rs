@@ -205,13 +205,28 @@ type Attacker = (
 type Knocked = (&'static ActorId, &'static Transform, &'static mut Session);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static PlayerInventory>, Has<Player>);
 
+pub fn armor_slot(identifier: &str) -> Option<usize> {
+    let name = identifier.strip_prefix("minecraft:")?;
+    if name == "turtle_helmet" {
+        return Some(0);
+    }
+    if name == "elytra" {
+        return Some(1);
+    }
+    ARMOR_SETS
+        .iter()
+        .filter_map(|set| name.strip_prefix(set.prefix))
+        .find_map(|piece| ARMOR_PIECES.iter().position(|candidate| *candidate == piece))
+}
+
 pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
     inventory
         .armor()
         .slots()
         .iter()
-        .filter(|stack| !stack.is_empty())
-        .filter_map(|stack| items.identifier(stack.id))
+        .enumerate()
+        .filter(|(_, stack)| !stack.is_empty())
+        .filter_map(|(slot, stack)| items.identifier(stack.id).filter(|identifier| armor_slot(identifier) == Some(slot)))
         .map(armor_stats)
         .fold((0.0, 0.0), |(points, toughness), (piece_points, piece_toughness)| {
             (points + piece_points as f32, toughness + piece_toughness)
@@ -425,5 +440,15 @@ mod tests {
         cooldown.start(5);
         assert!(!cooldown.ready(14));
         assert!(cooldown.ready(15));
+    }
+
+    #[test]
+    fn armor_pieces_only_count_in_their_own_slot() {
+        assert_eq!(armor_slot("minecraft:iron_helmet"), Some(0));
+        assert_eq!(armor_slot("minecraft:netherite_chestplate"), Some(1));
+        assert_eq!(armor_slot("minecraft:diamond_leggings"), Some(2));
+        assert_eq!(armor_slot("minecraft:leather_boots"), Some(3));
+        assert_eq!(armor_slot("minecraft:turtle_helmet"), Some(0));
+        assert_eq!(armor_slot("minecraft:stone"), None);
     }
 }

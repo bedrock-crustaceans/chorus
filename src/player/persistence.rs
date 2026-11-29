@@ -10,15 +10,15 @@ use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::effect::Effects;
 use crate::player::experience::Experience;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::Health;
+use crate::player::health::{Dead, Health};
 use crate::player::hunger::Hunger;
 use crate::player::identity::PlayerIdentity;
-use crate::player::inventory::{EnderChest, Inventory, PlayerInventory};
-use crate::player::spawn::SpawnPoint;
+use crate::player::inventory::{EnderChest, Inventory, MAIN_SIZE, PlayerInventory};
+use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Query, Res, World};
+use bevy_ecs::prelude::{Has, Query, Res, World};
 use glam::{Vec2, Vec3};
 use tracing::error;
 
@@ -61,7 +61,7 @@ impl JoinState {
 
     fn restore(data: &PlayerData, items: &ItemRegistry, level: &Level) -> Self {
         let mut inventory = PlayerInventory::new();
-        restore_slots(&data.inventory, inventory.main_mut(), items, level);
+        restore_main(&data.inventory, &mut inventory, items, level);
         restore_slots(&data.armor, inventory.armor_mut(), items, level);
         restore_slots(&data.offhand, inventory.offhand_mut(), items, level);
         inventory.set_held_slot(data.selected_slot);
@@ -162,6 +162,7 @@ type Snapshotted<'a> = (
 
 type Persisted = (
     &'static PlayerIdentity,
+    Has<Dead>,
     &'static Transform,
     &'static DimensionId,
     &'static Gamemode,
@@ -174,28 +175,74 @@ type Persisted = (
     Option<&'static SpawnPoint>,
 );
 
-fn main_with_pending(inventory: &PlayerInventory, items: &ItemRegistry) -> Inventory {
+fn main_with_pending(inventory: &PlayerInventory, items: &ItemRegistry) -> (Inventory, Vec<ItemStack>) {
     let mut main = inventory.main().clone();
+    let mut overflow = Vec::new();
     let pending = inventory.craft().slots().iter().chain(inventory.cursor().slots()).filter(|stack| !stack.is_empty());
     for stack in pending {
-        main.add(stack.clone(), items.max_stack_size(stack.id));
+        if !main.add(stack.clone(), items.max_stack_size(stack.id)) {
+            overflow.push(stack.clone());
+        }
     }
-    main
+    (main, overflow)
 }
 
-fn snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, items: &ItemRegistry, blocks: &BlockRegistry) -> PlayerData {
+fn stored_main(inventory: &PlayerInventory, items: &ItemRegistry, blocks: &BlockRegistry) -> Vec<StoredSlot> {
+    let (main, overflow) = main_with_pending(inventory, items);
+    let mut slots = stored_slots(&main, items, blocks);
+    let overflow_slots = overflow.iter().enumerate().filter_map(|(index, stack)| {
+        Some(StoredSlot {
+            slot: (MAIN_SIZE + index) as u8,
+            item: stored_item(stack, items, blocks)?,
+        })
+    });
+    slots.extend(overflow_slots);
+    slots
+}
+
+fn restore_main(slots: &[StoredSlot], inventory: &mut PlayerInventory, items: &ItemRegistry, level: &Level) {
+    let (main, overflow): (Vec<StoredSlot>, Vec<StoredSlot>) = slots.iter().cloned().partition(|stored| (stored.slot as usize) < MAIN_SIZE);
+    restore_slots(&main, inventory.main_mut(), items, level);
+    let spilled: Vec<ItemStack> = overflow.iter().filter_map(|stored| item_stack(&stored.item, items, level)).collect();
+    for stack in spilled {
+        let max = items.max_stack_size(stack.id);
+        if !inventory.main_mut().add(stack.clone(), max) {
+            let free = inventory.craft().slots().iter().position(|slot| slot.is_empty());
+            let target = match free {
+                Some(index) => (inventory.craft_mut(), index),
+                None => (inventory.cursor_mut(), 0),
+            };
+            target.0.set(target.1, stack);
+        }
+    }
+}
+
+struct Context<'a> {
+    items: &'a ItemRegistry,
+    blocks: &'a BlockRegistry,
+    level: &'a Level,
+}
+
+fn snapshot(dead: bool, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, context: &Context) -> PlayerData {
+    let Context { items, blocks, level } = *context;
+    let (position, dimension) = if dead {
+        let target = respawn_target(spawn, level, blocks);
+        (target.feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), target.dimension)
+    } else {
+        (transform.position, dimension.0)
+    };
     PlayerData {
-        position: transform.position,
+        position,
         rotation: transform.rotation,
-        dimension: dimension.0,
+        dimension,
         gamemode: gamemode.id(),
         selected_slot: inventory.held_slot(),
-        inventory: stored_slots(&main_with_pending(inventory, items), items, blocks),
+        inventory: stored_main(inventory, items, blocks),
         armor: stored_slots(inventory.armor(), items, blocks),
         offhand: stored_slots(inventory.offhand(), items, blocks),
         ender_chest: ender_chest.map(|chest| stored_slots(&chest.0, items, blocks)).unwrap_or_default(),
         vitals: StoredVitals {
-            health: Some(health.current()),
+            health: Some(if dead { health.max() } else { health.current() }),
             food: Some(hunger.food),
             saturation: Some(hunger.saturation),
             exhaustion: Some(hunger.exhaustion),
@@ -220,11 +267,13 @@ pub fn save_players(world: &mut World) {
     let (Some(items), Some(blocks)) = (world.get_resource::<ItemRegistry>(), world.get_resource::<BlockRegistry>()) else {
         return;
     };
-    for (identity, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in players.iter(world) {
+    let Some(level) = world.get_resource::<Level>() else { return };
+    let context = Context { items, blocks, level };
+    for (identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in players.iter(world) {
         store(
             &storage,
             identity,
-            &snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), items, blocks),
+            &snapshot(dead, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), &context),
         );
     }
     storage.schedule_flush();
@@ -232,14 +281,19 @@ pub fn save_players(world: &mut World) {
 
 pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionMessage>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>) {
     let Some(storage) = level.storage() else { return };
+    let context = Context {
+        items: &items,
+        blocks: &blocks,
+        level: &level,
+    };
     let mut saved = false;
     for message in quits.read() {
         let PlayerConnectionMessage::Quit { entity, .. } = message else { continue };
-        if let Ok((identity, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn)) = players.get(*entity) {
+        if let Ok((identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn)) = players.get(*entity) {
             store(
                 storage,
                 identity,
-                &snapshot((transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), &items, &blocks),
+                &snapshot(dead, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn), &context),
             );
             saved = true;
         }
@@ -276,7 +330,8 @@ mod tests {
         inventory.craft_mut().set(4, stack("minecraft:stick", 3));
         inventory.cursor_mut().set(0, stack("minecraft:coal", 5));
 
-        let main = main_with_pending(&inventory, items);
+        let (main, overflow) = main_with_pending(&inventory, items);
+        assert!(overflow.is_empty());
 
         let total = |name: &str| {
             main.slots()
@@ -471,5 +526,76 @@ mod tests {
         );
         assert!(inventory.get(0).unwrap().is_empty());
         assert!(!inventory.get(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pending_items_that_do_not_fit_survive_a_save_and_restore() {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(BlockRegistry::init).unwrap();
+        let items = world.resource::<ItemRegistry>();
+        let blocks = world.resource::<BlockRegistry>();
+        let level = Level::in_memory("overflow_test", 0);
+        let stack = |name: &str, count: u16| ItemStack {
+            id: items.get(name).unwrap(),
+            count,
+            meta: 0,
+            block_runtime_id: 0,
+            data: None,
+        };
+        let mut inventory = PlayerInventory::new();
+        for slot in 0..MAIN_SIZE {
+            inventory.main_mut().set(slot, stack("minecraft:diamond", 64));
+        }
+        inventory.cursor_mut().set(0, stack("minecraft:coal", 5));
+
+        let stored = stored_main(&inventory, items, blocks);
+        let mut restored = PlayerInventory::new();
+        restore_main(&stored, &mut restored, items, &level);
+
+        let coal = items.get("minecraft:coal").unwrap();
+        let held: u16 = restored
+            .craft()
+            .slots()
+            .iter()
+            .chain(restored.cursor().slots())
+            .filter(|slot| slot.id == coal && !slot.is_empty())
+            .map(|slot| slot.count)
+            .sum();
+        assert_eq!(held, 5);
+    }
+
+    #[test]
+    fn a_dead_player_is_saved_at_the_respawn_point_with_full_health() {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(BlockRegistry::init).unwrap();
+        let items = world.resource::<ItemRegistry>();
+        let blocks = world.resource::<BlockRegistry>();
+        let level = Level::in_memory("dead_snapshot_test", 0);
+        let context = Context { items, blocks, level: &level };
+        let transform = Transform {
+            position: Vec3::new(5.0, -200.0, 5.0),
+            ..Transform::default()
+        };
+        let components = (
+            &transform,
+            &DimensionId(0),
+            &Gamemode::Survival,
+            &PlayerInventory::new(),
+            None,
+            &Health::with_current(0.0),
+            &Hunger::default(),
+            &Effects::default(),
+            &Experience::default(),
+            None,
+        );
+
+        let alive = snapshot(false, components, &context);
+        let dead = snapshot(true, components, &context);
+
+        assert_eq!(alive.position, transform.position);
+        assert!(dead.position.y > 0.0);
+        assert_eq!(dead.vitals.health, Some(Health::default().max()));
     }
 }
