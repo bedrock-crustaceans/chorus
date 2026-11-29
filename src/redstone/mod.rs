@@ -20,3 +20,8 @@ pub mod tripwire;
 pub mod wire;
 
 pub use plugin::RedstonePlugin;
+
+#[cfg(test)]
+mod bench;
+#[cfg(test)]
+pub(crate) mod tests;
