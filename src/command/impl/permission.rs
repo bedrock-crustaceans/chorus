@@ -30,12 +30,18 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
         GRANT => {
             let node = node(args)?;
             permissions.grant(&player, node).map_err(|err| err.to_string())?;
-            format!("Granted {node} to {player}")
+            match permissions.resolve(&player, &xuid, node) {
+                Some(true) => format!("Granted {node} to {player}"),
+                _ => format!("Stored {node} for {player}, but a config or group rule still overrides it"),
+            }
         }
         REVOKE => {
             let node = node(args)?;
             permissions.revoke(&player, node).map_err(|err| err.to_string())?;
-            format!("Revoked {node} from {player}")
+            match permissions.resolve(&player, &xuid, node) {
+                Some(false) => format!("Revoked {node} from {player}"),
+                _ => format!("Stored the revoke of {node} for {player}, but a config or group rule still overrides it"),
+            }
         }
         GROUP_ADD => {
             let group = group(args)?;

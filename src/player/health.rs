@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::chat::{BroadcastMessage, translated_text};
 use crate::entity::components::actor_id::ActorId;
@@ -60,7 +61,9 @@ pub enum DamageSource {
     Magic,
     Poison,
     Wither,
+    Fire,
     Player(Entity),
+    Mob(Entity),
 }
 
 impl DamageSource {
@@ -82,6 +85,7 @@ impl DamageSource {
             "magic" => Some(Self::Magic),
             "poison" => Some(Self::Poison),
             "wither" => Some(Self::Wither),
+            "fire" => Some(Self::Fire),
             _ => None,
         }
     }
@@ -93,8 +97,10 @@ impl DamageSource {
             Self::Starvation => "death.attack.starve",
             Self::Magic | Self::Poison => "death.attack.magic",
             Self::Wither => "death.attack.wither",
+            Self::Fire => "death.attack.onFire",
             Self::Generic | Self::Kill => "death.attack.generic",
             Self::Player(_) => "death.attack.player",
+            Self::Mob(_) => "death.attack.mob",
         }
     }
 }
@@ -236,7 +242,13 @@ impl Plugin for HealthPlugin {
                 (
                     void_damage.in_set(DamageSet::Request),
                     (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
-                    (announce_damage, crate::actor::orb::spawn_mob_experience, remove_dead_mobs, announce_death)
+                    (
+                        announce_damage,
+                        crate::actor::orb::spawn_mob_experience,
+                        crate::actor::item::spawn_mob_drops,
+                        remove_dead_mobs,
+                        announce_death,
+                    )
                         .chain()
                         .in_set(DamageSet::Done),
                 ),
@@ -423,11 +435,23 @@ pub fn remove_dead_mobs(dead: Query<Entity, DeadMob>, mut commands: Commands) {
     }
 }
 
-pub fn announce_death(mut reader: MessageReader<PlayerDeathMessage>, mut sessions: Query<&mut Session>, identities: Query<&PlayerIdentity>, mut broadcast: MessageWriter<BroadcastMessage>) {
+fn mob_name(identifier: &str) -> String {
+    format!("%entity.{}.name", identifier.strip_prefix("minecraft:").unwrap_or(identifier))
+}
+
+pub fn announce_death(
+    mut reader: MessageReader<PlayerDeathMessage>,
+    mut sessions: Query<&mut Session>,
+    identities: Query<&PlayerIdentity>,
+    kinds: Query<&ActorIdentifier>,
+    mut broadcast: MessageWriter<BroadcastMessage>,
+) {
     for death in reader.read() {
         let mut names = vec![death.name.clone()];
-        if let DamageSource::Player(attacker) = death.source {
-            names.extend(identities.get(attacker).map(|identity| identity.name().to_string()));
+        match death.source {
+            DamageSource::Player(attacker) => names.extend(identities.get(attacker).map(|identity| identity.name().to_string())),
+            DamageSource::Mob(attacker) => names.extend(kinds.get(attacker).map(|kind| mob_name(kind.0))),
+            _ => {}
         }
         if let Ok(mut session) = sessions.get_mut(death.entity) {
             session.send(BedrockProtocol::DeathInfoPacket(

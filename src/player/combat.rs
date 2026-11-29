@@ -205,7 +205,7 @@ type Attacker = (
 type Knocked = (&'static ActorId, &'static Transform, &'static mut Session);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static PlayerInventory>, Has<Player>);
 
-fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
+pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
     inventory
         .armor()
         .slots()
@@ -307,9 +307,17 @@ pub fn apply_knockback(
     mut mobs: Query<&mut Transform, (Without<Player>, Without<Dead>)>,
 ) {
     for dealt in reader.read() {
-        let DamageSource::Player(attacker) = dealt.source else { continue };
-        let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
-        let (origin, sprinting) = (attacker_transform.position, hunger.is_sprinting());
+        let (origin, sprinting) = match dealt.source {
+            DamageSource::Player(attacker) => {
+                let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
+                (attacker_transform.position, hunger.is_sprinting())
+            }
+            DamageSource::Mob(attacker) => {
+                let Ok(position) = mobs.get(attacker).map(|transform| transform.position) else { continue };
+                (position, false)
+            }
+            _ => continue,
+        };
 
         if let Ok((actor, transform, mut session)) = players.get_mut(dealt.entity) {
             let motion = knockback_velocity(origin, transform.position, Vec3::ZERO, sprinting);

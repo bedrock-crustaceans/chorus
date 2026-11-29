@@ -30,6 +30,9 @@ impl Coordinate {
     }
 }
 
+pub const MAX_HORIZONTAL_COORDINATE: f64 = 3.0e7;
+pub const MAX_VERTICAL_COORDINATE: f64 = 2048.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CommandPosition {
     pub x: Coordinate,
@@ -55,6 +58,16 @@ impl CommandPosition {
 
     pub fn resolve_block(&self, origin: DVec3, rotation: Vec2) -> IVec3 {
         self.resolve(origin, rotation).floor().as_ivec3()
+    }
+
+    pub fn resolve_checked(&self, origin: DVec3, rotation: Vec2) -> Result<DVec3, String> {
+        let position = self.resolve(origin, rotation);
+        let inside = position.is_finite() && position.x.abs() < MAX_HORIZONTAL_COORDINATE && position.z.abs() < MAX_HORIZONTAL_COORDINATE && position.y.abs() < MAX_VERTICAL_COORDINATE;
+        if inside { Ok(position) } else { Err("That position is outside of the world.".to_owned()) }
+    }
+
+    pub fn resolve_block_checked(&self, origin: DVec3, rotation: Vec2) -> Result<IVec3, String> {
+        self.resolve_checked(origin, rotation).map(|position| position.floor().as_ivec3())
     }
 }
 
@@ -383,6 +396,19 @@ mod tests {
     use super::*;
     use crate::command::parameter::{CommandEnum, CommandParameter};
     use crate::values;
+
+    #[test]
+    fn checked_positions_reject_huge_and_non_finite_results() {
+        let at = |x: f64, y: f64, z: f64| CommandPosition {
+            x: Coordinate::Absolute(x),
+            y: Coordinate::Absolute(y),
+            z: Coordinate::Absolute(z),
+        };
+        assert!(at(10.0, 64.0, -10.0).resolve_checked(DVec3::ZERO, Vec2::ZERO).is_ok());
+        assert!(at(1e300, 64.0, 0.0).resolve_checked(DVec3::ZERO, Vec2::ZERO).is_err());
+        assert!(at(0.0, 5000.0, 0.0).resolve_block_checked(DVec3::ZERO, Vec2::ZERO).is_err());
+        assert!(at(f64::INFINITY, 0.0, 0.0).resolve_checked(DVec3::ZERO, Vec2::ZERO).is_err());
+    }
 
     const MODES: CommandEnum = CommandEnum::new("Mode", values!["survival", "creative"]);
     const OVERLOADS: &[CommandOverload] = crate::overloads![

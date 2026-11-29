@@ -8,6 +8,7 @@ use bevy_ecs::prelude::{Component, Query, Res};
 use glam::{IVec3, Vec3};
 
 const DEFAULT_FRICTION: f32 = 0.6;
+const STEP_HEIGHT: f32 = 1.0;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Physics {
@@ -101,6 +102,32 @@ impl BlockCollision<'_> {
         }
         allowed
     }
+
+    fn slide(&self, physics: &Physics, position: Vec3, delta: Vec3) -> Vec3 {
+        let half = Vec3::new(physics.width / 2.0, 0.0, physics.width / 2.0);
+        let mut moved = position;
+        for axis in [0, 2] {
+            let (min, max) = (moved - half, moved + half + Vec3::new(0.0, physics.height, 0.0));
+            moved[axis] += self.sweep(min, max, axis, delta[axis]);
+        }
+        moved
+    }
+
+    pub fn walk(&self, physics: &Physics, position: Vec3, delta: Vec3) -> Vec3 {
+        let flat = self.slide(physics, position, delta);
+        let gained = |end: Vec3| (end - position).with_y(0.0).length();
+        if !physics.on_ground || gained(flat) >= delta.with_y(0.0).length() - 1e-4 {
+            return flat;
+        }
+        let half = Vec3::new(physics.width / 2.0, 0.0, physics.width / 2.0);
+        let (min, max) = (position - half, position + half + Vec3::new(0.0, physics.height, 0.0));
+        if self.sweep(min, max, 1, STEP_HEIGHT) < STEP_HEIGHT {
+            return flat;
+        }
+        let raised = self.slide(physics, position + Vec3::new(0.0, STEP_HEIGHT, 0.0), delta);
+        if gained(raised) > gained(flat) { raised } else { flat }
+    }
+
     pub fn step(&self, physics: &Physics, position: &mut Vec3, velocity: &mut Vec3) -> bool {
         velocity.y -= physics.gravity;
 
@@ -230,5 +257,37 @@ mod tests {
         let (grass, ice) = (on_grass.x - start.x, on_ice.x - start.x);
         assert!(grass > 0.2 && grass < 1.0, "grass slid {grass}");
         assert!(ice > grass * 4.0, "grass slid {grass}, ice slid {ice}");
+    }
+
+    #[test]
+    fn walking_steps_up_one_block_but_not_two() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut level = flat_level(&blocks, "minecraft:grass_block");
+        let stone = blocks.get_block_id("minecraft:stone").unwrap();
+        let dimension = level.dimension_mut(0).unwrap();
+        dimension.set_block(10, 4, 8, 0, stone);
+        dimension.set_block(5, 4, 8, 0, stone);
+        dimension.set_block(5, 5, 8, 0, stone);
+        let collision = BlockCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: 0,
+            air: blocks.get_block_id("minecraft:air"),
+        };
+        let mut physics = Physics::new(0.6, 1.8, 0.08, 0.98);
+        physics.on_ground = true;
+
+        let mut position = Vec3::new(8.5, 4.0, 8.5);
+        for _ in 0..10 {
+            position = collision.walk(&physics, position, Vec3::new(0.25, 0.0, 0.0));
+        }
+        assert!(position.x > 10.5 && (position.y - 5.0).abs() < 1e-4, "stepped to {position}");
+
+        let mut position = Vec3::new(8.5, 4.0, 8.5);
+        for _ in 0..10 {
+            position = collision.walk(&physics, position, Vec3::new(-0.25, 0.0, 0.0));
+        }
+        assert!(position.x > 5.9 && (position.y - 4.0).abs() < 1e-4, "stopped at {position}");
     }
 }

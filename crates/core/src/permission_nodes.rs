@@ -180,10 +180,27 @@ impl Permissions {
     }
 
     fn set_rule(&mut self, player: &str, rule: NodeRule) -> io::Result<()> {
-        let subject = self.stored.entry(player.to_ascii_lowercase()).or_default();
+        let pattern = rule.pattern();
+        if pattern.is_empty() || pattern.starts_with('-') {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "a node must not be empty or start with '-'"));
+        }
+        let key = player.to_ascii_lowercase();
+        let previous = self.stored.get(&key).cloned();
+        let subject = self.stored.entry(key.clone()).or_default();
         subject.nodes.retain(|existing| NodeRule::parse(existing).pattern() != rule.pattern());
         subject.nodes.push(if rule.is_allow() { rule.pattern().to_owned() } else { format!("-{}", rule.pattern()) });
-        self.save()
+        self.save_or_restore(key, previous)
+    }
+
+    fn save_or_restore(&mut self, key: String, previous: Option<Subject>) -> io::Result<()> {
+        let saved = self.save();
+        if saved.is_err() {
+            match previous {
+                Some(previous) => self.stored.insert(key, previous),
+                None => self.stored.remove(&key),
+            };
+        }
+        saved
     }
 
     pub fn add_group(&mut self, player: &str, group: &str) -> Result<bool, String> {
@@ -191,24 +208,28 @@ impl Permissions {
             return Err(format!("unknown group {group}"));
         }
         let group = group.to_ascii_lowercase();
-        let subject = self.stored.entry(player.to_ascii_lowercase()).or_default();
+        let key = player.to_ascii_lowercase();
+        let previous = self.stored.get(&key).cloned();
+        let subject = self.stored.entry(key.clone()).or_default();
         if subject.groups.contains(&group) {
             return Ok(false);
         }
         subject.groups.push(group);
-        self.save().map_err(|err| err.to_string())?;
+        self.save_or_restore(key, previous).map_err(|err| err.to_string())?;
         Ok(true)
     }
 
     pub fn remove_group(&mut self, player: &str, group: &str) -> Result<bool, String> {
         let group = group.to_ascii_lowercase();
-        let Some(subject) = self.stored.get_mut(&player.to_ascii_lowercase()) else { return Ok(false) };
+        let key = player.to_ascii_lowercase();
+        let previous = self.stored.get(&key).cloned();
+        let Some(subject) = self.stored.get_mut(&key) else { return Ok(false) };
         let before = subject.groups.len();
         subject.groups.retain(|existing| *existing != group);
         if subject.groups.len() == before {
             return Ok(false);
         }
-        self.save().map_err(|err| err.to_string())?;
+        self.save_or_restore(key, previous).map_err(|err| err.to_string())?;
         Ok(true)
     }
 
@@ -223,7 +244,13 @@ impl Permissions {
                 .collect(),
         };
         let text = toml::to_string(&store).map_err(io::Error::other)?;
-        fs::write(path, text)
+        let mut temporary = path.as_os_str().to_owned();
+        temporary.push(".tmp");
+        let temporary = PathBuf::from(temporary);
+        fs::write(&temporary, text)?;
+        fs::rename(&temporary, path).inspect_err(|_| {
+            let _ = fs::remove_file(&temporary);
+        })
     }
 }
 
@@ -307,6 +334,38 @@ Steve = { groups = [\"builders\", \"moderators\"], nodes = [\"chorus.command.hel
         permissions.revoke("Steve", "chorus.command.tp").unwrap();
         assert_eq!(permissions.resolve("steve", "", "chorus.command.tp"), Some(false));
         assert_eq!(permissions.nodes_of("Steve", ""), ["-chorus.command.tp"]);
+    }
+
+    #[test]
+    fn dashed_and_empty_nodes_are_rejected() {
+        let mut permissions = permissions("");
+        assert!(permissions.grant("Steve", "-chorus.command.tp").is_err());
+        assert!(permissions.revoke("Steve", "-x").is_err());
+        assert!(permissions.grant("Steve", "").is_err());
+        assert!(permissions.nodes_of("Steve", "").is_empty());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_grant_unapplied() {
+        let blocked = std::env::temp_dir().join(format!("chorus-permissions-blocked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&blocked);
+        fs::create_dir_all(&blocked).unwrap();
+        let mut permissions = permissions("").load_from(&blocked);
+        assert!(permissions.grant("Steve", "chorus.command.tp").is_err());
+        assert!(permissions.nodes_of("Steve", "").is_empty());
+        assert!(permissions.add_group("Steve", "default").is_err());
+        assert!(permissions.groups_of("Steve", "").is_empty());
+        let _ = fs::remove_dir_all(&blocked);
+    }
+
+    #[test]
+    fn a_config_deny_of_the_same_node_still_wins_over_a_grant() {
+        let mut permissions = permissions(
+            "[permissions.players]
+Steve = { nodes = [\"-chorus.command.tp\"] }",
+        );
+        permissions.grant("Steve", "chorus.command.tp").unwrap();
+        assert_eq!(permissions.resolve("Steve", "", "chorus.command.tp"), Some(false));
     }
 
     #[test]

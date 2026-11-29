@@ -859,10 +859,19 @@ impl LevelStorage {
         Ok(entities)
     }
 
-    pub fn save_entities(&self, dimension: DimensionType, x: i32, z: i32, entities: &[(i64, nbtx::Value)], saved_elsewhere: &std::collections::HashSet<i64>) -> StorageResult<()> {
+    pub fn save_entities(
+        &self,
+        dimension: DimensionType,
+        x: i32,
+        z: i32,
+        entities: &[(i64, nbtx::Value)],
+        saved_elsewhere: &std::collections::HashSet<i64>,
+        previously_stored: bool,
+    ) -> StorageResult<()> {
         let digp = digp_key(dimension.id(), x, z);
         let ids: Vec<[u8; 8]> = entities.iter().map(|(id, _)| id.to_le_bytes()).collect();
-        if let Some(old) = self.get(&digp)? {
+        let old = if previously_stored { self.get(&digp)? } else { None };
+        if let Some(old) = old {
             let kept = |old_id: &[u8; 8]| ids.contains(old_id) || saved_elsewhere.contains(&i64::from_le_bytes(*old_id));
             for old_id in old.as_chunks::<8>().0.iter().filter(|old_id| !kept(old_id)) {
                 self.remove(actor_key(old_id));

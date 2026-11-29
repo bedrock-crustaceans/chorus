@@ -10,6 +10,7 @@ pub enum ConfigError {
     Parse { path: PathBuf, source: toml::de::Error },
     Section { name: String, source: toml::de::Error },
     UnknownKey { path: PathBuf, key: String },
+    Invalid { name: String, message: String },
 }
 
 impl Display for ConfigError {
@@ -19,6 +20,7 @@ impl Display for ConfigError {
             Self::Parse { path, source } => write!(f, "failed to parse {}: {source}", path.display()),
             Self::UnknownKey { path, key } => write!(f, "unknown key {key:?} in {}", path.display()),
             Self::Section { name, source } => write!(f, "invalid config section [{name}]: {source}"),
+            Self::Invalid { name, message } => write!(f, "invalid config section [{name}]: {message}"),
         }
     }
 }
@@ -28,7 +30,7 @@ impl std::error::Error for ConfigError {
         match self {
             Self::Read { source, .. } => Some(source),
             Self::Parse { source, .. } | Self::Section { source, .. } => Some(source),
-            Self::UnknownKey { .. } => None,
+            Self::UnknownKey { .. } | Self::Invalid { .. } => None,
         }
     }
 }

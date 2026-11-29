@@ -1,9 +1,12 @@
 use crate::Tick;
 use crate::entity::components::actor_id::ActorIndex;
+use crate::player::health::DamageSet;
 use crate::schedule::GameSet;
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
+pub mod ai;
+pub mod hostile;
 pub mod item;
 pub mod kind;
 pub mod mob;
@@ -11,6 +14,7 @@ pub mod orb;
 pub mod physics;
 pub mod player;
 pub mod properties;
+pub mod spawning;
 pub mod storage;
 pub mod viewers;
 
@@ -21,9 +25,15 @@ impl Plugin for ActorPlugin {
         app.world_mut().get_resource_or_insert_with(kind::ActorRegistry::vanilla);
         app.init_resource::<ActorIndex>()
             .init_resource::<properties::ActorPropertyRegistry>()
+            .init_resource::<ai::AiRng>()
+            .init_resource::<ai::BrainBudget>()
+            .init_resource::<spawning::SpawnRng>()
+            .init_resource::<spawning::PassiveSpawned>()
+            .init_resource::<storage::ActorLoadQueue>()
             .add_observer(ActorIndex::track_actor_added)
             .add_observer(ActorIndex::track_actor_removed)
             .add_message::<viewers::ActorShown>()
+            .add_message::<hostile::MobAttackMessage>()
             .add_systems(
                 Tick,
                 (
@@ -42,12 +52,13 @@ impl Plugin for ActorPlugin {
                         .chain(),
                     item::tick_item_entities,
                     (orb::tick_orbs, orb::attract_orbs).chain(),
+                    ai::run_brains.before(DamageSet::Request),
                     physics::apply_physics,
                     item::merge_item_entities,
                     item::handle_item_pickup,
                     (orb::merge_orbs, orb::handle_orb_pickup).chain(),
                     (
-                        viewers::update_viewers,
+                        (spawning::spawn_hostiles, spawning::spawn_passives, spawning::despawn_distant_hostiles, viewers::update_viewers).chain(),
                         kind::sync_summon_enum,
                         kind::send_actor_spawns,
                         player::send_player_spawns,
@@ -67,6 +78,7 @@ impl Plugin for ActorPlugin {
                 )
                     .chain()
                     .in_set(GameSet::Actors),
-            );
+            )
+            .add_systems(Tick, (hostile::resolve_mob_attacks, spawning::burn_in_daylight).in_set(DamageSet::Request));
     }
 }

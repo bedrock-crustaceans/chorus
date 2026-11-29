@@ -9,6 +9,7 @@ const HORIZONTAL_PER_TICK: f32 = 0.6;
 const VERTICAL_PER_TICK: f32 = 0.8;
 const VERTICAL_SLACK: f32 = 1.5;
 const FLIGHT_MULTIPLIER: f32 = 3.0;
+const GLIDE_SPEED_MULTIPLIER: f32 = 2.0;
 const MAX_TICKS: i64 = 20;
 const VIOLATION_WINDOW_TICKS: i64 = 100;
 
@@ -64,6 +65,17 @@ impl MovementState {
     }
 }
 
+pub fn glide_allowance(allowance: MoveAllowance, gliding: bool) -> MoveAllowance {
+    if gliding {
+        MoveAllowance {
+            speed: allowance.speed.max(GLIDE_SPEED_MULTIPLIER),
+            ..allowance
+        }
+    } else {
+        allowance
+    }
+}
+
 pub fn evaluate_move(state: &mut MovementState, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool) -> MoveVerdict {
     evaluate_move_with(state, limits, from, to, tick, flight, MoveAllowance::default())
 }
@@ -114,6 +126,31 @@ mod tests {
             assert_eq!(walk(&mut state, &mut position, Vec3::new(0.22, 0.0, 0.0), tick, false), MoveVerdict::Accepted);
         }
         assert_eq!(state.violations(), 0);
+    }
+
+    #[test]
+    fn gliding_allows_elytra_speed_without_violations() {
+        let mut state = MovementState::default();
+        let mut position = Vec3::new(0.0, 200.0, 0.0);
+        let allowance = glide_allowance(MoveAllowance::default(), true);
+        for tick in 0..100 {
+            let to = position + Vec3::new(1.7, -0.4, 0.0);
+            assert_eq!(evaluate_move_with(&mut state, &limits(), position, to, tick, true, allowance), MoveVerdict::Accepted);
+            position = to;
+        }
+        let mut walker = MovementState::default();
+        let mut start = Vec3::new(0.0, 200.0, 0.0);
+        let mut rejected = false;
+        for tick in 0..100 {
+            let to = start + Vec3::new(1.7, 0.0, 0.0);
+            if evaluate_move(&mut walker, &limits(), start, to, tick, false) != MoveVerdict::Accepted {
+                rejected = true;
+                break;
+            }
+            start = to;
+        }
+        assert!(rejected);
+        assert_eq!(glide_allowance(MoveAllowance::default(), false), MoveAllowance::default());
     }
 
     #[test]

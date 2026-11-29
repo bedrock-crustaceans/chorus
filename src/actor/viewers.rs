@@ -9,7 +9,7 @@ use crate::player::gamemode::Gamemode;
 use bedrock::protocol::v662::packets::{MoveActorAbsolutePacket, RemoveActorPacket};
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, MoveActorAbsoluteData};
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Changed, Commands, Component, Entity, Query, With, Without};
+use bevy_ecs::prelude::{Changed, Commands, Component, Entity, Local, Query, With, Without};
 use std::collections::HashSet;
 
 #[derive(Component, Default, Debug)]
@@ -62,6 +62,7 @@ pub fn update_viewers(
     mut sessions: Query<&mut Session>,
     views: Query<(Entity, &ChunkView, &Gamemode)>,
     mut shown: MessageWriter<ActorShown>,
+    mut wanted: Local<Vec<Entity>>,
 ) {
     let watchers: Vec<Watcher> = views
         .iter()
@@ -80,28 +81,33 @@ pub fn update_viewers(
     for (actor_entity, transform, dimension, actor, mut viewers) in &mut actors {
         let chunk = ((transform.position.x.floor() as i32) >> 4, (transform.position.z.floor() as i32) >> 4);
         let visible = views.get(actor_entity).map_or(true, |(.., gamemode)| gamemode.visible());
-        let wanted: HashSet<Entity> = watchers
-            .iter()
-            .filter(|watcher| {
-                watcher.entity != actor_entity
-                    && (visible || watcher.sees_hidden)
-                    && watcher.dimension == dimension.0
-                    && (chunk.0 - watcher.center.0).pow(2) + (chunk.1 - watcher.center.1).pow(2) <= watcher.radius * watcher.radius
-            })
-            .map(|watcher| watcher.entity)
-            .collect();
-        if wanted == viewers.0 {
+        wanted.clear();
+        wanted.extend(
+            watchers
+                .iter()
+                .filter(|watcher| {
+                    watcher.entity != actor_entity
+                        && (visible || watcher.sees_hidden)
+                        && watcher.dimension == dimension.0
+                        && (chunk.0 - watcher.center.0).pow(2) + (chunk.1 - watcher.center.1).pow(2) <= watcher.radius * watcher.radius
+                })
+                .map(|watcher| watcher.entity),
+        );
+        if wanted.len() == viewers.0.len() && wanted.iter().all(|entity| viewers.0.contains(entity)) {
             continue;
         }
-        for &left in viewers.0.difference(&wanted) {
+        let left: Vec<Entity> = viewers.0.iter().copied().filter(|entity| !wanted.contains(entity)).collect();
+        for left in left {
+            viewers.0.remove(&left);
             if let Ok(mut session) = sessions.get_mut(left) {
                 session.send(remove_packet(actor));
             }
         }
-        for &viewer in wanted.difference(&viewers.0) {
-            shown.write(ActorShown { actor: actor_entity, viewer });
+        for &viewer in wanted.iter() {
+            if viewers.0.insert(viewer) {
+                shown.write(ActorShown { actor: actor_entity, viewer });
+            }
         }
-        viewers.0 = wanted;
     }
 }
 

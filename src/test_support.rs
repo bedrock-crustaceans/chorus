@@ -2952,6 +2952,91 @@ mod tests {
         assert_eq!(health_of(&server, bob.entity), 9.0);
     }
 
+    fn summon_zombie(server: &mut TestServer, client: &FakeClient, at: &str) -> Entity {
+        run_command(server, client, &format!("summon zombie {at}"));
+        server.tick(1);
+        server
+            .world_mut()
+            .query::<(Entity, &crate::actor::storage::ActorIdentifier)>()
+            .iter(server.world())
+            .find(|(_, identifier)| identifier.0 == "minecraft:zombie")
+            .map(|(entity, _)| entity)
+            .expect("zombie summoned")
+    }
+
+    fn zombie_arena() -> (TestServer, FakeClient, Entity) {
+        let mut server = TestServer::new();
+        let alice = server.connect("Alice");
+        server.world_mut().get_mut::<crate::player::chunk_view::ChunkView>(alice.entity).unwrap().radius = 2;
+        {
+            let mut state = server.world_mut().resource_mut::<crate::level::world_state::WorldState>();
+            state.daylight_cycle = false;
+            state.time = 18000;
+            state.rules.do_mob_spawning = false;
+        }
+        place(&mut server, &alice, Vec3::new(0.5, 4.0, 0.5));
+        server.tick(5);
+        alice.drain(&mut server);
+        let zombie = summon_zombie(&mut server, &alice, "8.5 4 0.5");
+        (server, alice, zombie)
+    }
+
+    #[test]
+    fn a_zombie_chases_a_survival_player_and_hurts_and_knocks_them_back() {
+        let (mut server, alice, zombie) = zombie_arena();
+        let mut knocked = false;
+        let mut swung = false;
+        for _ in 0..200 {
+            server.tick(1);
+            let packets = alice.drain(&mut server);
+            knocked |= packets.iter().any(|packet| matches!(packet, BedrockProtocol::SetActorMotionPacket(motion) if motion.motion.1 > 0.3));
+            swung |= packets.iter().any(|packet| matches!(packet, BedrockProtocol::AnimatePacket(_)));
+            if health_of(&server, alice.entity) < 20.0 {
+                break;
+            }
+        }
+        assert_eq!(health_of(&server, alice.entity), 17.0);
+        assert!(knocked && swung);
+        let position = server.world().get::<Transform>(zombie).unwrap().position;
+        assert!((position - Vec3::new(0.5, 4.0, 0.5)).with_y(0.0).length() < 2.5, "zombie at {position}");
+    }
+
+    #[test]
+    fn zombies_ignore_creative_players() {
+        let (mut server, alice, zombie) = zombie_arena();
+        *server.world_mut().get_mut::<Gamemode>(alice.entity).unwrap() = Gamemode::Creative;
+        server.tick(80);
+        assert_eq!(server.world().get::<crate::actor::hostile::Target>(zombie).unwrap().0, None);
+        assert!(server.world().get::<Transform>(zombie).unwrap().position.x > 2.5);
+        assert_eq!(health_of(&server, alice.entity), 20.0);
+    }
+
+    #[test]
+    fn peaceful_difficulty_stops_a_zombie() {
+        use crate::level::world_state::{Difficulty, WorldState};
+        let (mut server, alice, zombie) = zombie_arena();
+        server.world_mut().resource_mut::<WorldState>().difficulty = Difficulty::Peaceful;
+        server.tick(120);
+        assert_eq!(health_of(&server, alice.entity), 20.0);
+        assert_eq!(server.world().get::<crate::actor::hostile::Target>(zombie).unwrap().0, None);
+        assert!(server.world().get::<Transform>(zombie).unwrap().position.x > 2.5);
+    }
+
+    #[test]
+    fn a_player_can_kill_a_zombie() {
+        let (mut server, alice, zombie) = zombie_arena();
+        arm(&mut server, &alice, "minecraft:iron_sword");
+        let zombie_id = server.world().get::<ActorId>(zombie).unwrap().runtime_id;
+        for _ in 0..4 {
+            server.world_mut().get_mut::<Transform>(zombie).unwrap().position = Vec3::new(0.5, 4.0, 2.0);
+            alice.send(&mut server, attack_packet(zombie_id));
+            pass_ticks(&mut server, 11);
+        }
+        let health = server.world().get::<crate::player::health::Health>(zombie);
+        assert!(health.is_none_or(|health| health.is_dead()));
+        assert!(health_of(&server, alice.entity) < 20.0);
+    }
+
     fn orb_values(server: &mut TestServer) -> Vec<i32> {
         let mut values: Vec<i32> = server.world_mut().query::<&crate::actor::orb::ExperienceOrb>().iter(server.world()).map(|orb| orb.value()).collect();
         values.sort_unstable();

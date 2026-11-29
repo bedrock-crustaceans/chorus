@@ -17,7 +17,7 @@ use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::{Dead, Health, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
-use crate::player::movement::{MoveReview, MoveVerdict, MovementState};
+use crate::player::movement::{MoveReview, MoveVerdict, MovementState, glide_allowance};
 use crate::player::{PendingTeleport, PlayerFlags, resync};
 use crate::registry::command_registry::CommandRegistry;
 use crate::server::ServerState;
@@ -242,8 +242,8 @@ pub fn handle_play(params: PlayParams) {
                         transform.position,
                         new_position,
                         server_state.tick(),
-                        gamemode.allows_flying(),
-                        effects.move_allowance(),
+                        gamemode.allows_flying() || flags.gliding,
+                        glide_allowance(effects.move_allowance(), flags.gliding),
                     );
                     match review {
                         MoveReview::AwaitingTeleport => continue,

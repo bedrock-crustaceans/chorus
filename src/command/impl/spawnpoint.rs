@@ -20,16 +20,16 @@ pub const SPAWNPOINT_COMMAND: CommandDefinition = CommandDefinition::new("spawnp
     };
 
     let origin = if sender_is_player { context.sender() } else { target };
-    let (feet, rotation, dimension) = {
-        let world = context.world();
-        let (Some(transform), Some(dimension)) = (world.get::<Transform>(origin), world.get::<DimensionId>(origin)) else {
+    let (feet, rotation) = {
+        let Some(transform) = context.world().get::<Transform>(origin) else {
             return Err("must be sent by player!".to_owned());
         };
-        (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), transform.rotation, dimension.0)
+        (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), transform.rotation)
     };
+    let dimension = context.world().get::<DimensionId>(target).map_or(0, |dimension| dimension.0);
 
     let position = match args.position("spawnPos") {
-        Some(position) => position.resolve_block(feet.as_dvec3(), rotation),
+        Some(position) => position.resolve_block_checked(feet.as_dvec3(), rotation)?,
         None => feet.as_dvec3().floor().as_ivec3(),
     };
 

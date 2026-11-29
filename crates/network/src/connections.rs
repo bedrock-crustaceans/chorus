@@ -103,3 +103,32 @@ fn enforce_timeouts(mut sessions: Query<&mut Session>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::login::login_config;
+    use bevy_ecs::system::RunSystemOnce;
+    use chorus_core::config::{NetworkConfig, ServerConfig};
+
+    #[test]
+    fn a_connect_and_disconnect_in_one_frame_leaves_no_session() {
+        let mut world = World::new();
+        world.init_resource::<NetworkState>();
+        let (server, network) = (ServerConfig::default(), NetworkConfig::default());
+        world
+            .run_system_once(move |mut state: ResMut<NetworkState>, mut sessions: Query<&mut Session>, mut commands: Commands| {
+                let id = SessionId::new("test", "7", false);
+                let options = |id: &SessionId| login_config(&server, &network, None, id);
+                state.connect(&mut commands, id.clone(), &options, &network.limits);
+                state.disconnect(&mut commands, &mut sessions, &id);
+            })
+            .unwrap();
+        assert_eq!(world.query::<&Session>().iter(&world).count(), 0);
+        assert!(state_is_empty(&world));
+    }
+
+    fn state_is_empty(world: &World) -> bool {
+        world.resource::<NetworkState>().sessions.is_empty()
+    }
+}

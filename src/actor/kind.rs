@@ -1,3 +1,4 @@
+use crate::actor::ai::{Brain, GoalDef, Goals};
 use crate::actor::physics::Physics;
 use crate::actor::storage::{ActorIdentifier, LoadActor, SaveActor};
 use crate::actor::viewers::{ActorShown, Viewers};
@@ -73,6 +74,7 @@ pub struct ActorKind {
     pub physics: Option<KindPhysics>,
     pub summonable: bool,
     pub attributes: &'static [KindAttribute],
+    pub goals: &'static [GoalDef],
     pub flags: &'static [ActorFlags],
     pub spawn: SpawnActor,
     pub spawn_packet: BuildSpawnPacket,
@@ -89,6 +91,7 @@ impl ActorKind {
             physics: None,
             summonable: true,
             attributes: &[],
+            goals: &[],
             flags: &[],
             spawn,
             spawn_packet: add_actor_packet,
@@ -104,6 +107,11 @@ impl ActorKind {
 
     pub const fn attributes(mut self, attributes: &'static [KindAttribute]) -> Self {
         self.attributes = attributes;
+        self
+    }
+
+    pub const fn goals(mut self, goals: &'static [GoalDef]) -> Self {
+        self.goals = goals;
         self
     }
 
@@ -143,6 +151,9 @@ impl ActorKind {
         if let Some(physics) = self.physics {
             entity.insert(Physics::new(self.width, self.height, physics.gravity, physics.drag));
         }
+        if !self.goals.is_empty() {
+            entity.insert((Goals(self.goals), Brain::default()));
+        }
         entity
     }
 
@@ -163,7 +174,13 @@ pub struct ActorRegistry {
 impl ActorRegistry {
     pub fn vanilla() -> Self {
         let mut kinds = Self::default();
-        kinds.register_all([crate::actor::item::ITEM_KIND, crate::actor::mob::ARMOR_STAND, crate::actor::mob::PIG, crate::actor::orb::ORB_KIND]);
+        kinds.register_all([
+            crate::actor::item::ITEM_KIND,
+            crate::actor::mob::ARMOR_STAND,
+            crate::actor::mob::PIG,
+            crate::actor::mob::ZOMBIE,
+            crate::actor::orb::ORB_KIND,
+        ]);
         kinds
     }
 

@@ -77,6 +77,18 @@ pub struct MovementConfig {
     pub burst_blocks: f32,
 }
 
+impl MovementConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.burst_blocks.is_finite() || self.burst_blocks < 0.0 {
+            return Err(format!("movement.burst_blocks must be a finite number of at least 0, got {}", self.burst_blocks));
+        }
+        if self.max_violations == 0 {
+            return Err(String::from("movement.max_violations must be at least 1"));
+        }
+        Ok(())
+    }
+}
+
 impl Default for MovementConfig {
     fn default() -> Self {
         Self {
@@ -322,6 +334,10 @@ impl Default for LogConfig {
 }
 
 impl ConfigSection for ServerConfig {
+    fn validate(&self) -> Result<(), String> {
+        self.movement.validate()
+    }
+
     const NAME: &'static str = "server";
 }
 

@@ -16,7 +16,7 @@ pub const SUMMON_COMMAND: CommandDefinition = CommandDefinition::new("summon", "
     let position = match (args.position("spawnPos"), sender) {
         (Some(position), sender) => {
             let (feet, rotation) = sender.unwrap_or((Vec3::ZERO, Vec2::ZERO));
-            position.resolve(feet.as_dvec3(), rotation).as_vec3()
+            position.resolve_checked(feet.as_dvec3(), rotation)?.as_vec3()
         }
         (None, Some((feet, _))) => feet,
         (None, None) => return Err("A position is required when running from the console.".to_owned()),

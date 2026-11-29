@@ -1,22 +1,48 @@
+use crate::actor::ai::{LOOK_AT_PLAYER, WANDER};
+use crate::actor::hostile::{AttackDamage, BurnsInDaylight, CHASE_SPEED, CHASE_TARGET, Hostile, MELEE_ATTACK, NEAREST_PLAYER_TARGET, Target};
+use crate::actor::item::MobDrop;
 use crate::actor::kind::{ActorKind, KindAttribute, SpawnContext};
 use crate::actor::orb::ExperienceReward;
 use crate::player::health::Health;
 use bedrock::protocol::v662::enums::ActorFlags;
-use bevy_ecs::prelude::{Commands, Entity};
+use bevy_ecs::prelude::{Commands, Component, Entity};
 
 const MOB_GRAVITY: f32 = 0.08;
 const MOB_DRAG: f32 = 0.98;
 const PIG_HEALTH: f32 = 10.0;
+const ZOMBIE_HEALTH: f32 = 20.0;
+const ARMOR_STAND_HEALTH: f32 = 6.0;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Passive;
 
 pub const ARMOR_STAND_IDENTIFIER: &str = "minecraft:armor_stand";
 pub const PIG_IDENTIFIER: &str = "minecraft:pig";
+pub const ZOMBIE_IDENTIFIER: &str = "minecraft:zombie";
 
 fn spawn_armor_stand(commands: &mut Commands, context: SpawnContext) -> Entity {
-    ARMOR_STAND.spawn_base(commands, &context).id()
+    ARMOR_STAND.spawn_base(commands, &context).insert(Health::new(ARMOR_STAND_HEALTH)).id()
 }
 
 fn spawn_pig(commands: &mut Commands, context: SpawnContext) -> Entity {
-    PIG.spawn_base(commands, &context).insert((Health::new(PIG_HEALTH), ExperienceReward::new(1, 3))).id()
+    PIG.spawn_base(commands, &context)
+        .insert((Health::new(PIG_HEALTH), ExperienceReward::new(1, 3), MobDrop::new("minecraft:porkchop", 1, 3), Passive))
+        .id()
+}
+
+fn spawn_zombie(commands: &mut Commands, context: SpawnContext) -> Entity {
+    ZOMBIE
+        .spawn_base(commands, &context)
+        .insert((
+            Health::new(ZOMBIE_HEALTH),
+            ExperienceReward::new(5, 5),
+            MobDrop::new("minecraft:rotten_flesh", 0, 2),
+            Target::default(),
+            Hostile,
+            BurnsInDaylight,
+            AttackDamage { easy: 2.0, normal: 3.0, hard: 4.5 },
+        ))
+        .id()
 }
 
 pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1.975, spawn_armor_stand)
@@ -45,6 +71,26 @@ pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
             max: f32::MAX,
         },
     ])
+    .goals(&[WANDER, LOOK_AT_PLAYER])
+    .flags(&[ActorFlags::HasGravity, ActorFlags::HasCollision, ActorFlags::Breathing, ActorFlags::CanWalk]);
+
+pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn_zombie)
+    .physics(MOB_GRAVITY, MOB_DRAG)
+    .attributes(&[
+        KindAttribute {
+            name: "minecraft:health",
+            min: 0.0,
+            value: ZOMBIE_HEALTH,
+            max: ZOMBIE_HEALTH,
+        },
+        KindAttribute {
+            name: "minecraft:movement",
+            min: 0.0,
+            value: CHASE_SPEED,
+            max: f32::MAX,
+        },
+    ])
+    .goals(&[MELEE_ATTACK, CHASE_TARGET, NEAREST_PLAYER_TARGET, WANDER, LOOK_AT_PLAYER])
     .flags(&[ActorFlags::HasGravity, ActorFlags::HasCollision, ActorFlags::Breathing, ActorFlags::CanWalk]);
 
 #[cfg(test)]
@@ -75,6 +121,20 @@ mod tests {
             dimension: 0,
         };
         kind.spawn_in_world(world, context)
+    }
+
+    #[test]
+    fn mobs_spawn_with_rewards_drops_and_health() {
+        let mut world = World::new();
+        world.insert_resource(ServerState::new());
+        let zombie = spawn(&mut world, &ZOMBIE, 1, Vec3::ZERO, Vec2::ZERO, Vec3::ZERO);
+        let zombie = world.entity(zombie);
+        assert_eq!((zombie.get::<ExperienceReward>().map(|reward| (reward.min, reward.max))), Some((5, 5)));
+        assert!(zombie.get::<MobDrop>().is_some());
+        let pig = spawn(&mut world, &PIG, 2, Vec3::ZERO, Vec2::ZERO, Vec3::ZERO);
+        assert!(world.entity(pig).get::<Passive>().is_some() && world.entity(pig).get::<MobDrop>().is_some());
+        let stand = spawn(&mut world, &ARMOR_STAND, 3, Vec3::ZERO, Vec2::ZERO, Vec3::ZERO);
+        assert!(world.entity(stand).get::<Health>().is_some());
     }
 
     #[test]

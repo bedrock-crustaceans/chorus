@@ -23,6 +23,10 @@ const CONFIG_PATH: &str = "chorus.toml";
 
 pub trait ConfigSection: Resource + Serialize + DeserializeOwned + Default {
     const NAME: &'static str;
+
+    fn validate(&self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +85,7 @@ impl Config {
 
     pub(crate) fn register<T: ConfigSection>(&mut self) -> Result<T, ConfigError> {
         let section = self.try_get::<T>()?;
+        section.validate().map_err(|message| ConfigError::Invalid { name: T::NAME.to_owned(), message })?;
         if !self.registered.iter().any(|registered| registered.name == T::NAME) {
             self.registered.push(Registered {
                 name: T::NAME,
@@ -266,5 +271,67 @@ tick_distance = 2"
         config.create_missing();
 
         assert!(config.create_at.is_none());
+    }
+
+    #[test]
+    fn network_limits_default_when_the_config_omits_them() {
+        let network = config("[network]\nport = 25565").try_get::<NetworkConfig>().unwrap();
+        let limits = NetworkLimitsConfig::default();
+
+        assert_eq!(network.limits.play, limits.play);
+        assert_eq!(network.limits.max_chat_length, limits.max_chat_length);
+        assert_eq!(network.limits.idle_timeout.get(), Some(std::time::Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn network_limits_are_read_from_the_config() {
+        let network = config("[network.limits]\nmax_chat_length = 100\nidle_timeout = false\n[network.limits.play]\npackets_per_second = 50")
+            .try_get::<NetworkConfig>()
+            .unwrap();
+
+        assert_eq!(network.limits.max_chat_length, 100);
+        assert_eq!(network.limits.idle_timeout.get(), None);
+        assert_eq!(network.limits.play.packets_per_second, 50);
+        assert_eq!(network.limits.play.packet_burst, NetworkLimitsConfig::default().play.packet_burst);
+    }
+
+    #[test]
+    fn movement_defaults_when_the_config_omits_it() {
+        let server = config("[server]\nname = \"x\"\n[server.movement]\nmax_violations = 5").try_get::<ServerConfig>().unwrap();
+
+        assert!(server.movement.enabled);
+        assert_eq!(server.movement.max_violations, 5);
+        assert_eq!(server.movement.burst_blocks, MovementConfig::default().burst_blocks);
+    }
+
+    #[test]
+    fn movement_limits_reject_nan_negative_and_zero_violations() {
+        let mut config = Config::default();
+        assert!(config.register::<ServerConfig>().is_ok());
+        assert!(
+            MovementConfig {
+                burst_blocks: f32::NAN,
+                ..MovementConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            MovementConfig {
+                burst_blocks: -1.0,
+                ..MovementConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            MovementConfig {
+                max_violations: 0,
+                ..MovementConfig::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(config.get::<ServerConfig>().movement.validate().is_ok());
     }
 }

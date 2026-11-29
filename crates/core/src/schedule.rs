@@ -52,6 +52,10 @@ impl TickClock {
         self.last_instant = Instant::now();
         self.last_overload_warning = None;
     }
+
+    pub fn next_tick_at(&self) -> Instant {
+        self.last_instant + self.remaining()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -389,6 +393,17 @@ mod tests {
 
     fn later() -> Instant {
         Instant::now() + Duration::from_secs(5)
+    }
+
+    #[test]
+    fn next_tick_deadline_counts_from_the_last_update_start() {
+        let mut clock = TickClock {
+            accumulated: Duration::from_millis(20),
+            ..TickClock::default()
+        };
+        assert_eq!(clock.next_tick_at(), clock.last_instant + Duration::from_millis(30));
+        clock.accumulated = clock.interval * 2;
+        assert_eq!(clock.next_tick_at(), clock.last_instant);
     }
 
     #[test]

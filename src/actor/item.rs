@@ -16,9 +16,10 @@ use crate::network::handler::inventory::{InventoryMessage, picked_item, resync, 
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::PLAYER_EYE_HEIGHT;
+use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{Dead, PlayerDeathMessage};
+use crate::player::health::{DamageDealtMessage, Dead, PlayerDeathMessage};
 use crate::player::inventory::PlayerInventory;
 use crate::player::tool::mining;
 use crate::registry::block_registry::BlockRegistry;
@@ -31,7 +32,7 @@ use bedrock::protocol::v662::packets::{AddItemActorPacket, TakeItemActorPacket};
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID};
 use bedrock::protocol::v975::enums::ActorEvent;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, Without, World};
+use bevy_ecs::prelude::{Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, With, Without, World};
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
 use std::f32::consts::TAU;
@@ -161,6 +162,52 @@ pub fn spawn_block_drops(
         if let Some(stack) = block_drop(&blocks, &items, msg.block_id) {
             spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), msg.position.as_vec3() + Vec3::splat(0.5), view.dimension);
         }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MobDrop {
+    pub item: &'static str,
+    pub min: u8,
+    pub max: u8,
+}
+
+impl MobDrop {
+    pub const fn new(item: &'static str, min: u8, max: u8) -> Self {
+        Self { item, min, max }
+    }
+
+    pub fn roll(&self) -> u8 {
+        if self.max <= self.min { self.min } else { rand::random_range(self.min..=self.max) }
+    }
+}
+
+type SlainDropper = (&'static Transform, &'static DimensionId, &'static MobDrop);
+type SlainMobFilter = (With<Dead>, Without<Player>, Without<Despawn>);
+
+pub fn spawn_mob_drops(
+    mut reader: MessageReader<DamageDealtMessage>,
+    mobs: Query<SlainDropper, SlainMobFilter>,
+    items: Option<Res<ItemRegistry>>,
+    mut server_state: ResMut<ServerState>,
+    mut commands: Commands,
+) {
+    let Some(items) = items else { return };
+    for dealt in reader.read() {
+        let Ok((transform, dimension, drop)) = mobs.get(dealt.entity) else { continue };
+        let count = drop.roll();
+        let Some(id) = items.get(drop.item) else { continue };
+        if count == 0 {
+            continue;
+        }
+        let stack = ItemStack {
+            id,
+            count: u16::from(count),
+            meta: 0,
+            block_runtime_id: 0,
+            data: None,
+        };
+        spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), transform.position + Vec3::new(0.0, 0.3, 0.0), dimension.0);
     }
 }
 
