@@ -2,6 +2,7 @@ use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::block_entity_component::BlockEntityComponent;
 use crate::component::furnace_component::{FurnaceComponent, FurnaceType};
+use crate::component::inventory_component::InventoryComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::support_component::SupportComponent;
@@ -14,6 +15,7 @@ pub static BLAST_FURNACE: BlockDefinition = const_block! {
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
         BlockEntityComponent::movable("BlastFurnace"),
+        InventoryComponent::furnace(),
         WindowComponent { window: WindowKind::BlastFurnace, opening: None },
         FurnaceComponent {
             kind: FurnaceType::Blast,

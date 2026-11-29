@@ -5,6 +5,7 @@ use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +16,7 @@ pub static UNLIT_REDSTONE_TORCH: BlockDefinition = const_block! {
     identifier: block_id::UNLIT_REDSTONE_TORCH,
     states: [TORCH_FACING_DIRECTION],
     components: [
+        RedstoneComponent::new(RedstoneDevice::Torch { lit: false }),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

@@ -5,6 +5,8 @@ use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::placed_by_item_component::PlacedByItemComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +17,8 @@ pub static REDSTONE_WIRE: BlockDefinition = const_block! {
     identifier: block_id::REDSTONE_WIRE,
     states: [REDSTONE_SIGNAL, REDSTONE_EAST, REDSTONE_NORTH, REDSTONE_SOUTH, REDSTONE_WEST],
     components: [
+        PlacedByItemComponent { item: "minecraft:redstone" },
+        RedstoneComponent::new(RedstoneDevice::Wire),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

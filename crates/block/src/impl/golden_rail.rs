@@ -4,6 +4,7 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +16,7 @@ pub static GOLDEN_RAIL: BlockDefinition = const_block! {
     identifier: block_id::GOLDEN_RAIL,
     states: [RAIL_DATA_BIT, RAIL_DIRECTION_6],
     components: [
+        RedstoneComponent::new(RedstoneDevice::PoweredRail { activator: false }),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

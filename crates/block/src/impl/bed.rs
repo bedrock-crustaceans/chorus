@@ -5,6 +5,7 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::placed_by_item_component::PlacedByItemComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
 use crate::state::common::{DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT};
@@ -15,6 +16,7 @@ pub static BED: BlockDefinition = const_block! {
     identifier: block_id::BED,
     states: [DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT],
     components: [
+        PlacedByItemComponent { item: "minecraft:bed" },
         BlockMechanicComponent::new(BlockMechanic::Bed),
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 1 },

@@ -3,6 +3,7 @@ use crate::block_id;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::support_component::SupportComponent;
 use crate::state::common::{LIT, POWERED_BIT};
 use crate::{const_block, const_permutation};
@@ -11,6 +12,7 @@ pub static WAXED_OXIDIZED_COPPER_BULB: BlockDefinition = const_block! {
     identifier: block_id::WAXED_OXIDIZED_COPPER_BULB,
     states: [LIT, POWERED_BIT],
     components: [
+        RedstoneComponent::new(RedstoneDevice::CopperBulb),
         MapColorComponent { r: 22, g: 126, b: 134, a: 255 },
         LightEmissionComponent { emission: 4 },
         MineableComponent::hardness(3.0),

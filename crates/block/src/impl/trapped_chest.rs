@@ -6,6 +6,7 @@ use crate::component::inventory_component::{CHEST_SLOTS, InventoryComponent, Inv
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use crate::component::placement_component::{PlacementComponent, PlacementOrientation};
 use crate::component::transparent_component::TransparentComponent;
 use crate::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
@@ -17,6 +18,7 @@ pub static TRAPPED_CHEST: BlockDefinition = const_block! {
     identifier: block_id::TRAPPED_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        NoteInstrumentComponent { instrument: Instrument::Bass },
         BlockEntityComponent::movable("Chest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Paired),
         WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid) },
