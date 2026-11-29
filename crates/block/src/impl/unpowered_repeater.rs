@@ -1,9 +1,12 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::interactable_component::InteractableComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::placed_by_item_component::PlacedByItemComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +18,9 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
     identifier: block_id::UNPOWERED_REPEATER,
     states: [MINECRAFT_CARDINAL_DIRECTION, REPEATER_DELAY],
     components: [
+        PlacedByItemComponent { item: "minecraft:repeater" },
+        RedstoneComponent::new(RedstoneDevice::Repeater { powered: false }),
+        InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },

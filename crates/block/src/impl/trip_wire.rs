@@ -4,6 +4,7 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +16,7 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
     identifier: block_id::TRIP_WIRE,
     states: [ATTACHED_BIT, DISARMED_BIT, POWERED_BIT, SUSPENDED_BIT, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        RedstoneComponent::new(RedstoneDevice::Tripwire),
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },

@@ -111,10 +111,7 @@ pub fn placeable_block(stack: &ItemStack, registry: &BlockRegistry, items: &Item
     if stack.block_runtime_id != 0 {
         return Some(stack.block_runtime_id);
     }
-    items
-        .identifier(stack.id)
-        .filter(|identifier| *identifier == block_id::BED)
-        .and_then(|identifier| registry.get_block_id(identifier))
+    items.identifier(stack.id).and_then(|identifier| registry.block_for_item(identifier))
 }
 
 fn is_passable(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {

@@ -2,6 +2,7 @@ use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use crate::component::support_component::SupportComponent;
 use crate::const_block;
 use crate::state::common::{DEPRECATED, PILLAR_AXIS};
@@ -10,6 +11,7 @@ pub static BONE_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::BONE_BLOCK,
     states: [DEPRECATED, PILLAR_AXIS],
     components: [
+        NoteInstrumentComponent { instrument: Instrument::Xylophone },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         MineableComponent::hardness(2.0),
         SupportComponent::ALL,

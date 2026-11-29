@@ -19,6 +19,6 @@ impl Plane {
 
     pub fn get_random_face(&self) -> BlockFace {
         let faces = self.get_faces();
-        faces[rand::rng().random_range(0..faces.len() - 1)].clone()
+        faces[rand::rng().random_range(0..faces.len() - 1)]
     }
 }

@@ -4,6 +4,7 @@ use crate::component::block_component::BlockComponent;
 use crate::component::block_components::BlockComponents;
 use crate::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
 use crate::component::light_emission_component::{DEFAULT_LIGHT_EMISSION, LightEmissionComponent};
+use crate::component::placed_by_item_component::PlacedByItemComponent;
 use crate::r#impl::DEFINITIONS;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use atomicow::CowArc;
@@ -25,6 +26,7 @@ pub struct BlockRegistry {
 
     permutations: Arc<PermutationTable>,
     components: FxHashMap<i32, BlockComponents>,
+    item_blocks: FxHashMap<&'static str, i32>,
 }
 
 impl Default for BlockRegistry {
@@ -43,6 +45,7 @@ impl BlockRegistry {
 
             permutations: Arc::new(PermutationTable::default()),
             components: FxHashMap::default(),
+            item_blocks: FxHashMap::default(),
         }
     }
 
@@ -69,6 +72,9 @@ impl BlockRegistry {
         let (default, permutations, components) = definition.generate();
 
         self.default_hash.insert(definition.identifier.clone(), default);
+        if let Some(placed) = components.get(&default).and_then(|components| components.get::<PlacedByItemComponent>()) {
+            self.item_blocks.insert(placed.item, default);
+        }
 
         let indexed_hashes: HashMap<(CowArc<'static, str>, u16), i32> = permutations.iter().map(|(hash, p)| ((definition.identifier.clone(), p.get_index()), *hash)).collect();
 
@@ -134,16 +140,20 @@ impl BlockRegistry {
         let index = BlockPermutation::compute_index(&values, definition.states.as_ref());
         self.indexed_hash.get(&(definition.identifier.clone(), index)).copied()
     }
+    pub fn block_for_item(&self, item: &str) -> Option<i32> {
+        self.item_blocks.get(item).copied()
+    }
+
+    pub fn get_components(&self, hash: i32) -> Option<&BlockComponents> {
+        self.components.get(&hash)
+    }
+
     pub fn component<T: BlockComponent>(&self, hash: i32) -> Option<&T> {
         self.components.get(&hash)?.get::<T>()
     }
 
     pub fn has_component<T: BlockComponent>(&self, hash: i32) -> bool {
         self.components.get(&hash).is_some_and(|components| components.contains::<T>())
-    }
-
-    pub fn get_components(&self, hash: i32) -> Option<&BlockComponents> {
-        self.components.get(&hash)
     }
 
     pub fn light_dampening(&self, hash: i32) -> i32 {

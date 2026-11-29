@@ -1,9 +1,12 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::interactable_component::InteractableComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
+use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
 use crate::state::common::REDSTONE_SIGNAL;
@@ -13,6 +16,9 @@ pub static DAYLIGHT_DETECTOR: BlockDefinition = const_block! {
     identifier: block_id::DAYLIGHT_DETECTOR,
     states: [REDSTONE_SIGNAL],
     components: [
+        RedstoneComponent::new(RedstoneDevice::DaylightDetector { inverted: false }),
+        InteractableComponent::always(),
+        SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },

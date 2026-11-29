@@ -6,6 +6,7 @@ use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -16,6 +17,7 @@ pub static REDSTONE_TORCH: BlockDefinition = const_block! {
     identifier: block_id::REDSTONE_TORCH,
     states: [TORCH_FACING_DIRECTION],
     components: [
+        RedstoneComponent::new(RedstoneDevice::Torch { lit: true }),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

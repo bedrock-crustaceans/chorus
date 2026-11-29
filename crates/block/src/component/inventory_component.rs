@@ -34,9 +34,32 @@ pub struct InventoryComponent {
     pub sharing: InventorySharing,
 }
 
+const FURNACE_ACCESS: &[SlotAccess] = &[
+    SlotAccess::Insert {
+        from: InsertFrom::Above,
+        role: ItemRole::Smeltable,
+    },
+    SlotAccess::Insert {
+        from: InsertFrom::Beside,
+        role: ItemRole::Fuel,
+    },
+    SlotAccess::Extract,
+];
+
+pub const HOPPER_SLOTS: u8 = 5;
+pub const DISPENSER_SLOTS: u8 = 9;
+
 impl InventoryComponent {
     pub const fn storage(slots: u8, sharing: InventorySharing) -> Self {
         Self { slots, access: &[], sharing }
+    }
+
+    pub const fn furnace() -> Self {
+        Self {
+            slots: FURNACE_ACCESS.len() as u8,
+            access: FURNACE_ACCESS,
+            sharing: InventorySharing::Own,
+        }
     }
 }
 

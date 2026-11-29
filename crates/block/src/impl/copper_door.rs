@@ -1,10 +1,13 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::interactable_component::InteractableComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
+use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::state::common::{DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT};
 use crate::{const_block, const_permutation};
@@ -14,6 +17,9 @@ pub static COPPER_DOOR: BlockDefinition = const_block! {
     identifier: block_id::COPPER_DOOR,
     states: [DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT],
     components: [
+        RedstoneComponent::new(RedstoneDevice::Door),
+        InteractableComponent::always(),
+        SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         LightDampeningComponent { dampening: 0 },

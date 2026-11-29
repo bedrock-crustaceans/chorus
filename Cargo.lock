@@ -1551,6 +1551,7 @@ dependencies = [
  "libc",
  "nbtx",
  "rand",
+ "rustc-hash 2.1.3",
  "semver",
  "serde",
  "serde_json",

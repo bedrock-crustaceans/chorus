@@ -14,6 +14,7 @@ pub mod chunks;
 pub mod container;
 pub mod fluid;
 pub mod furnace;
+pub mod interaction;
 pub mod tick_area;
 pub mod time;
 pub mod weather;
@@ -38,6 +39,8 @@ impl Plugin for WorldPlugin {
         ))
         .add_message::<block::BlockActionMessage>()
         .add_message::<block::BlockEditRejected>()
+        .add_message::<block::BlockDestroyedMessage>()
+        .add_message::<interaction::BlockUseMessage>()
         .init_resource::<chunks::ChunkSerializer>()
         .add_systems(Tick, (tick_area::update_tick_areas, behavior::run_scheduled_ticks).chain().in_set(GameSet::Ticks))
         .add_systems(

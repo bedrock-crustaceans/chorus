@@ -3,11 +3,11 @@ use crate::math::enums::axis::Axis;
 use crate::math::enums::axis_direction::AxisDirection;
 use crate::math::enums::compass_rose_direction::CompassRoseDirection;
 use crate::math::enums::plane::Plane;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 use strum_macros::{Display, EnumString, VariantNames};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, EnumString, VariantNames, Display)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, EnumString, VariantNames, Display)]
 #[strum(serialize_all = "snake_case")]
 pub enum BlockFace {
     Down,
@@ -19,6 +19,66 @@ pub enum BlockFace {
 }
 
 impl BlockFace {
+    pub const ALL: [BlockFace; 6] = [BlockFace::Down, BlockFace::Up, BlockFace::North, BlockFace::South, BlockFace::West, BlockFace::East];
+    pub const HORIZONTAL: [BlockFace; 4] = [BlockFace::North, BlockFace::East, BlockFace::South, BlockFace::West];
+
+    pub const fn offset(self) -> IVec3 {
+        match self {
+            BlockFace::Down => IVec3::NEG_Y,
+            BlockFace::Up => IVec3::Y,
+            BlockFace::North => IVec3::NEG_Z,
+            BlockFace::South => IVec3::Z,
+            BlockFace::West => IVec3::NEG_X,
+            BlockFace::East => IVec3::X,
+        }
+    }
+
+    pub fn step(self, position: IVec3) -> IVec3 {
+        position + self.offset()
+    }
+
+    pub const fn is_horizontal(self) -> bool {
+        !matches!(self, BlockFace::Down | BlockFace::Up)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            BlockFace::Down => "down",
+            BlockFace::Up => "up",
+            BlockFace::North => "north",
+            BlockFace::South => "south",
+            BlockFace::West => "west",
+            BlockFace::East => "east",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<BlockFace> {
+        match name {
+            "top" => Some(BlockFace::Up),
+            other => other.parse().ok(),
+        }
+    }
+
+    pub fn from_yaw(yaw: f32) -> BlockFace {
+        match ((yaw / 90.0).round() as i32).rem_euclid(4) {
+            0 => BlockFace::South,
+            1 => BlockFace::West,
+            2 => BlockFace::North,
+            _ => BlockFace::East,
+        }
+    }
+
+    pub fn from_pitch_and_yaw(pitch: f32, yaw: f32) -> BlockFace {
+        const STEEP: f32 = 45.0;
+        if pitch > STEEP {
+            BlockFace::Down
+        } else if pitch < -STEEP {
+            BlockFace::Up
+        } else {
+            BlockFace::from_yaw(yaw)
+        }
+    }
+
     pub fn get_index(&self) -> usize {
         match self {
             BlockFace::Down => 0,
@@ -138,7 +198,7 @@ impl BlockFace {
             BlockFace::South => BlockFace::West,
             BlockFace::West => BlockFace::North,
             BlockFace::East => BlockFace::South,
-            _ => self.clone(),
+            _ => *self,
         }
     }
 
@@ -148,7 +208,7 @@ impl BlockFace {
             BlockFace::South => BlockFace::East,
             BlockFace::West => BlockFace::South,
             BlockFace::East => BlockFace::North,
-            _ => self.clone(),
+            _ => *self,
         }
     }
 
@@ -166,12 +226,12 @@ impl BlockFace {
         let mut block_faces: HashSet<BlockFace> = HashSet::new();
         if self.get_axis().is_vertical() {
             Plane::Horizontal.get_faces().iter().for_each(|face| {
-                block_faces.insert(face.clone());
+                block_faces.insert(*face);
             });
             return block_faces;
         }
         Plane::Vertical.get_faces().iter().for_each(|face| {
-            block_faces.insert(face.clone());
+            block_faces.insert(*face);
         });
 
         let edge_axis = if self.get_axis() == Axis::X { Axis::Z } else { Axis::X };

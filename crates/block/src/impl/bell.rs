@@ -4,6 +4,7 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::transparent_component::TransparentComponent;
 use crate::state::common::{ATTACHMENT, DIRECTION, TOGGLE_BIT};
 use crate::tick::vanilla::liquid;
@@ -14,6 +15,7 @@ pub static BELL: BlockDefinition = const_block! {
     identifier: block_id::BELL,
     states: [ATTACHMENT, DIRECTION, TOGGLE_BIT],
     components: [
+        RedstoneComponent::new(RedstoneDevice::Bell),
         TransparentComponent { transparent: true },
         MapColorComponent { r: 250, g: 238, b: 77, a: 255 },
         LightDampeningComponent { dampening: 0 },
