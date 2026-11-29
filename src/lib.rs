@@ -1,4 +1,4 @@
-use crate::core::config::{AppConfigExt, ConfigPlugin, LevelConfig, LogConfig, NetworkConfig, PackConfig, PermissionConfig, ServerConfig};
+use crate::core::config::{AppConfigExt, ConfigPlugin, LevelConfig, LogConfig, NetworkConfig, PackConfig, PermissionConfig, RedstoneConfig, ServerConfig};
 use bevy_app::{App, AppExit, Plugin, PluginsState, PreStartup, RunFixedMainLoop, TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy};
 use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule};
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ pub mod format;
 pub mod logger;
 pub mod network;
 pub mod player;
+pub mod redstone;
 pub mod registry;
 pub mod resource;
 pub mod schedule;
@@ -193,6 +194,7 @@ pub struct ChorusPlugin {
     pub config: Option<Config>,
     pub schedule_driver: bool,
     pub console: bool,
+    pub redstone: bool,
 }
 
 impl Default for ChorusPlugin {
@@ -201,6 +203,7 @@ impl Default for ChorusPlugin {
             config: None,
             schedule_driver: true,
             console: true,
+            redstone: true,
         }
     }
 }
@@ -219,6 +222,11 @@ impl ChorusPlugin {
 
     pub fn with_config(mut self, config: Config) -> Self {
         self.config = Some(config);
+        self
+    }
+
+    pub fn without_redstone(mut self) -> Self {
+        self.redstone = false;
         self
     }
 }
@@ -251,7 +259,8 @@ impl Plugin for ChorusPlugin {
             .init_config::<LevelConfig>()
             .init_config::<PackConfig>()
             .init_config::<LogConfig>()
-            .init_config::<PermissionConfig>();
+            .init_config::<PermissionConfig>()
+            .init_config::<RedstoneConfig>();
 
         app.init_resource::<ShutdownState>();
 
@@ -280,6 +289,10 @@ impl Plugin for ChorusPlugin {
         }
 
         app.add_systems(PreStartup, setup_logger).add_plugins(Server);
+
+        if self.redstone {
+            app.add_plugins(redstone::RedstonePlugin);
+        }
 
         app.add_plugins(chorus_nethernet::NetherNetPlugin);
 

@@ -23,6 +23,7 @@ const CREATIVE_ITEMS: &str = include_str!("../resources/creative_items.json");
 const ITEM_COMPONENTS: &[u8] = include_bytes!("../resources/item_components.nbt");
 const RECIPES: &str = include_str!("../resources/recipes.json");
 const SMELTING: &str = include_str!("../resources/smelting.json");
+const RECORDS: &str = include_str!("../resources/records.json");
 
 #[derive(Deserialize)]
 struct ItemPalette {
@@ -88,6 +89,7 @@ pub struct ItemRegistry {
 
     recipes: Vec<Recipe>,
     smelting: SmeltingTable,
+    records: HashMap<String, u8>,
 }
 
 #[derive(Default)]
@@ -121,6 +123,7 @@ impl ItemRegistry {
         registry.load_creative();
         registry.load_recipes();
         registry.load_smelting();
+        registry.load_records();
 
         info!(
             "registered {} items, {} creative entries, {} recipes",
@@ -224,6 +227,13 @@ impl ItemRegistry {
             .rev()
             .map(|content| (content.item_instance.id as i16, content.item_instance.block_runtime_id))
             .collect()
+    }
+
+    fn load_records(&mut self) {
+        match serde_json::from_str(RECORDS) {
+            Ok(records) => self.records = records,
+            Err(err) => warn!("failed to read the records: {err}"),
+        }
     }
 
     fn load_smelting(&mut self) {
@@ -361,6 +371,10 @@ impl ItemRegistry {
         &self.recipes
     }
 
+    pub fn record_signal(&self, identifier: &str) -> Option<u8> {
+        self.records.get(identifier).copied()
+    }
+
     pub fn recipe(&self, network_id: u32) -> Option<&Recipe> {
         self.recipes.get(network_id.checked_sub(1)? as usize)
     }
@@ -428,6 +442,7 @@ mod tests {
         registry.load_creative();
         registry.load_recipes();
         registry.load_smelting();
+        registry.load_records();
         registry
     }
 

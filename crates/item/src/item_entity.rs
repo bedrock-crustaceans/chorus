@@ -87,6 +87,10 @@ impl ItemEntity {
         self.stack.clone()
     }
 
+    pub fn take(&mut self, amount: u16) {
+        self.stack.count = self.stack.count.saturating_sub(amount);
+    }
+
     pub fn tick_pickup_delay(&mut self) {
         self.pickup_delay = self.pickup_delay.saturating_sub(1);
     }

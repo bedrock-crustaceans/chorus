@@ -609,6 +609,22 @@ impl Dimension {
         scheduled
     }
 
+    pub fn schedule_tick_with_priority(&mut self, pos: glam::IVec3, delay: u64, priority: i8) -> bool {
+        let scheduled = self.ticks.schedule_with_priority(pos, delay, priority);
+        if scheduled && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) {
+            Arc::make_mut(chunk).mark_dirty();
+        }
+        scheduled
+    }
+
+    pub fn is_tick_scheduled(&self, pos: glam::IVec3) -> bool {
+        self.ticks.is_scheduled(pos)
+    }
+
+    pub fn due_ticks(&self) -> impl Iterator<Item = crate::tick::ScheduledTick> + '_ {
+        (0..self.ticks.due_len()).filter_map(|index| self.ticks.due_at(index))
+    }
+
     pub fn pending_ticks(&self) -> usize {
         self.ticks.len()
     }
