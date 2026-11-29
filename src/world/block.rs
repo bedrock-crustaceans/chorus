@@ -22,8 +22,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
-use crate::world::container::{OpenContainerRequest, is_container};
-use crate::world::furnace::{OpenFurnaceRequest, is_furnace};
+use crate::world::window::{OpenWindowRequest, has_window};
 use crate::world::workbench::{OpenWorkbenchRequest, is_workbench};
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
@@ -324,9 +323,8 @@ pub struct BlockActionParams<'w, 's> {
     commands: Commands<'w, 's>,
     event_writer: MessageWriter<'w, LevelEventMessage>,
     rejected: MessageWriter<'w, BlockEditRejected>,
-    open_requests: MessageWriter<'w, OpenContainerRequest>,
     workbench_requests: MessageWriter<'w, OpenWorkbenchRequest>,
-    furnace_requests: MessageWriter<'w, OpenFurnaceRequest>,
+    window_requests: MessageWriter<'w, OpenWindowRequest>,
     sleep_requests: MessageWriter<'w, SleepRequest>,
 }
 
@@ -340,9 +338,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut commands,
         mut event_writer,
         mut rejected,
-        mut open_requests,
         mut workbench_requests,
-        mut furnace_requests,
+        mut window_requests,
         mut sleep_requests,
     } = params;
     for action in action_reader.read() {
@@ -356,14 +353,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
         if matches!(action.action, PlayerActionType::StartItemUseOn) && gamemode.allows_interaction() {
             let clicked = level.get_block(dimension, action.position.x, action.position.y, action.position.z, 0);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
-            if !places_instead && clicked.is_some_and(|block| is_container(&registry, block)) {
-                open_requests.write(OpenContainerRequest {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                });
-                continue;
-            }
             if !places_instead && clicked.is_some_and(|block| is_workbench(&registry, block)) {
                 workbench_requests.write(OpenWorkbenchRequest {
                     entity: action.entity,
@@ -372,8 +361,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 });
                 continue;
             }
-            if !places_instead && clicked.is_some_and(|block| is_furnace(&registry, block)) {
-                furnace_requests.write(OpenFurnaceRequest {
+            if !places_instead && clicked.is_some_and(|block| has_window(&registry, block)) {
+                window_requests.write(OpenWindowRequest {
                     entity: action.entity,
                     dimension,
                     position: action.position,

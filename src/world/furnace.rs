@@ -1,45 +1,26 @@
-use crate::Tick;
-use crate::actor::item::spawn_item;
+use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::furnace_component::{FurnaceComponent, FurnaceType};
+use crate::block::component::window_component::WindowKind;
 use crate::block::state::block_state::BlockState;
-use crate::entity::components::actor_id::ActorId;
-use crate::entity::components::transform::Transform;
-use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
 use crate::item::smelting::{SmeltGroup, SmeltingTable};
-use crate::level::BlockUpdatedMessage;
-use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::InventoryMessage;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
-use crate::player::chunk_view::ChunkView;
-use crate::player::health::Dead;
 use crate::player::inventory::Inventory;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
-use crate::server::ServerState;
-use crate::world::block::BlockBreakMessage;
-use crate::world::container::{ContainerKey, OpenContainer, within_reach};
-use crate::world::workbench::OpenWorkbench;
+use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState};
+use crate::world::window::{WindowBehavior, WindowBehaviors};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::{ContainerOpenPacket, ContainerSetDataPacket};
-use bedrock::protocol::v662::types::ActorUniqueID;
-use bedrock::protocol::v685::packets::ContainerClosePacket;
+use bedrock::protocol::v662::packets::ContainerSetDataPacket;
 use bedrock::protocol::v729::types::FullContainerName;
-use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource};
-use bevy_ecs::system::SystemParam;
-use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet};
+use std::any::Any;
+use std::sync::Arc;
 
 pub const FURNACE_WINDOW: ContainerID = ContainerID(4);
 pub const FURNACE_SLOTS: usize = 3;
@@ -47,8 +28,7 @@ pub const INPUT_SLOT: usize = 0;
 pub const FUEL_SLOT: usize = 1;
 pub const OUTPUT_SLOT: usize = 2;
 
-const SCAN_INTERVAL_TICKS: u32 = 20;
-const PERSIST_INTERVAL_TICKS: u32 = 20;
+const FURNACE_ENTITY_IDS: [&str; 3] = ["Furnace", "BlastFurnace", "Smoker"];
 
 const DATA_COOK_TIME: i32 = 0;
 const DATA_BURN_TIME: i32 = 1;
@@ -67,14 +47,6 @@ impl FurnaceKind {
             FurnaceType::Furnace => Self::Furnace,
             FurnaceType::Blast => Self::BlastFurnace,
             FurnaceType::Smoker => Self::Smoker,
-        }
-    }
-
-    pub fn entity_id(self) -> &'static str {
-        match self {
-            Self::Furnace => "Furnace",
-            Self::BlastFurnace => "BlastFurnace",
-            Self::Smoker => "Smoker",
         }
     }
 
@@ -135,17 +107,6 @@ pub fn furnace_block_id(blocks: &BlockRegistry, kind: FurnaceKind, lit: bool) ->
         .and_then(|component| blocks.get_block_id(component.identifier(lit)))
 }
 
-pub fn is_furnace(blocks: &BlockRegistry, block_id: i32) -> bool {
-    furnace_block(blocks, block_id).is_some()
-}
-
-fn furnace_at(level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3) -> Option<FurnaceKind> {
-    level
-        .get_block(dimension, position.x, position.y, position.z, 0)
-        .and_then(|block| furnace_block(blocks, block))
-        .map(|(kind, _)| kind)
-}
-
 fn block_variant(blocks: &BlockRegistry, block_id: i32, lit: bool) -> Option<i32> {
     let identifier = blocks.component::<FurnaceComponent>(block_id)?.identifier(lit);
     let permutation = blocks.get_permutation(block_id)?;
@@ -160,12 +121,6 @@ pub fn accepts(kind: FurnaceKind, table: &SmeltingTable, slot: usize, stack: &It
         FUEL_SLOT => table.fuel(stack.id).is_some(),
         _ => false,
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FurnaceChange {
-    pub items: bool,
-    pub progress: bool,
 }
 
 #[derive(Clone)]
@@ -249,7 +204,7 @@ impl FurnaceState {
         self.slots.set(OUTPUT_SLOT, produced);
     }
 
-    pub fn tick(&mut self, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> FurnaceChange {
+    pub fn advance(&mut self, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> BlockEntityChanges {
         let before = (self.burn_time, self.burn_duration, self.cook_time);
         let mut items = false;
         self.burn_time = (self.burn_time - 1).max(0);
@@ -284,76 +239,14 @@ impl FurnaceState {
             self.burn_duration = 0;
         }
 
-        FurnaceChange {
+        BlockEntityChanges {
             items,
             progress: before != (self.burn_time, self.burn_duration, self.cook_time),
         }
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OpenFurnace {
-    pub window: ContainerID,
-    pub dimension: i32,
-    pub position: IVec3,
-    pub kind: FurnaceKind,
-}
-
-impl OpenFurnace {
-    pub fn key(&self) -> ContainerKey {
-        ContainerKey::Block(self.dimension, self.position)
-    }
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct OpenFurnaceRequest {
-    pub entity: Entity,
-    pub dimension: i32,
-    pub position: IVec3,
-}
-
-#[derive(Resource, Default)]
-pub struct FurnaceStore {
-    furnaces: HashMap<ContainerKey, FurnaceState>,
-    edited: Vec<(ContainerKey, Entity)>,
-    cursors: HashMap<i32, u64>,
-    ticks: u32,
-}
-
-impl FurnaceStore {
-    pub fn get(&self, key: &ContainerKey) -> Option<&FurnaceState> {
-        self.furnaces.get(key)
-    }
-
-    pub fn inventory_mut(&mut self, key: &ContainerKey) -> Option<&mut Inventory> {
-        self.furnaces.get_mut(key).map(|furnace| &mut furnace.slots)
-    }
-
-    pub fn mark_edited(&mut self, key: ContainerKey, by: Entity) {
-        self.edited.push((key, by));
-    }
-
-    #[cfg(test)]
-    pub fn forget_known_chunks(&mut self) {
-        self.cursors.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.furnaces.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.furnaces.is_empty()
-    }
-}
-
-pub fn furnace_to_nbt(position: IVec3, kind: FurnaceKind, state: &FurnaceState, items: &ItemRegistry, blocks: &BlockRegistry) -> nbtx::Value {
-    let mut tag = nbtx::Compound::new();
-    tag.insert("id".into(), nbtx::Value::String(kind.entity_id().into()));
-    tag.insert("x".into(), nbtx::Value::Int(position.x));
-    tag.insert("y".into(), nbtx::Value::Int(position.y));
-    tag.insert("z".into(), nbtx::Value::Int(position.z));
-    tag.insert("isMovable".into(), nbtx::Value::Byte(1));
+pub fn furnace_to_nbt(mut tag: nbtx::Compound, state: &FurnaceState, items: &ItemRegistry, blocks: &BlockRegistry) -> nbtx::Value {
     tag.insert("BurnTime".into(), nbtx::Value::Short(state.burn_time));
     tag.insert("BurnDuration".into(), nbtx::Value::Short(state.burn_duration));
     tag.insert("CookTime".into(), nbtx::Value::Short(state.cook_time));
@@ -365,13 +258,6 @@ fn short_of(tag: &nbtx::Compound, key: &str) -> i16 {
     match tag.get(key.as_bytes()) {
         Some(nbtx::Value::Short(value)) => (*value).max(0),
         _ => 0,
-    }
-}
-
-fn int_of(tag: &nbtx::Compound, key: &str) -> Option<i32> {
-    match tag.get(key.as_bytes()) {
-        Some(nbtx::Value::Int(value)) => Some(*value),
-        _ => None,
     }
 }
 
@@ -387,340 +273,132 @@ pub fn furnace_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) 
     state
 }
 
-fn load_furnace(level: &Level, items: &ItemRegistry, dimension: i32, position: IVec3) -> FurnaceState {
-    level
-        .dimension(dimension)
-        .and_then(|dimension| dimension.get_block_entity(position.x, position.y, position.z))
-        .map_or_else(FurnaceState::new, |nbt| furnace_from_nbt(nbt, items, level))
-}
+impl BlockEntityState for FurnaceState {
+    fn tick(&mut self, ctx: &BlockEntityContext) -> BlockEntityOutcome {
+        let Some((kind, lit_block)) = furnace_block(ctx.blocks, ctx.block_id) else {
+            return BlockEntityOutcome::default();
+        };
+        let changed = self.advance(kind, ctx.items.smelting(), &|id| ctx.items.max_stack_size(id));
+        let replace_block = (self.is_lit() != lit_block).then(|| block_variant(ctx.blocks, ctx.block_id, self.is_lit())).flatten();
+        BlockEntityOutcome {
+            dirty: changed.items,
+            replace_block,
+            changed,
+        }
+    }
 
-fn save_furnace(level: &mut Level, blocks: &BlockRegistry, items: &ItemRegistry, key: ContainerKey, kind: FurnaceKind, state: &FurnaceState) {
-    let ContainerKey::Block(dimension, position) = key else { return };
-    if let Some(dimension) = level.dimension_mut(dimension) {
-        dimension.set_block_entity(position.x, position.y, position.z, furnace_to_nbt(position, kind, state, items, blocks));
+    fn is_active(&self) -> bool {
+        self.is_lit()
+    }
+
+    fn to_nbt(&self, ctx: &BlockEntityContext) -> nbtx::Value {
+        let base = ctx
+            .blocks
+            .component::<BlockEntityComponent>(ctx.block_id)
+            .map_or_else(nbtx::Compound::new, |component| component.base_tag(ctx.position.x, ctx.position.y, ctx.position.z));
+        furnace_to_nbt(base, self, ctx.items, ctx.blocks)
+    }
+
+    fn drops(&self) -> Vec<ItemStack> {
+        self.slots.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect()
+    }
+
+    fn inventory(&self) -> Option<&Inventory> {
+        Some(&self.slots)
+    }
+
+    fn inventory_mut(&mut self) -> Option<&mut Inventory> {
+        Some(&mut self.slots)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
     }
 }
 
-fn slot_packet(session: &mut Session, window: ContainerID, kind: FurnaceKind, state: &FurnaceState, slot: usize) {
-    let Some(container) = kind.slot_container(slot) else { return };
-    let item = state.stack(slot);
-    session.send(BedrockProtocol::InventorySlotPacket(
+pub struct FurnaceBehavior;
+
+impl BlockEntityBehavior for FurnaceBehavior {
+    fn activation(&self) -> Activation {
+        Activation::WhileActive
+    }
+
+    fn create(&self, nbt: Option<&nbtx::Value>, ctx: &BlockEntityContext) -> Box<dyn BlockEntityState> {
+        Box::new(nbt.map_or_else(FurnaceState::new, |nbt| furnace_from_nbt(nbt, ctx.items, ctx.level)))
+    }
+
+    fn nbt_is_active(&self, nbt: &nbtx::Value) -> bool {
+        matches!(nbt, nbtx::Value::Compound(tag) if short_of(tag, "BurnTime") > 0)
+    }
+}
+
+fn slot_packet(window: ContainerID, kind: FurnaceKind, inventory: &Inventory, slot: usize) -> Option<BedrockProtocol> {
+    let container = kind.slot_container(slot)?;
+    let item = inventory.get(slot).cloned().unwrap_or_else(ItemStack::air);
+    Some(BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: window.0 as u32,
             slot: slot as u32,
             container_name_data: Some(FullContainerName { container, dynamic_id: None }),
             storage_item: Some(ItemStack::air().to_descriptor(None)),
-            item: item.to_descriptor((!item.is_empty()).then(|| state.slots.stack_id(slot))),
+            item: item.to_descriptor((!item.is_empty()).then(|| inventory.stack_id(slot))),
         }
         .into(),
-    ));
+    ))
 }
 
-pub fn send_furnace_slots(session: &mut Session, window: ContainerID, kind: FurnaceKind, state: &FurnaceState) {
-    for slot in INPUT_SLOT..FURNACE_SLOTS {
-        slot_packet(session, window, kind, state, slot);
+pub struct FurnaceWindow {
+    kind: FurnaceKind,
+}
+
+impl FurnaceWindow {
+    pub const fn new(kind: FurnaceKind) -> Self {
+        Self { kind }
     }
 }
 
-fn send_furnace_data(session: &mut Session, window: ContainerID, state: &FurnaceState) {
-    for (id, value) in [(DATA_COOK_TIME, state.cook_time), (DATA_BURN_TIME, state.burn_time), (DATA_BURN_DURATION, state.burn_duration)] {
-        session.send(BedrockProtocol::ContainerSetDataPacket(
-            ContainerSetDataPacket {
-                container_id: window,
-                id,
-                value: i32::from(value),
-            }
-            .into(),
-        ));
+impl WindowBehavior for FurnaceWindow {
+    fn window_id(&self) -> ContainerID {
+        FURNACE_WINDOW
     }
-}
 
-pub fn send_furnace_open(session: &mut Session, actor: &ActorId, open: &OpenFurnace, state: &FurnaceState) {
-    session.send(BedrockProtocol::ContainerOpenPacket(
-        ContainerOpenPacket {
-            container_id: open.window,
-            container_type: open.kind.container_type(),
-            position: NetworkBlockPosition {
-                x: open.position.x,
-                y: open.position.y,
-                z: open.position.z,
-            },
-            target_actor_id: ActorUniqueID(actor.unique_id),
-        }
-        .into(),
-    ));
-    send_furnace_slots(session, open.window, open.kind, state);
-    send_furnace_data(session, open.window, state);
-}
+    fn container_type(&self) -> ContainerType {
+        self.kind.container_type()
+    }
 
-type Opening = (
-    Entity,
-    &'static mut Session,
-    &'static Transform,
-    &'static ChunkView,
-    &'static ActorId,
-    Has<Dead>,
-    Has<OpenContainer>,
-    Has<OpenWorkbench>,
-    Has<OpenFurnace>,
-);
+    fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
+        self.kind.slot_of(container, slot)
+    }
 
-#[derive(SystemParam)]
-pub struct OpenFurnacesParams<'w, 's> {
-    requests: MessageReader<'w, 's, OpenFurnaceRequest>,
-    level: Res<'w, Level>,
-    blocks: Res<'w, BlockRegistry>,
-    items: Res<'w, ItemRegistry>,
-    store: ResMut<'w, FurnaceStore>,
-    players: Query<'w, 's, Opening>,
-    commands: Commands<'w, 's>,
-    inventory_writer: MessageWriter<'w, InventoryMessage>,
-}
+    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool {
+        accepts(self.kind, items.smelting(), slot, stack)
+    }
 
-pub fn open_furnaces(params: OpenFurnacesParams) {
-    let OpenFurnacesParams {
-        mut requests,
-        level,
-        blocks,
-        items,
-        mut store,
-        mut players,
-        mut commands,
-        mut inventory_writer,
-    } = params;
-    for request in requests.read() {
-        let Ok((entity, mut session, transform, view, actor, dead, chest_open, workbench_open, furnace_open)) = players.get_mut(request.entity) else {
-            continue;
+    fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
+        (INPUT_SLOT..FURNACE_SLOTS).filter_map(|slot| slot_packet(window, self.kind, inventory, slot)).collect()
+    }
+
+    fn data_packets(&self, window: ContainerID, state: &dyn BlockEntityState) -> Vec<BedrockProtocol> {
+        let Some(furnace) = state.as_any().downcast_ref::<FurnaceState>() else {
+            return Vec::new();
         };
-        let (dimension, position) = (request.dimension, request.position);
-        let kind = furnace_at(&level, &blocks, dimension, position);
-        let valid = !dead && !chest_open && !workbench_open && !furnace_open && session.get_state() == SessionState::Play && view.dimension == dimension && within_reach(transform, position);
-        let Some(kind) = kind.filter(|_| valid) else {
-            continue;
-        };
-
-        let open = OpenFurnace {
-            window: FURNACE_WINDOW,
-            dimension,
-            position,
-            kind,
-        };
-        let state = store.furnaces.entry(open.key()).or_insert_with(|| load_furnace(&level, &items, dimension, position));
-        send_furnace_open(&mut session, actor, &open, state);
-        commands.entity(entity).insert(open);
-        inventory_writer.write(InventoryMessage::Opened {
-            entity,
-            container_id: open.window.0 as u32,
-        });
-    }
-}
-
-type FurnaceViewer = (Entity, &'static mut Session, &'static Transform, &'static ChunkView, Has<Dead>, &'static OpenFurnace);
-
-pub fn close_unreachable_furnaces(mut players: Query<FurnaceViewer>, level: Res<Level>, blocks: Res<BlockRegistry>, mut commands: Commands, mut inventory_writer: MessageWriter<InventoryMessage>) {
-    for (entity, mut session, transform, view, dead, open) in &mut players {
-        let reachable = !dead && view.dimension == open.dimension && within_reach(transform, open.position) && furnace_at(&level, &blocks, open.dimension, open.position) == Some(open.kind);
-        if reachable {
-            continue;
-        }
-
-        session.send(BedrockProtocol::ContainerClosePacket(
-            ContainerClosePacket {
-                container_id: open.window,
-                container_type: open.kind.container_type(),
-                server_initiated_close: true,
-            }
-            .into(),
-        ));
-        commands.entity(entity).remove::<OpenFurnace>();
-        inventory_writer.write(InventoryMessage::Closed {
-            entity,
-            container_id: open.window.0 as u32,
-        });
-    }
-}
-
-#[derive(SystemParam)]
-pub struct DropBrokenFurnacesParams<'w, 's> {
-    reader: MessageReader<'w, 's, BlockBreakMessage>,
-    views: Query<'w, 's, &'static ChunkView>,
-    blocks: Res<'w, BlockRegistry>,
-    items: Res<'w, ItemRegistry>,
-    store: ResMut<'w, FurnaceStore>,
-    level: ResMut<'w, Level>,
-    server_state: ResMut<'w, ServerState>,
-    commands: Commands<'w, 's>,
-}
-
-pub fn drop_broken_furnaces(params: DropBrokenFurnacesParams) {
-    let DropBrokenFurnacesParams {
-        mut reader,
-        views,
-        blocks,
-        items,
-        mut store,
-        mut level,
-        mut server_state,
-        mut commands,
-    } = params;
-    for message in reader.read() {
-        if !is_furnace(&blocks, message.block_id) {
-            continue;
-        }
-        let Ok(view) = views.get(message.entity) else { continue };
-        let (dimension, position) = (view.dimension, message.position);
-
-        let state = store
-            .furnaces
-            .remove(&ContainerKey::Block(dimension, position))
-            .unwrap_or_else(|| load_furnace(&level, &items, dimension, position));
-        store.edited.retain(|(key, _)| *key != ContainerKey::Block(dimension, position));
-        if let Some(dimension) = level.dimension_mut(dimension) {
-            dimension.remove_block_entity(position.x, position.y, position.z);
-        }
-
-        for stack in state.slots.slots().iter().filter(|stack| !stack.is_empty()) {
-            spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack.clone()), position.as_vec3() + Vec3::splat(0.5), dimension);
-        }
-    }
-}
-
-fn chunk_key(dimension: i32, position: IVec3) -> (i32, i32, i32) {
-    (dimension, position.x >> 4, position.z >> 4)
-}
-
-fn burning_furnaces(chunk: &chorus_level::chunk::Chunk) -> impl Iterator<Item = IVec3> + '_ {
-    chunk.block_entities().iter().filter_map(|entity| {
-        let nbtx::Value::Compound(tag) = &entity.data else { return None };
-        (short_of(tag, "BurnTime") > 0).then_some(())?;
-        Some(IVec3::new(int_of(tag, "x")?, int_of(tag, "y")?, int_of(tag, "z")?))
-    })
-}
-
-pub fn track_loaded_furnaces(level: Res<Level>, items: Res<ItemRegistry>, mut store: ResMut<FurnaceStore>) {
-    store.ticks = store.ticks.wrapping_add(1);
-    let full_scan_due = store.ticks % SCAN_INTERVAL_TICKS == 1;
-
-    let mut found = Vec::new();
-    let mut unloaded: HashSet<(i32, i32, i32)> = HashSet::new();
-    for dimension in level.dimensions() {
-        let id = dimension.id();
-        let known_cursor = store.cursors.get(&id).copied();
-        match dimension.chunk_events_since(known_cursor.unwrap_or(0)) {
-            Some(events) => {
-                for event in events {
-                    match *event {
-                        ChunkEvent::Loaded(x, z) => {
-                            if let Some(chunk) = dimension.get_chunk(x, z) {
-                                found.extend(burning_furnaces(chunk).map(|position| (id, position)));
-                            }
-                        }
-                        ChunkEvent::Unloaded(x, z) => {
-                            unloaded.insert((id, x, z));
-                        }
+        [(DATA_COOK_TIME, furnace.cook_time), (DATA_BURN_TIME, furnace.burn_time), (DATA_BURN_DURATION, furnace.burn_duration)]
+            .into_iter()
+            .map(|(id, value)| {
+                BedrockProtocol::ContainerSetDataPacket(
+                    ContainerSetDataPacket {
+                        container_id: window,
+                        id,
+                        value: i32::from(value),
                     }
-                }
-            }
-            None if known_cursor.is_some() && !full_scan_due => continue,
-            None => {
-                for (_, chunk) in dimension.loaded_chunks() {
-                    found.extend(burning_furnaces(chunk).map(|position| (id, position)));
-                }
-            }
-        }
-        store.cursors.insert(id, dimension.chunk_event_cursor());
-    }
-
-    if !unloaded.is_empty() {
-        store
-            .furnaces
-            .retain(|key, _| !matches!(*key, ContainerKey::Block(dimension, position) if unloaded.contains(&chunk_key(dimension, position))));
-    }
-    for (dimension, position) in found {
-        if level.dimension(dimension).and_then(|dimension| dimension.get_chunk(position.x >> 4, position.z >> 4)).is_none() {
-            continue;
-        }
-        store
-            .furnaces
-            .entry(ContainerKey::Block(dimension, position))
-            .or_insert_with(|| load_furnace(&level, &items, dimension, position));
-    }
-}
-
-fn sorted_keys<V>(furnaces: &HashMap<ContainerKey, V>) -> Vec<ContainerKey> {
-    let mut keys: Vec<ContainerKey> = furnaces.keys().copied().collect();
-    keys.sort_by_key(|key| match *key {
-        ContainerKey::Block(dimension, position) => Some((dimension, position.x, position.y, position.z)),
-        ContainerKey::Ender(_) => None,
-    });
-    keys
-}
-
-fn group_by_key<T>(entries: impl Iterator<Item = (ContainerKey, T)>) -> HashMap<ContainerKey, Vec<T>> {
-    let mut grouped: HashMap<ContainerKey, Vec<T>> = HashMap::new();
-    for (key, value) in entries {
-        grouped.entry(key).or_default().push(value);
-    }
-    grouped
-}
-
-pub fn tick_furnaces(
-    mut store: ResMut<FurnaceStore>,
-    mut level: ResMut<Level>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    viewers: Query<(Entity, &OpenFurnace)>,
-    mut sessions: Query<&mut Session>,
-    mut block_writer: MessageWriter<BlockUpdatedMessage>,
-) {
-    let max_stack = |id: i16| items.max_stack_size(id);
-    let edits = std::mem::take(&mut store.edited);
-    let persist_due = store.ticks.is_multiple_of(PERSIST_INTERVAL_TICKS);
-    let keys = sorted_keys(&store.furnaces);
-    let viewers_by_key = group_by_key(viewers.iter().map(|(viewer, open)| (open.key(), (viewer, open.window))));
-    let editors_by_key = group_by_key(edits.iter().copied());
-    let no_viewers = Vec::new();
-    let no_editors = Vec::new();
-
-    for key in keys {
-        let ContainerKey::Block(dimension, position) = key else { continue };
-        let block = level.get_block(dimension, position.x, position.y, position.z, 0);
-        let Some((kind, lit_block, block_id)) = block.and_then(|block| furnace_block(&blocks, block).map(|(kind, lit)| (kind, lit, block))) else {
-            store.furnaces.remove(&key);
-            continue;
-        };
-        let Some(state) = store.furnaces.get_mut(&key) else { continue };
-
-        let change = state.tick(kind, items.smelting(), &max_stack);
-        let lit = state.is_lit();
-        let mut dirty = change.items || editors_by_key.contains_key(&key) || (lit && persist_due);
-        if lit != lit_block
-            && let Some(variant) = block_variant(&blocks, block_id, lit)
-        {
-            level.set_block(dimension, position.x, position.y, position.z, 0, variant, &mut block_writer);
-            dirty = true;
-        }
-
-        let watching = viewers_by_key.get(&key).unwrap_or(&no_viewers);
-        let editors = editors_by_key.get(&key).unwrap_or(&no_editors);
-        for (viewer, window) in watching {
-            let Ok(mut session) = sessions.get_mut(*viewer) else { continue };
-            let edited_by_viewer = editors.contains(viewer);
-            if change.items || (!edited_by_viewer && !editors.is_empty()) {
-                send_furnace_slots(&mut session, *window, kind, state);
-            }
-            if change.progress {
-                send_furnace_data(&mut session, *window, state);
-            }
-        }
-
-        let idle = watching.is_empty() && !lit;
-        if dirty || idle {
-            save_furnace(&mut level, &blocks, &items, key, kind, state);
-        }
-        if idle {
-            store.furnaces.remove(&key);
-        }
+                    .into(),
+                )
+            })
+            .collect()
     }
 }
 
@@ -728,12 +406,20 @@ pub struct FurnacePlugin;
 
 impl Plugin for FurnacePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FurnaceStore>().add_message::<OpenFurnaceRequest>().add_systems(
-            Tick,
-            (drop_broken_furnaces, track_loaded_furnaces, tick_furnaces, close_unreachable_furnaces, open_furnaces)
-                .chain()
-                .in_set(GameSet::Actors),
-        );
+        app.init_resource::<BlockEntityBehaviors>().init_resource::<WindowBehaviors>();
+        let behavior: Arc<dyn BlockEntityBehavior> = Arc::new(FurnaceBehavior);
+        let mut behaviors = app.world_mut().resource_mut::<BlockEntityBehaviors>();
+        for id in FURNACE_ENTITY_IDS {
+            behaviors.register(id, behavior.clone());
+        }
+        let mut windows = app.world_mut().resource_mut::<WindowBehaviors>();
+        for (window, kind) in [
+            (WindowKind::Furnace, FurnaceKind::Furnace),
+            (WindowKind::BlastFurnace, FurnaceKind::BlastFurnace),
+            (WindowKind::Smoker, FurnaceKind::Smoker),
+        ] {
+            windows.register(window, Arc::new(FurnaceWindow::new(kind)));
+        }
     }
 }
 
@@ -784,54 +470,12 @@ mod tests {
     fn run(state: &mut FurnaceState, kind: FurnaceKind, ticks: usize) {
         let table = table();
         for _ in 0..ticks {
-            state.tick(kind, &table, &|_| 64);
+            state.advance(kind, &table, &|_| 64);
         }
     }
 
     fn count(state: &FurnaceState, slot: usize) -> u16 {
         state.stack(slot).count
-    }
-
-    #[test]
-    fn furnaces_are_visited_in_dimension_then_coordinate_order_whatever_the_insertion_order() {
-        let positions = [
-            (0, IVec3::new(5, 64, 1)),
-            (-1, IVec3::new(9, 10, 9)),
-            (0, IVec3::new(5, 63, 7)),
-            (0, IVec3::new(-3, 70, 2)),
-            (1, IVec3::new(0, 0, 0)),
-        ];
-        let expected = vec![
-            (-1, IVec3::new(9, 10, 9)),
-            (0, IVec3::new(-3, 70, 2)),
-            (0, IVec3::new(5, 63, 7)),
-            (0, IVec3::new(5, 64, 1)),
-            (1, IVec3::new(0, 0, 0)),
-        ];
-        for rotation in 0..positions.len() {
-            let mut map = HashMap::new();
-            for (dimension, position) in positions.iter().cycle().skip(rotation).take(positions.len()) {
-                map.insert(ContainerKey::Block(*dimension, *position), ());
-            }
-            let order: Vec<(i32, IVec3)> = sorted_keys(&map)
-                .into_iter()
-                .map(|key| match key {
-                    ContainerKey::Block(dimension, position) => (dimension, position),
-                    ContainerKey::Ender(_) => unreachable!(),
-                })
-                .collect();
-            assert_eq!(order, expected);
-        }
-    }
-
-    #[test]
-    fn grouping_by_key_keeps_the_order_within_each_key() {
-        let first = ContainerKey::Block(0, IVec3::new(1, 2, 3));
-        let second = ContainerKey::Block(0, IVec3::new(4, 5, 6));
-        let grouped = group_by_key([(first, 'a'), (second, 'b'), (first, 'c')].into_iter());
-        assert_eq!(grouped[&first], vec!['a', 'c']);
-        assert_eq!(grouped[&second], vec!['b']);
-        assert_eq!(grouped.len(), 2);
     }
 
     #[test]
@@ -1029,7 +673,7 @@ mod tests {
         state.burn_duration = 1600;
         state.cook_time = 42;
 
-        let nbt = furnace_to_nbt(IVec3::new(4, 70, -2), FurnaceKind::Smoker, &state, &items, &blocks);
+        let nbt = furnace_to_nbt(BlockEntityComponent::movable("Smoker").base_tag(4, 70, -2), &state, &items, &blocks);
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
         let restored = furnace_from_nbt(&decoded, &items, &Level::in_memory("test", 0));
@@ -1038,7 +682,7 @@ mod tests {
         assert_eq!((restored.burn_time, restored.burn_duration, restored.cook_time), (900, 1600, 42));
         let nbtx::Value::Compound(tag) = &decoded else { panic!("compound") };
         assert_eq!(tag.get("id".as_bytes()), Some(&nbtx::Value::String("Smoker".into())));
-        assert_eq!(int_of(tag, "y"), Some(70));
+        assert_eq!(tag.get("y".as_bytes()), Some(&nbtx::Value::Int(70)));
     }
 
     #[test]

@@ -8,6 +8,7 @@ pub mod bed;
 pub mod behavior;
 pub mod blob_cache;
 pub mod block;
+pub mod block_entity;
 pub mod bucket;
 pub mod chunks;
 pub mod container;
@@ -16,6 +17,7 @@ pub mod furnace;
 pub mod tick_area;
 pub mod time;
 pub mod weather;
+pub mod window;
 pub mod workbench;
 
 pub struct WorldPlugin;
@@ -25,11 +27,13 @@ impl Plugin for WorldPlugin {
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
         app.add_plugins((
             behavior::BlockBehaviorPlugin,
+            block_entity::BlockEntityPlugin,
             container::ContainerPlugin,
             bed::BedPlugin,
             bucket::BucketPlugin,
             fluid::FluidPlugin,
             workbench::WorkbenchPlugin,
+            window::WindowPlugin,
             furnace::FurnacePlugin,
         ))
         .add_message::<block::BlockActionMessage>()

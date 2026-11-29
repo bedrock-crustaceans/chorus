@@ -13,7 +13,7 @@ use crate::player::inventory::PlayerInventory;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
-use crate::world::container::{OpenContainer, within_reach};
+use crate::world::window::{OpenWindow, within_reach};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::ContainerOpenPacket;
 use bedrock::protocol::v662::types::ActorUniqueID;
@@ -82,7 +82,7 @@ type Opening = (
     &'static ChunkView,
     &'static ActorId,
     Has<Dead>,
-    Has<OpenContainer>,
+    Has<OpenWindow>,
     Option<&'static OpenWorkbench>,
 );
 
@@ -95,12 +95,12 @@ pub fn open_workbenches(
     mut inventory_writer: MessageWriter<InventoryMessage>,
 ) {
     for request in requests.read() {
-        let Ok((entity, mut session, transform, view, actor, dead, chest_open, current)) = players.get_mut(request.entity) else {
+        let Ok((entity, mut session, transform, view, actor, dead, window_open, current)) = players.get_mut(request.entity) else {
             continue;
         };
         let (dimension, position) = (request.dimension, request.position);
         let valid = !dead
-            && !chest_open
+            && !window_open
             && current.is_none()
             && session.get_state() == SessionState::Play
             && view.dimension == dimension
