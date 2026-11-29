@@ -1,0 +1,27 @@
+pub mod container;
+pub mod messages;
+pub mod pick;
+pub mod requests;
+pub mod stack_request;
+pub mod systems;
+
+pub use container::{ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory};
+pub use messages::{InventoryChangedMessage, InventoryMessage};
+pub use pick::picked_item;
+pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequestMessage, InventoryResultMessage, RequestTag};
+pub use systems::InventorySet;
+
+pub struct InventoryPlugin;
+
+impl bevy_app::Plugin for InventoryPlugin {
+    fn build(&self, app: &mut bevy_app::App) {
+        use bevy_ecs::schedule::IntoScheduleConfigs;
+        app.add_message::<InventoryRequestMessage>()
+            .add_message::<InventoryResultMessage>()
+            .configure_sets(
+                crate::Tick,
+                (InventorySet::Decode, InventorySet::Handle, InventorySet::Encode).chain().in_set(crate::schedule::GameSet::Input),
+            )
+            .add_systems(crate::Tick, systems::handle_inventory_requests.in_set(InventorySet::Handle));
+    }
+}

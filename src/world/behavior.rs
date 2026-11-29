@@ -395,7 +395,10 @@ impl Plugin for BlockBehaviorPlugin {
             .add_systems(bevy_app::Startup, init_behaviors.after(BlockRegistry::init))
             .add_systems(
                 Tick,
-                (run_random_ticks, run_block_behaviors).chain().in_set(GameSet::World).after(crate::world::block::handle_block_actions),
+                (run_random_ticks, run_block_behaviors)
+                    .chain()
+                    .in_set(GameSet::World)
+                    .after(crate::server_auth::block::handle_block_actions),
             );
     }
 }
@@ -408,7 +411,7 @@ mod tests {
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::dimension::ChunkEvent;
     use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
-    use crate::world::block::tests::flat_level;
+    use crate::server_auth::block::tests::flat_level;
     use std::collections::HashSet;
 
     struct Fixture {

@@ -7,18 +7,18 @@ use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, LevelSoundMessage};
-use crate::network::handler::item_use::{ItemUseKind, ItemUseMessage};
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
-use crate::player::inventory::PlayerInventory;
+use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
+use crate::server_auth::block::is_replaceable;
+use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockBreakMessage, BlockPlaceMessage, placement_free, resync_block};
+use crate::server_auth::interaction::InteractionRules;
+use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
-use crate::world::block::is_replaceable;
-use crate::world::block::{BlockActionMessage, BlockBreakMessage, BlockPlaceMessage, in_reach, placement_free, resync_block};
-use bedrock::protocol::v662::enums::PlayerActionType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut};
@@ -181,11 +181,12 @@ pub fn request_bucket_use(
     level: Res<Level>,
     registry: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
+    rules: Res<InteractionRules>,
     mut requests: MessageWriter<BucketRequest>,
 ) {
     let clicks = actions
         .read()
-        .filter(|action| matches!(action.action, PlayerActionType::StartItemUseOn))
+        .filter(|action| matches!(action.action, BlockAction::Place))
         .map(|action| (action.entity, Some((action.position, action.face))))
         .collect::<Vec<_>>();
     let clicking: HashSet<_> = clicks.iter().map(|(entity, _)| *entity).collect();
@@ -221,7 +222,7 @@ pub fn request_bucket_use(
             }
             (BucketAction::Empty(_), None) => ray_free_cell(&level, &registry, dimension, &cells),
         };
-        let Some(position) = target.filter(|&position| in_reach(transform, position)) else {
+        let Some(position) = target.filter(|&position| rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative)) else {
             continue;
         };
         let action = match (action, cell_at(&level, &registry, dimension, position)) {
@@ -373,7 +374,7 @@ impl Plugin for BucketPlugin {
             (request_bucket_use, apply_bucket_requests)
                 .chain()
                 .in_set(GameSet::World)
-                .after(crate::world::block::consume_placed_items),
+                .after(crate::server_auth::block::consume_placed_items),
         );
     }
 }

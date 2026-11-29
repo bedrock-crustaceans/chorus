@@ -38,6 +38,7 @@ pub struct Topology {
 pub struct RedstoneBlocks {
     components: FxHashMap<i32, Component>,
     ids: FxHashMap<Component, i32>,
+    variants: FxHashMap<Component, Vec<i32>>,
     conductors: FxHashSet<i32>,
     flips: FxHashMap<(i32, &'static str), i32>,
     mobilities: FxHashMap<i32, MoveableComponent>,
@@ -112,6 +113,7 @@ impl RedstoneBlocks {
             if let Some(component) = device.and_then(|device| Component::decode(block_id, device, permutation.get_states())) {
                 table.components.insert(block_id, component);
                 table.ids.entry(component).or_insert(block_id);
+                table.variants.entry(component).or_default().push(block_id);
                 if matches!(
                     component,
                     Component::Door(_) | Component::Trapdoor(_) | Component::Gate(_) | Component::Bulb(_) | Component::Bell(_) | Component::Rail(_) | Component::Tripwire(_) | Component::Hook(_)
@@ -283,6 +285,19 @@ impl RedstoneBlocks {
 
     pub fn id_of(&self, component: Component) -> Option<i32> {
         self.ids.get(&component).copied()
+    }
+
+    pub fn id_like(&self, component: Component, previous: Option<i32>) -> Option<i32> {
+        let identifier = previous.and_then(|block| self.permutations.get(&block)).map(|permutation| permutation.get_identifier());
+        identifier
+            .and_then(|identifier| {
+                self.variants
+                    .get(&component)?
+                    .iter()
+                    .copied()
+                    .find(|block| self.permutations.get(block).is_some_and(|permutation| permutation.get_identifier() == identifier))
+            })
+            .or_else(|| self.id_of(component))
     }
 
     pub fn is_conductor(&self, block_id: i32) -> bool {

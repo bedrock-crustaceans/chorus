@@ -1,16 +1,14 @@
 use crate::actor::ai::AiRng;
 use crate::actor::hostile::{BurnsInDaylight, Hostile};
-use crate::actor::kind::{ActorKind, ActorRegistry, SpawnContext};
+use crate::actor::kind::{ActorRegistry, SpawnContext};
 use crate::actor::mob::{PIG_IDENTIFIER, Passive, ZOMBIE_IDENTIFIER};
 use crate::actor::physics::BlockCollision;
-use crate::actor::storage::{ActorIdentifier, ActorLoadQueue};
-use crate::actor::viewers::{Despawn, Viewers, send_to_viewers};
+use crate::actor::storage::ActorLoadQueue;
+use crate::actor::viewers::{ActorBurningMessage, Despawn};
 use crate::core::config::LevelConfig;
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::{Difficulty, WorldState};
 use crate::level::{DimensionId, Level};
-use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -19,11 +17,6 @@ use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
 use crate::world::tick_area::simulated_chunks;
-use bedrock::protocol::v662::enums::ActorFlags;
-use bedrock::protocol::v662::packets::SetActorDataPacket;
-use bedrock::protocol::v662::types::{ActorRuntimeID, DataItem, PropertySyncData};
-use bedrock::protocol::v924::enums::ActorDataIDs;
-use bedrock::protocol::v2168::enums::DataItemType;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
@@ -453,39 +446,11 @@ pub fn despawn_distant_hostiles(
     }
 }
 
-fn fire_packet(actor: &ActorId, kind: &ActorKind, on_fire: bool) -> BedrockProtocol {
-    let base = kind.flags.iter().fold(0i64, |flags, flag| flags | (1i64 << flag.clone() as i64));
-    let flags = if on_fire { base | (1i64 << ActorFlags::OnFire as i64) } else { base };
-    BedrockProtocol::SetActorDataPacket(
-        SetActorDataPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            actor_data: vec![DataItem {
-                data_item_id: ActorDataIDs::Reserved0,
-                data_item_type: DataItemType::Int64(flags),
-            }],
-            synced_properties: PropertySyncData {
-                int_entries_list: vec![],
-                float_entries_list: vec![],
-            },
-            tick: 0,
-        }
-        .into(),
-    )
-}
-
 type LivePassive = (With<Passive>, Without<Despawn>);
 
 type Removable = (With<Hostile>, Without<Dead>, Without<Despawn>);
 
-type Burner = (
-    Entity,
-    &'static ActorId,
-    &'static ActorIdentifier,
-    &'static Transform,
-    &'static DimensionId,
-    &'static Viewers,
-    Option<&'static Burning>,
-);
+type Burner = (Entity, &'static Transform, &'static DimensionId, Option<&'static Burning>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn burn_in_daylight(
@@ -493,11 +458,10 @@ pub fn burn_in_daylight(
     world_state: Res<WorldState>,
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
-    kinds: Res<ActorRegistry>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
+    mut burning_changes: MessageWriter<ActorBurningMessage>,
     burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>)>,
-    mut sessions: Query<&mut Session>,
     mut commands: Commands,
 ) {
     if !advance(&mut clock, BURN_INTERVAL) {
@@ -506,7 +470,7 @@ pub fn burn_in_daylight(
     let Some(level) = level else { return };
     let daytime = !is_night(world_state.time) && !world_state.weather.is_raining();
     let air = blocks.get_block_id("minecraft:air");
-    for (entity, actor, identifier, transform, dimension, viewers, burning) in &burners {
+    for (entity, transform, dimension, burning) in &burners {
         let terrain = Terrain::new(&level, &blocks, dimension.0, air);
         let probe = |position: IVec3| terrain.cell(position);
         let feet = transform.position.floor().as_ivec3();
@@ -530,8 +494,11 @@ pub fn burn_in_daylight(
             }
             None => {}
         }
-        if let (true, Some(kind)) = (burning.is_some() != step.remaining.is_some(), kinds.get(identifier.0)) {
-            send_to_viewers(viewers, &mut sessions, &fire_packet(actor, kind, step.remaining.is_some()));
+        if burning.is_some() != step.remaining.is_some() {
+            burning_changes.write(ActorBurningMessage {
+                actor: entity,
+                burning: step.remaining.is_some(),
+            });
         }
     }
 }

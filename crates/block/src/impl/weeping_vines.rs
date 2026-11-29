@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::climbable_component::ClimbableComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
@@ -17,6 +18,7 @@ pub static WEEPING_VINES: BlockDefinition = const_block! {
     identifier: block_id::WEEPING_VINES,
     states: [WEEPING_VINES_AGE],
     components: [
+        ClimbableComponent { climbable: true },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },

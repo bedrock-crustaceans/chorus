@@ -1,16 +1,25 @@
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use bedrock::protocol::v662::packets::{MoveActorAbsolutePacket, RemoveActorPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, MoveActorAbsoluteData};
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Changed, Commands, Component, Entity, Local, Query, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, SystemSet, With, Without};
 use std::collections::HashSet;
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActorSet {
+    Load,
+    Join,
+    Simulate,
+    Show,
+    Notify,
+    Move,
+    Despawn,
+    Remove,
+}
 
 #[derive(Component, Default, Debug)]
 pub struct Viewers(pub HashSet<Entity>);
@@ -19,34 +28,36 @@ pub struct Viewers(pub HashSet<Entity>);
 pub struct NetworkOffset(pub f32);
 
 #[derive(Message, Clone, Copy, Debug)]
+pub struct ActorSwingMessage {
+    pub actor: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ActorBurningMessage {
+    pub actor: Entity,
+    pub burning: bool,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
 pub struct ActorShown {
     pub actor: Entity,
     pub viewer: Entity,
 }
 
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ActorHidden {
+    pub viewer: Entity,
+    pub unique_id: i64,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct ActorRemoved {
+    pub unique_id: i64,
+    pub viewers: Vec<Entity>,
+}
+
 #[derive(Component, Debug)]
 pub struct Despawn;
-
-pub fn send_to_viewers(viewers: &Viewers, sessions: &mut Query<&mut Session>, packet: &BedrockProtocol) {
-    for &viewer in &viewers.0 {
-        if let Ok(mut session) = sessions.get_mut(viewer) {
-            session.send(packet.clone());
-        }
-    }
-}
-
-fn remove_packet(actor: &ActorId) -> BedrockProtocol {
-    BedrockProtocol::RemoveActorPacket(
-        RemoveActorPacket {
-            target_actor_id: ActorUniqueID(actor.unique_id),
-        }
-        .into(),
-    )
-}
-
-fn angle(degrees: f32) -> i8 {
-    (degrees.rem_euclid(360.0) / 360.0 * 256.0) as i32 as i8
-}
 
 struct Watcher {
     entity: Entity,
@@ -58,9 +69,10 @@ struct Watcher {
 
 pub fn update_viewers(
     mut actors: Query<(Entity, &Transform, &DimensionId, &ActorId, &mut Viewers), Without<Despawn>>,
-    mut sessions: Query<&mut Session>,
+    sessions: Query<&Session>,
     views: Query<(Entity, &ChunkView, &Gamemode)>,
     mut shown: MessageWriter<ActorShown>,
+    mut hidden: MessageWriter<ActorHidden>,
     mut wanted: Local<Vec<Entity>>,
 ) {
     let watchers: Vec<Watcher> = views
@@ -98,9 +110,10 @@ pub fn update_viewers(
         let left: Vec<Entity> = viewers.0.iter().copied().filter(|entity| !wanted.contains(entity)).collect();
         for left in left {
             viewers.0.remove(&left);
-            if let Ok(mut session) = sessions.get_mut(left) {
-                session.send(remove_packet(actor));
-            }
+            hidden.write(ActorHidden {
+                viewer: left,
+                unique_id: actor.unique_id,
+            });
         }
         for &viewer in wanted.iter() {
             if viewers.0.insert(viewer) {
@@ -110,41 +123,13 @@ pub fn update_viewers(
     }
 }
 
-type MovedActor = (
-    &'static ActorId,
-    &'static Transform,
-    &'static Viewers,
-    Option<&'static NetworkOffset>,
-    Option<&'static crate::actor::physics::Physics>,
-);
-
-pub fn broadcast_movement(moved: Query<MovedActor, Changed<Transform>>, mut sessions: Query<&mut Session>) {
-    for (actor, transform, viewers, offset, physics) in &moved {
-        if viewers.0.is_empty() {
-            continue;
-        }
-        let position = transform.position;
-        let packet = BedrockProtocol::MoveActorAbsolutePacket(
-            MoveActorAbsolutePacket {
-                move_data: MoveActorAbsoluteData {
-                    actor_runtime_id: ActorRuntimeID(actor.runtime_id),
-                    header: physics.is_some_and(|physics| physics.on_ground) as i8,
-                    position: (position.x, position.y + offset.map_or(0.0, |offset| offset.0), position.z),
-                    rotation_x: angle(transform.rotation.x),
-                    rotation_y: angle(transform.rotation.y),
-                    rotation_y_head: angle(transform.rotation.y),
-                },
-            }
-            .into(),
-        );
-        send_to_viewers(viewers, &mut sessions, &packet);
-    }
-}
-
-pub fn despawn_actors(despawning: Query<(Entity, &ActorId, Option<&Viewers>), With<Despawn>>, mut sessions: Query<&mut Session>, mut commands: Commands) {
+pub fn despawn_actors(despawning: Query<(Entity, &ActorId, Option<&Viewers>), With<Despawn>>, mut removed: MessageWriter<ActorRemoved>, mut commands: Commands) {
     for (entity, actor, viewers) in &despawning {
         if let Some(viewers) = viewers {
-            send_to_viewers(viewers, &mut sessions, &remove_packet(actor));
+            removed.write(ActorRemoved {
+                unique_id: actor.unique_id,
+                viewers: viewers.0.iter().copied().collect(),
+            });
         }
         commands.entity(entity).despawn();
     }

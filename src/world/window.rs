@@ -1,32 +1,26 @@
 use crate::Tick;
 use crate::block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::BlockUpdatedMessage;
 use crate::level::level::Level;
 use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::InventoryMessage;
 use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::health::Dead;
-use crate::player::inventory::{EnderChest, Inventory};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
+use crate::server_auth::inventory::{EnderChest, Inventory, InventoryChangedMessage, InventoryMessage, InventorySet, PlayerInventory};
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityEnv, BlockEntityKey, BlockEntityState, BlockEntitySystems, BlockEntityUpdated, group_by_key};
-use crate::world::workbench::OpenWorkbench;
+use crate::world::workbench::{OpenWorkbench, settle_grid};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::{BlockEventPacket, ContainerOpenPacket};
-use bedrock::protocol::v662::types::ActorUniqueID;
-use bedrock::protocol::v685::packets::ContainerClosePacket;
-use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet};
@@ -221,14 +215,57 @@ pub struct WindowEnv<'a> {
 pub struct Viewer<'a> {
     pub entity: Entity,
     pub transform: &'a Transform,
-    pub actor: &'a ActorId,
     pub personal: Option<&'a Inventory>,
 }
 
 pub struct OpenedWindow {
     pub open: OpenWindow,
-    pub packets: Vec<BedrockProtocol>,
     pub effects: Vec<WindowEffect>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowTarget {
+    Window(OpenWindow),
+    Workbench(OpenWorkbench),
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct WindowOpenedMessage {
+    pub entity: Entity,
+    pub open: OpenWindow,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct WindowForceClosedMessage {
+    pub entity: Entity,
+    pub target: WindowTarget,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct WindowRefreshMessage {
+    pub viewer: Entity,
+    pub open: OpenWindow,
+    pub key: BlockEntityKey,
+    pub slots: bool,
+    pub progress: bool,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct WindowCloseRequested {
+    pub entity: Entity,
+    pub window: u32,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct CraftingGridChangedMessage {
+    pub entity: Entity,
+    pub workbench: bool,
+}
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowSet {
+    Update,
+    Notify,
 }
 
 fn hook_context<'a>(level: &'a Level, blocks: &'a BlockRegistry, open: &'a OpenWindow) -> WindowHookContext<'a> {
@@ -248,7 +285,6 @@ pub fn open_window(env: WindowEnv, store: &mut ActiveBlockEntities, viewer: View
     let kind = window_kind_at(level, blocks, dimension, position)?;
     let behavior = env.windows.get(kind)?;
     let source = behavior.resolve(level, blocks, dimension, position, viewer.entity)?;
-    let anchor = source.anchor();
     if !source.keys().iter().all(|key| store.activate(env.entities, *key)) {
         return None;
     }
@@ -258,29 +294,12 @@ pub fn open_window(env: WindowEnv, store: &mut ActiveBlockEntities, viewer: View
         kind,
     };
 
-    let inventory = window_inventory(&source, store, viewer.personal)?;
-    let mut packets = vec![BedrockProtocol::ContainerOpenPacket(
-        ContainerOpenPacket {
-            container_id: open.window,
-            container_type: behavior.container_type(),
-            position: NetworkBlockPosition {
-                x: anchor.position.x,
-                y: anchor.position.y,
-                z: anchor.position.z,
-            },
-            target_actor_id: ActorUniqueID(viewer.actor.unique_id),
-        }
-        .into(),
-    )];
-    packets.extend(behavior.slot_packets(open.window, &inventory));
-    if let Some(state) = store.state_of(&anchor) {
-        packets.extend(behavior.data_packets(open.window, state));
-    }
+    window_inventory(&source, store, viewer.personal)?;
     for key in source.keys() {
         store.pin(*key);
     }
     let effects = behavior.on_open(&hook_context(level, blocks, &open));
-    Some(OpenedWindow { open, packets, effects })
+    Some(OpenedWindow { open, effects })
 }
 
 pub fn is_reachable(level: &Level, blocks: &BlockRegistry, windows: &WindowBehaviors, transform: &Transform, view_dimension: i32, dead: bool, viewer: Entity, open: &OpenWindow) -> bool {
@@ -292,18 +311,6 @@ pub fn is_reachable(level: &Level, blocks: &BlockRegistry, windows: &WindowBehav
         && windows
             .get(open.kind)
             .is_some_and(|behavior| behavior.resolve(level, blocks, anchor.dimension, anchor.position, viewer) == Some(open.source))
-}
-
-pub fn close_packet(windows: &WindowBehaviors, open: &OpenWindow) -> Option<BedrockProtocol> {
-    let behavior = windows.get(open.kind)?;
-    Some(BedrockProtocol::ContainerClosePacket(
-        ContainerClosePacket {
-            container_id: open.window,
-            container_type: behavior.container_type(),
-            server_initiated_close: true,
-        }
-        .into(),
-    ))
 }
 
 pub fn closing_effects(closing: &[WindowClosedMessage], viewers: &[(Entity, OpenWindow)], level: &Level, blocks: &BlockRegistry, windows: &WindowBehaviors) -> Vec<WindowEffect> {
@@ -343,45 +350,55 @@ pub fn apply_effects(effects: Vec<WindowEffect>, level: &mut Level, events: &mut
     }
 }
 
-pub fn relay_packets(updates: &[BlockEntityUpdated], store: &ActiveBlockEntities, windows: &WindowBehaviors, viewers: &[(Entity, OpenWindow)]) -> Vec<(Entity, BedrockProtocol)> {
+pub fn relay_refreshes(updates: &[BlockEntityUpdated], store: &ActiveBlockEntities, windows: &WindowBehaviors, viewers: &[(Entity, OpenWindow)]) -> Vec<WindowRefreshMessage> {
     if updates.is_empty() {
         return Vec::new();
     }
     let viewers_by_key = group_by_key(viewers.iter().flat_map(|(viewer, open)| open.source.keys().iter().map(|key| (*key, (*viewer, *open)))));
-    let mut slots_sent: HashSet<Entity> = HashSet::new();
-    let mut progress_sent: HashSet<Entity> = HashSet::new();
-    let mut packets = Vec::new();
+    let mut position: HashMap<Entity, usize> = HashMap::new();
+    let mut refreshes: Vec<WindowRefreshMessage> = Vec::new();
     for update in updates {
-        let Some(state) = store.state_of(&update.key) else { continue };
+        if store.state_of(&update.key).is_none() {
+            continue;
+        }
         for (viewer, open) in viewers_by_key.get(&update.key).into_iter().flatten() {
-            let Some(behavior) = windows.get(open.kind) else { continue };
-            let edited_by_viewer = update.editors.contains(viewer);
-            if (update.changed.items || (!edited_by_viewer && !update.editors.is_empty()))
-                && let Some(inventory) = window_inventory(&open.source, store, None)
-                && slots_sent.insert(*viewer)
-            {
-                packets.extend(behavior.slot_packets(open.window, &inventory).into_iter().map(|packet| (*viewer, packet)));
+            if windows.get(open.kind).is_none() {
+                continue;
             }
-            if update.changed.progress && progress_sent.insert(*viewer) {
-                packets.extend(behavior.data_packets(open.window, state).into_iter().map(|packet| (*viewer, packet)));
+            let edited_by_viewer = update.editors.contains(viewer);
+            let slots = (update.changed.items || (!edited_by_viewer && !update.editors.is_empty())) && window_inventory(&open.source, store, None).is_some();
+            let progress = update.changed.progress;
+            if !slots && !progress {
+                continue;
+            }
+            let index = *position.entry(*viewer).or_insert_with(|| {
+                refreshes.push(WindowRefreshMessage {
+                    viewer: *viewer,
+                    open: *open,
+                    key: update.key,
+                    slots: false,
+                    progress: false,
+                });
+                refreshes.len() - 1
+            });
+            let refresh = &mut refreshes[index];
+            if slots && !refresh.slots {
+                refresh.slots = true;
+            }
+            if progress && !refresh.progress {
+                refresh.progress = true;
+                refresh.key = update.key;
             }
         }
     }
-    packets
-}
-
-pub fn send_all(session: &mut Session, packets: Vec<BedrockProtocol>) {
-    for packet in packets {
-        session.send(packet);
-    }
+    refreshes
 }
 
 type Opening = (
     Entity,
-    &'static mut Session,
+    &'static Session,
     &'static Transform,
     &'static ChunkView,
-    &'static ActorId,
     Has<Dead>,
     Has<OpenWorkbench>,
     Has<OpenWindow>,
@@ -402,6 +419,7 @@ pub struct OpenWindowsParams<'w, 's> {
     inventory_writer: MessageWriter<'w, InventoryMessage>,
     events: MessageWriter<'w, BlockEventMessage>,
     updated: MessageWriter<'w, BlockUpdatedMessage>,
+    opened: MessageWriter<'w, WindowOpenedMessage>,
 }
 
 pub fn open_windows(params: OpenWindowsParams) {
@@ -418,9 +436,10 @@ pub fn open_windows(params: OpenWindowsParams) {
         mut inventory_writer,
         mut events,
         mut updated,
+        mut opened,
     } = params;
     for request in requests.read() {
-        let Ok((entity, mut session, transform, view, actor, dead, workbench_open, window_open, ender)) = players.get_mut(request.entity) else {
+        let Ok((entity, session, transform, view, dead, workbench_open, window_open, ender)) = players.get_mut(request.entity) else {
             continue;
         };
         let valid = !dead && !workbench_open && !window_open && session.get_state() == SessionState::Play && view.dimension == request.dimension;
@@ -439,14 +458,13 @@ pub fn open_windows(params: OpenWindowsParams) {
         let viewer = Viewer {
             entity,
             transform,
-            actor,
             personal: ender.map(|chest| &chest.0),
         };
-        let Some(OpenedWindow { open, packets, effects }) = open_window(env, &mut store, viewer, request.dimension, request.position) else {
+        let Some(OpenedWindow { open, effects }) = open_window(env, &mut store, viewer, request.dimension, request.position) else {
             continue;
         };
-        send_all(&mut session, packets);
         apply_effects(effects, &mut level, &mut events, &mut updated);
+        opened.write(WindowOpenedMessage { entity, open });
         commands.entity(entity).insert(open);
         inventory_writer.write(InventoryMessage::Opened {
             entity,
@@ -455,24 +473,26 @@ pub fn open_windows(params: OpenWindowsParams) {
     }
 }
 
-type WindowViewer = (Entity, &'static mut Session, &'static Transform, &'static ChunkView, Has<Dead>, &'static OpenWindow);
+type WindowViewer = (Entity, &'static Transform, &'static ChunkView, Has<Dead>, &'static OpenWindow);
 
 pub fn close_unreachable_windows(
-    mut players: Query<WindowViewer>,
+    players: Query<WindowViewer>,
     level: Res<Level>,
     blocks: Res<BlockRegistry>,
     windows: Res<WindowBehaviors>,
     mut commands: Commands,
     mut closed: MessageWriter<WindowClosedMessage>,
+    mut forced: MessageWriter<WindowForceClosedMessage>,
     mut inventory_writer: MessageWriter<InventoryMessage>,
 ) {
-    for (entity, mut session, transform, view, dead, open) in &mut players {
+    for (entity, transform, view, dead, open) in &players {
         if is_reachable(&level, &blocks, &windows, transform, view.dimension, dead, entity, open) {
             continue;
         }
-        if let Some(packet) = close_packet(&windows, open) {
-            session.send(packet);
-        }
+        forced.write(WindowForceClosedMessage {
+            entity,
+            target: WindowTarget::Window(*open),
+        });
         commands.entity(entity).remove::<OpenWindow>();
         closed.write(WindowClosedMessage { entity, open: *open });
         inventory_writer.write(InventoryMessage::Closed {
@@ -508,29 +528,6 @@ pub fn settle_closed_windows(
     apply_effects(effects, &mut level, &mut events, &mut updated);
 }
 
-pub fn broadcast_block_events(mut reader: MessageReader<BlockEventMessage>, mut sessions: Query<(&mut Session, &ChunkView)>) {
-    for message in reader.read() {
-        for (mut session, view) in &mut sessions {
-            if session.get_state() != SessionState::Play || view.dimension != message.dimension_id {
-                continue;
-            }
-
-            session.send(BedrockProtocol::BlockEventPacket(
-                BlockEventPacket {
-                    block_position: NetworkBlockPosition {
-                        x: message.position.x,
-                        y: message.position.y,
-                        z: message.position.z,
-                    },
-                    event_type: message.event_type,
-                    event_value: message.value,
-                }
-                .into(),
-            ));
-        }
-    }
-}
-
 pub fn pin_open_windows(mut store: ResMut<ActiveBlockEntities>, open: Query<&OpenWindow>) {
     store.replace_pins(open.iter().flat_map(|open| open.source.keys().iter().copied()));
 }
@@ -540,17 +537,66 @@ pub fn relay_window_updates(
     store: Res<ActiveBlockEntities>,
     windows: Res<WindowBehaviors>,
     viewers: Query<(Entity, &OpenWindow)>,
-    mut sessions: Query<&mut Session>,
+    mut refreshes: MessageWriter<WindowRefreshMessage>,
 ) {
     let updates: Vec<BlockEntityUpdated> = updates.read().cloned().collect();
     if updates.is_empty() {
         return;
     }
     let viewers: Vec<(Entity, OpenWindow)> = viewers.iter().map(|(viewer, open)| (viewer, *open)).collect();
-    for (viewer, packet) in relay_packets(&updates, &store, &windows, &viewers) {
-        if let Ok(mut session) = sessions.get_mut(viewer) {
-            session.send(packet);
+    for refresh in relay_refreshes(&updates, &store, &windows, &viewers) {
+        refreshes.write(refresh);
+    }
+}
+
+#[derive(SystemParam)]
+pub struct CloseRequestParams<'w, 's> {
+    requests: MessageReader<'w, 's, WindowCloseRequested>,
+    items: Res<'w, ItemRegistry>,
+    players: Query<'w, 's, (&'static mut PlayerInventory, Option<&'static OpenWorkbench>, Option<&'static OpenWindow>)>,
+    commands: Commands<'w, 's>,
+    messages: MessageWriter<'w, InventoryMessage>,
+    closed: MessageWriter<'w, WindowClosedMessage>,
+    changed: MessageWriter<'w, InventoryChangedMessage>,
+    grid: MessageWriter<'w, CraftingGridChangedMessage>,
+}
+
+pub fn handle_window_close_requests(params: CloseRequestParams) {
+    let CloseRequestParams {
+        mut requests,
+        items,
+        mut players,
+        mut commands,
+        mut messages,
+        mut closed,
+        mut changed,
+        mut grid,
+    } = params;
+    for request in requests.read() {
+        let Ok((mut inventory, workbench, window)) = players.get_mut(request.entity) else {
+            continue;
+        };
+        let workbench_open = workbench.filter(|workbench| workbench.window.0 as u32 == request.window);
+        if workbench_open.is_some() {
+            commands.entity(request.entity).remove::<OpenWorkbench>();
         }
+        if settle_grid(request.entity, &mut inventory, &items, &mut messages) {
+            changed.write(InventoryChangedMessage { entity: request.entity });
+            grid.write(CraftingGridChangedMessage {
+                entity: request.entity,
+                workbench: workbench_open.is_some(),
+            });
+        }
+
+        if let Some(open) = window.filter(|window| window.window.0 as u32 == request.window) {
+            commands.entity(request.entity).remove::<OpenWindow>();
+            closed.write(WindowClosedMessage { entity: request.entity, open: *open });
+        }
+
+        messages.write(InventoryMessage::Closed {
+            entity: request.entity,
+            container_id: request.window,
+        });
     }
 }
 
@@ -562,17 +608,23 @@ impl Plugin for WindowPlugin {
             .add_message::<OpenWindowRequest>()
             .add_message::<WindowClosedMessage>()
             .add_message::<BlockEventMessage>()
+            .add_message::<WindowOpenedMessage>()
+            .add_message::<WindowForceClosedMessage>()
+            .add_message::<WindowRefreshMessage>()
+            .add_message::<WindowCloseRequested>()
+            .add_message::<CraftingGridChangedMessage>()
+            .configure_sets(Tick, (WindowSet::Update, WindowSet::Notify).chain().in_set(GameSet::Actors))
             .add_systems(
                 Tick,
                 (
-                    pin_open_windows.before(BlockEntitySystems),
+                    pin_open_windows.before(BlockEntitySystems).in_set(GameSet::Actors),
                     (relay_window_updates, close_leaving_windows, close_unreachable_windows, open_windows, settle_closed_windows)
                         .chain()
-                        .after(BlockEntitySystems),
-                )
-                    .in_set(GameSet::Actors),
+                        .after(BlockEntitySystems)
+                        .in_set(WindowSet::Update),
+                ),
             )
-            .add_systems(Tick, broadcast_block_events.in_set(GameSet::Broadcast));
+            .add_systems(Tick, handle_window_close_requests.after(InventorySet::Decode).before(InventorySet::Handle).in_set(GameSet::Input));
     }
 }
 
@@ -580,7 +632,7 @@ impl Plugin for WindowPlugin {
 mod tests {
     use super::*;
     use crate::block::component::block_entity_component::BlockEntityComponent;
-    use crate::world::block::tests::flat_level;
+    use crate::server_auth::block::tests::flat_level;
     use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome};
     use bedrock::protocol::v662::packets::ContainerSetDataPacket;
     use bevy_ecs::prelude::World;
@@ -693,15 +745,8 @@ mod tests {
         }
     }
 
-    fn marks(packets: &[(Entity, BedrockProtocol)], viewer: Entity) -> Vec<i32> {
-        packets
-            .iter()
-            .filter(|(target, _)| *target == viewer)
-            .filter_map(|(_, packet)| match packet {
-                BedrockProtocol::ContainerSetDataPacket(data) => Some(data.id),
-                _ => None,
-            })
-            .collect()
+    fn refreshed(refreshes: &[WindowRefreshMessage], viewer: Entity) -> Option<(bool, bool)> {
+        refreshes.iter().find(|refresh| refresh.viewer == viewer).map(|refresh| (refresh.slots, refresh.progress))
     }
 
     struct Fixture {
@@ -741,8 +786,8 @@ mod tests {
             }
         }
 
-        fn open(&mut self, transform: &Transform, position: IVec3) -> Option<(OpenWindow, Vec<BedrockProtocol>)> {
-            self.open_with_effects(transform, position).map(|opened| (opened.open, opened.packets))
+        fn open(&mut self, transform: &Transform, position: IVec3) -> Option<OpenWindow> {
+            self.open_with_effects(transform, position).map(|opened| opened.open)
         }
 
         fn open_with_effects(&mut self, transform: &Transform, position: IVec3) -> Option<OpenedWindow> {
@@ -755,11 +800,9 @@ mod tests {
                 },
                 windows: &self.windows,
             };
-            let actor = ActorId { unique_id: 1, runtime_id: 1 };
             let viewer = Viewer {
                 entity: Entity::PLACEHOLDER,
                 transform,
-                actor: &actor,
                 personal: None,
             };
             open_window(env, &mut self.store, viewer, 0, position)
@@ -775,9 +818,9 @@ mod tests {
     }
 
     #[test]
-    fn opening_resolves_the_block_entity_pins_it_and_sends_the_open_packets() {
+    fn opening_resolves_the_block_entity_and_pins_it() {
         let mut fixture = Fixture::new(true);
-        let (open, packets) = fixture.open(&near(), SPOT).expect("opens");
+        let open = fixture.open(&near(), SPOT).expect("opens");
 
         let key = BlockEntityKey::new(0, SPOT);
         assert_eq!(
@@ -790,8 +833,6 @@ mod tests {
         );
         assert!(fixture.store.contains(&key));
         assert!(fixture.store.is_pinned(&key));
-        assert!(matches!(packets[0], BedrockProtocol::ContainerOpenPacket(_)));
-        assert_eq!(packets.len(), 3);
     }
 
     #[test]
@@ -814,7 +855,7 @@ mod tests {
     #[test]
     fn closing_removes_the_pin_on_the_next_pin_pass() {
         let mut fixture = Fixture::new(true);
-        let (open, _) = fixture.open(&near(), SPOT).unwrap();
+        let open = fixture.open(&near(), SPOT).unwrap();
         let key = open.key();
 
         let mut world = World::new();
@@ -831,7 +872,7 @@ mod tests {
     #[test]
     fn a_window_is_unreachable_when_far_dead_in_another_dimension_or_its_block_is_gone() {
         let mut fixture = Fixture::new(true);
-        let (open, _) = fixture.open(&near(), SPOT).unwrap();
+        let open = fixture.open(&near(), SPOT).unwrap();
         let reachable = |fixture: &Fixture, transform: &Transform, dimension: i32, dead: bool| {
             is_reachable(&fixture.level, &fixture.blocks, &fixture.windows, transform, dimension, dead, Entity::PLACEHOLDER, &open)
         };
@@ -844,13 +885,12 @@ mod tests {
         let air = fixture.blocks.get_block_id("minecraft:air").unwrap();
         assert!(fixture.level.dimension_mut(0).unwrap().set_block(SPOT.x, SPOT.y, SPOT.z, 0, air));
         assert!(!reachable(&fixture, &near(), 0, false));
-        assert!(close_packet(&fixture.windows, &open).is_some());
     }
 
     #[test]
     fn updates_are_relayed_once_to_each_viewer_of_the_block_entity_only() {
         let mut fixture = Fixture::new(true);
-        let (open, _) = fixture.open(&near(), SPOT).unwrap();
+        let open = fixture.open(&near(), SPOT).unwrap();
         let mut world = World::new();
         let (first, second, other) = (world.spawn_empty().id(), world.spawn_empty().id(), world.spawn_empty().id());
         let elsewhere = OpenWindow {
@@ -864,17 +904,17 @@ mod tests {
             editors: Vec::new(),
         };
 
-        let packets = relay_packets(&[update], &fixture.store, &fixture.windows, &viewers);
-        assert_eq!(marks(&packets, first), vec![SLOT_MARK, DATA_MARK]);
-        assert_eq!(marks(&packets, second), vec![SLOT_MARK, DATA_MARK]);
-        assert!(marks(&packets, other).is_empty());
-        assert_eq!(packets.len(), 4);
+        let refreshes = relay_refreshes(&[update], &fixture.store, &fixture.windows, &viewers);
+        assert_eq!(refreshed(&refreshes, first), Some((true, true)));
+        assert_eq!(refreshed(&refreshes, second), Some((true, true)));
+        assert_eq!(refreshed(&refreshes, other), None);
+        assert_eq!(refreshes.len(), 2);
     }
 
     #[test]
     fn a_viewer_who_made_the_edit_only_gets_the_changes_it_did_not_cause() {
         let mut fixture = Fixture::new(true);
-        let (open, _) = fixture.open(&near(), SPOT).unwrap();
+        let open = fixture.open(&near(), SPOT).unwrap();
         let mut world = World::new();
         let (editor, watcher) = (world.spawn_empty().id(), world.spawn_empty().id());
         let update = BlockEntityUpdated {
@@ -883,9 +923,9 @@ mod tests {
             editors: vec![editor],
         };
 
-        let packets = relay_packets(&[update], &fixture.store, &fixture.windows, &[(editor, open), (watcher, open)]);
-        assert!(marks(&packets, editor).is_empty());
-        assert_eq!(marks(&packets, watcher), vec![SLOT_MARK]);
+        let refreshes = relay_refreshes(&[update], &fixture.store, &fixture.windows, &[(editor, open), (watcher, open)]);
+        assert_eq!(refreshed(&refreshes, editor), None);
+        assert_eq!(refreshed(&refreshes, watcher), Some((true, false)));
     }
 
     #[test]
@@ -944,5 +984,65 @@ mod tests {
         fixture.open(&near(), SPOT).unwrap();
         let block_source = WindowSource::Block(anchor);
         assert!(window_inventory(&block_source, &fixture.store, None).is_some());
+    }
+
+    fn close_world(window: u32, grid_item: bool) -> (World, Entity) {
+        use crate::world::workbench::WORKBENCH_WINDOW;
+        use bevy_ecs::message::Messages;
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        world.init_resource::<Messages<WindowCloseRequested>>();
+        world.init_resource::<Messages<InventoryMessage>>();
+        world.init_resource::<Messages<WindowClosedMessage>>();
+        world.init_resource::<Messages<InventoryChangedMessage>>();
+        world.init_resource::<Messages<CraftingGridChangedMessage>>();
+        let mut inventory = PlayerInventory::default();
+        if grid_item {
+            let stone = world.resource::<ItemRegistry>().get("minecraft:stone").expect("stone exists");
+            inventory.craft_mut().set(
+                0,
+                ItemStack {
+                    id: stone,
+                    count: 1,
+                    meta: 0,
+                    block_runtime_id: 0,
+                    data: None,
+                },
+            );
+        }
+        let open = OpenWorkbench {
+            window: WORKBENCH_WINDOW,
+            dimension: 0,
+            position: SPOT,
+        };
+        let player = world.spawn((inventory, open)).id();
+        world.write_message(WindowCloseRequested { entity: player, window });
+        world.run_system_once(handle_window_close_requests).expect("system runs");
+        (world, player)
+    }
+
+    #[test]
+    fn closing_a_workbench_returns_the_grid_and_reports_the_change() {
+        use crate::world::workbench::WORKBENCH_WINDOW;
+        use bevy_ecs::message::Messages;
+        let (world, player) = close_world(WORKBENCH_WINDOW.0 as u32, true);
+        assert!(world.get::<OpenWorkbench>(player).is_none());
+        assert!(world.get::<PlayerInventory>(player).unwrap().craft().slots().iter().all(ItemStack::is_empty));
+        let grid = world.resource::<Messages<CraftingGridChangedMessage>>();
+        assert_eq!(grid.len(), 1);
+        assert!(grid.iter_current_update_messages().all(|message| message.workbench && message.entity == player));
+        assert_eq!(world.resource::<Messages<InventoryChangedMessage>>().len(), 1);
+        let closed = world
+            .resource::<Messages<InventoryMessage>>()
+            .iter_current_update_messages()
+            .any(|message| matches!(message, InventoryMessage::Closed { container_id, .. } if *container_id == WORKBENCH_WINDOW.0 as u32));
+        assert!(closed);
+    }
+
+    #[test]
+    fn closing_another_window_leaves_the_workbench_open_and_an_empty_grid_unreported() {
+        let (world, player) = close_world(99, false);
+        assert!(world.get::<OpenWorkbench>(player).is_some());
+        assert!(world.resource::<bevy_ecs::message::Messages<CraftingGridChangedMessage>>().is_empty());
     }
 }

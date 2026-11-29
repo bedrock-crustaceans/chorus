@@ -1,20 +1,16 @@
+use crate::chat::{PlayerTextMessage, PlayerTranslatedMessage};
 use crate::command::permission::CommandPermission;
 use crate::command::report::Report;
 use crate::command::style::CommandStyle;
 use crate::console::{self, Console};
-use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::identity::PlayerIdentity;
 use crate::registry::command_registry::CommandRegistry;
-use bedrock::protocol::ProtoVersionPackets;
-use bedrock::protocol::v924::enums::TextPacketType;
 use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::{Component, Entity, Mut, Resource, World};
 use bevy_ecs::query::{ReleaseStateQueryData, SingleEntityQueryData};
 use chorus_core::permission::PermissionLevel;
 use chorus_core::permission_nodes::Permissions;
-
-type TextPacket = <BedrockProtocol as ProtoVersionPackets>::TextPacket;
 
 pub struct CommandContext<'w> {
     world: &'w mut World,
@@ -113,31 +109,23 @@ impl<'w> CommandContext<'w> {
     }
 
     pub fn reply_translated(&mut self, key: &str, parameters: Vec<String>, console_text: impl Into<String>) {
-        let Some(mut session) = self.get_mut::<Session>() else {
+        if self.get::<Session>().is_none() {
             if self.is_console() {
                 console::reply(&console_text.into());
             }
             return;
-        };
+        }
 
-        session.send(BedrockProtocol::TextPacket(
-            TextPacket {
-                localize: true,
-                message_type: TextPacketType::Translate {
-                    message: key.to_owned(),
-                    parameter_list: parameters,
-                },
-                sender_xuid: String::new(),
-                platform_id: String::new(),
-                filtered_message: None,
-            }
-            .into(),
-        ));
+        self.world.write_message(PlayerTranslatedMessage {
+            entity: self.sender,
+            key: key.to_owned(),
+            parameters,
+        });
     }
 
     pub fn reply(&mut self, message: impl Into<String>) {
         let message = message.into();
-        let Some(mut session) = self.get_mut::<Session>() else {
+        if self.get::<Session>().is_none() {
             if self.is_console() {
                 console::reply(&message);
                 if let Some(output) = self.world.get_resource::<console::ConsoleOutput>() {
@@ -145,17 +133,8 @@ impl<'w> CommandContext<'w> {
                 }
             }
             return;
-        };
+        }
 
-        session.send(BedrockProtocol::TextPacket(
-            TextPacket {
-                localize: false,
-                message_type: TextPacketType::SystemMessage(message),
-                sender_xuid: String::new(),
-                platform_id: String::new(),
-                filtered_message: None,
-            }
-            .into(),
-        ));
+        self.world.write_message(PlayerTextMessage { entity: self.sender, text: message });
     }
 }

@@ -1,0 +1,352 @@
+use super::tests::flat_level;
+use super::*;
+use crate::core::config::{NetworkLimitsConfig, RedstoneConfig};
+use crate::level::DimensionId;
+use crate::level::world_state::WorldState;
+use crate::network::session::login::LoginConfig;
+use crate::network::transport::SessionId;
+use crate::redstone::engine::RedstoneState;
+use crate::redstone::inventory::ContainerChangedMessage;
+use crate::redstone::plugin::run_redstone;
+use crate::redstone::table::RedstoneBlocks;
+use crate::world::block_entity::ActiveBlockEntities;
+use crate::world::container::BlockEntityChangedMessage;
+use bedrock::network::login::{LoginOptions, NetworkSettings};
+use bevy_ecs::message::Messages;
+use bevy_ecs::system::RunSystemOnce;
+use std::sync::Arc;
+
+const FLOOR: i32 = 3;
+const TARGET: IVec3 = IVec3::new(8, FLOOR, 8);
+const UP: i32 = 1;
+
+struct Harness {
+    world: World,
+    player: Entity,
+}
+
+fn harness() -> Harness {
+    let mut blocks = BlockRegistry::new();
+    blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+    let level = flat_level(&blocks);
+    let mut world = World::new();
+    world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    let mut table = RedstoneBlocks::from_registry(&blocks);
+    table.learn_items(world.resource::<ItemRegistry>());
+    world.insert_resource(table);
+    world.add_observer(crate::redstone::plugin::veto_unsupported_placement);
+    world.insert_resource(blocks);
+    world.insert_resource(level);
+    world.insert_resource(InteractionRules::default());
+    world.insert_resource(RedstoneConfig::default());
+    world.insert_resource(WorldState::default());
+    world.insert_resource(RedstoneState::default());
+    world.insert_resource(ActiveBlockEntities::default());
+    world.insert_resource(BlockUpdates::default());
+    world.init_resource::<Messages<BlockActionMessage>>();
+    world.init_resource::<Messages<BlockEffectMessage>>();
+    world.init_resource::<Messages<BlockUpdatedMessage>>();
+    world.init_resource::<Messages<BlockBreakMessage>>();
+    world.init_resource::<Messages<BlockPlaceMessage>>();
+    world.init_resource::<Messages<BlockDestroyedMessage>>();
+    world.init_resource::<Messages<BlockEditRejected>>();
+    world.init_resource::<Messages<crate::world::workbench::OpenWorkbenchRequest>>();
+    world.init_resource::<Messages<OpenWindowRequest>>();
+    world.init_resource::<Messages<SleepRequest>>();
+    world.init_resource::<Messages<BlockUseMessage>>();
+    world.init_resource::<Messages<ContainerChangedMessage>>();
+    world.init_resource::<Messages<BlockEntityChangedMessage>>();
+    world.init_resource::<Messages<crate::redstone::engine::Ejection>>();
+    world.init_resource::<Messages<crate::redstone::engine::Shove>>();
+    world.init_resource::<Messages<crate::redstone::engine::Ignition>>();
+    world.init_resource::<Messages<LevelSoundMessage>>();
+    world.init_resource::<Messages<crate::network::session::state::SessionStateChangedMessage>>();
+
+    let session = Session::new(
+        Entity::PLACEHOLDER,
+        SessionId {
+            transport: "test",
+            key: Arc::from("player"),
+            encryption: false,
+        },
+        LoginConfig {
+            options: LoginOptions::default(),
+            settings: NetworkSettings::default(),
+            encryption: false,
+        },
+        &NetworkLimitsConfig::default(),
+    );
+    let player = world
+        .spawn((
+            session,
+            Transform::at(Vec3::new(8.5, 5.6, 6.5)),
+            BlockBreaking::default(),
+            PlayerInventory::default(),
+            ChunkView::default(),
+            Gamemode::Creative,
+            PlayerFlags::default(),
+            Effects::default(),
+            DimensionId(0),
+        ))
+        .id();
+    world
+        .run_system_once(
+            |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChangedMessage>| {
+                for mut session in &mut sessions {
+                    session.set_state(SessionState::Play, &mut writer);
+                }
+            },
+        )
+        .expect("sessions enter play");
+    Harness { world, player }
+}
+
+impl Harness {
+    fn hold(&mut self, stack: ItemStack) {
+        let mut inventory = self.world.get_mut::<PlayerInventory>(self.player).unwrap();
+        inventory.main_mut().set(0, stack);
+        inventory.set_held_slot(0);
+    }
+
+    fn creative_stack(&self, identifier: &str) -> ItemStack {
+        let items = self.world.resource::<ItemRegistry>();
+        let id = items.get(identifier).unwrap_or_else(|| panic!("no item {identifier}"));
+        let block_runtime_id = items
+            .to_creative_packet()
+            .contents
+            .iter()
+            .find(|content| content.item_instance.id as i16 == id && content.item_instance.aux_value == 0)
+            .map_or(0, |content| content.item_instance.block_runtime_id);
+        ItemStack {
+            id,
+            count: 64,
+            meta: 0,
+            block_runtime_id,
+            data: None,
+        }
+    }
+
+    fn bare_stack(&self, identifier: &str) -> ItemStack {
+        let items = self.world.resource::<ItemRegistry>();
+        ItemStack {
+            id: items.get(identifier).unwrap_or_else(|| panic!("no item {identifier}")),
+            count: 64,
+            meta: 0,
+            block_runtime_id: 0,
+            data: None,
+        }
+    }
+
+    fn set(&mut self, position: IVec3, identifier: &str) {
+        let block = self.world.resource::<BlockRegistry>().get_block_id(identifier).unwrap_or_else(|| panic!("no block {identifier}"));
+        self.world.resource_mut::<Level>().dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, block);
+    }
+
+    fn click(&mut self, position: IVec3, face: i32) {
+        self.world.resource_mut::<Messages<BlockActionMessage>>().write(BlockActionMessage {
+            entity: self.player,
+            action: BlockAction::Place,
+            position,
+            face,
+            slot: Some(0),
+        });
+        self.world.run_system_once(handle_block_actions).expect("block actions run");
+        self.world.flush();
+        self.world.run_system_once(run_redstone).expect("redstone runs");
+        self.world.flush();
+    }
+
+    fn identifier_at(&self, position: IVec3) -> String {
+        let block = self.world.resource::<Level>().get_block(0, position.x, position.y, position.z, 0).expect("loaded");
+        self.world.resource::<BlockRegistry>().get_permutation(block).expect("known block").get_identifier().to_string()
+    }
+
+    fn rejections(&mut self) -> Vec<(IVec3, RejectReason)> {
+        self.world
+            .resource_mut::<Messages<BlockEditRejected>>()
+            .drain()
+            .map(|rejection| (rejection.position, rejection.reason))
+            .collect()
+    }
+}
+
+#[test]
+fn harness_places_stone() {
+    let mut harness = harness();
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    harness.click(TARGET, UP);
+    assert_eq!(harness.identifier_at(TARGET + IVec3::Y), "minecraft:stone");
+}
+
+fn assert_family(items: &[(&str, &str)]) {
+    for (item, expected) in items {
+        for creative in [true, false] {
+            let mut harness = harness();
+            let stack = if creative { harness.creative_stack(item) } else { harness.bare_stack(item) };
+            harness.hold(stack);
+            harness.click(TARGET, UP);
+            let rejected = harness.rejections();
+            let placed = harness.identifier_at(TARGET + IVec3::Y);
+            assert_eq!(&placed, expected, "{item} (creative stack: {creative}) rejected: {rejected:?}");
+        }
+    }
+}
+
+#[test]
+fn redstone_dust_places() {
+    assert_family(&[("minecraft:redstone", "minecraft:redstone_wire")]);
+}
+
+#[test]
+fn diodes_place() {
+    assert_family(&[("minecraft:repeater", "minecraft:unpowered_repeater"), ("minecraft:comparator", "minecraft:unpowered_comparator")]);
+}
+
+#[test]
+fn torches_levers_and_buttons_place() {
+    assert_family(&[
+        ("minecraft:redstone_torch", "minecraft:redstone_torch"),
+        ("minecraft:lever", "minecraft:lever"),
+        ("minecraft:stone_button", "minecraft:stone_button"),
+        ("minecraft:wooden_button", "minecraft:wooden_button"),
+        ("minecraft:spruce_button", "minecraft:spruce_button"),
+        ("minecraft:crimson_button", "minecraft:crimson_button"),
+        ("minecraft:polished_blackstone_button", "minecraft:polished_blackstone_button"),
+    ]);
+}
+
+#[test]
+fn pressure_plates_place() {
+    assert_family(&[
+        ("minecraft:stone_pressure_plate", "minecraft:stone_pressure_plate"),
+        ("minecraft:wooden_pressure_plate", "minecraft:wooden_pressure_plate"),
+        ("minecraft:light_weighted_pressure_plate", "minecraft:light_weighted_pressure_plate"),
+        ("minecraft:heavy_weighted_pressure_plate", "minecraft:heavy_weighted_pressure_plate"),
+    ]);
+}
+
+#[test]
+fn pistons_and_observers_place() {
+    assert_family(&[
+        ("minecraft:piston", "minecraft:piston"),
+        ("minecraft:sticky_piston", "minecraft:sticky_piston"),
+        ("minecraft:observer", "minecraft:observer"),
+    ]);
+}
+
+#[test]
+fn containers_and_launchers_place() {
+    assert_family(&[
+        ("minecraft:hopper", "minecraft:hopper"),
+        ("minecraft:dropper", "minecraft:dropper"),
+        ("minecraft:dispenser", "minecraft:dispenser"),
+    ]);
+}
+
+#[test]
+fn plain_redstone_blocks_place() {
+    assert_family(&[
+        ("minecraft:tnt", "minecraft:tnt"),
+        ("minecraft:noteblock", "minecraft:noteblock"),
+        ("minecraft:redstone_lamp", "minecraft:redstone_lamp"),
+        ("minecraft:redstone_block", "minecraft:redstone_block"),
+        ("minecraft:jukebox", "minecraft:jukebox"),
+        ("minecraft:daylight_detector", "minecraft:daylight_detector"),
+        ("minecraft:target", "minecraft:target"),
+    ]);
+}
+
+#[test]
+fn rails_and_tripwire_hooks_place() {
+    assert_family(&[
+        ("minecraft:golden_rail", "minecraft:golden_rail"),
+        ("minecraft:detector_rail", "minecraft:detector_rail"),
+        ("minecraft:activator_rail", "minecraft:activator_rail"),
+        ("minecraft:tripwire_hook", "minecraft:tripwire_hook"),
+    ]);
+}
+
+const NORTH: i32 = 2;
+const EAST: i32 = 5;
+
+fn grassy() -> Harness {
+    let mut harness = harness();
+    harness.set(TARGET, "minecraft:grass_block");
+    harness.set(TARGET + IVec3::Y, "minecraft:short_grass");
+    harness
+}
+
+#[test]
+fn a_block_clicked_on_replaceable_grass_replaces_the_grass() {
+    for (item, expected) in [
+        ("minecraft:piston", "minecraft:piston"),
+        ("minecraft:redstone", "minecraft:redstone_wire"),
+        ("minecraft:stone", "minecraft:stone"),
+    ] {
+        let mut harness = grassy();
+        let stack = harness.creative_stack(item);
+        harness.hold(stack);
+        harness.click(TARGET + IVec3::Y, UP);
+        assert_eq!(harness.identifier_at(TARGET + IVec3::Y), expected, "{item}");
+        assert_eq!(harness.identifier_at(TARGET + IVec3::Y * 2), "minecraft:air", "{item} must not float above the grass");
+        assert!(harness.rejections().is_empty(), "{item}");
+    }
+}
+
+#[test]
+fn dust_over_a_hole_is_rejected_instead_of_placed_and_destroyed() {
+    let mut harness = harness();
+    harness.set(TARGET + IVec3::Y, "minecraft:stone");
+    harness.set(TARGET + IVec3::X, "minecraft:air");
+    let stack = harness.creative_stack("minecraft:redstone");
+    harness.hold(stack);
+    harness.click(TARGET + IVec3::Y, EAST);
+    assert_eq!(harness.identifier_at(TARGET + IVec3::X + IVec3::Y), "minecraft:air");
+    assert_eq!(harness.rejections(), vec![(TARGET + IVec3::X + IVec3::Y, RejectReason::Unsupported)]);
+}
+
+#[test]
+fn a_lever_on_a_side_face_places_on_that_wall() {
+    let mut harness = harness();
+    harness.set(TARGET + IVec3::Y, "minecraft:stone");
+    let stack = harness.creative_stack("minecraft:lever");
+    harness.hold(stack);
+    harness.click(TARGET + IVec3::Y, NORTH);
+    assert_eq!(harness.identifier_at(TARGET + IVec3::Y - IVec3::Z), "minecraft:lever");
+}
+
+#[test]
+fn a_rejected_placement_names_the_clicked_block_and_the_predicted_cell() {
+    let mut harness = harness();
+    *harness.world.get_mut::<Gamemode>(harness.player).unwrap() = Gamemode::Spectator;
+    let stack = harness.creative_stack("minecraft:piston");
+    harness.hold(stack);
+    harness.click(TARGET, UP);
+    let rejected: Vec<_> = harness.world.resource_mut::<Messages<BlockEditRejected>>().drain().collect();
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].position, TARGET + IVec3::Y);
+    assert_eq!(rejected[0].target, TARGET);
+    assert_eq!(rejected[0].reason, RejectReason::NotAllowed);
+}
+
+#[test]
+fn an_unsupported_dust_rejection_carries_its_target() {
+    let mut harness = harness();
+    harness.set(TARGET + IVec3::Y, "minecraft:stone");
+    harness.set(TARGET + IVec3::X, "minecraft:air");
+    let stack = harness.creative_stack("minecraft:redstone");
+    harness.hold(stack);
+    harness.click(TARGET + IVec3::Y, EAST);
+    let rejected: Vec<_> = harness.world.resource_mut::<Messages<BlockEditRejected>>().drain().collect();
+    assert_eq!(rejected[0].target, TARGET + IVec3::Y);
+}
+
+#[test]
+fn block_names_in_diagnostics_fall_back_for_unloaded_cells() {
+    let harness = harness();
+    let level = harness.world.resource::<Level>();
+    let registry = harness.world.resource::<BlockRegistry>();
+    assert_eq!(block_name(level, registry, 0, TARGET), "minecraft:stone");
+    assert_eq!(block_name(level, registry, 0, IVec3::new(5000, 4, 5000)), "unloaded");
+}

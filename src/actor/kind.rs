@@ -1,23 +1,14 @@
 use crate::actor::ai::{Brain, GoalDef, Goals};
 use crate::actor::physics::Physics;
 use crate::actor::storage::{ActorIdentifier, LoadActor, SaveActor};
-use crate::actor::viewers::{ActorShown, Viewers};
+use crate::actor::viewers::Viewers;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
 use crate::registry::command_registry::CommandRegistry;
 use crate::server::ServerState;
-use bedrock::protocol::v662::enums::ActorFlags;
-use bedrock::protocol::v662::packets::AttributeEntry;
-use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, DataItem, PropertySyncData};
-use bedrock::protocol::v924::enums::ActorDataIDs;
-use bedrock::protocol::v2168::enums::DataItemType;
-use bedrock::protocol::v2225::packets::AddActorPacket;
 use bevy_ecs::change_detection::DetectChanges;
-use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Commands, Entity, EntityCommands, EntityRef, Local, Query, Res, ResMut, Resource, Without, World};
+use bevy_ecs::prelude::{Commands, Entity, EntityCommands, Local, Res, ResMut, Resource, World};
 use bevy_ecs::world::CommandQueue;
 use glam::{Vec2, Vec3};
 use std::collections::HashMap;
@@ -50,7 +41,15 @@ impl SpawnContext {
 }
 
 pub type SpawnActor = fn(&mut Commands, SpawnContext) -> Entity;
-pub type BuildSpawnPacket = fn(&ActorKind, EntityRef) -> Option<BedrockProtocol>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActorFlag {
+    Gravity,
+    Collision,
+    Breathing,
+    Walking,
+    Ignited,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct KindAttribute {
@@ -75,9 +74,8 @@ pub struct ActorKind {
     pub summonable: bool,
     pub attributes: &'static [KindAttribute],
     pub goals: &'static [GoalDef],
-    pub flags: &'static [ActorFlags],
+    pub flags: &'static [ActorFlag],
     pub spawn: SpawnActor,
-    pub spawn_packet: BuildSpawnPacket,
     pub save: SaveActor,
     pub load: LoadActor,
 }
@@ -94,7 +92,6 @@ impl ActorKind {
             goals: &[],
             flags: &[],
             spawn,
-            spawn_packet: add_actor_packet,
             save: save_actor,
             load: load_actor,
         }
@@ -115,13 +112,8 @@ impl ActorKind {
         self
     }
 
-    pub const fn flags(mut self, flags: &'static [ActorFlags]) -> Self {
+    pub const fn flags(mut self, flags: &'static [ActorFlag]) -> Self {
         self.flags = flags;
-        self
-    }
-
-    pub const fn spawn_packet(mut self, spawn_packet: BuildSpawnPacket) -> Self {
-        self.spawn_packet = spawn_packet;
         self
     }
 
@@ -246,72 +238,6 @@ pub fn sync_summon_enum(kinds: Res<ActorRegistry>, registry: Option<ResMut<Comma
     let Some(mut registry) = registry else { return };
     registry.set_soft_enum(SUMMON_ENUM, kinds.summonable_names());
     *synced = true;
-}
-
-fn data_item(id: ActorDataIDs, value: DataItemType<BedrockProtocol>) -> DataItem<BedrockProtocol> {
-    DataItem {
-        data_item_id: id,
-        data_item_type: value,
-    }
-}
-
-pub fn default_metadata(kind: &ActorKind) -> Vec<DataItem<BedrockProtocol>> {
-    let flags = kind.flags.iter().fold(0i64, |flags, flag| flags | (1i64 << flag.clone() as i64));
-    vec![
-        data_item(ActorDataIDs::Reserved0, DataItemType::Int64(flags)),
-        data_item(ActorDataIDs::Reserved038, DataItemType::Float(1.0)),
-        data_item(ActorDataIDs::Reserved053, DataItemType::Float(kind.width)),
-        data_item(ActorDataIDs::Reserved054, DataItemType::Float(kind.height)),
-    ]
-}
-
-pub fn add_actor_packet(kind: &ActorKind, entity: EntityRef) -> Option<BedrockProtocol> {
-    let (actor, transform) = (entity.get::<ActorId>()?, entity.get::<Transform>()?);
-    let (position, velocity, rotation) = (transform.position, transform.velocity, transform.rotation);
-    Some(BedrockProtocol::AddActorPacket(
-        AddActorPacket {
-            target_actor_id: ActorUniqueID(actor.unique_id),
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            actor_type: kind.identifier.to_owned(),
-            position: (position.x, position.y, position.z),
-            velocity: (velocity.x, velocity.y, velocity.z),
-            rotation: (rotation.x, rotation.y),
-            y_head_rotation: rotation.y,
-            y_body_rotation: rotation.y,
-            attributes: kind
-                .attributes
-                .iter()
-                .map(|attribute| AttributeEntry {
-                    attribute_name: attribute.name.to_owned(),
-                    min_value: attribute.min,
-                    current_value: attribute.value,
-                    max_value: attribute.max,
-                })
-                .collect(),
-            actor_data: default_metadata(kind),
-            synced_properties: PropertySyncData {
-                int_entries_list: vec![],
-                float_entries_list: vec![],
-            },
-            actor_links: vec![],
-            passenger_of_block_data: None,
-        }
-        .into(),
-    ))
-}
-
-pub fn send_actor_spawns(mut reader: MessageReader<ActorShown>, actors: Query<EntityRef, Without<Session>>, kinds: Res<ActorRegistry>, mut sessions: Query<&mut Session>) {
-    for shown in reader.read() {
-        let (Ok(entity), Ok(mut session)) = (actors.get(shown.actor), sessions.get_mut(shown.viewer)) else {
-            continue;
-        };
-        let Some(kind) = entity.get::<ActorIdentifier>().and_then(|identifier| kinds.get(identifier.0)) else {
-            continue;
-        };
-        if let Some(packet) = (kind.spawn_packet)(kind, entity) {
-            session.send(packet);
-        }
-    }
 }
 
 fn floats(values: &[f32]) -> nbtx::Value {

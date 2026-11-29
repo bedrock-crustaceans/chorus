@@ -8,12 +8,12 @@ use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
 use crate::player::chunk_view::ChunkView;
-use crate::player::inventory::Inventory;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
-use crate::world::block::BlockBreakMessage;
+use crate::server_auth::block::BlockBreakMessage;
+use crate::server_auth::inventory::Inventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Query, Res, ResMut, Resource, SystemSet};
@@ -497,7 +497,7 @@ impl Plugin for BlockEntityPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::block::tests::flat_level;
+    use crate::server_auth::block::tests::flat_level;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
     use std::sync::Mutex;

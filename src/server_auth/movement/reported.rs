@@ -1,0 +1,252 @@
+use super::message::MovementKickMessage;
+use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
+use crate::movement::{InputFlags, MovementInput};
+use crate::network::handler::play::PlayerInputMessage;
+use crate::player::fall::is_standing;
+use crate::player::movement::{MoveReview, MoveVerdict, glide_allowance};
+use crate::player::resync;
+use tracing::{debug, info};
+
+pub struct ReportedMovement;
+
+impl MovementStrategy for ReportedMovement {
+    fn ingest(&self, subject: &mut MovementSubjectItem<'_, '_>, input: MovementInput) {
+        if !subject.dead {
+            subject.movement.reported.push(input);
+        }
+    }
+
+    fn advance(&self, subject: &mut MovementSubjectItem<'_, '_>, environment: &StepEnvironment<'_>, outputs: &mut MovementOutputs<'_>) {
+        let inputs = std::mem::take(&mut subject.movement.reported);
+        for input in inputs {
+            let position = input.eye_position;
+            let limits = environment.limits;
+
+            if limits.enabled {
+                let flight = subject.gamemode.allows_flying() || subject.flags.gliding;
+                let allowance = glide_allowance(subject.effects.move_allowance(), subject.flags.gliding);
+                let review = subject
+                    .review
+                    .review(&mut subject.pending, limits, subject.transform.position, position, environment.tick, flight, allowance);
+                match review {
+                    MoveReview::AwaitingTeleport => continue,
+                    MoveReview::Verdict(MoveVerdict::Accepted) => {}
+                    MoveReview::Verdict(verdict) => {
+                        debug!("rejecting movement from {}: {} to {}", subject.identity.name(), subject.transform.position, position);
+                        outputs.teleports.write(resync(subject.entity, &subject.transform, &mut subject.pending));
+                        if verdict == MoveVerdict::Kick {
+                            info!("{} was kicked for repeated invalid movement", subject.identity.name());
+                            outputs.kicks.write(MovementKickMessage { entity: subject.entity });
+                        }
+                        continue;
+                    }
+                }
+            } else if !subject.pending.accepts(position) {
+                continue;
+            }
+
+            subject.locomotion.travel(subject.transform.position, position);
+            apply_input_flags(&mut subject.flags, &input.flags);
+            if let Some(message) = activity(subject.entity, &input.flags) {
+                outputs.activity.write(message);
+            }
+
+            subject.transform.position = position;
+            subject.transform.rotation = input.rotation;
+        }
+
+        if let Some((level, blocks)) = environment.world {
+            subject.locomotion.grounded = is_standing(level, blocks, subject.dimension.0, subject.transform.position);
+        }
+    }
+}
+
+fn activity(entity: bevy_ecs::entity::Entity, flags: &InputFlags) -> Option<PlayerInputMessage> {
+    let sprinting = if flags.stop_sprinting {
+        Some(false)
+    } else if flags.start_sprinting || flags.sprinting {
+        Some(true)
+    } else {
+        None
+    };
+    let jumped = flags.jumping;
+    (sprinting.is_some() || jumped).then_some(PlayerInputMessage { entity, sprinting, jumped })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tick;
+    use crate::core::config::{MovementConfig as LimitConfig, ServerConfig};
+    use crate::entity::components::transform::Transform;
+    use crate::player::movement::Locomotion;
+    use crate::player::{PendingTeleport, Player, PlayerFlags, PlayerTeleportMessage, teleport};
+    use crate::server::ServerState;
+    use crate::server_auth::config::{MovementMode, ServerAuthConfig};
+    use crate::server_auth::movement::message::MovementInputMessage;
+    use crate::server_auth::movement::{AuthoritativeMovement, MovementPlugin};
+    use bevy_ecs::message::Messages;
+    use bevy_ecs::prelude::*;
+    use glam::Vec3;
+
+    fn app(limits: LimitConfig) -> bevy_app::App {
+        let mut app = bevy_app::App::new();
+        app.insert_resource(ServerAuthConfig::default())
+            .insert_resource(ServerConfig {
+                movement: limits,
+                ..ServerConfig::default()
+            })
+            .insert_resource(ServerState::default())
+            .add_message::<PlayerTeleportMessage>()
+            .add_message::<PlayerInputMessage>()
+            .add_plugins(MovementPlugin);
+        app
+    }
+
+    fn spawn_player(app: &mut bevy_app::App, position: Vec3) -> Entity {
+        let world = app.world_mut();
+        world
+            .spawn((
+                Player,
+                Transform { position, ..Transform::default() },
+                crate::player::identity::PlayerIdentity::new("Steve".into(), String::new(), None),
+            ))
+            .id()
+    }
+
+    fn send(app: &mut bevy_app::App, entity: Entity, position: Vec3) {
+        let input = MovementInput {
+            eye_position: position,
+            ..MovementInput::default()
+        };
+        app.world_mut().resource_mut::<Messages<MovementInputMessage>>().write(MovementInputMessage { entity, input });
+        app.world_mut().run_schedule(Tick);
+    }
+
+    #[test]
+    fn the_movement_system_applies_the_reported_position_and_counts_distance() {
+        let mut app = app(LimitConfig::default());
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(0.3, 65.62, 0.4));
+        let world = app.world_mut();
+        assert_eq!(world.get::<Transform>(entity).unwrap().position, Vec3::new(0.3, 65.62, 0.4));
+        let mut locomotion = *world.get::<Locomotion>(entity).unwrap();
+        assert!((locomotion.take_travelled() - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_implausible_jump_is_rejected_and_resynced() {
+        let mut app = app(LimitConfig::default());
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(50.0, 65.62, 0.0));
+        let world = app.world_mut();
+        assert_eq!(world.get::<Transform>(entity).unwrap().position, Vec3::new(0.0, 65.62, 0.0));
+        assert!(world.get::<PendingTeleport>(entity).unwrap().is_pending());
+        assert_eq!(world.resource::<Messages<PlayerTeleportMessage>>().len(), 1);
+    }
+
+    #[test]
+    fn repeated_violations_kick() {
+        let limits = LimitConfig {
+            max_violations: 2,
+            ..LimitConfig::default()
+        };
+        let mut app = app(limits);
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(50.0, 65.62, 0.0));
+        let kicks = |app: &mut bevy_app::App| app.world().resource::<Messages<MovementKickMessage>>().len();
+        assert_eq!(kicks(&mut app), 0);
+        app.world_mut().get_mut::<PendingTeleport>(entity).unwrap().accepts(Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(60.0, 65.62, 0.0));
+        assert_eq!(kicks(&mut app), 1);
+    }
+
+    #[test]
+    fn inputs_wait_for_the_teleport_to_arrive() {
+        let mut app = app(LimitConfig::default());
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        {
+            let world = app.world_mut();
+            let mut query = world.query::<(&mut Transform, &mut PendingTeleport)>();
+            let (mut transform, mut pending) = query.get_mut(world, entity).unwrap();
+            teleport(&mut transform, &mut pending, Vec3::new(100.0, 64.0, 0.0), None);
+        }
+        send(&mut app, entity, Vec3::new(0.2, 65.62, 0.0));
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(100.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(100.1, 65.62, 0.0));
+        assert!(!app.world().get::<PendingTeleport>(entity).unwrap().is_pending());
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(100.1, 65.62, 0.0));
+    }
+
+    #[test]
+    fn disabled_limits_still_wait_for_the_teleport() {
+        let limits = LimitConfig {
+            enabled: false,
+            ..LimitConfig::default()
+        };
+        let mut app = app(limits);
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(500.0, 65.62, 0.0));
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(500.0, 65.62, 0.0));
+    }
+
+    #[test]
+    fn flags_follow_the_reported_input() {
+        let mut app = app(LimitConfig::default());
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        let input = MovementInput {
+            eye_position: Vec3::new(0.1, 65.62, 0.0),
+            flags: InputFlags {
+                start_sneaking: true,
+                ..InputFlags::default()
+            },
+            ..MovementInput::default()
+        };
+        app.world_mut().resource_mut::<Messages<MovementInputMessage>>().write(MovementInputMessage { entity, input });
+        app.world_mut().run_schedule(Tick);
+        assert!(app.world().get::<PlayerFlags>(entity).unwrap().sneaking);
+    }
+
+    #[test]
+    fn sprint_and_jump_flags_produce_activity() {
+        let sprint = activity(
+            Entity::PLACEHOLDER,
+            &InputFlags {
+                start_sprinting: true,
+                ..InputFlags::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((sprint.sprinting, sprint.jumped), (Some(true), false));
+        let stop = activity(
+            Entity::PLACEHOLDER,
+            &InputFlags {
+                stop_sprinting: true,
+                sprinting: true,
+                ..InputFlags::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(stop.sprinting, Some(false));
+        let jump = activity(
+            Entity::PLACEHOLDER,
+            &InputFlags {
+                jumping: true,
+                ..InputFlags::default()
+            },
+        )
+        .unwrap();
+        assert_eq!((jump.sprinting, jump.jumped), (None, true));
+        assert!(activity(Entity::PLACEHOLDER, &InputFlags::default()).is_none());
+    }
+
+    #[test]
+    fn vanilla_mode_leaves_the_transform_to_the_simulator() {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        send(&mut app, entity, Vec3::new(0.3, 65.62, 0.4));
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(0.0, 65.62, 0.0));
+        assert!(app.world().get::<AuthoritativeMovement>(entity).unwrap().initialized);
+    }
+}

@@ -9,7 +9,7 @@ use chorus_core::permission::PermissionLevel;
 pub type CommandExecutor = fn(&mut CommandContext, &CommandArgs) -> CommandResult;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CommandFlags(pub(crate) u16);
+pub struct CommandFlags(u16);
 
 impl CommandFlags {
     pub const NONE: Self = Self(0);

@@ -1,16 +1,5 @@
-use crate::Tick;
-use crate::entity::components::actor_id::ActorId;
 use crate::level::player_data::StoredExperience;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
-use crate::player::Player;
-use crate::schedule::GameSet;
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
-use bevy_app::{App, Plugin};
-use bevy_ecs::prelude::{Component, Query, With};
-use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::prelude::Component;
 
 pub const MAX_LEVEL: i32 = 24791;
 
@@ -134,52 +123,8 @@ impl Experience {
         *self = Self { dirty: true, ..Self::default() };
     }
 
-    fn take_dirty(&mut self) -> bool {
+    pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
-    }
-}
-
-pub(crate) fn experience_attributes(experience: &Experience) -> Vec<AttributeData<BedrockProtocol>> {
-    let attribute = |name: &str, max: f32, value: f32| AttributeData {
-        min_value: 0.0,
-        max_value: max,
-        current_value: value,
-        default_min: 0.0,
-        default_max: max,
-        default_value: 0.0,
-        attribute_name: name.to_string(),
-        attribute_modifiers: vec![],
-    };
-    vec![
-        attribute(LEVEL_ATTRIBUTE, MAX_LEVEL as f32, experience.level() as f32),
-        attribute(EXPERIENCE_ATTRIBUTE, 1.0, experience.progress()),
-    ]
-}
-
-fn experience_packet(actor: &ActorId, experience: &Experience) -> BedrockProtocol {
-    BedrockProtocol::UpdateAttributesPacket(
-        UpdateAttributesPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            attribute_list: experience_attributes(experience),
-            ticks_since_sim_started: 0,
-        }
-        .into(),
-    )
-}
-
-pub fn sync_experience(mut players: Query<(&mut Experience, &mut Session, &ActorId), With<Player>>) {
-    for (mut experience, mut session, actor) in &mut players {
-        if session.get_state() == SessionState::Play && experience.take_dirty() {
-            session.send(experience_packet(actor, &experience));
-        }
-    }
-}
-
-pub struct ExperiencePlugin;
-
-impl Plugin for ExperiencePlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(Tick, sync_experience.in_set(GameSet::Chat));
     }
 }
 

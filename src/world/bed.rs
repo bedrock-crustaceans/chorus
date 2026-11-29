@@ -1,10 +1,8 @@
 use crate::Tick;
-use crate::actor::player::flags_packet;
 use crate::block::block_id;
 use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::block::state::block_state::BlockState;
-use crate::chat::translated_text;
-use crate::entity::components::actor_id::ActorId;
+use crate::chat::PlayerTranslatedMessage;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
@@ -14,19 +12,18 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead};
-use crate::player::spawn::SpawnPoint;
+use crate::player::spawn::{SpawnPoint, SpawnPointChangedMessage};
 use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
-use crate::world::announce::player_spawn_changed;
+use crate::server_auth::block::{BlockPlaceMessage, placement_free, resync_block};
 use crate::world::behavior::{BlockBehavior, BlockContext, BlockUpdates};
-use crate::world::block::{BlockPlaceMessage, placement_free, resync_block};
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With};
-use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
@@ -280,8 +277,7 @@ fn bed_intact(level: &Level, registry: &BlockRegistry, sleeper: &Sleeper) -> boo
 }
 
 type Sleepable = (
-    &'static mut Session,
-    &'static ActorId,
+    &'static Session,
     &'static Transform,
     &'static DimensionId,
     &'static Gamemode,
@@ -299,6 +295,9 @@ pub struct StartSleepingParams<'w, 's> {
     registry: Res<'w, BlockRegistry>,
     world_state: Res<'w, WorldState>,
     block_writer: MessageWriter<'w, BlockUpdatedMessage>,
+    rejections: MessageWriter<'w, PlayerTranslatedMessage>,
+    spawn_changes: MessageWriter<'w, SpawnPointChangedMessage>,
+    sleep_changes: MessageWriter<'w, SleepStateChangedMessage>,
     commands: Commands<'w, 's>,
 }
 
@@ -311,10 +310,13 @@ pub fn start_sleeping(params: StartSleepingParams) {
         registry,
         world_state,
         mut block_writer,
+        mut rejections,
+        mut spawn_changes,
+        mut sleep_changes,
         mut commands,
     } = params;
     for request in requests.read() {
-        let Ok((mut session, actor, transform, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
+        let Ok((session, transform, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
             continue;
         };
         if dead || sleeping || session.get_state() != SessionState::Play || dimension.0 != request.dimension || !gamemode.allows_interaction() {
@@ -332,7 +334,11 @@ pub fn start_sleeping(params: StartSleepingParams) {
         let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
         let thundering = world_state.weather.lightning_level > THUNDER_SLEEP_LEVEL;
         if let Err(error) = sleep_check(world_state.time, thundering, feet, position, occupied) {
-            session.send(translated_text(error.message_key(), Vec::new()));
+            rejections.write(PlayerTranslatedMessage {
+                entity: request.entity,
+                key: error.message_key().to_owned(),
+                parameters: Vec::new(),
+            });
             continue;
         }
         if [foot, head].into_iter().any(|half| !is_passable(&level, &registry, request.dimension, half + IVec3::Y)) {
@@ -355,15 +361,18 @@ pub fn start_sleeping(params: StartSleepingParams) {
                 forced: false,
             },
         ));
-        session.send(player_spawn_changed(head, request.dimension));
-        session.send(flags_packet(actor, gamemode, &flags));
+        spawn_changes.write(SpawnPointChangedMessage {
+            entity: request.entity,
+            position: head,
+            dimension: request.dimension,
+        });
+        sleep_changes.write(SleepStateChangedMessage { entity: request.entity });
     }
 }
 
 type Resting = (
     Entity,
-    &'static mut Session,
-    &'static ActorId,
+    &'static Session,
     &'static DimensionId,
     &'static Gamemode,
     &'static mut PlayerFlags,
@@ -378,29 +387,30 @@ pub fn update_sleepers(
     registry: Res<BlockRegistry>,
     mut world_state: ResMut<WorldState>,
     mut block_writer: MessageWriter<BlockUpdatedMessage>,
+    mut sleep_changes: MessageWriter<SleepStateChangedMessage>,
     mut commands: Commands,
 ) {
     let hurt: HashSet<Entity> = damage.read().filter(|message| message.amount > 0.0).map(|message| message.entity).collect();
 
-    let mut wake = |entity: Entity, sleeper: Sleeper, session: &mut Session, actor: &ActorId, gamemode: &Gamemode, flags: &mut PlayerFlags, level: &mut Level| {
+    let mut wake = |entity: Entity, sleeper: Sleeper, flags: &mut PlayerFlags, level: &mut Level| {
         commands.entity(entity).remove::<Sleeper>();
         flags.sleeping = None;
         set_occupied(level, &registry, &sleeper, false, &mut block_writer);
-        session.send(flags_packet(actor, gamemode, flags));
+        sleep_changes.write(SleepStateChangedMessage { entity });
     };
 
-    for (entity, mut session, actor, dimension, gamemode, mut flags, sleeper, dead) in &mut players {
+    for (entity, _, dimension, _, mut flags, sleeper, dead) in &mut players {
         let Some(mut sleeper) = sleeper else { continue };
         sleeper.ticks = sleeper.ticks.saturating_add(1);
         let rested = flags.sleeping.is_none() || flags.sneaking || dead || dimension.0 != sleeper.dimension || hurt.contains(&entity) || !bed_intact(&level, &registry, &sleeper);
         if rested {
-            wake(entity, *sleeper, &mut session, actor, gamemode, &mut flags, &mut level);
+            wake(entity, *sleeper, &mut flags, &mut level);
         }
     }
 
     let overworld: Vec<Option<u32>> = players
         .iter()
-        .filter(|(_, session, _, dimension, gamemode, _, _, dead)| dimension.0 == 0 && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
+        .filter(|(_, session, dimension, gamemode, _, _, dead)| dimension.0 == 0 && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
         .map(|(.., sleeper, _)| sleeper.map(|sleeper| sleeper.ticks))
         .collect();
     if !night_skip_ready(&overworld) {
@@ -413,24 +423,38 @@ pub fn update_sleepers(
     if world_state.weather.is_raining() || world_state.weather.is_thundering() {
         world_state.weather.set(WeatherKind::Clear, None, &mut rand::rng());
     }
-    for (entity, mut session, actor, _, gamemode, mut flags, sleeper, _) in &mut players {
+    for (entity, _, _, _, mut flags, sleeper, _) in &mut players {
         if let Some(sleeper) = sleeper {
-            wake(entity, *sleeper, &mut session, actor, gamemode, &mut flags, &mut level);
+            wake(entity, *sleeper, &mut flags, &mut level);
         }
     }
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct SleepStateChangedMessage {
+    pub entity: Entity,
+}
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BedSet {
+    Update,
+    Notify,
 }
 
 pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<SleepRequest>().add_systems(
-            Tick,
-            (
-                complete_bed_placement.in_set(GameSet::World).after(crate::world::block::handle_block_actions),
-                (start_sleeping, update_sleepers).chain().in_set(GameSet::Actors),
-            ),
-        );
+        app.add_message::<SleepRequest>()
+            .add_message::<SleepStateChangedMessage>()
+            .configure_sets(Tick, (BedSet::Update, BedSet::Notify).chain().in_set(GameSet::Actors))
+            .add_systems(
+                Tick,
+                (
+                    complete_bed_placement.in_set(GameSet::World).after(crate::server_auth::block::handle_block_actions),
+                    (start_sleeping, update_sleepers).chain().in_set(BedSet::Update),
+                ),
+            );
     }
 }
 

@@ -16,7 +16,7 @@ use crate::server::pregen::Pregen;
 use crate::server::{ServerMetrics, ServerState};
 use crate::utils::process::process_stats;
 use crate::values;
-use crate::world::chunks::ChunkSerializer;
+use crate::world::chunks::ChunkPipeline;
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};
 use chorus_core::permission::PermissionLevel;
 
@@ -169,7 +169,7 @@ fn worlds(context: &CommandContext, report: &mut Report) {
 
 fn chunks(context: &CommandContext, report: &mut Report) {
     let level = context.resource::<Level>();
-    let serializer = context.resource::<ChunkSerializer>();
+    let serializer = context.resource::<ChunkPipeline>();
     report.section("Chunks", |report| {
         let Some(view) = context.get::<ChunkView>() else {
             report.hint("run this as a player to see the chunk view");

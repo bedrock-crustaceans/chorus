@@ -1,3 +1,5 @@
+pub mod command;
+
 use crate::network::BedrockProtocol;
 use bedrock::protocol::v662::packets::CameraPresetsPacket;
 use bedrock::protocol::v662::types::CameraPresets;

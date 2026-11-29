@@ -1,6 +1,6 @@
+use super::container::{Inventory, PlayerInventory};
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{GRID_SIZE, MAX_CRAFTS, Recipe};
-use crate::player::inventory::{Inventory, PlayerInventory};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Container {
@@ -67,7 +67,7 @@ pub struct RequestRules<'a> {
     pub armor_accepts: Option<ArmorAccepts<'a>>,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Applied {
     pub touched: Vec<SlotAddress>,
     pub drops: Vec<(ItemStack, bool)>,

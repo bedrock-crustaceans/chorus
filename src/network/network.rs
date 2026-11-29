@@ -1,11 +1,10 @@
-use crate::chat::{BroadcastMessage, CancelChat, ChatEdit, ChatIds, ChatRequest, PlayerChatMessage};
+use crate::chat::{BroadcastMessage, CancelChat, ChatEdit, ChatIds, ChatRequest, PlayerChatMessage, PlayerTextMessage, PlayerTranslatedMessage};
 use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandIds, CommandPreprocessMessage, CommandRequest, CommandRequestedMessage};
 use crate::item::ItemTakenMessage;
 use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
 use crate::network::handler::PacketHandlers;
 use crate::network::handler::form::FormResponseMessage;
-use crate::network::handler::inventory::InventoryMessage;
 use crate::network::handler::play::{PlayerConnectionMessage, PlayerInputMessage, QuitAnnounced};
 use crate::network::handler::resource::ResourcePackResponseMessage;
 use crate::network::session::state::SessionState;
@@ -13,7 +12,8 @@ use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
 use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
 use crate::server::ServerState;
-use crate::world::block::{BlockBreakMessage, BlockPlaceMessage};
+use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
+use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
 use crate::{Tick, TickSet};
 use bevy_app::{App, Plugin, PostUpdate};
 use bevy_ecs::prelude::*;
@@ -48,7 +48,6 @@ impl Network {
             crate::player::hunger::HungerPlugin,
             crate::player::food::FoodPlugin,
             crate::player::effect::EffectPlugin,
-            crate::player::experience::ExperiencePlugin,
             crate::player::wear::WearPlugin,
         ))
         .add_message::<PlayerInputMessage>()
@@ -58,7 +57,6 @@ impl Network {
         .add_message::<BlockBreakMessage>()
         .add_message::<BlockPlaceMessage>()
         .add_message::<ItemTakenMessage>()
-        .add_message::<InventoryMessage>()
         .add_message::<FormResponseMessage>()
         .add_message::<ResourcePackResponseMessage>()
         .init_resource::<ChatIds>()
@@ -73,6 +71,16 @@ impl Network {
         .add_message::<CancelCommand>()
         .add_message::<CommandExecutedMessage>()
         .add_message::<BroadcastMessage>()
+        .add_message::<PlayerTextMessage>()
+        .add_message::<PlayerTranslatedMessage>()
+        .add_message::<InventoryMessage>()
+        .add_message::<InventoryChangedMessage>()
+        .add_message::<crate::registry::command_registry::SoftEnumChangedMessage>()
+        .add_message::<crate::player::PlayerTeleportMessage>()
+        .add_message::<crate::player::PlayerImpulseMessage>()
+        .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
+        .add_message::<crate::player::forms::FormRequestMessage>()
+        .add_message::<crate::player::item_use::ItemUseMessage>()
         .add_message::<LevelEventMessage>()
         .add_message::<LevelSoundMessage>();
     }

@@ -1,4 +1,3 @@
-use crate::camera::{preset_has_offsets, preset_index};
 use crate::command::args::CommandArgs;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
@@ -9,12 +8,13 @@ use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::identity::PlayerIdentity;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::vanilla::camera::{preset_has_offsets, preset_index};
 use crate::{overloads, values};
+use atomicow::CowArc;
 use bedrock::protocol::v662::enums::EasingType;
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v924::packets::CameraInstructionPacket;
 use bedrock::protocol::v924::types::{AttachInstruction, Color, EaseData, FadeInstruction, FieldOfViewInstruction, SetInstruction, TargetInstruction, TimeData};
-use atomicow::CowArc;
 use bevy_ecs::prelude::Entity;
 use chorus_core::permission::PermissionLevel;
 use glam::{DVec3, Vec2, Vec3};
@@ -169,7 +169,10 @@ fn select(context: &CommandContext, selector: &str, players_only: bool) -> Resul
             _ => return Err(format!("Unsupported selector {selector}")),
         }
     } else {
-        found.into_iter().filter(|candidate| candidate.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(selector))).collect()
+        found
+            .into_iter()
+            .filter(|candidate| candidate.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(selector)))
+            .collect()
     };
     if selected.is_empty() { Err("No targets matched selector".to_owned()) } else { Ok(selected) }
 }
@@ -202,10 +205,16 @@ struct Origin {
 }
 
 fn origin(context: &CommandContext) -> Origin {
-    context.get::<Transform>().map_or(Origin { feet: DVec3::ZERO, rotation: Vec2::ZERO }, |transform| Origin {
-        feet: (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)).as_dvec3(),
-        rotation: transform.rotation,
-    })
+    context.get::<Transform>().map_or(
+        Origin {
+            feet: DVec3::ZERO,
+            rotation: Vec2::ZERO,
+        },
+        |transform| Origin {
+            feet: (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)).as_dvec3(),
+            rotation: transform.rotation,
+        },
+    )
 }
 
 fn ease_type(args: &CommandArgs) -> Result<EasingType, String> {
@@ -222,7 +231,11 @@ fn ease_time(args: &CommandArgs) -> Result<Option<f32>, String> {
 }
 
 fn within(value: f32, limit: f32, what: &str) -> Result<f32, String> {
-    if (-limit..=limit).contains(&value) { Ok(value) } else { Err(format!("{what} must be between -{limit} and {limit}")) }
+    if (-limit..=limit).contains(&value) {
+        Ok(value)
+    } else {
+        Err(format!("{what} must be between -{limit} and {limit}"))
+    }
 }
 
 fn set_instruction(context: &CommandContext, args: &CommandArgs) -> Result<Instruction, String> {
@@ -231,7 +244,10 @@ fn set_instruction(context: &CommandContext, args: &CommandArgs) -> Result<Instr
     let origin = origin(context);
 
     let ease_data = match ease_time(args)? {
-        Some(ease_time) => Some(EaseData { ease_type: ease_type(args)?, ease_time }),
+        Some(ease_time) => Some(EaseData {
+            ease_type: ease_type(args)?,
+            ease_time,
+        }),
         None => None,
     };
 
@@ -253,7 +269,11 @@ fn set_instruction(context: &CommandContext, args: &CommandArgs) -> Result<Instr
         _ => None,
     };
     let entity_offset = match (args.float("entityOffsetX"), args.float("entityOffsetY"), args.float("entityOffsetZ")) {
-        (Some(x), Some(y), Some(z)) => Some((within(x, MAX_OFFSET, "Entity offset")?, within(y, MAX_OFFSET, "Entity offset")?, within(z, MAX_OFFSET, "Entity offset")?)),
+        (Some(x), Some(y), Some(z)) => Some((
+            within(x, MAX_OFFSET, "Entity offset")?,
+            within(y, MAX_OFFSET, "Entity offset")?,
+            within(z, MAX_OFFSET, "Entity offset")?,
+        )),
         _ => None,
     };
     if (view_offset.is_some() || entity_offset.is_some()) && !preset_has_offsets(runtime_id) {
@@ -282,7 +302,11 @@ fn fade_instruction(args: &CommandArgs) -> Result<Instruction, String> {
             if ![fade_in_time, wait_time, fade_out_time].iter().all(|seconds| (0.0..=MAX_FADE_SECONDS).contains(seconds)) {
                 return Err(format!("Fade durations must be between 0 and {MAX_FADE_SECONDS} seconds"));
             }
-            Some(TimeData { fade_in_time, wait_time, fade_out_time })
+            Some(TimeData {
+                fade_in_time,
+                wait_time,
+                fade_out_time,
+            })
         }
         _ => None,
     };
@@ -291,7 +315,11 @@ fn fade_instruction(args: &CommandArgs) -> Result<Instruction, String> {
             if ![r, g, b].iter().all(|channel| (0..=255).contains(channel)) {
                 return Err("Fade color values must be integers from 0 to 255".to_owned());
             }
-            Some(Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0 })
+            Some(Color {
+                r: r as f32 / 255.0,
+                g: g as f32 / 255.0,
+                b: b as f32 / 255.0,
+            })
         }
         _ => None,
     };
@@ -319,7 +347,10 @@ fn fov_instruction(args: &CommandArgs, clear: bool) -> Result<Instruction, Strin
 
 fn target_instruction(context: &CommandContext, args: &CommandArgs) -> Result<Instruction, String> {
     if args.has("clear") {
-        return Ok(Instruction { remove_target: Some(true), ..empty_packet() });
+        return Ok(Instruction {
+            remove_target: Some(true),
+            ..empty_packet()
+        });
     }
     let entity = single_entity(context, args.string("targetEntity").unwrap_or_default())?;
     let target_center_offset = match (args.float("centerOffsetX"), args.float("centerOffsetY"), args.float("centerOffsetZ")) {
@@ -352,7 +383,9 @@ fn build(context: &CommandContext, args: &CommandArgs) -> Result<Instruction, St
     } else if args.has("attach_to_entity") {
         let entity = single_entity(context, args.string("attachEntity").unwrap_or_default())?;
         Ok(Instruction {
-            attach: Some(AttachInstruction { actor_unique_id: entity.actor.unique_id }),
+            attach: Some(AttachInstruction {
+                actor_unique_id: entity.actor.unique_id,
+            }),
             ..empty_packet()
         })
     } else if args.has("detach_from_entity") {
@@ -411,7 +444,21 @@ pub static CAMERA_COMMAND: CommandDefinition = CommandDefinition::new("camera", 
     [PLAYERS, SET, PRESET, EASE, EASE_TIME, EASE_TYPE, POS, POSITION, FACING, FACING_POSITION],
     [PLAYERS, SET, PRESET, EASE, EASE_TIME, EASE_TYPE, VIEW_OFFSET, VIEW_X, VIEW_Y],
     [PLAYERS, SET, PRESET, EASE, EASE_TIME, EASE_TYPE, ENTITY_OFFSET, ENTITY_X, ENTITY_Y, ENTITY_Z],
-    [PLAYERS, SET, PRESET, EASE, EASE_TIME, EASE_TYPE, VIEW_OFFSET, VIEW_X, VIEW_Y, ENTITY_OFFSET, ENTITY_X, ENTITY_Y, ENTITY_Z],
+    [
+        PLAYERS,
+        SET,
+        PRESET,
+        EASE,
+        EASE_TIME,
+        EASE_TYPE,
+        VIEW_OFFSET,
+        VIEW_X,
+        VIEW_Y,
+        ENTITY_OFFSET,
+        ENTITY_X,
+        ENTITY_Y,
+        ENTITY_Z
+    ],
 ]);
 
 #[cfg(test)]
@@ -421,7 +468,7 @@ mod tests {
     #[test]
     fn the_soft_enum_defaults_list_the_bundled_presets_in_runtime_id_order() {
         let listed: Vec<&str> = PRESET_NAMES.iter().map(|value| &**value).collect();
-        assert_eq!(listed, crate::camera::preset_names().collect::<Vec<_>>());
+        assert_eq!(listed, crate::vanilla::camera::preset_names().collect::<Vec<_>>());
     }
 
     #[test]

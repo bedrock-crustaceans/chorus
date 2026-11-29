@@ -12,25 +12,21 @@ use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::level::{BlockUpdatedMessage, DimensionId};
 use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::inventory_content_packet;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
-use crate::player::inventory::Inventory;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
+use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
+use crate::server_auth::inventory::Inventory;
+use crate::vanilla::inventory::inventory_content_packet;
 use crate::world::bed::direction_from_yaw;
-use crate::world::block::{BlockBreakMessage, BlockPlaceMessage};
 use crate::world::block_entity::{
     Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntityOutcome, BlockEntityState, BlockEntitySystems,
 };
 use crate::world::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowHookContext, WindowSource, relay_window_updates};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::BlockActorDataPacket;
-use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -38,7 +34,6 @@ use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Query, Res, ResMu
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::any::Any;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 pub const CHEST_SIZE: usize = CHEST_SLOTS as usize;
@@ -507,37 +502,6 @@ pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
     }
 }
 
-pub fn broadcast_block_entities(mut reader: MessageReader<BlockEntityChangedMessage>, level: Res<Level>, mut sessions: Query<(&mut Session, &ChunkView)>) {
-    for message in reader.read() {
-        let position = message.position;
-        let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(message.dimension_id, position.x, position.y, position.z) else {
-            continue;
-        };
-        let actor_data_tags: HashMap<String, nbtx::Value> = tag
-            .iter()
-            .filter(|(key, _)| key.as_slice() != "Items".as_bytes())
-            .map(|(key, value)| (String::from_utf8_lossy(key).into_owned(), value.clone()))
-            .collect();
-
-        for (mut session, view) in &mut sessions {
-            if session.get_state() != SessionState::Play || view.dimension != message.dimension_id {
-                continue;
-            }
-            session.send(BedrockProtocol::BlockActorDataPacket(
-                BlockActorDataPacket {
-                    block_position: NetworkBlockPosition {
-                        x: position.x,
-                        y: position.y,
-                        z: position.z,
-                    },
-                    actor_data_tags: actor_data_tags.clone(),
-                }
-                .into(),
-            ));
-        }
-    }
-}
-
 fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, placed_block: i32, position: IVec3, facing: &str) -> Option<IVec3> {
     let neighbour = pair_sides(facing).into_iter().map(|side| position + side).find(|&candidate| {
         let same_facing = level
@@ -622,10 +586,9 @@ impl Plugin for ContainerPlugin {
         app.add_systems(
             Tick,
             (
-                orient_placed_containers.in_set(GameSet::World).after(crate::world::block::handle_block_actions),
+                orient_placed_containers.in_set(GameSet::World).after(crate::server_auth::block::handle_block_actions),
                 unpair_broken_chests.in_set(GameSet::Actors).before(BlockEntitySystems),
                 pair_placed_containers.in_set(GameSet::Actors).after(BlockEntitySystems).before(relay_window_updates),
-                broadcast_block_entities.in_set(GameSet::Broadcast),
             ),
         );
     }
@@ -849,7 +812,7 @@ mod tests {
     const FOLLOWER: IVec3 = IVec3::new(5, 10, 4);
 
     fn paired_level(blocks: &BlockRegistry) -> Level {
-        let mut level = crate::world::block::tests::flat_level(blocks);
+        let mut level = crate::server_auth::block::tests::flat_level(blocks);
         let chest = oriented_block(
             blocks,
             blocks.get_block_id("minecraft:chest").unwrap(),
@@ -936,7 +899,7 @@ mod tests {
     #[test]
     fn barrels_swap_their_open_bit_through_the_hook() {
         let (_, blocks) = registries();
-        let mut level = crate::world::block::tests::flat_level(&blocks);
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
         let barrel = blocks.get_block_id("minecraft:barrel").unwrap();
         let closed = oriented_block(&blocks, barrel, ContainerKind::of(&blocks, barrel).unwrap(), 0.0, 0.0).unwrap();
         let spot = IVec3::new(8, 10, 8);
@@ -963,7 +926,7 @@ mod tests {
     #[test]
     fn loot_table_and_seed_survive_a_chest_state_round_trip() {
         let (items, blocks) = registries();
-        let mut level = crate::world::block::tests::flat_level(&blocks);
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
         let chest = blocks.get_block_id("minecraft:chest").unwrap();
         let position = IVec3::new(4, 10, 4);
         assert!(level.dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, chest));

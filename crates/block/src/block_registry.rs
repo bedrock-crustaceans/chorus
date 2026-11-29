@@ -141,7 +141,7 @@ impl BlockRegistry {
         self.indexed_hash.get(&(definition.identifier.clone(), index)).copied()
     }
     pub fn block_for_item(&self, item: &str) -> Option<i32> {
-        self.item_blocks.get(item).copied()
+        self.item_blocks.get(item).or_else(|| self.default_hash.get(item)).copied()
     }
 
     pub fn get_components(&self, hash: i32) -> Option<&BlockComponents> {

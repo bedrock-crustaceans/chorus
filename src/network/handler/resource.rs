@@ -4,7 +4,9 @@ use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::resource::ResourcePacks;
+use crate::resource::resource_pack::PackKind;
 use bedrock::protocol::ProtoVersionPackets;
+use bedrock::protocol::v662::enums::PackType;
 use bedrock::protocol::v662::packets::{ResourcePackChunkDataPacket, ResourcePackDataInfoPacket};
 use bedrock::protocol::v662::types::{BaseGameVersion, Experiments};
 use bedrock::protocol::v898::packets::{PackEntry, ResourcePackStackPacket};
@@ -171,7 +173,13 @@ fn announce_next(session: &mut Session, resource_packs: &ResourcePacks, download
             file_size: pack.size(),
             file_hash: pack.hash.clone(),
             is_premium: false,
-            pack_type: pack.pack_type.clone(),
+            pack_type: match pack.kind {
+                PackKind::WorldTemplate => PackType::WorldTemplate,
+                PackKind::Addon => PackType::Addon,
+                PackKind::Behavior => PackType::Behavior,
+                PackKind::Resources => PackType::Resources,
+                PackKind::Skins => PackType::Skins,
+            },
         }
         .into(),
     ));

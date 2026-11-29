@@ -446,7 +446,8 @@ impl<'a> Engine<'a> {
     }
 
     fn replace(&mut self, dimension: i32, position: IVec3, component: Component) {
-        if let Some(block_id) = self.blocks.id_of(component) {
+        let previous = Grid::new(self.level, self.blocks, dimension).block(position);
+        if let Some(block_id) = self.blocks.id_like(component, previous) {
             self.replace_block(dimension, position, block_id);
         }
     }

@@ -1,24 +1,19 @@
 use crate::Tick;
 use crate::command::dispatch::{CommandSet, dispatch_commands, has_pending_commands, request_commands};
 use crate::command::r#impl::locate::{deliver_locates, has_pending_locates};
-use crate::network::handler::attack::decode_attacks;
-use crate::network::handler::block::decode_block_actions;
-use crate::network::handler::inventory::{handle_inventory_packets, send_initial_inventory};
-use crate::network::handler::item_use::decode_item_use;
 use crate::network::handler::login::handle_login;
 use crate::network::handler::play::{handle_play, on_enter_play, on_quit};
 use crate::network::handler::resource::handle_resource;
 use crate::network::handler::setup::{handle_setup, on_enter_setup};
 use crate::registry::command_registry::CommandRegistry;
 use crate::schedule::GameSet;
+use crate::vanilla::block::decode_block_actions;
+use crate::vanilla::commands::broadcast_command_updates;
+use crate::vanilla::inventory::send_initial_inventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
-pub mod attack;
-pub mod block;
 pub mod form;
-pub mod inventory;
-pub mod item_use;
 pub mod login;
 pub mod play;
 pub mod resource;
@@ -41,17 +36,12 @@ impl Plugin for PacketHandlers {
                     )
                         .chain()
                         .in_set(GameSet::Connection),
-                    (decode_block_actions, decode_item_use, decode_attacks, handle_inventory_packets)
-                        .chain()
-                        .in_set(GameSet::Input)
-                        .before(CommandSet::Request),
+                    decode_block_actions.in_set(GameSet::Input).before(CommandSet::Request),
                     request_commands.in_set(CommandSet::Request),
                     (dispatch_commands.run_if(has_pending_commands), deliver_locates.run_if(has_pending_locates))
                         .chain()
                         .in_set(CommandSet::Apply),
-                    (CommandRegistry::broadcast_command_updates, CommandRegistry::broadcast_soft_enum_updates)
-                        .chain()
-                        .in_set(CommandSet::Done),
+                    (broadcast_command_updates, CommandRegistry::emit_soft_enum_updates).chain().in_set(CommandSet::Done),
                 ),
             );
     }

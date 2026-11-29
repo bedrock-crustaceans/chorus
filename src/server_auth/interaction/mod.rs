@@ -1,0 +1,160 @@
+use crate::Tick;
+use crate::actor::physics::Physics;
+use crate::entity::components::actor_id::ActorIndex;
+use crate::entity::components::transform::Transform;
+use crate::interaction::profile::vanilla;
+use crate::interaction::{Aabb, AttackContext, AttackRules, BlockReach, validate_attack};
+use crate::player::Player;
+use crate::player::gamemode::Gamemode;
+use crate::schedule::GameSet;
+use crate::server_auth::config::ServerAuthConfig;
+use crate::server_auth::movement::AuthoritativeMovement;
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use glam::Vec3;
+use tracing::debug;
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InteractionSet {
+    Decode,
+    Validate,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct AttackRequestMessage {
+    pub entity: Entity,
+    pub target_runtime_id: u64,
+    pub click_position: Vec3,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayerAttackMessage {
+    pub attacker: Entity,
+    pub target: Entity,
+}
+
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct InteractionRules {
+    pub attack: AttackRules,
+    pub block_reach: BlockReach,
+}
+
+impl Default for InteractionRules {
+    fn default() -> Self {
+        Self {
+            attack: vanilla::attack_rules(),
+            block_reach: vanilla::block_reach(),
+        }
+    }
+}
+
+pub struct InteractionPlugin;
+
+impl Plugin for InteractionPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<InteractionRules>()
+            .add_message::<AttackRequestMessage>()
+            .add_message::<PlayerAttackMessage>()
+            .configure_sets(Tick, InteractionSet::Decode.before(InteractionSet::Validate))
+            .configure_sets(Tick, (InteractionSet::Decode, InteractionSet::Validate).in_set(GameSet::Input))
+            .add_systems(
+                Tick,
+                (validate_attacks.run_if(interaction_enabled), accept_attacks.run_if(|config: Res<ServerAuthConfig>| !config.interaction)).in_set(InteractionSet::Validate),
+            );
+    }
+}
+
+pub fn interaction_enabled(config: Res<ServerAuthConfig>) -> bool {
+    config.interaction
+}
+
+pub fn view_direction(rotation: glam::Vec2) -> Vec3 {
+    let (pitch, yaw) = (rotation.x.to_radians(), rotation.y.to_radians());
+    Vec3::new(-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos())
+}
+
+fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>) -> Option<(Vec3, Aabb)> {
+    if let Some(movement) = movement {
+        let dimensions = movement.state.dimensions;
+        let feet = transform.position - Vec3::new(0.0, dimensions.eye_height, 0.0);
+        return Some((feet, Aabb::from_feet(feet, dimensions.half_width, dimensions.height)));
+    }
+    let physics = physics?;
+    Some((transform.position, Aabb::from_feet(transform.position, physics.width / 2.0, physics.height)))
+}
+
+fn accept_attacks(mut requests: MessageReader<AttackRequestMessage>, mut writer: MessageWriter<PlayerAttackMessage>, index: Res<ActorIndex>) {
+    for request in requests.read() {
+        match index.by_runtime_id(request.target_runtime_id) {
+            Some(target) => {
+                writer.write(PlayerAttackMessage { attacker: request.entity, target });
+            }
+            None => debug!("attack dropped: attacker={:?} unknown target runtime id {}", request.entity, request.target_runtime_id),
+        }
+    }
+}
+
+fn validate_attacks(
+    mut requests: MessageReader<AttackRequestMessage>,
+    mut writer: MessageWriter<PlayerAttackMessage>,
+    rules: Res<InteractionRules>,
+    index: Res<ActorIndex>,
+    attackers: Query<(&Transform, &Gamemode, &AuthoritativeMovement), With<Player>>,
+    targets: Query<(&Transform, Option<&AuthoritativeMovement>, Option<&Physics>)>,
+) {
+    for request in requests.read() {
+        let Ok((attacker, gamemode, attacker_movement)) = attackers.get(request.entity) else {
+            debug!("attack dropped: attacker={:?} is not a player with authoritative movement", request.entity);
+            continue;
+        };
+        if !gamemode.allows_interaction() {
+            debug!("attack rejected: attacker={:?} gamemode={:?} cannot attack", request.entity, gamemode);
+            continue;
+        }
+        let Some(target) = index.by_runtime_id(request.target_runtime_id) else {
+            debug!("attack dropped: attacker={:?} unknown target runtime id {}", request.entity, request.target_runtime_id);
+            continue;
+        };
+        if target == request.entity {
+            debug!("attack dropped: attacker={:?} targeted itself", request.entity);
+            continue;
+        }
+        let Ok((target_transform, target_movement, physics)) = targets.get(target) else {
+            debug!("attack dropped: attacker={:?} target={:?} has no transform", request.entity, target);
+            continue;
+        };
+        let Some((target_position, bounds)) = target_bounds(target_transform, target_movement, physics) else {
+            debug!("attack dropped: attacker={:?} target={:?} has no bounds", request.entity, target);
+            continue;
+        };
+
+        let context = AttackContext {
+            player_position: attacker.position - Vec3::new(0.0, attacker_movement.state.dimensions.eye_height, 0.0),
+            camera: attacker.position,
+            view_direction: view_direction(attacker.rotation),
+            click_position: request.click_position,
+            creative: *gamemode == Gamemode::Creative,
+            target_position,
+            target_bounds: bounds,
+            target_hitboxes: &[],
+            target_pick_radius: 0.0,
+        };
+        match validate_attack(&rules.attack, &context) {
+            Ok(()) => {
+                writer.write(PlayerAttackMessage { attacker: request.entity, target });
+            }
+            Err(reason) => debug!(
+                "attack rejected ({reason:?}): attacker={:?} target={:?} distance={:.2} range={:.2} click_offset={:.2} click_range={:.2} creative={}",
+                request.entity,
+                target,
+                context.player_position.distance(target_position),
+                if context.creative { rules.attack.creative_range } else { rules.attack.survival_range },
+                request.click_position.distance(target_position),
+                rules.attack.click_range,
+                context.creative,
+            ),
+        }
+    }
+}

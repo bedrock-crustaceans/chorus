@@ -1,5 +1,4 @@
 use atomicow::CowArc;
-use bedrock::protocol::v898::packets::{OverloadsEntry, ParameterDataEntry};
 use chorus_core::permission::PermissionLevel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -26,30 +25,6 @@ pub enum ArgumentType {
 }
 
 impl ArgumentType {
-    pub(crate) const fn id(self) -> u32 {
-        match self {
-            Self::Int => 1,
-            Self::Float => 3,
-            Self::Value => 4,
-            Self::WildcardInt => 5,
-            Self::Operator => 6,
-            Self::CompareOperator => 7,
-            Self::Target => 8,
-            Self::WildcardTarget => 10,
-            Self::FilePath => 17,
-            Self::IntegerRange => 23,
-            Self::EquipmentSlot => 47,
-            Self::String => 56,
-            Self::BlockPosition => 64,
-            Self::Position => 65,
-            Self::Message => 67,
-            Self::RawText => 70,
-            Self::Json => 74,
-            Self::BlockStates => 84,
-            Self::Command => 87,
-        }
-    }
-
     pub const fn label(self) -> &'static str {
         match self {
             Self::Int | Self::WildcardInt => "int",
@@ -134,8 +109,8 @@ impl EnumConstraints {
         self.0 == 0
     }
 
-    pub(crate) fn ids(self) -> Vec<i8> {
-        (0..3).filter(|bit| self.0 & (1 << bit) != 0).map(|bit| bit as i8).collect()
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
     }
 
     pub fn required_level(self) -> PermissionLevel {
@@ -227,7 +202,7 @@ pub enum ParameterKind {
 pub const COMMAND_NAME_ENUM: &str = "CommandName";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ParameterOptions(pub(crate) u8);
+pub struct ParameterOptions(u8);
 
 impl ParameterOptions {
     pub const NONE: Self = Self(0);
@@ -237,6 +212,10 @@ impl ParameterOptions {
 
     pub const fn with(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
     }
 }
 
@@ -337,21 +316,5 @@ impl CommandOverload {
 
     pub fn usage(&self) -> String {
         self.parameters.iter().map(CommandParameter::usage_token).collect::<Vec<_>>().join(" ")
-    }
-
-    pub(crate) fn to_entry(&self, mut symbol: impl FnMut(&CommandParameter) -> u32) -> OverloadsEntry {
-        OverloadsEntry {
-            is_chaining: self.chaining,
-            parameter_data: self
-                .parameters
-                .iter()
-                .map(|parameter| ParameterDataEntry {
-                    name: parameter.name.to_string(),
-                    parse_symbol: symbol(parameter),
-                    is_optional: parameter.optional,
-                    options: parameter.options.0 as i8,
-                })
-                .collect(),
-        }
     }
 }

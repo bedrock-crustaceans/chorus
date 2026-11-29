@@ -3,15 +3,11 @@ use crate::entity::components::transform::Transform;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundMessage};
-use crate::network::handler::inventory::send_slot;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::health::{DamageDealtMessage, DamageSet, DamageSource};
-use crate::player::inventory::PlayerInventory;
 use crate::player::tool::{Tool, ToolKind};
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
-use bedrock::protocol::v662::enums::ContainerID;
+use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Query, Res};
@@ -33,11 +29,18 @@ pub struct ItemWearMessage {
     pub amount: i32,
 }
 
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ItemWornMessage {
+    pub entity: Entity,
+    pub target: WearTarget,
+}
+
 pub struct WearPlugin;
 
 impl Plugin for WearPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ItemWearMessage>()
+            .add_message::<ItemWornMessage>()
             .add_message::<LevelSoundMessage>()
             .add_systems(Tick, (wear_armor.in_set(DamageSet::Done), apply_item_wear.in_set(GameSet::Broadcast)));
     }
@@ -97,18 +100,16 @@ pub fn wear_armor(mut dealt: MessageReader<DamageDealtMessage>, players: Query<&
 
 pub fn apply_item_wear(
     mut messages: MessageReader<ItemWearMessage>,
-    mut players: Query<(&mut PlayerInventory, &mut Session, &Transform, &DimensionId)>,
+    mut players: Query<(&mut PlayerInventory, &Transform, &DimensionId)>,
     items: Res<ItemRegistry>,
     mut sounds: MessageWriter<LevelSoundMessage>,
+    mut worn: MessageWriter<ItemWornMessage>,
 ) {
     for message in messages.read() {
-        let Ok((mut inventory, mut session, transform, dimension)) = players.get_mut(message.entity) else {
+        let Ok((mut inventory, transform, dimension)) = players.get_mut(message.entity) else {
             continue;
         };
-        let (container, slot) = match message.target {
-            WearTarget::Main(slot) => (ContainerID::INVENTORY, slot),
-            WearTarget::Armor(slot) => (ContainerID::ARMOR, slot),
-        };
+        let (WearTarget::Main(slot) | WearTarget::Armor(slot)) = message.target;
         let inventory = &mut *inventory;
         let storage = match message.target {
             WearTarget::Main(_) => inventory.main_mut(),
@@ -135,9 +136,10 @@ pub fn apply_item_wear(
             }
         }
 
-        if session.get_state() == SessionState::Play {
-            send_slot(&mut session, inventory, container, slot);
-        }
+        worn.write(ItemWornMessage {
+            entity: message.entity,
+            target: message.target,
+        });
     }
 }
 

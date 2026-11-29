@@ -1,18 +1,15 @@
 use crate::Tick;
 use crate::item::item_stack::ItemStack;
-use crate::network::handler::inventory::resync;
-use crate::network::handler::item_use::{ItemUseKind, ItemUseMessage};
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageSet, Dead};
 use crate::player::hunger::{Hunger, MAX_FOOD, drains_hunger};
-use crate::player::inventory::PlayerInventory;
+use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::item_registry::ItemRegistry;
+use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Component, Has, Query, Res, With};
+use bevy_ecs::message::{MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Component, Entity, Has, Query, Res, With};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub const EAT_TICKS: u32 = 32;
@@ -75,17 +72,10 @@ pub fn start_eating(mut reader: MessageReader<ItemUseMessage>, items: Res<ItemRe
     }
 }
 
-type Chewing = (
-    &'static mut Eater,
-    &'static mut PlayerInventory,
-    &'static mut Hunger,
-    &'static Gamemode,
-    &'static mut Session,
-    Has<Dead>,
-);
+type Chewing = (&'static mut Eater, &'static mut PlayerInventory, &'static mut Hunger, &'static Gamemode, Has<Dead>);
 
-pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<Chewing, With<Player>>) {
-    for (mut eater, mut inventory, mut hunger, gamemode, mut session, dead) in &mut players {
+pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<(Entity, Chewing), With<Player>>, mut changed: MessageWriter<InventoryChangedMessage>) {
+    for (entity, (mut eater, mut inventory, mut hunger, gamemode, dead)) in &mut players {
         let Some(mut eating) = eater.0 else { continue };
 
         let slot = inventory.held_slot();
@@ -106,9 +96,7 @@ pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<Chewing, With<Pl
 
         let remaining = ItemStack { count: held.count - 1, ..held };
         inventory.main_mut().set(slot as usize, if remaining.is_empty() { ItemStack::air() } else { remaining });
-        if session.get_state() == SessionState::Play {
-            resync(&mut session, &inventory);
-        }
+        changed.write(InventoryChangedMessage { entity });
     }
 }
 

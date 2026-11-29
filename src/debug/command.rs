@@ -1,10 +1,9 @@
 use super::hud::command::{HUD_ACTION, HUD_PAGE, HUD_SWITCH};
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
-use crate::entity::components::actor_id::ActorId;
 use crate::network::session::Session;
-use crate::player::forms::PendingForms;
-use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::forms::{FormRequestMessage, PendingForms};
+use crate::player::gamemode::FlySpeed;
 use crate::values;
 use bedrock::form::elems::button::Button;
 use bedrock::form::forms::Form;
@@ -50,12 +49,11 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
         }
         Some("form") => {
             let name = context.sender_name().to_owned();
-            let Some((mut session, mut forms)) = context.components_mut::<(&mut Session, &mut PendingForms)>() else {
+            let Some((mut forms,)) = context.components_mut::<(&mut PendingForms,)>() else {
                 return Err("must be sent by player!".to_owned());
             };
 
-            forms.send(
-                &mut session,
+            let request = forms.open(
                 Form::Simple(SimpleForm {
                     body: format!("Hello {}!", name),
                     buttons: vec![
@@ -71,6 +69,10 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
                     info!("{} responded!", name);
                 },
             );
+            if let Some((id, json)) = request {
+                let entity = context.sender();
+                context.world_mut().write_message(FormRequestMessage { entity, id, json });
+            }
         }
         Some("flyspeed") => {
             let multiplier = args.float("multiplier");
@@ -83,8 +85,7 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
                 Some("both") => FlyAxis::Both,
                 Some(other) => return Err(format!("\"{other}\" is not a fly speed axis.")),
             };
-            let permission = context.permission_level();
-            let Some((mut session, gamemode, actor, mut fly_speed)) = context.components_mut::<(&mut Session, &Gamemode, &ActorId, &mut FlySpeed)>() else {
+            let Some((mut fly_speed,)) = context.components_mut::<(&mut FlySpeed,)>() else {
                 return Err("must be sent by player!".to_owned());
             };
             let Some(multiplier) = multiplier else {
@@ -99,7 +100,6 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
             if axis != FlyAxis::Horizontal {
                 fly_speed.vertical = multiplier;
             }
-            session.send(gamemode.abilities_packet(actor, permission, None, *fly_speed));
             context.reply(format!("Set {} fly speed to {multiplier}x", axis.label()));
         }
         _ => {}

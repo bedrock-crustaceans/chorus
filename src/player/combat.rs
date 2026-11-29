@@ -1,32 +1,29 @@
 use crate::Tick;
 use crate::actor::physics::Physics;
-use crate::entity::components::actor_id::{ActorId, ActorIndex};
 use crate::entity::components::transform::Transform;
 use crate::item::item_data::enchantment;
 use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
-use crate::network::BedrockProtocol;
-use crate::network::handler::attack::AttackMessage;
-use crate::network::session::Session;
 use crate::player::effect::Effects;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::hunger::Hunger;
-use crate::player::inventory::PlayerInventory;
 use crate::player::tool::{Tool, ToolKind, ToolTier};
 use crate::player::wear::{ItemWearMessage, attack_wear, held_wear};
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerImpulseMessage};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use bedrock::protocol::v662::packets::SetActorMotionPacket;
-use bedrock::protocol::v662::types::ActorRuntimeID;
+use crate::server_auth::interaction::PlayerAttackMessage;
+use crate::server_auth::inventory::PlayerInventory;
+use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Has, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{Vec2, Vec3};
+use tracing::debug;
 
 pub const FIST_DAMAGE: f32 = 1.0;
 pub const CRITICAL_MULTIPLIER: f32 = 1.5;
@@ -186,8 +183,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<AttackMessage>()
-            .add_systems(Tick, resolve_attacks.in_set(DamageSet::Request))
+        app.add_systems(Tick, resolve_attacks.in_set(DamageSet::Request))
             .add_systems(Tick, apply_knockback.in_set(DamageSet::Done));
     }
 }
@@ -202,7 +198,7 @@ type Attacker = (
     &'static mut AttackCooldown,
     &'static Effects,
 );
-type Knocked = (&'static ActorId, &'static Transform, &'static mut Session);
+type Knocked = (&'static Transform, Option<&'static mut AuthoritativeMovement>);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static PlayerInventory>, Has<Player>);
 
 pub fn armor_slot(identifier: &str) -> Option<usize> {
@@ -235,10 +231,9 @@ pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32)
 
 #[derive(SystemParam)]
 pub struct ResolveAttacksParams<'w, 's> {
-    attacks: MessageReader<'w, 's, AttackMessage>,
+    attacks: MessageReader<'w, 's, PlayerAttackMessage>,
     state: Res<'w, ServerState>,
     world_state: Res<'w, WorldState>,
-    index: Res<'w, ActorIndex>,
     items: Res<'w, ItemRegistry>,
     ids: ResMut<'w, DamageIds>,
     requests: MessageWriter<'w, DamageRequest>,
@@ -252,7 +247,6 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         mut attacks,
         state,
         world_state,
-        index,
         items,
         mut ids,
         mut requests,
@@ -262,19 +256,30 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
     } = params;
     let tick = state.tick();
     for attack in attacks.read() {
-        let Ok((transform, dimension, gamemode, inventory, hunger, tracker, mut cooldown, effects)) = attackers.get_mut(attack.entity) else {
+        let Ok((transform, dimension, gamemode, inventory, hunger, tracker, mut cooldown, effects)) = attackers.get_mut(attack.attacker) else {
             continue;
         };
-        if *gamemode == Gamemode::Spectator || !cooldown.ready(tick) {
+        if *gamemode == Gamemode::Spectator {
+            debug!("attack ignored: attacker={:?} is a spectator", attack.attacker);
             continue;
         }
-        let Some(target) = index.by_runtime_id(attack.target_runtime_id).filter(|target| *target != attack.entity) else {
+        if !cooldown.ready(tick) {
+            debug!("attack ignored: attacker={:?} target={:?} still on cooldown (tick {})", attack.attacker, attack.target, tick);
             continue;
-        };
+        }
+        let target = attack.target;
+        if target == attack.attacker {
+            continue;
+        }
         let Ok((target_transform, target_dimension, physics, target_inventory, is_player)) = targets.get(target) else {
+            debug!("attack ignored: attacker={:?} target={:?} cannot be damaged (dead or no health)", attack.attacker, target);
             continue;
         };
         if target_dimension.0 != dimension.0 || (is_player && !world_state.rules.pvp) {
+            debug!(
+                "attack ignored: attacker={:?} target={:?} dimensions {}/{} pvp={} target_is_player={}",
+                attack.attacker, target, dimension.0, target_dimension.0, world_state.rules.pvp, is_player
+            );
             continue;
         }
 
@@ -285,7 +290,16 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             (target_transform.position, width, height)
         };
         let half = Vec3::new(width / 2.0, 0.0, width / 2.0);
-        if distance_to_box(transform.position, feet - half, feet + half + Vec3::new(0.0, height, 0.0)) > reach_limit(*gamemode) {
+        let distance = distance_to_box(transform.position, feet - half, feet + half + Vec3::new(0.0, height, 0.0));
+        if distance > reach_limit(*gamemode) {
+            debug!(
+                "attack ignored: attacker={:?} target={:?} distance {:.2} beyond reach {:.2} ({:?})",
+                attack.attacker,
+                target,
+                distance,
+                reach_limit(*gamemode),
+                gamemode
+            );
             continue;
         }
 
@@ -301,7 +315,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             damage = reduce_for_armor(damage, points, toughness);
         }
         if *gamemode == Gamemode::Survival
-            && let Some(message) = held_wear(attack.entity, inventory, &items, attack_wear)
+            && let Some(message) = held_wear(attack.attacker, inventory, &items, attack_wear)
         {
             wear_writer.write(message);
         }
@@ -309,14 +323,14 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             id: ids.allocate(),
             entity: target,
             amount: damage,
-            source: DamageSource::Player(attack.entity),
+            source: DamageSource::Player(attack.attacker),
         });
     }
 }
 
 pub fn apply_knockback(
     mut reader: MessageReader<DamageDealtMessage>,
-    state: Res<ServerState>,
+    mut impulses: MessageWriter<PlayerImpulseMessage>,
     attackers: Query<(&Transform, &Hunger), With<Player>>,
     mut players: Query<Knocked, (With<Player>, Without<Dead>)>,
     mut mobs: Query<&mut Transform, (Without<Player>, Without<Dead>)>,
@@ -334,16 +348,17 @@ pub fn apply_knockback(
             _ => continue,
         };
 
-        if let Ok((actor, transform, mut session)) = players.get_mut(dealt.entity) {
+        if let Ok((transform, movement)) = players.get_mut(dealt.entity) {
+            if let Some(mut movement) = movement {
+                let current = movement.state.velocity;
+                movement.set_knockback(knockback_velocity(origin, transform.position, current, sprinting));
+                continue;
+            }
             let motion = knockback_velocity(origin, transform.position, Vec3::ZERO, sprinting);
-            session.send(BedrockProtocol::SetActorMotionPacket(
-                SetActorMotionPacket {
-                    target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                    motion: (motion.x, motion.y, motion.z),
-                    server_tick: state.tick().max(0) as u64,
-                }
-                .into(),
-            ));
+            impulses.write(PlayerImpulseMessage {
+                entity: dealt.entity,
+                velocity: motion,
+            });
         } else if let Ok(mut transform) = mobs.get_mut(dealt.entity) {
             transform.velocity = knockback_velocity(origin, transform.position, transform.velocity, sprinting);
         }

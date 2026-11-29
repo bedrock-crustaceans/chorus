@@ -1,8 +1,8 @@
 use crate::core::config::MovementConfig;
 use crate::player::PendingTeleport;
 use crate::player::effect::{JUMP_RISE_PER_LEVEL, MoveAllowance};
-use crate::player::inventory::PlayerInventory;
 use crate::registry::item_registry::ItemRegistry;
+use crate::server_auth::inventory::PlayerInventory;
 use bevy_ecs::prelude::Component;
 use glam::Vec3;
 use std::collections::VecDeque;
@@ -20,6 +20,22 @@ pub struct MovementState {
     last_tick: Option<i64>,
     credit: f32,
     violations: VecDeque<i64>,
+}
+
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq)]
+pub struct Locomotion {
+    pub grounded: bool,
+    travelled: f32,
+}
+
+impl Locomotion {
+    pub fn travel(&mut self, from: Vec3, to: Vec3) {
+        self.travelled += (to - from).with_y(0.0).length();
+    }
+
+    pub fn take_travelled(&mut self) -> f32 {
+        std::mem::take(&mut self.travelled)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,6 +135,15 @@ pub fn evaluate_move_with(state: &mut MovementState, limits: &MovementConfig, fr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn travel_sums_horizontal_distance_and_is_taken_once() {
+        let mut locomotion = Locomotion::default();
+        locomotion.travel(Vec3::new(0.0, 64.0, 0.0), Vec3::new(3.0, 70.0, 4.0));
+        locomotion.travel(Vec3::new(3.0, 70.0, 4.0), Vec3::new(3.0, 60.0, 4.0));
+        assert_eq!(locomotion.take_travelled(), 5.0);
+        assert_eq!(locomotion.take_travelled(), 0.0);
+    }
 
     fn limits() -> MovementConfig {
         MovementConfig::default()

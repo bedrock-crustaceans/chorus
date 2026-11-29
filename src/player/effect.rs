@@ -1,20 +1,12 @@
 use crate::Tick;
-use crate::entity::components::actor_id::ActorId;
 use crate::level::player_data::StoredEffect;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, health_attribute_packet};
+use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
 use crate::player::hunger::Hunger;
-use crate::schedule::GameSet;
-use crate::server::ServerState;
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
-use bedrock::protocol::v898::packets::{MobEffectEvent, MobEffectPacket};
+
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Component, Entity, Has, Mut, Query, Res, ResMut, Without};
+use bevy_ecs::prelude::{Added, Component, Entity, Has, Query, ResMut, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use std::collections::BTreeMap;
 
@@ -37,7 +29,6 @@ pub const JUMP_RISE_PER_LEVEL: f32 = 0.1;
 pub const BASE_MOVEMENT_SPEED: f32 = 0.1;
 pub const TICKS_PER_SECOND: i32 = 20;
 
-const MOVEMENT_ATTRIBUTE: &str = "minecraft:movement";
 const MAX_SHIFT: u32 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -465,11 +456,11 @@ impl Effects {
         }
     }
 
-    fn has_pending(&self) -> bool {
+    pub fn has_pending(&self) -> bool {
         !self.changes.is_empty() || self.movement_dirty
     }
 
-    fn take_changes(&mut self) -> Vec<(EffectKind, EffectChange)> {
+    pub fn take_changes(&mut self) -> Vec<(EffectKind, EffectChange)> {
         std::mem::take(&mut self.changes)
     }
 
@@ -477,7 +468,7 @@ impl Effects {
         std::mem::take(&mut self.instants)
     }
 
-    fn take_movement_dirty(&mut self) -> bool {
+    pub fn take_movement_dirty(&mut self) -> bool {
         std::mem::take(&mut self.movement_dirty)
     }
 }
@@ -486,61 +477,14 @@ pub struct EffectPlugin;
 
 impl Plugin for EffectPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Tick,
-            (
-                (apply_instant_effects, tick_effects).chain().in_set(DamageSet::Request),
-                clear_on_death.in_set(DamageSet::Done),
-                sync_effects.in_set(GameSet::Broadcast),
-            ),
-        );
+        app.add_systems(Tick, ((apply_instant_effects, tick_effects).chain().in_set(DamageSet::Request), clear_on_death.in_set(DamageSet::Done)));
     }
 }
 
-fn effect_packet(actor: &ActorId, tick: i64, kind: EffectKind, change: EffectChange, effect: &ActiveEffect) -> BedrockProtocol {
-    BedrockProtocol::MobEffectPacket(
-        MobEffectPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            event_id: match change {
-                EffectChange::Added => MobEffectEvent::Add,
-                EffectChange::Updated => MobEffectEvent::Update,
-                EffectChange::Removed => MobEffectEvent::Remove,
-            },
-            effect_id: i32::from(kind.id()),
-            effect_amplifier: i32::from(effect.amplifier),
-            show_particles: effect.show_particles,
-            effect_duration_ticks: effect.remaining,
-            tick: tick.max(0) as u64,
-            ambient: effect.ambient,
-        }
-        .into(),
-    )
-}
+type Instant = (Entity, &'static mut Effects, &'static mut Health);
 
-pub(crate) fn movement_attribute_packet(actor: &ActorId, multiplier: f32) -> BedrockProtocol {
-    BedrockProtocol::UpdateAttributesPacket(
-        UpdateAttributesPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            attribute_list: vec![AttributeData {
-                min_value: 0.0,
-                max_value: f32::MAX,
-                current_value: BASE_MOVEMENT_SPEED * multiplier,
-                default_min: 0.0,
-                default_max: f32::MAX,
-                default_value: BASE_MOVEMENT_SPEED,
-                attribute_name: MOVEMENT_ATTRIBUTE.to_string(),
-                attribute_modifiers: vec![],
-            }],
-            ticks_since_sim_started: 0,
-        }
-        .into(),
-    )
-}
-
-type Instant = (Entity, &'static mut Effects, &'static mut Health, Option<&'static mut Session>, Option<&'static ActorId>);
-
-pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
-    for ((entity, mut effects, mut health, mut session, actor), dead) in &mut targets {
+pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>, mut healed: MessageWriter<HealthChangedMessage>) {
+    for ((entity, mut effects, mut health), dead) in &mut targets {
         if effects.instants.is_empty() {
             continue;
         }
@@ -553,7 +497,7 @@ pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: 
                 EffectKind::InstantHealth => {
                     if health.current() < health.max() {
                         health.heal(instant_health_amount(amplifier));
-                        send_health(&mut session, actor, &health);
+                        healed.write(HealthChangedMessage { entity });
                     }
                 }
                 _ => {
@@ -569,18 +513,10 @@ pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: 
     }
 }
 
-type Ticking = (
-    Entity,
-    &'static mut Effects,
-    &'static mut Health,
-    Option<&'static Gamemode>,
-    Option<&'static mut Hunger>,
-    Option<&'static mut Session>,
-    Option<&'static ActorId>,
-);
+type Ticking = (Entity, &'static mut Effects, &'static mut Health, Option<&'static Gamemode>, Option<&'static mut Hunger>);
 
-pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
-    for (entity, mut effects, mut health, gamemode, mut hunger, mut session, actor) in &mut targets {
+pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>, mut healed: MessageWriter<HealthChangedMessage>) {
+    for (entity, mut effects, mut health, gamemode, mut hunger) in &mut targets {
         if effects.is_empty() {
             continue;
         }
@@ -588,7 +524,7 @@ pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<
             match action {
                 EffectTick::Heal(amount) => {
                     if health.current() < health.max() && health.heal(amount) {
-                        send_health(&mut session, actor, &health);
+                        healed.write(HealthChangedMessage { entity });
                     }
                 }
                 EffectTick::Hurt { source, lethal } => {
@@ -617,47 +553,9 @@ pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<
     }
 }
 
-fn send_health(session: &mut Option<Mut<Session>>, actor: Option<&ActorId>, health: &Health) {
-    if let (Some(session), Some(actor)) = (session.as_mut(), actor)
-        && session.get_state() == SessionState::Play
-    {
-        session.send(health_attribute_packet(actor, health));
-    }
-}
-
 pub fn clear_on_death(mut dead: Query<&mut Effects, Added<Dead>>) {
     for mut effects in &mut dead {
         effects.clear();
-    }
-}
-
-type Syncing = (&'static mut Effects, &'static ActorId, Option<&'static mut Session>);
-
-pub fn sync_effects(state: Res<ServerState>, mut targets: Query<Syncing>) {
-    for (mut effects, actor, session) in &mut targets {
-        if !effects.has_pending() {
-            continue;
-        }
-        let Some(mut session) = session else {
-            effects.take_changes();
-            effects.take_movement_dirty();
-            continue;
-        };
-        if session.get_state() != SessionState::Play {
-            continue;
-        }
-
-        for (kind, change) in effects.take_changes() {
-            let packet = match (change, effects.get(kind)) {
-                (EffectChange::Removed, _) => effect_packet(actor, state.tick(), kind, change, &ActiveEffect::new(0, 0)),
-                (_, Some(effect)) => effect_packet(actor, state.tick(), kind, change, effect),
-                (_, None) => continue,
-            };
-            session.send(packet);
-        }
-        if effects.take_movement_dirty() {
-            session.send(movement_attribute_packet(actor, effects.movement_multiplier()));
-        }
     }
 }
 

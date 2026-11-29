@@ -26,11 +26,9 @@ commands! {
     xp::XP_COMMAND,
     dimension::DIMENSION_COMMAND,
     tp::TP_COMMAND,
-    transfer::TRANSFER_COMMAND,
     permission::PERMISSION_COMMAND,
 
     aimassist::AIMASSIST_COMMAND,
-    camera::CAMERA_COMMAND,
     camerashake::CAMERASHAKE_COMMAND,
     daylock::DAYLOCK_COMMAND,
     weather::WEATHER_COMMAND,

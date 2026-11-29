@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::actor::viewers::ActorSet;
 use crate::entity::components::actor_id::ActorIndex;
 use crate::player::health::DamageSet;
 use crate::schedule::GameSet;
@@ -33,15 +34,44 @@ impl Plugin for ActorPlugin {
             .add_observer(ActorIndex::track_actor_added)
             .add_observer(ActorIndex::track_actor_removed)
             .add_message::<viewers::ActorShown>()
+            .add_message::<viewers::ActorHidden>()
+            .add_message::<viewers::ActorRemoved>()
+            .add_message::<item::ItemStackChangedMessage>()
             .add_message::<hostile::MobAttackMessage>()
+            .add_message::<viewers::ActorSwingMessage>()
+            .add_message::<viewers::ActorBurningMessage>()
+            .add_message::<orb::ExperienceOrbChangedMessage>()
+            .add_message::<orb::ExperienceCollectedMessage>()
+            .configure_sets(Tick, DamageSet::Request.before(ActorSet::Notify))
+            .configure_sets(
+                Tick,
+                (
+                    ActorSet::Load,
+                    ActorSet::Join,
+                    ActorSet::Simulate,
+                    ActorSet::Show,
+                    ActorSet::Notify,
+                    ActorSet::Move,
+                    ActorSet::Despawn,
+                    ActorSet::Remove,
+                )
+                    .chain()
+                    .in_set(GameSet::Actors),
+            )
             .add_systems(
                 Tick,
                 (
                     storage::load_chunk_actors.run_if(storage::has_available_chunks),
                     storage::save_unloaded_chunk_actors.run_if(storage::has_unloaded_chunks),
-                    player::handle_player_joins,
-                    player::handle_player_quits,
+                    player::track_joined_players,
                     crate::player::persistence::save_quitting_players,
+                )
+                    .chain()
+                    .in_set(ActorSet::Load),
+            )
+            .add_systems(
+                Tick,
+                (
                     (
                         item::spawn_block_drops,
                         item::spawn_destroyed_block_drops,
@@ -58,28 +88,14 @@ impl Plugin for ActorPlugin {
                     item::merge_item_entities,
                     item::handle_item_pickup,
                     (orb::merge_orbs, orb::handle_orb_pickup).chain(),
-                    (
-                        (spawning::spawn_hostiles, spawning::spawn_passives, spawning::despawn_distant_hostiles, viewers::update_viewers).chain(),
-                        kind::sync_summon_enum,
-                        kind::send_actor_spawns,
-                        player::send_player_spawns,
-                        properties::broadcast_property_changes,
-                    )
-                        .chain(),
-                    (
-                        player::broadcast_gamemode_changes,
-                        player::sync_using_item,
-                        player::broadcast_player_flags,
-                        player::broadcast_equipment,
-                        player::broadcast_swings,
-                    )
-                        .chain(),
-                    viewers::broadcast_movement,
-                    viewers::despawn_actors,
+                    (spawning::spawn_hostiles, spawning::spawn_passives, spawning::despawn_distant_hostiles, viewers::update_viewers).chain(),
                 )
                     .chain()
-                    .in_set(GameSet::Actors),
+                    .in_set(ActorSet::Simulate),
             )
+            .add_systems(Tick, kind::sync_summon_enum.in_set(ActorSet::Show))
+            .add_systems(Tick, player::sync_using_item.in_set(ActorSet::Notify).before(crate::vanilla::actor::broadcast_player_flags))
+            .add_systems(Tick, viewers::despawn_actors.in_set(ActorSet::Despawn))
             .add_systems(Tick, (hostile::resolve_mob_attacks, spawning::burn_in_daylight).in_set(DamageSet::Request));
     }
 }

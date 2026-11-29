@@ -1,33 +1,40 @@
-use crate::actor::kind::{ActorKind, SpawnContext, add_actor_packet, base_tag, read_spawn_context};
+use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
-use crate::actor::viewers::{Despawn, Viewers, send_to_viewers};
+use crate::actor::viewers::Despawn;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
+use crate::item::ItemTakenMessage;
 use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
-use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::experience::{Experience, split_orb_values};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageSource, Dead, PlayerDeathMessage};
-use crate::player::inventory::PlayerInventory;
 use crate::player::tool::mining;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::world::block::{BlockBreakMessage, held_tool};
-use bedrock::protocol::v662::packets::{LevelEventPacket, SetActorDataPacket, TakeItemActorPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, DataItem, PropertySyncData};
-use bedrock::protocol::v766::enums::LevelEvent;
-use bedrock::protocol::v924::enums::ActorDataIDs;
-use bedrock::protocol::v2168::enums::DataItemType;
-use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Commands, Component, Entity, EntityRef, Local, Query, Res, ResMut, With, Without, World};
+use crate::server_auth::block::{BlockBreakMessage, held_tool};
+use crate::server_auth::inventory::PlayerInventory;
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, With, Without, World};
 use glam::Vec3;
 use std::collections::HashSet;
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ExperienceOrbChangedMessage {
+    pub orb: Entity,
+    pub value: i32,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ExperienceCollectedMessage {
+    pub player: Entity,
+    pub position: Vec3,
+}
 
 pub const XP_ORB_IDENTIFIER: &str = "minecraft:xp_orb";
 
@@ -148,7 +155,6 @@ fn spawn_orb_kind(commands: &mut Commands, context: SpawnContext) -> Entity {
 
 pub const ORB_KIND: ActorKind = ActorKind::new(XP_ORB_IDENTIFIER, ORB_SIZE, ORB_SIZE, spawn_orb_kind)
     .physics(ORB_GRAVITY, ORB_DRAG)
-    .spawn_packet(orb_spawn_packet)
     .storage(save_orb, load_orb);
 
 pub fn spawn_orb(commands: &mut Commands, server_state: &mut ServerState, value: i32, position: Vec3, velocity: Vec3, dimension: i32) -> Entity {
@@ -166,22 +172,6 @@ pub fn spawn_orbs(commands: &mut Commands, server_state: &mut ServerState, total
         let velocity = Vec3::new(rand::random::<f32>() * 0.2 - 0.1, 0.2, rand::random::<f32>() * 0.2 - 0.1);
         spawn_orb(commands, server_state, value, position, velocity, dimension);
     }
-}
-
-fn value_item(value: i32) -> DataItem<BedrockProtocol> {
-    DataItem {
-        data_item_id: ActorDataIDs::Value,
-        data_item_type: DataItemType::Int(value),
-    }
-}
-
-pub fn orb_spawn_packet(kind: &ActorKind, entity: EntityRef) -> Option<BedrockProtocol> {
-    let orb = entity.get::<ExperienceOrb>()?;
-    let mut packet = add_actor_packet(kind, entity)?;
-    if let BedrockProtocol::AddActorPacket(add) = &mut packet {
-        add.actor_data.push(value_item(orb.value));
-    }
-    Some(packet)
 }
 
 pub fn save_orb(world: &World, entity: Entity) -> Option<nbtx::Value> {
@@ -242,9 +232,9 @@ pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attra
     }
 }
 
-type MergeOrb<'a> = (Entity, &'a mut ExperienceOrb, &'a ActorId, &'a Transform, &'a DimensionId, &'a Viewers);
+type MergeOrb<'a> = (Entity, &'a mut ExperienceOrb, &'a Transform, &'a DimensionId);
 
-pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut sessions: Query<&mut Session>, mut commands: Commands, mut ticks: Local<u32>) {
+pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut changes: MessageWriter<ExperienceOrbChangedMessage>, mut commands: Commands, mut ticks: Local<u32>) {
     *ticks += 1;
     if *ticks < MERGE_INTERVAL_TICKS {
         return;
@@ -260,10 +250,7 @@ pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut sessions: Que
         if checks > MAX_MERGE_CHECKS_PER_RUN {
             break;
         }
-        let (
-            (first_entity, mut first_orb, first_actor, first_transform, first_dimension, first_viewers),
-            (second_entity, mut second_orb, second_actor, second_transform, second_dimension, second_viewers),
-        ) = (first, second);
+        let ((first_entity, mut first_orb, first_transform, first_dimension), (second_entity, mut second_orb, second_transform, second_dimension)) = (first, second);
         if first_dimension.0 != second_dimension.0 || removed.contains(&first_entity) || removed.contains(&second_entity) {
             continue;
         }
@@ -273,38 +260,33 @@ pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut sessions: Que
         }
 
         let first_is_target = first_orb.value >= second_orb.value;
-        let (target, source, target_actor, source_entity, target_viewers) = if first_is_target {
-            (&mut *first_orb, &mut *second_orb, first_actor, second_entity, first_viewers)
+        let (target, source, target_entity, source_entity) = if first_is_target {
+            (&mut *first_orb, &mut *second_orb, first_entity, second_entity)
         } else {
-            (&mut *second_orb, &mut *first_orb, second_actor, first_entity, second_viewers)
+            (&mut *second_orb, &mut *first_orb, second_entity, first_entity)
         };
         target.absorb(source);
         removed.insert(source_entity);
         commands.entity(source_entity).insert(Despawn);
-        send_to_viewers(target_viewers, &mut sessions, &value_packet(target_actor, target.value));
+        changes.write(ExperienceOrbChangedMessage {
+            orb: target_entity,
+            value: target.value,
+        });
     }
 }
 
-fn value_packet(actor: &ActorId, value: i32) -> BedrockProtocol {
-    BedrockProtocol::SetActorDataPacket(
-        SetActorDataPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            actor_data: vec![value_item(value)],
-            synced_properties: PropertySyncData {
-                int_entries_list: vec![],
-                float_entries_list: vec![],
-            },
-            tick: 0,
-        }
-        .into(),
-    )
-}
-
-type Collectable<'a> = (Entity, &'a ExperienceOrb, &'a ActorId, &'a Transform, &'a DimensionId, &'a Viewers);
+type Collectable<'a> = (Entity, &'a ExperienceOrb, &'a ActorId, &'a Transform, &'a DimensionId);
 type Collecting = (Entity, &'static mut Experience, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
 
-pub fn handle_orb_pickup(mut players: Query<Collecting, (With<Player>, Without<Dead>)>, orbs: Query<Collectable, Without<Despawn>>, mut sessions: Query<&mut Session>, mut commands: Commands) {
-    for (entity, orb, orb_actor, orb_transform, dimension, viewers) in &orbs {
+pub fn handle_orb_pickup(
+    mut players: Query<Collecting, (With<Player>, Without<Dead>)>,
+    orbs: Query<Collectable, Without<Despawn>>,
+    sessions: Query<&Session>,
+    mut taken: MessageWriter<ItemTakenMessage>,
+    mut collected: MessageWriter<ExperienceCollectedMessage>,
+    mut commands: Commands,
+) {
+    for (entity, orb, orb_actor, orb_transform, dimension) in &orbs {
         if !orb.can_be_picked_up() {
             continue;
         }
@@ -320,25 +302,17 @@ pub fn handle_orb_pickup(mut players: Query<Collecting, (With<Player>, Without<D
         let Ok((_, mut experience, player_actor, ..)) = players.get_mut(player) else { continue };
 
         experience.add_points(orb.value);
-        let take = BedrockProtocol::TakeItemActorPacket(
-            TakeItemActorPacket {
-                item_runtime_id: ActorRuntimeID(orb_actor.runtime_id),
-                actor_runtime_id: ActorRuntimeID(player_actor.runtime_id),
-            }
-            .into(),
-        );
-        send_to_viewers(viewers, &mut sessions, &take);
-        if let Ok(mut session) = sessions.get_mut(player) {
-            let position = orb_transform.position;
-            session.send(BedrockProtocol::LevelEventPacket(
-                LevelEventPacket {
-                    event_id: LevelEvent::SoundExperienceOrbPickup as i32,
-                    position: (position.x, position.y, position.z),
-                    data: 0,
-                }
-                .into(),
-            ));
-        }
+        taken.write(ItemTakenMessage {
+            item_entity: entity,
+            dimension_id: dimension.0,
+            item_unique_id: orb_actor.unique_id,
+            item_runtime_id: orb_actor.runtime_id,
+            player_runtime_id: player_actor.runtime_id,
+        });
+        collected.write(ExperienceCollectedMessage {
+            player,
+            position: orb_transform.position,
+        });
         commands.entity(entity).insert(Despawn);
     }
 }

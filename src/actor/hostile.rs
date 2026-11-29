@@ -1,16 +1,10 @@
 use crate::actor::ai::{GoalContext, GoalDef, GoalStatus, clear_state, no_start};
-use crate::actor::viewers::{Viewers, send_to_viewers};
-use crate::entity::components::actor_id::ActorId;
+use crate::actor::viewers::ActorSwingMessage;
 use crate::level::world_state::Difficulty;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
 use crate::player::combat::{armor_of, reduce_for_armor};
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
-use crate::player::inventory::PlayerInventory;
 use crate::registry::item_registry::ItemRegistry;
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v898::packets::AnimatePacketAction;
-use bedrock::protocol::v2225::packets::AnimatePacket;
+use crate::server_auth::inventory::PlayerInventory;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Entity, Query, Res, ResMut, Without};
 use glam::Vec3;
@@ -173,20 +167,18 @@ pub const NEAREST_PLAYER_TARGET: GoalDef = GoalDef {
     stop: no_start,
 };
 
-type Attacker<'a> = (&'a ActorId, &'a Viewers);
-
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_mob_attacks(
     mut attacks: MessageReader<MobAttackMessage>,
     items: Res<ItemRegistry>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
-    attackers: Query<Attacker, Without<Dead>>,
+    attackers: Query<(), Without<Dead>>,
     victims: Query<Option<&PlayerInventory>, Without<Dead>>,
-    mut sessions: Query<&mut Session>,
+    mut swings: MessageWriter<ActorSwingMessage>,
 ) {
     for attack in attacks.read() {
-        let (Ok((actor, viewers)), Ok(inventory)) = (attackers.get(attack.attacker), victims.get(attack.target)) else {
+        let (Ok(()), Ok(inventory)) = (attackers.get(attack.attacker), victims.get(attack.target)) else {
             continue;
         };
         let mut damage = attack.damage;
@@ -200,17 +192,7 @@ pub fn resolve_mob_attacks(
             amount: damage,
             source: DamageSource::Mob(attack.attacker),
         });
-        let swing = BedrockProtocol::AnimatePacket(
-            AnimatePacket {
-                action: AnimatePacketAction::Swing,
-                target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                data: 0.0,
-                swing_source: None,
-                hand: 0,
-            }
-            .into(),
-        );
-        send_to_viewers(viewers, &mut sessions, &swing);
+        swings.write(ActorSwingMessage { actor: attack.attacker });
     }
 }
 

@@ -3,11 +3,10 @@ use crate::command::r#impl::kill::resolve_player;
 use crate::command::parameter::{ArgumentType, CommandParameter};
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::network::session::Session;
 use crate::player::spawn::SpawnPoint;
 use crate::player::identity::PlayerIdentity;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
-use crate::world::announce::player_spawn_changed;
+use crate::player::spawn::SpawnPointChangedMessage;
 use chorus_core::permission::PermissionLevel;
 use glam::Vec3;
 
@@ -40,9 +39,11 @@ pub const SPAWNPOINT_COMMAND: CommandDefinition = CommandDefinition::new("spawnp
         position,
         forced: true,
     });
-    if let Some(mut session) = world.get_mut::<Session>(target) {
-        session.send(player_spawn_changed(position, dimension));
-    }
+    world.write_message(SpawnPointChangedMessage {
+        entity: target,
+        position,
+        dimension,
+    });
 
     context.reply_translated(
         "commands.spawnpoint.success.single",

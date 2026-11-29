@@ -1,0 +1,104 @@
+use glam::Vec3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Aabb {
+    pub fn new(min: Vec3, max: Vec3) -> Self {
+        Self { min, max }
+    }
+
+    pub fn from_feet(feet: Vec3, half_width: f32, height: f32) -> Self {
+        Self {
+            min: feet - Vec3::new(half_width, 0.0, half_width),
+            max: feet + Vec3::new(half_width, height, half_width),
+        }
+    }
+
+    pub fn grow(self, amount: f32) -> Self {
+        Self {
+            min: self.min - Vec3::splat(amount),
+            max: self.max + Vec3::splat(amount),
+        }
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    pub fn distance_to(&self, point: Vec3) -> f32 {
+        let nearest = point.clamp(self.min, self.max);
+        nearest.distance(point)
+    }
+
+    pub fn intersects_segment(&self, from: Vec3, to: Vec3) -> bool {
+        let direction = to - from;
+        let mut entry = 0.0_f32;
+        let mut exit = 1.0_f32;
+        for axis in 0..3 {
+            if direction[axis].abs() < 1e-8 {
+                if from[axis] < self.min[axis] || from[axis] > self.max[axis] {
+                    return false;
+                }
+                continue;
+            }
+            let inverse = 1.0 / direction[axis];
+            let (near, far) = {
+                let a = (self.min[axis] - from[axis]) * inverse;
+                let b = (self.max[axis] - from[axis]) * inverse;
+                (a.min(b), a.max(b))
+            };
+            entry = entry.max(near);
+            exit = exit.min(far);
+            if entry > exit {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit() -> Aabb {
+        Aabb::new(Vec3::ZERO, Vec3::ONE)
+    }
+
+    #[test]
+    fn distance_is_zero_inside_and_euclidean_outside() {
+        assert_eq!(unit().distance_to(Vec3::splat(0.5)), 0.0);
+        assert!((unit().distance_to(Vec3::new(4.0, 0.5, 0.5)) - 3.0).abs() < 1e-6);
+        assert!((unit().distance_to(Vec3::new(4.0, 5.0, 0.5)) - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_segment_through_the_box_intersects() {
+        assert!(unit().intersects_segment(Vec3::new(-2.0, 0.5, 0.5), Vec3::new(3.0, 0.5, 0.5)));
+    }
+
+    #[test]
+    fn a_segment_that_stops_short_misses() {
+        assert!(!unit().intersects_segment(Vec3::new(-2.0, 0.5, 0.5), Vec3::new(-0.5, 0.5, 0.5)));
+    }
+
+    #[test]
+    fn a_parallel_segment_outside_misses() {
+        assert!(!unit().intersects_segment(Vec3::new(-2.0, 2.0, 0.5), Vec3::new(3.0, 2.0, 0.5)));
+    }
+
+    #[test]
+    fn growing_makes_a_near_miss_hit() {
+        let from = Vec3::new(-2.0, 1.3, 0.5);
+        let to = Vec3::new(3.0, 1.3, 0.5);
+        assert!(!unit().intersects_segment(from, to));
+        assert!(unit().grow(0.5).intersects_segment(from, to));
+    }
+}

@@ -1,18 +1,13 @@
 use crate::Tick;
-use crate::entity::components::actor_id::ActorId;
-use crate::network::BedrockProtocol;
 use crate::network::handler::play::PlayerInputMessage;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, health_attribute_packet};
-use crate::world::block::BlockBreakMessage;
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
+use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
+use crate::player::movement::Locomotion;
+use crate::server_auth::block::BlockBreakMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Query, RemovedComponents, ResMut, With, Without};
+use bevy_ecs::prelude::{Component, Entity, Has, Query, RemovedComponents, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub const MAX_FOOD: f32 = 20.0;
@@ -147,7 +142,7 @@ impl Hunger {
         HungerEffect::Nothing
     }
 
-    fn take_dirty(&mut self) -> bool {
+    pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
 }
@@ -156,40 +151,8 @@ pub struct HungerPlugin;
 
 impl Plugin for HungerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Tick,
-            (
-                (reset_on_respawn, exert_from_activity, tick_hunger).chain().in_set(DamageSet::Request),
-                sync_hunger.in_set(DamageSet::Done),
-            ),
-        );
+        app.add_systems(Tick, ((reset_on_respawn, exert_from_activity, tick_hunger).chain().in_set(DamageSet::Request),));
     }
-}
-
-fn hunger_attribute_packet(actor: &ActorId, hunger: &Hunger) -> BedrockProtocol {
-    let attribute = |name: &str, max: f32, value: f32, default: f32| AttributeData {
-        min_value: 0.0,
-        max_value: max,
-        current_value: value,
-        default_min: 0.0,
-        default_max: max,
-        default_value: default,
-        attribute_name: name.to_string(),
-        attribute_modifiers: vec![],
-    };
-
-    BedrockProtocol::UpdateAttributesPacket(
-        UpdateAttributesPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            attribute_list: vec![
-                attribute("minecraft:player.hunger", MAX_FOOD, hunger.food, MAX_FOOD),
-                attribute("minecraft:player.saturation", MAX_FOOD, hunger.saturation, START_SATURATION),
-                attribute("minecraft:player.exhaustion", 5.0, hunger.exhaustion, 0.0),
-            ],
-            ticks_since_sim_started: 0,
-        }
-        .into(),
-    )
 }
 
 pub fn reset_on_respawn(mut revived: RemovedComponents<Dead>, mut players: Query<&mut Hunger>) {
@@ -200,48 +163,51 @@ pub fn reset_on_respawn(mut revived: RemovedComponents<Dead>, mut players: Query
     }
 }
 
-pub fn exert_from_activity(mut inputs: MessageReader<PlayerInputMessage>, mut breaks: MessageReader<BlockBreakMessage>, mut players: Query<(&mut Hunger, &Gamemode), Without<Dead>>) {
+pub fn exert_from_activity(
+    mut inputs: MessageReader<PlayerInputMessage>,
+    mut breaks: MessageReader<BlockBreakMessage>,
+    mut players: Query<(&mut Hunger, &Gamemode, &mut Locomotion, Has<Dead>), With<Player>>,
+) {
+    for (mut hunger, gamemode, mut locomotion, dead) in &mut players {
+        let travelled = locomotion.take_travelled();
+        if !dead {
+            hunger.travel(travelled, *gamemode);
+        }
+    }
+
     for input in inputs.read() {
-        match *input {
-            PlayerInputMessage::Actions { entity, sprinting, jumped } => {
-                let Ok((mut hunger, gamemode)) = players.get_mut(entity) else {
-                    continue;
-                };
-                if let Some(sprinting) = sprinting {
-                    hunger.set_sprinting(sprinting);
-                }
-                if jumped {
-                    hunger.jump(*gamemode);
-                }
-            }
-            PlayerInputMessage::Moved {
-                entity, from_position, to_position, ..
-            } => {
-                let Ok((mut hunger, gamemode)) = players.get_mut(entity) else {
-                    continue;
-                };
-                let horizontal = (to_position - from_position).with_y(0.0);
-                hunger.travel(horizontal.length(), *gamemode);
-            }
+        let Ok((mut hunger, gamemode, _, false)) = players.get_mut(input.entity) else {
+            continue;
+        };
+        if let Some(sprinting) = input.sprinting {
+            hunger.set_sprinting(sprinting);
+        }
+        if input.jumped {
+            hunger.jump(*gamemode);
         }
     }
 
     for broken in breaks.read() {
-        if let Ok((mut hunger, gamemode)) = players.get_mut(broken.entity) {
+        if let Ok((mut hunger, gamemode, _, false)) = players.get_mut(broken.entity) {
             hunger.exert(BREAK_EXHAUSTION, *gamemode);
         }
     }
 }
 
-type Feeding = (Entity, &'static mut Hunger, &'static mut Health, &'static Gamemode, &'static mut Session, &'static ActorId);
+type Feeding = (Entity, &'static mut Hunger, &'static mut Health, &'static Gamemode);
 
-pub fn tick_hunger(mut players: Query<Feeding, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
-    for (entity, mut hunger, mut health, gamemode, mut session, actor) in &mut players {
+pub fn tick_hunger(
+    mut players: Query<Feeding, (With<Player>, Without<Dead>)>,
+    mut ids: ResMut<DamageIds>,
+    mut requests: MessageWriter<DamageRequest>,
+    mut healed: MessageWriter<HealthChangedMessage>,
+) {
+    for (entity, mut hunger, mut health, gamemode) in &mut players {
         match hunger.tick(health.current(), health.max(), *gamemode) {
             HungerEffect::Nothing => {}
             HungerEffect::Heal => {
-                if health.heal(HEAL_AMOUNT) && session.get_state() == SessionState::Play {
-                    session.send(health_attribute_packet(actor, &health));
+                if health.heal(HEAL_AMOUNT) {
+                    healed.write(HealthChangedMessage { entity });
                 }
             }
             HungerEffect::Starve => {
@@ -252,14 +218,6 @@ pub fn tick_hunger(mut players: Query<Feeding, (With<Player>, Without<Dead>)>, m
                     source: DamageSource::Starvation,
                 });
             }
-        }
-    }
-}
-
-pub fn sync_hunger(mut players: Query<(&mut Hunger, &mut Session, &ActorId), With<Player>>) {
-    for (mut hunger, mut session, actor) in &mut players {
-        if session.get_state() == SessionState::Play && hunger.take_dirty() {
-            session.send(hunger_attribute_packet(actor, &hunger));
         }
     }
 }

@@ -1,0 +1,104 @@
+use super::AuthoritativeMovement;
+use super::message::{MovementCorrectionMessage, MovementKickMessage};
+use crate::core::config::MovementConfig as LimitConfig;
+use crate::entity::components::transform::Transform;
+use crate::level::DimensionId;
+use crate::level::Level;
+use crate::movement::{InputFlags, MovementInput, MovementSimulator};
+use crate::network::handler::play::PlayerInputMessage;
+use crate::player::effect::Effects;
+use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::health::Dead;
+use crate::player::identity::PlayerIdentity;
+use crate::player::movement::{Locomotion, MovementState as ReviewState};
+use crate::player::{PendingTeleport, PlayerFlags, PlayerTeleportMessage};
+use crate::registry::block_registry::BlockRegistry;
+use crate::server_auth::config::MovementConfig;
+use bevy_ecs::change_detection::{DetectChangesMut, Mut};
+use bevy_ecs::entity::Entity;
+use bevy_ecs::message::MessageWriter;
+use bevy_ecs::prelude::Has;
+use bevy_ecs::query::QueryData;
+use bevy_ecs::system::SystemParam;
+use glam::{Vec2, Vec3};
+
+const MAX_HORIZONTAL_POSITION: f32 = 3.0e7;
+const MAX_VERTICAL_POSITION: f32 = 2048.0;
+
+#[derive(QueryData)]
+#[query_data(mutable)]
+pub struct MovementSubject {
+    pub entity: Entity,
+    pub movement: &'static mut AuthoritativeMovement,
+    pub transform: &'static mut Transform,
+    pub dimension: &'static DimensionId,
+    pub gamemode: &'static Gamemode,
+    pub fly_speed: &'static FlySpeed,
+    pub pending: &'static mut PendingTeleport,
+    pub locomotion: &'static mut Locomotion,
+    pub review: &'static mut ReviewState,
+    pub flags: &'static mut PlayerFlags,
+    pub effects: &'static Effects,
+    pub identity: &'static PlayerIdentity,
+    pub dead: Has<Dead>,
+}
+
+#[derive(SystemParam)]
+pub struct MovementOutputs<'w> {
+    pub corrections: MessageWriter<'w, MovementCorrectionMessage>,
+    pub activity: MessageWriter<'w, PlayerInputMessage>,
+    pub teleports: MessageWriter<'w, PlayerTeleportMessage>,
+    pub kicks: MessageWriter<'w, MovementKickMessage>,
+}
+
+pub struct StepEnvironment<'a> {
+    pub config: &'a MovementConfig,
+    pub limits: &'a LimitConfig,
+    pub tick: i64,
+    pub simulator: &'a dyn MovementSimulator,
+    pub world: Option<(&'a Level, &'a BlockRegistry)>,
+}
+
+pub trait MovementStrategy: Send + Sync {
+    fn ingest(&self, subject: &mut MovementSubjectItem<'_, '_>, input: MovementInput);
+
+    fn advance(&self, subject: &mut MovementSubjectItem<'_, '_>, environment: &StepEnvironment<'_>, outputs: &mut MovementOutputs<'_>);
+}
+
+pub fn apply_input_flags(flags: &mut Mut<PlayerFlags>, input: &InputFlags) {
+    let mut next = **flags;
+    next.apply_input(input);
+    flags.set_if_neq(next);
+}
+
+pub fn is_valid_input(input: &MovementInput) -> bool {
+    is_valid_movement(input.eye_position, input.rotation)
+}
+
+fn is_valid_movement(position: Vec3, rotation: Vec2) -> bool {
+    position.is_finite() && rotation.is_finite() && position.x.abs() < MAX_HORIZONTAL_POSITION && position.z.abs() < MAX_HORIZONTAL_POSITION && position.y.abs() < MAX_VERTICAL_POSITION
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_normal_movement() {
+        assert!(is_valid_movement(Vec3::new(10., 64., -300.), Vec2::new(12., 270.)));
+    }
+
+    #[test]
+    fn rejects_non_finite_values() {
+        assert!(!is_valid_movement(Vec3::new(f32::NAN, 64., 0.), Vec2::ZERO));
+        assert!(!is_valid_movement(Vec3::new(0., f32::INFINITY, 0.), Vec2::ZERO));
+        assert!(!is_valid_movement(Vec3::ZERO, Vec2::new(0., f32::NAN)));
+    }
+
+    #[test]
+    fn rejects_out_of_range_positions() {
+        assert!(!is_valid_movement(Vec3::new(3.0e7, 64., 0.), Vec2::ZERO));
+        assert!(!is_valid_movement(Vec3::new(0., 64., -3.5e7), Vec2::ZERO));
+        assert!(!is_valid_movement(Vec3::new(0., 5000., 0.), Vec2::ZERO));
+    }
+}

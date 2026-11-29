@@ -1,10 +1,9 @@
 use crate::actor::ai::{LOOK_AT_PLAYER, WANDER};
 use crate::actor::hostile::{AttackDamage, BurnsInDaylight, CHASE_SPEED, CHASE_TARGET, Hostile, MELEE_ATTACK, NEAREST_PLAYER_TARGET, Target};
 use crate::actor::item::MobDrop;
-use crate::actor::kind::{ActorKind, KindAttribute, SpawnContext};
+use crate::actor::kind::{ActorFlag, ActorKind, KindAttribute, SpawnContext};
 use crate::actor::orb::ExperienceReward;
 use crate::player::health::Health;
-use bedrock::protocol::v662::enums::ActorFlags;
 use bevy_ecs::prelude::{Commands, Component, Entity};
 
 const MOB_GRAVITY: f32 = 0.08;
@@ -53,7 +52,7 @@ pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1
         value: 6.0,
         max: 6.0,
     }])
-    .flags(&[ActorFlags::HasGravity, ActorFlags::HasCollision]);
+    .flags(&[ActorFlag::Gravity, ActorFlag::Collision]);
 
 pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
     .physics(MOB_GRAVITY, MOB_DRAG)
@@ -72,7 +71,7 @@ pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
         },
     ])
     .goals(&[WANDER, LOOK_AT_PLAYER])
-    .flags(&[ActorFlags::HasGravity, ActorFlags::HasCollision, ActorFlags::Breathing, ActorFlags::CanWalk]);
+    .flags(&[ActorFlag::Gravity, ActorFlag::Collision, ActorFlag::Breathing, ActorFlag::Walking]);
 
 pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn_zombie)
     .physics(MOB_GRAVITY, MOB_DRAG)
@@ -91,7 +90,7 @@ pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn
         },
     ])
     .goals(&[MELEE_ATTACK, CHASE_TARGET, NEAREST_PLAYER_TARGET, WANDER, LOOK_AT_PLAYER])
-    .flags(&[ActorFlags::HasGravity, ActorFlags::HasCollision, ActorFlags::Breathing, ActorFlags::CanWalk]);
+    .flags(&[ActorFlag::Gravity, ActorFlag::Collision, ActorFlag::Breathing, ActorFlag::Walking]);
 
 #[cfg(test)]
 mod tests {

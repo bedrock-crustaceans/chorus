@@ -3,7 +3,7 @@ use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::player::identity::PlayerIdentity;
-use crate::player::skin::PlayerAppearance;
+use crate::vanilla::skin::PlayerAppearance;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Commands, MessageWriter, Query};
 use tracing::error;

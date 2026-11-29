@@ -1,0 +1,174 @@
+pub mod diagnostics;
+pub mod input_queue;
+pub mod message;
+pub mod predicted;
+pub mod reported;
+pub mod strategy;
+pub mod sync;
+pub mod world;
+
+pub use crate::movement::ParametricSimulator;
+pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
+pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
+pub use message::{ClientReportMessage, ClientResyncMessage, MovementCorrectionMessage, MovementInputMessage, MovementKickMessage};
+pub use predicted::PredictedMovement;
+pub use reported::ReportedMovement;
+pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input};
+
+use crate::Tick;
+use crate::actor::viewers::ActorSet;
+use crate::core::config::ServerConfig;
+use crate::entity::components::transform::Transform;
+use crate::level::Level;
+use crate::player::health::DamageSet;
+use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::GameSet;
+use crate::server::ServerState;
+use crate::server_auth::config::{MovementMode, ServerAuthConfig};
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::MessageReader;
+use bevy_ecs::observer::On;
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use glam::Vec3;
+use tracing::debug;
+
+const MAX_QUEUED_INPUTS: usize = 40;
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MovementSet {
+    Decode,
+    Simulate,
+    Encode,
+}
+
+#[derive(Component)]
+pub struct AuthoritativeMovement {
+    pub state: MovementState,
+    pub queue: input_queue::InputQueue,
+    pub reported: Vec<MovementInput>,
+    pub initialized: bool,
+    pub correction_cooldown: u32,
+    pub client_report: Option<crate::movement::ReportedState>,
+    pub trace: diagnostics::StepTrace,
+}
+
+impl AuthoritativeMovement {
+    pub fn set_knockback(&mut self, velocity: Vec3) {
+        self.state.knockback = Some(velocity);
+    }
+}
+
+#[derive(Resource)]
+pub struct MovementSimulatorResource(Box<dyn MovementSimulator>);
+
+impl MovementSimulatorResource {
+    pub fn new(simulator: impl MovementSimulator + 'static) -> Self {
+        Self(Box::new(simulator))
+    }
+}
+
+impl std::ops::Deref for MovementSimulatorResource {
+    type Target = dyn MovementSimulator;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}
+
+pub struct MovementPlugin;
+
+impl Plugin for MovementPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(MovementSimulatorResource::new(ParametricSimulator::vanilla()))
+            .add_message::<MovementInputMessage>()
+            .add_message::<ClientReportMessage>()
+            .add_message::<MovementCorrectionMessage>()
+            .add_message::<ClientResyncMessage>()
+            .add_message::<MovementKickMessage>()
+            .configure_sets(Tick, (MovementSet::Decode, MovementSet::Simulate, MovementSet::Encode).chain())
+            .configure_sets(Tick, MovementSet::Decode.in_set(GameSet::Input))
+            .configure_sets(Tick, (MovementSet::Simulate, MovementSet::Encode).in_set(GameSet::Actors))
+            .configure_sets(Tick, MovementSet::Simulate.before(DamageSet::Request))
+            .add_observer(init_authoritative_movement)
+            .add_systems(
+                Tick,
+                (
+                    ingest_input.after(MovementSet::Decode).in_set(GameSet::Input),
+                    sync::record_client_reports.after(MovementSet::Decode).in_set(GameSet::Input).run_if(movement_enabled),
+                ),
+            )
+            .add_systems(
+                Tick,
+                (simulate_movement.before(ActorSet::Move), sync::detect_resyncs.after(simulate_movement).run_if(movement_enabled)).in_set(MovementSet::Simulate),
+            );
+    }
+}
+
+pub fn movement_enabled(config: Res<ServerAuthConfig>) -> bool {
+    config.movement.mode != MovementMode::Off
+}
+
+fn init_authoritative_movement(trigger: On<Add<Player>>, transforms: Query<&Transform>, config: Res<ServerAuthConfig>, mut commands: Commands) {
+    let Ok(transform) = transforms.get(trigger.entity) else {
+        return;
+    };
+    let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+    commands.entity(trigger.entity).insert(AuthoritativeMovement {
+        state: MovementState {
+            position: feet,
+            ..MovementState::default()
+        },
+        queue: input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.movement.max_input_burst_ticks),
+        reported: Vec::new(),
+        initialized: false,
+        correction_cooldown: 0,
+        client_report: None,
+        trace: diagnostics::StepTrace::default(),
+    });
+}
+
+fn strategy_for(mode: MovementMode) -> &'static dyn MovementStrategy {
+    match mode {
+        MovementMode::Off => &ReportedMovement,
+        MovementMode::Vanilla => &PredictedMovement,
+    }
+}
+
+fn ingest_input(mut reader: MessageReader<MovementInputMessage>, config: Res<ServerAuthConfig>, mut subjects: Query<MovementSubject>) {
+    let strategy = strategy_for(config.movement.mode);
+    for message in reader.read() {
+        let Ok(mut subject) = subjects.get_mut(message.entity) else {
+            continue;
+        };
+        if !is_valid_input(&message.input) {
+            debug!("ignoring invalid movement from {}: {} {}", subject.identity.name(), message.input.eye_position, message.input.rotation);
+            continue;
+        }
+        strategy.ingest(&mut subject, message.input);
+    }
+}
+
+fn simulate_movement(
+    simulator: Res<MovementSimulatorResource>,
+    config: Res<ServerAuthConfig>,
+    server: Res<ServerConfig>,
+    server_state: Res<ServerState>,
+    level: Option<Res<Level>>,
+    blocks: Option<Res<BlockRegistry>>,
+    mut subjects: Query<MovementSubject>,
+    mut outputs: MovementOutputs,
+) {
+    let strategy = strategy_for(config.movement.mode);
+    let environment = StepEnvironment {
+        config: &config.movement,
+        limits: &server.movement,
+        tick: server_state.tick(),
+        simulator: &**simulator,
+        world: level.as_deref().zip(blocks.as_deref()),
+    };
+    for mut subject in &mut subjects {
+        strategy.advance(&mut subject, &environment, &mut outputs);
+    }
+}

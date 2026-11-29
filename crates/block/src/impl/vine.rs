@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::climbable_component::ClimbableComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
@@ -17,6 +18,7 @@ pub static VINE: BlockDefinition = const_block! {
     identifier: block_id::VINE,
     states: [VINE_DIRECTION_BITS],
     components: [
+        ClimbableComponent { climbable: true },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

@@ -1,24 +1,12 @@
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
+use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use bedrock::protocol::v662::types::InventoryTransactionData;
 use bedrock::protocol::v2168::enums::PlayerAuthInputData;
-use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::Entity;
+use bevy_ecs::message::{MessageReader, MessageWriter};
 
 const CLICK_AIR: i32 = 1;
 const RELEASE: i32 = 0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItemUseKind {
-    Start,
-    Release,
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct ItemUseMessage {
-    pub entity: Entity,
-    pub kind: ItemUseKind,
-}
 
 pub fn decode_item_use(mut packet_reader: MessageReader<PacketReceivedMessage>, mut writer: MessageWriter<ItemUseMessage>) {
     for ev in packet_reader.read() {

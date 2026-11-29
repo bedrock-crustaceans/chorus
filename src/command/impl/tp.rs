@@ -1,11 +1,9 @@
 use crate::command::args::Coordinate;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::network::session::Session;
 use crate::player::identity::PlayerIdentity;
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, TeleportOptions, teleport};
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, PlayerTeleportMessage, TeleportOptions, teleport};
 use chorus_core::permission::PermissionLevel;
 use glam::Vec2;
 use glam::Vec3;
@@ -58,10 +56,12 @@ pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Telepor
         }
     });
 
-    let Some((mut session, actor, mut transform, mut pending)) = context.components_mut::<(&mut Session, &ActorId, &mut Transform, &mut PendingTeleport)>() else {
+    let Some((mut transform, mut pending)) = context.components_mut::<(&mut Transform, &mut PendingTeleport)>() else {
         return Err("must be sent by player!".to_owned());
     };
-    teleport(&mut session, actor, &mut transform, &mut pending, destination, Some(TeleportOptions { rotation: facing_rotation }));
+    let (eye, rotation) = teleport(&mut transform, &mut pending, destination, Some(TeleportOptions { rotation: facing_rotation }));
+    let entity = context.sender();
+    context.world_mut().write_message(PlayerTeleportMessage { entity, eye, rotation });
 
     context.reply(format!("Teleported to {:.2}, {:.2}, {:.2}", destination.x, destination.y, destination.z));
     Ok(())

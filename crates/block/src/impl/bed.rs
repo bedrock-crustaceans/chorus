@@ -1,6 +1,7 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::component::bounce_component::BounceComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
@@ -18,6 +19,7 @@ pub static BED: BlockDefinition = const_block! {
     components: [
         PlacedByItemComponent { item: "minecraft:bed" },
         BlockMechanicComponent::new(BlockMechanic::Bed),
+        BounceComponent { bounciness: 0.66 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),

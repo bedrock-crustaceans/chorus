@@ -1,11 +1,4 @@
-use crate::actor::viewers::{Viewers, send_to_viewers};
-use crate::entity::components::actor_id::ActorId;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
-use bedrock::protocol::v662::packets::{SetActorDataPacket, SyncActorPropertyPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, FloatEntry, IntEntry, PropertySyncData};
-use bevy_ecs::prelude::{Changed, Component, Entity, Query, Resource};
+use bevy_ecs::prelude::{Component, Resource};
 use std::collections::{BTreeMap, HashMap};
 
 pub const PLAYER_ENTITY_TYPE: &str = "minecraft:player";
@@ -89,7 +82,7 @@ impl PropertyDefinition {
 
 #[derive(Resource, Default, Clone, Debug)]
 pub struct ActorPropertyRegistry {
-    types: Vec<(String, Vec<PropertyDefinition>)>,
+    pub(crate) types: Vec<(String, Vec<PropertyDefinition>)>,
 }
 
 impl ActorPropertyRegistry {
@@ -121,21 +114,12 @@ impl ActorPropertyRegistry {
         root.insert("properties".to_string(), nbtx::Value::List(nbtx::ValueList::Compound(properties)));
         Some(root)
     }
-
-    pub fn sync_packets(&self) -> Vec<BedrockProtocol> {
-        self.types
-            .iter()
-            .filter(|(entity_type, _)| entity_type != PLAYER_ENTITY_TYPE)
-            .filter_map(|(entity_type, _)| self.network_data(entity_type))
-            .map(|property_data| BedrockProtocol::SyncActorPropertyPacket(SyncActorPropertyPacket { property_data }.into()))
-            .collect()
-    }
 }
 
 #[derive(Component, Default, Clone, Debug, PartialEq)]
 pub struct ActorProperties {
-    ints: BTreeMap<u32, i32>,
-    floats: BTreeMap<u32, f32>,
+    pub(crate) ints: BTreeMap<u32, i32>,
+    pub(crate) floats: BTreeMap<u32, f32>,
 }
 
 impl ActorProperties {
@@ -155,46 +139,8 @@ impl ActorProperties {
         self.floats.get(&index).copied()
     }
 
-    pub fn sync_data(&self) -> PropertySyncData {
-        PropertySyncData {
-            int_entries_list: self.ints.iter().map(|(&property_index, &data)| IntEntry { property_index, data }).collect(),
-            float_entries_list: self.floats.iter().map(|(&property_index, &data)| FloatEntry { property_index, data }).collect(),
-        }
-    }
-
     pub fn is_empty(&self) -> bool {
         self.ints.is_empty() && self.floats.is_empty()
-    }
-}
-
-fn data_packet(actor: &ActorId, properties: &ActorProperties) -> BedrockProtocol {
-    BedrockProtocol::SetActorDataPacket(
-        SetActorDataPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            actor_data: vec![],
-            synced_properties: properties.sync_data(),
-            tick: 0,
-        }
-        .into(),
-    )
-}
-
-pub fn broadcast_property_changes(changed: Query<(Entity, &ActorId, &ActorProperties, Option<&Viewers>), Changed<ActorProperties>>, mut sessions: Query<&mut Session>) {
-    for (entity, actor, properties, viewers) in &changed {
-        if properties.is_empty() {
-            continue;
-        }
-        let packet = data_packet(actor, properties);
-        if let Some(viewers) = viewers {
-            send_to_viewers(viewers, &mut sessions, &packet);
-        }
-        let already_sent = viewers.is_some_and(|viewers| viewers.0.contains(&entity));
-        if !already_sent
-            && let Ok(mut session) = sessions.get_mut(entity)
-            && session.get_state() == SessionState::Play
-        {
-            session.send(packet);
-        }
     }
 }
 
@@ -229,27 +175,6 @@ mod tests {
         let mut registry = registry();
         registry.register("test:thing", vec![PropertyDefinition::bool("only")]);
         assert_eq!(registry.definitions("test:thing").unwrap().len(), 1);
-        assert_eq!(registry.sync_packets().len(), 1);
-    }
-
-    fn field<'a>(tag: &'a nbtx::Compound, key: &str) -> Option<&'a nbtx::Value> {
-        tag.iter().find(|(name, _)| *name == key).map(|(_, value)| value)
-    }
-
-    #[test]
-    fn sync_packet_uses_the_network_layout() {
-        let packets = registry().sync_packets();
-        assert_eq!(packets.len(), 1);
-        let BedrockProtocol::SyncActorPropertyPacket(packet) = &packets[0] else { panic!("wrong packet") };
-        assert!(matches!(packet.property_data.get("type"), Some(nbtx::Value::String(name)) if *name == "test:thing"));
-        let Some(nbtx::Value::List(nbtx::ValueList::Compound(properties))) = packet.property_data.get("properties") else {
-            panic!("no property list")
-        };
-        assert_eq!(properties.len(), 3);
-        assert!(matches!(field(&properties[0], "type"), Some(nbtx::Value::Int(0))));
-        assert!(matches!(field(&properties[0], "max"), Some(nbtx::Value::Int(100))));
-        assert!(matches!(field(&properties[1], "type"), Some(nbtx::Value::Int(1))));
-        assert!(matches!(field(&properties[2], "type"), Some(nbtx::Value::Int(2))));
     }
 
     #[test]
@@ -259,26 +184,5 @@ mod tests {
         assert!(!properties.set_int(0, 5));
         assert!(properties.set_int(0, 6));
         assert_eq!(properties.get_int(0), Some(6));
-    }
-
-    #[test]
-    fn sync_data_lists_every_value() {
-        let mut properties = ActorProperties::default();
-        properties.set_int(2, 1);
-        properties.set_int(0, 7);
-        properties.set_float(1, 0.5);
-        let data = properties.sync_data();
-        assert_eq!(data.int_entries_list.iter().map(|entry| (entry.property_index, entry.data)).collect::<Vec<_>>(), vec![(0, 7), (2, 1)]);
-        assert_eq!(data.float_entries_list.len(), 1);
-    }
-
-    #[test]
-    fn the_player_type_is_left_out_of_the_sync_packets() {
-        let mut registry = registry();
-        registry.register(PLAYER_ENTITY_TYPE, vec![PropertyDefinition::int("a:head", 0, 100)]);
-        assert_eq!(registry.sync_packets().len(), 1);
-        let data = registry.network_data(PLAYER_ENTITY_TYPE).expect("player data");
-        assert!(matches!(data.get("type"), Some(nbtx::Value::String(name)) if *name == PLAYER_ENTITY_TYPE));
-        assert!(registry.network_data("test:missing").is_none());
     }
 }

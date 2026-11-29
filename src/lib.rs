@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 pub mod actor;
-pub mod camera;
 pub mod chat;
 pub mod command;
 pub mod console;
@@ -20,6 +19,8 @@ pub mod registry;
 pub mod resource;
 pub mod schedule;
 pub mod server;
+pub mod server_auth;
+pub mod vanilla;
 pub mod world;
 
 pub mod block {
@@ -36,6 +37,14 @@ pub mod entity {
 
 pub mod item {
     pub use chorus_item::*;
+}
+
+pub mod interaction {
+    pub use chorus_interaction::*;
+}
+
+pub mod movement {
+    pub use chorus_movement::*;
 }
 
 pub mod worldgen {
@@ -295,6 +304,8 @@ impl Plugin for ChorusPlugin {
         }
 
         app.add_plugins(chorus_nethernet::NetherNetPlugin);
+        app.add_plugins(server_auth::ServerAuthPlugin);
+        app.add_plugins(vanilla::VanillaProtocolPlugin);
 
         if self.schedule_driver {
             app.add_systems(bevy_app::Last, drive_scheduler);

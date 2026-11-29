@@ -56,7 +56,7 @@ impl Sim {
     pub fn new() -> Self {
         let mut registry = BlockRegistry::new();
         registry.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
-        let mut level = crate::world::block::tests::flat_level(&registry);
+        let mut level = crate::server_auth::block::tests::flat_level(&registry);
         load_surroundings(level.dimension_mut(DIMENSION).unwrap());
         let mut blocks = RedstoneBlocks::from_registry(&registry);
         let mut world = bevy_ecs::world::World::new();

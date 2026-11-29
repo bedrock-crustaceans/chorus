@@ -3,7 +3,6 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use bedrock::protocol::v662::enums::PackType;
 use facet::Facet;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -12,14 +11,23 @@ use uuid::Uuid;
 /// messages over 512 fragments (about 186 KB at the smallest MTU), and pack archives barely compress.
 pub const CHUNK_SIZE: u64 = 128 * 1024;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackKind {
+    WorldTemplate,
+    Addon,
+    Behavior,
+    Resources,
+    Skins,
+}
+
 #[derive(Clone, Debug)]
 pub struct ResourcePack {
     pub uuid: Uuid,
     pub name: String,
     pub version: String,
     pub has_scripts: bool,
-    /// What the manifest's modules make this pack, sent to the client in `ResourcePackDataInfo`.
-    pub pack_type: PackType,
+    /// What the manifest's modules make this pack.
+    pub kind: PackKind,
     /// SHA-256 of the pack archive, sent to the client in `ResourcePackDataInfo`.
     pub hash: Vec<u8>,
     data: Vec<u8>,
@@ -100,7 +108,7 @@ impl ResourcePack {
 
         let version = format_version(&manifest.header.version).map_err(ResourcePackError::Version)?;
         let has_scripts = manifest.modules.iter().any(|m| m.module_type == "script");
-        let pack_type = pack_type(&manifest.modules);
+        let kind = pack_kind(&manifest.modules);
         let hash = Sha256::digest(&data).to_vec();
 
         Ok(Self {
@@ -108,7 +116,7 @@ impl ResourcePack {
             name: manifest.header.name,
             version,
             has_scripts,
-            pack_type,
+            kind,
             hash,
             data,
         })
@@ -139,21 +147,21 @@ impl ResourcePack {
 }
 
 /// Picks the pack type from the manifest's module types, the way gophertunnel does.
-fn pack_type(modules: &[ManifestModule]) -> PackType {
+fn pack_kind(modules: &[ManifestModule]) -> PackKind {
     let has = |kind: &str| modules.iter().any(|m| m.module_type == kind);
     let textures = has("resources");
     let behaviours = has("data") || has("script") || has("javascript");
 
     if has("world_template") {
-        PackType::WorldTemplate
+        PackKind::WorldTemplate
     } else if textures && behaviours {
-        PackType::Addon
+        PackKind::Addon
     } else if behaviours {
-        PackType::Behavior
+        PackKind::Behavior
     } else if textures {
-        PackType::Resources
+        PackKind::Resources
     } else {
-        PackType::Skins
+        PackKind::Skins
     }
 }
 

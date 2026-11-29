@@ -1,40 +1,28 @@
 use crate::Tick;
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::viewers::{Despawn, Viewers};
-use crate::chat::{BroadcastMessage, translated_text};
-use crate::entity::components::actor_id::ActorId;
+use crate::actor::viewers::Despawn;
+use crate::chat::BroadcastMessage;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::dimension_type::DimensionType;
 use crate::level::level::Level;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, teleport};
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
-use crate::world::bed::NOT_VALID;
-use bedrock::protocol::v662::enums::PlayerRespawnState;
-use bedrock::protocol::v662::packets::{DeathInfoPacket, RespawnPacket};
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
-use bedrock::protocol::v975::enums::ActorEvent;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use std::collections::HashSet;
 
 pub const PLAYER_MAX_HEALTH: f32 = 20.0;
 pub const VOID_DAMAGE: f32 = 4.0;
 pub const VOID_DAMAGE_INTERVAL_TICKS: i64 = 10;
-
-const HEALTH_ATTRIBUTE: &str = "minecraft:health";
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct Health {
@@ -226,6 +214,24 @@ pub struct RespawnRequestMessage {
     pub entity: Entity,
 }
 
+#[derive(Message, Clone, Copy, Debug)]
+pub struct HealthChangedMessage {
+    pub entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayerRespawnedMessage {
+    pub entity: Entity,
+    pub bed_missing: bool,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct DeathAnnouncedMessage {
+    pub entity: Entity,
+    pub key: &'static str,
+    pub names: Vec<String>,
+}
+
 pub struct HealthPlugin;
 
 impl Plugin for HealthPlugin {
@@ -236,19 +242,17 @@ impl Plugin for HealthPlugin {
             .add_message::<DamageDealtMessage>()
             .add_message::<PlayerDeathMessage>()
             .add_message::<RespawnRequestMessage>()
+            .add_message::<HealthChangedMessage>()
+            .add_message::<PlayerRespawnedMessage>()
+            .add_message::<DeathAnnouncedMessage>()
+            .add_message::<PlayerTeleportMessage>()
             .configure_sets(Tick, (DamageSet::Request, DamageSet::Resolve, DamageSet::Apply, DamageSet::Done).chain().in_set(GameSet::Actors))
             .add_systems(
                 Tick,
                 (
                     void_damage.in_set(DamageSet::Request),
                     (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
-                    (
-                        announce_damage,
-                        crate::actor::orb::spawn_mob_experience,
-                        crate::actor::item::spawn_mob_drops,
-                        remove_dead_mobs,
-                        announce_death,
-                    )
+                    (crate::actor::orb::spawn_mob_experience, crate::actor::item::spawn_mob_drops, remove_dead_mobs, announce_death)
                         .chain()
                         .in_set(DamageSet::Done),
                 ),
@@ -256,52 +260,16 @@ impl Plugin for HealthPlugin {
     }
 }
 
-pub(crate) fn health_attribute_packet(actor: &ActorId, health: &Health) -> BedrockProtocol {
-    BedrockProtocol::UpdateAttributesPacket(
-        UpdateAttributesPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            attribute_list: vec![AttributeData {
-                min_value: 0.0,
-                max_value: health.max(),
-                current_value: health.current(),
-                default_min: 0.0,
-                default_max: health.max(),
-                default_value: health.max(),
-                attribute_name: HEALTH_ATTRIBUTE.to_string(),
-                attribute_modifiers: vec![],
-            }],
-            ticks_since_sim_started: 0,
-        }
-        .into(),
-    )
-}
-
-fn actor_event_packet(actor: &ActorId, event: ActorEvent) -> BedrockProtocol {
-    BedrockProtocol::ActorEventPacket(
-        bedrock::protocol::v975::packets::ActorEventPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            event_id: event,
-            data: 0,
-            fire_at_position: None,
-        }
-        .into(),
-    )
-}
-
 type VoidTarget = (Entity, &'static Transform, &'static DimensionId, &'static Gamemode);
 type Respawning = (
     &'static mut Health,
-    &'static mut Session,
-    &'static ActorId,
     &'static mut Transform,
     &'static mut PendingTeleport,
     &'static mut DimensionId,
-    &'static Gamemode,
     Option<&'static SpawnPoint>,
 );
 type Victim = (&'static mut Health, Option<&'static Gamemode>, Option<&'static PlayerIdentity>, Option<&'static Effects>);
 type DeadMob = (With<Dead>, Without<Player>, Without<Despawn>);
-type Hurting = (Entity, &'static mut Session, &'static ActorId, &'static DimensionId, &'static Health, Has<Dead>);
 
 pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
     if !void_damage_due(state.tick()) {
@@ -368,9 +336,17 @@ pub fn apply_damage(
     }
 }
 
-pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut players: Query<Respawning, With<Dead>>, level: Res<Level>, registry: Res<BlockRegistry>, mut commands: Commands) {
+pub fn handle_respawn(
+    mut requests: MessageReader<RespawnRequestMessage>,
+    mut players: Query<Respawning, With<Dead>>,
+    level: Res<Level>,
+    registry: Res<BlockRegistry>,
+    mut teleports: MessageWriter<PlayerTeleportMessage>,
+    mut respawned: MessageWriter<PlayerRespawnedMessage>,
+    mut commands: Commands,
+) {
     for request in requests.read() {
-        let Ok((mut health, mut session, actor, mut transform, mut pending, mut dimension, gamemode, spawn)) = players.get_mut(request.entity) else {
+        let Ok((mut health, mut transform, mut pending, mut dimension, spawn)) = players.get_mut(request.entity) else {
             continue;
         };
 
@@ -379,53 +355,19 @@ pub fn handle_respawn(mut requests: MessageReader<RespawnRequestMessage>, mut pl
 
         let target = respawn_target(spawn, &level, &registry);
         dimension.0 = target.dimension;
-        teleport(&mut session, actor, &mut transform, &mut pending, target.feet, None);
+        let (eye, rotation) = teleport(&mut transform, &mut pending, target.feet, None);
+        teleports.write(PlayerTeleportMessage {
+            entity: request.entity,
+            eye,
+            rotation,
+        });
         if target.bed_missing {
             commands.entity(request.entity).remove::<SpawnPoint>();
-            session.send(translated_text(NOT_VALID, Vec::new()));
         }
-
-        session.send(health_attribute_packet(actor, &health));
-        session.send(gamemode.actor_data_packet(actor));
-        session.send(BedrockProtocol::RespawnPacket(
-            RespawnPacket {
-                position: (transform.position.x, transform.position.y, transform.position.z),
-                state: PlayerRespawnState::ReadyToSpawn,
-                player_runtime_id: ActorRuntimeID(actor.runtime_id),
-            }
-            .into(),
-        ));
-    }
-}
-
-pub fn announce_damage(mut reader: MessageReader<DamageDealtMessage>, mut players: Query<Hurting>, mobs: Query<(&ActorId, &Viewers, Has<Dead>), Without<Session>>) {
-    for dealt in reader.read() {
-        if let Ok((victim, viewers, dead)) = mobs.get(dealt.entity) {
-            let packet = actor_event_packet(victim, if dead { ActorEvent::Death } else { ActorEvent::Hurt });
-            for (entity, mut session, ..) in &mut players {
-                if viewers.0.contains(&entity) && session.get_state() == SessionState::Play {
-                    session.send(packet.clone());
-                }
-            }
-            continue;
-        }
-        let Ok((_, _, victim, victim_dimension, _, dead)) = players.get(dealt.entity) else {
-            continue;
-        };
-        let (victim, victim_dimension) = (*victim, victim_dimension.0);
-        let event = if dead { ActorEvent::Death } else { ActorEvent::Hurt };
-
-        for (entity, mut session, actor, dimension, health, _) in &mut players {
-            if session.get_state() != SessionState::Play {
-                continue;
-            }
-            if entity == dealt.entity {
-                session.send(health_attribute_packet(actor, health));
-            }
-            if dimension.0 == victim_dimension {
-                session.send(actor_event_packet(&victim, event.clone()));
-            }
-        }
+        respawned.write(PlayerRespawnedMessage {
+            entity: request.entity,
+            bed_missing: target.bed_missing,
+        });
     }
 }
 
@@ -441,10 +383,10 @@ fn mob_name(identifier: &str) -> String {
 
 pub fn announce_death(
     mut reader: MessageReader<PlayerDeathMessage>,
-    mut sessions: Query<&mut Session>,
     identities: Query<&PlayerIdentity>,
     kinds: Query<&ActorIdentifier>,
     mut broadcast: MessageWriter<BroadcastMessage>,
+    mut announced: MessageWriter<DeathAnnouncedMessage>,
 ) {
     for death in reader.read() {
         let mut names = vec![death.name.clone()];
@@ -453,15 +395,11 @@ pub fn announce_death(
             DamageSource::Mob(attacker) => names.extend(kinds.get(attacker).map(|kind| mob_name(kind.0))),
             _ => {}
         }
-        if let Ok(mut session) = sessions.get_mut(death.entity) {
-            session.send(BedrockProtocol::DeathInfoPacket(
-                DeathInfoPacket {
-                    death_cause_attack_name: death.source.death_message_key().to_string(),
-                    death_cause_message_list: names.clone(),
-                }
-                .into(),
-            ));
-        }
+        announced.write(DeathAnnouncedMessage {
+            entity: death.entity,
+            key: death.source.death_message_key(),
+            names: names.clone(),
+        });
 
         broadcast.write(BroadcastMessage::translate(format!("%{}", death.source.death_message_key()), names));
     }

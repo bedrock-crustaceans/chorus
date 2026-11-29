@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::climbable_component::ClimbableComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static CAVE_VINES: BlockDefinition = const_block! {
     identifier: block_id::CAVE_VINES,
     states: [GROWING_PLANT_AGE],
     components: [
+        ClimbableComponent { climbable: true },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },

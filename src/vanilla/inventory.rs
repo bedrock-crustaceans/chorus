@@ -1,22 +1,21 @@
 use crate::entity::components::actor_id::ActorId;
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
-use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
-use crate::player::chunk_view::ChunkView;
-use crate::player::combat::armor_slot;
-use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
-use crate::player::inventory::{ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory};
-use crate::player::stack_request::{Applied, Container, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
-use crate::registry::block_registry::BlockRegistry;
+use crate::player::wear::{ItemWornMessage, WearTarget};
 use crate::registry::item_registry::ItemRegistry;
+use crate::server_auth::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
+use crate::server_auth::inventory::{
+    ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, InventoryChangedMessage, InventoryMessage, InventoryOutcome, InventoryRequest, InventoryRequestMessage, InventoryResultMessage,
+    MAIN_SIZE, OFFHAND_SIZE, PlayerInventory, RequestTag,
+};
 use crate::world::block_entity::ActiveBlockEntities;
-use crate::world::window::{OpenWindow, WindowBehavior, WindowBehaviors, WindowClosedMessage, commit_window_inventory, note_edit, window_inventory};
-use crate::world::workbench::{OpenWorkbench, settle_grid};
+use crate::world::window::{OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequested, window_inventory};
+use crate::world::workbench::OpenWorkbench;
 use bedrock::protocol::ProtoVersionTypes;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::{ContainerOpenPacket, ItemStackResponsePacket, RequestsEntry};
@@ -32,61 +31,32 @@ use bedrock::protocol::v2168::enums::ItemStackNetResult;
 use bedrock::protocol::v2168::types::RedactableString;
 use bedrock::protocol::v2193::types::{ItemStackResponseInfo, ItemStackResponseSlotInfo};
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType, ItemStackRequestActionType};
-use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut};
+use bevy_ecs::message::{MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
+use glam::IVec3;
+use std::collections::HashMap;
 use tracing::debug;
 
-use crate::block::state::block_state::BlockState;
-
 const PLAYER_WINDOW: ContainerID = ContainerID::FIRST;
-
-const PLACEMENT_STATES: [&str; 8] = [
-    "facing_direction",
-    "minecraft:cardinal_direction",
-    "minecraft:facing_direction",
-    "open_bit",
-    "weirdo_direction",
-    "upside_down_bit",
-    "top_slot_bit",
-    "direction",
-];
-
-#[derive(Message, Clone, Debug)]
-pub enum InventoryMessage {
-    Opened {
-        entity: Entity,
-        container_id: u32,
-    },
-    Closed {
-        entity: Entity,
-        container_id: u32,
-    },
-    HeldItemChanged {
-        entity: Entity,
-        slot: u8,
-    },
-    /// A player threw items out of their inventory. They are already gone from it, whoever reads
-    /// this puts them in the world.
-    Dropped {
-        entity: Entity,
-        stack: ItemStack,
-        /// Scatter the item in a random direction instead of throwing it where the player looks.
-        randomly: bool,
-    },
-}
 
 type InventoryActor = (
     &'static mut Session,
     &'static mut PlayerInventory,
     &'static ActorId,
-    &'static Gamemode,
-    &'static ChunkView,
     Has<Dead>,
     Option<&'static OpenWorkbench>,
     Option<&'static OpenWindow>,
-    Option<&'static mut EnderChest>,
+    Option<&'static EnderChest>,
 );
+
+pub fn send_changed_inventories(mut reader: MessageReader<InventoryChangedMessage>, mut players: Query<(&mut Session, &PlayerInventory)>) {
+    for message in reader.read() {
+        if let Ok((mut session, inventory)) = players.get_mut(message.entity) {
+            resync(&mut session, inventory);
+        }
+    }
+}
 
 pub fn send_initial_inventory(mut sessions: Query<(&mut Session, &mut PlayerInventory, &ActorId)>, mut state_reader: MessageReader<SessionStateChangedMessage>) {
     for ev in state_reader.read() {
@@ -106,38 +76,57 @@ pub fn send_initial_inventory(mut sessions: Query<(&mut Session, &mut PlayerInve
     }
 }
 
+enum PendingReply {
+    SelectSlot { claimed: ItemStack },
+    PickBlock,
+    Stack { client_request_id: i32, layout: SlotLayout },
+}
+
+#[derive(Resource, Default)]
+pub struct InventoryReplies {
+    next_tag: RequestTag,
+    pending: HashMap<RequestTag, PendingReply>,
+}
+
+impl InventoryReplies {
+    fn register(&mut self, reply: PendingReply) -> RequestTag {
+        self.next_tag += 1;
+        self.pending.insert(self.next_tag, reply);
+        self.next_tag
+    }
+}
+
 #[derive(SystemParam)]
 pub struct InventoryPacketsParams<'w, 's> {
     packet_reader: MessageReader<'w, 's, PacketReceivedMessage>,
-    blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
-    level: Res<'w, Level>,
-    block_entities: ResMut<'w, ActiveBlockEntities>,
+    block_entities: Res<'w, ActiveBlockEntities>,
     windows: Res<'w, WindowBehaviors>,
+    replies: ResMut<'w, InventoryReplies>,
     query: Query<'w, 's, InventoryActor>,
-    commands: Commands<'w, 's>,
-    writer: MessageWriter<'w, InventoryMessage>,
-    closed_writer: MessageWriter<'w, WindowClosedMessage>,
+    messages: MessageWriter<'w, InventoryMessage>,
+    close_requests: MessageWriter<'w, WindowCloseRequested>,
+    requests: MessageWriter<'w, InventoryRequestMessage>,
 }
 
-pub fn handle_inventory_packets(params: InventoryPacketsParams) {
+pub fn decode_inventory_requests(params: InventoryPacketsParams) {
     let InventoryPacketsParams {
         mut packet_reader,
-        blocks,
         items,
-        level,
-        mut block_entities,
+        block_entities,
         windows,
+        mut replies,
         mut query,
-        mut commands,
-        mut writer,
-        mut closed_writer,
+        mut messages,
+        mut close_requests,
+        mut requests,
     } = params;
     for ev in packet_reader.read() {
-        let Ok((mut session, mut inventory, actor, gamemode, view, dead, workbench, window, mut ender)) = query.get_mut(ev.entity) else {
+        let Ok((mut session, inventory, actor, dead, workbench, window, ender)) = query.get_mut(ev.entity) else {
             continue;
         };
         if dead || session.get_state() != SessionState::Play {
+            debug!("inventory packet dropped: player={:?} dead={} state={:?}", ev.entity, dead, session.get_state());
             continue;
         }
 
@@ -159,23 +148,16 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     .into(),
                 ));
 
-                writer.write(InventoryMessage::Opened {
+                messages.write(InventoryMessage::Opened {
                     entity: ev.entity,
                     container_id: PLAYER_WINDOW.0 as u32,
                 });
             }
             BedrockProtocol::ContainerClosePacket(packet) => {
-                let workbench_open = workbench.filter(|workbench| workbench.window == packet.container_id);
-                if workbench_open.is_some() {
-                    commands.entity(ev.entity).remove::<OpenWorkbench>();
-                }
-                settle_grid(ev.entity, &mut session, &mut inventory, &items, workbench_open.is_some(), &mut writer);
-
-                if let Some(open) = window.filter(|window| window.window == packet.container_id) {
-                    commands.entity(ev.entity).remove::<OpenWindow>();
-                    closed_writer.write(WindowClosedMessage { entity: ev.entity, open: *open });
-                }
-
+                close_requests.write(WindowCloseRequested {
+                    entity: ev.entity,
+                    window: packet.container_id.0 as u32,
+                });
                 session.send(BedrockProtocol::ContainerClosePacket(
                     ContainerClosePacket {
                         container_id: packet.container_id,
@@ -184,25 +166,12 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     }
                     .into(),
                 ));
-
-                writer.write(InventoryMessage::Closed {
-                    entity: ev.entity,
-                    container_id: packet.container_id.0 as u32,
-                });
             }
             BedrockProtocol::MobEquipmentPacket(packet) => {
                 if !matches!(packet.container_id, ContainerID::INVENTORY) {
+                    debug!("equipment packet dropped: player={:?} container {:?} is not the inventory", ev.entity, packet.container_id);
                     continue;
                 }
-
-                let slot = packet.selected_slot as u8;
-                if !inventory.set_held_slot(slot) {
-                    send_held_item(&mut session, &inventory, actor);
-                    continue;
-                }
-
-                writer.write(InventoryMessage::HeldItemChanged { entity: ev.entity, slot });
-
                 let claimed = ItemStack::from_network(
                     packet.item.id,
                     packet.item.stack_size,
@@ -210,112 +179,149 @@ pub fn handle_inventory_packets(params: InventoryPacketsParams) {
                     packet.item.block_runtime_id as i32,
                     &packet.item.user_data_buffer,
                 );
-
-                let held = inventory.held_item().clone();
-                let matches_held = if claimed.is_empty() {
-                    held.is_empty()
-                } else {
-                    claimed.count == held.count && claimed.is_same(&held)
-                };
-                if !matches_held {
-                    send_held_item(&mut session, &inventory, actor);
-                }
+                let tag = replies.register(PendingReply::SelectSlot { claimed });
+                requests.write(InventoryRequestMessage {
+                    entity: ev.entity,
+                    tag,
+                    request: InventoryRequest::SelectSlot { slot: packet.selected_slot as u8 },
+                });
             }
             BedrockProtocol::BlockPickRequestPacket(packet) => {
-                if !gamemode.allows_interaction() {
-                    continue;
-                }
-                let position = &packet.position;
-                let Some(block_id) = level.get_block(view.dimension, position.x, position.y, position.z, 0) else {
-                    continue;
-                };
-
-                if Some(block_id) == blocks.get_block_id("minecraft:air") {
-                    continue;
-                }
-
-                let Some(item) = picked_item(&blocks, &items, block_id) else {
-                    debug!("no item for block {}", block_id);
-                    continue;
-                };
-
-                let allow_new = *gamemode == Gamemode::Creative;
-                if !inventory.pick_item(item, allow_new) {
-                    continue;
-                }
-
-                send_content(&mut session, &inventory, ContainerID::INVENTORY);
-                send_held_item(&mut session, &inventory, actor);
+                let tag = replies.register(PendingReply::PickBlock);
+                requests.write(InventoryRequestMessage {
+                    entity: ev.entity,
+                    tag,
+                    request: InventoryRequest::PickBlock {
+                        position: IVec3::new(packet.position.x, packet.position.y, packet.position.z),
+                    },
+                });
             }
             BedrockProtocol::ItemStackRequestPacket(packet) => {
                 let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
-                let item_registry: &ItemRegistry = &items;
-                let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(item_registry, slot, stack));
-                let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && items.identifier(stack.id).is_some_and(|identifier| armor_slot(identifier) == Some(slot));
-                let rules = RequestRules {
-                    creative: *gamemode == Gamemode::Creative,
-                    can_drop: gamemode.allows_interaction(),
-                    max_stack: &|stack| items.max_stack_size(stack.id),
-                    open_accepts: window_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
-                    armor_accepts: Some(&armor_accepts),
-                };
-                let mut responses = Vec::with_capacity(packet.requests.len());
-                let mut rejected = false;
-                let mut changed_open = false;
-                let mut open_inventory = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.as_deref().map(|chest| &chest.0)));
+                let open_inventory = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
                 let open_layout = open_inventory.as_ref().and(behavior);
+                let mut rejected = Vec::new();
 
                 for request in &packet.requests {
                     let Some((actions, layout)) = convert_request(&items, request, open_layout, workbench.is_some()) else {
-                        debug!("unsupported item stack request {} from {}", request.client_request_id, actor.unique_id);
-                        rejected = true;
-                        responses.push(error_response(request.client_request_id));
+                        debug!(
+                            "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={} workbench={}",
+                            request.client_request_id,
+                            ev.entity,
+                            request.actions.len(),
+                            action_names(request),
+                            window.map_or("none".to_string(), |window| format!("{:?}", window.kind)),
+                            workbench.is_some()
+                        );
+                        rejected.push(error_response(request.client_request_id));
                         continue;
                     };
-
-                    match apply_with_open(&mut inventory, open_inventory.as_mut(), &actions, &rules) {
-                        Ok(applied) => {
-                            changed_open |= applied.touched.iter().any(|address| address.container == Container::Open);
-                            for (stack, randomly) in applied.drops.iter().cloned() {
-                                writer.write(InventoryMessage::Dropped { entity: ev.entity, stack, randomly });
-                            }
-                            let held = SlotAddress::new(Container::Main, inventory.held_slot() as usize);
-                            if applied.touched.contains(&held) {
-                                writer.write(InventoryMessage::HeldItemChanged {
-                                    entity: ev.entity,
-                                    slot: inventory.held_slot(),
-                                });
-                            }
-                            responses.push(success_response(&inventory, open_inventory.as_ref(), request.client_request_id, &applied, &layout));
-                        }
-                        Err(error) => {
-                            debug!("rejecting item stack request {} from {}: {:?}", request.client_request_id, actor.unique_id, error);
-                            rejected = true;
-                            responses.push(error_response(request.client_request_id));
-                        }
-                    }
+                    let tag = replies.register(PendingReply::Stack {
+                        client_request_id: request.client_request_id,
+                        layout,
+                    });
+                    requests.write(InventoryRequestMessage {
+                        entity: ev.entity,
+                        tag,
+                        request: InventoryRequest::Stack { actions },
+                    });
                 }
 
-                if !responses.is_empty() {
-                    session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
-                }
-                if rejected {
+                if !rejected.is_empty() {
+                    session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses: rejected }.into()));
                     resync(&mut session, &inventory);
                     send_grid(&mut session, &inventory, workbench.is_some());
-                    if let (Some(window), Some(behavior), Some(contents)) = (window, behavior, open_inventory.as_ref()) {
-                        for packet in behavior.slot_packets(window.window, contents) {
-                            session.send(packet);
-                        }
-                    }
-                }
-                if changed_open && let Some(window) = window {
-                    if let Some(edited) = open_inventory.take() {
-                        commit_window_inventory(&window.source, &mut block_entities, ender.as_deref_mut().map(|chest| &mut chest.0), edited);
-                    }
-                    note_edit(&mut block_entities, &window.source, ev.entity);
                 }
             }
             _ => {}
+        }
+    }
+}
+
+type ResultActor = (
+    &'static mut Session,
+    &'static PlayerInventory,
+    &'static ActorId,
+    Option<&'static OpenWorkbench>,
+    Option<&'static OpenWindow>,
+    Option<&'static EnderChest>,
+);
+
+pub fn send_inventory_results(
+    mut reader: MessageReader<InventoryResultMessage>,
+    mut replies: ResMut<InventoryReplies>,
+    windows: Res<WindowBehaviors>,
+    block_entities: Res<ActiveBlockEntities>,
+    mut players: Query<ResultActor>,
+) {
+    let mut batches: Vec<(Entity, Vec<ItemStackResponseInfo<BedrockProtocol>>, bool)> = Vec::new();
+    for result in reader.read() {
+        let Some(reply) = replies.pending.remove(&result.tag) else {
+            continue;
+        };
+        let Ok((mut session, inventory, actor, _workbench, window, ender)) = players.get_mut(result.entity) else {
+            continue;
+        };
+        match (reply, &result.outcome) {
+            (PendingReply::SelectSlot { claimed }, InventoryOutcome::Applied(_)) => {
+                let held = inventory.held_item();
+                let matches_held = if claimed.is_empty() {
+                    held.is_empty()
+                } else {
+                    claimed.count == held.count && claimed.is_same(held)
+                };
+                if !matches_held {
+                    debug!(
+                        "held item resent: player={:?} client claimed id={} count={} meta={} server holds id={} count={} meta={}",
+                        result.entity, claimed.id, claimed.count, claimed.meta, held.id, held.count, held.meta
+                    );
+                    send_held_item(&mut session, inventory, actor);
+                }
+            }
+            (PendingReply::SelectSlot { .. }, InventoryOutcome::Rejected) => {
+                debug!("hotbar selection rejected, held item resent: player={:?}", result.entity);
+                send_held_item(&mut session, inventory, actor)
+            }
+            (PendingReply::PickBlock, InventoryOutcome::Applied(_)) => {
+                send_content(&mut session, inventory, ContainerID::INVENTORY);
+                send_held_item(&mut session, inventory, actor);
+            }
+            (PendingReply::PickBlock, InventoryOutcome::Rejected) => debug!("pick block rejected: player={:?}", result.entity),
+            (PendingReply::Stack { client_request_id, layout }, outcome) => {
+                let (response, rejected) = match outcome {
+                    InventoryOutcome::Applied(applied) => {
+                        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
+                        (success_response(inventory, open.as_ref(), client_request_id, applied, &layout), false)
+                    }
+                    InventoryOutcome::Rejected => (error_response(client_request_id), true),
+                };
+                match batches.iter_mut().find(|(entity, ..)| *entity == result.entity) {
+                    Some((_, responses, failed)) => {
+                        responses.push(response);
+                        *failed |= rejected;
+                    }
+                    None => batches.push((result.entity, vec![response], rejected)),
+                }
+            }
+        }
+    }
+
+    for (entity, responses, rejected) in batches {
+        let Ok((mut session, inventory, _, workbench, window, ender)) = players.get_mut(entity) else {
+            continue;
+        };
+        session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
+        if !rejected {
+            continue;
+        }
+        resync(&mut session, inventory);
+        send_grid(&mut session, inventory, workbench.is_some());
+        let behavior = window.and_then(|window| windows.get(window.kind));
+        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
+        if let (Some(window), Some(behavior), Some(contents)) = (window, behavior, open.as_ref()) {
+            for packet in behavior.slot_packets(window.window, contents) {
+                session.send(packet);
+            }
         }
     }
 }
@@ -326,6 +332,18 @@ type SlotLayout = Vec<(SlotAddress, FullContainerName<BedrockProtocol>, i8)>;
 struct Window<'a> {
     open: Option<&'a dyn WindowBehavior>,
     workbench: bool,
+}
+
+fn action_names(request: &RequestsEntry<BedrockProtocol>) -> String {
+    request
+        .actions
+        .iter()
+        .map(|action| {
+            let text = format!("{action:?}");
+            text.split(|character: char| !character.is_alphanumeric()).next().unwrap_or_default().to_string()
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn convert_request(items: &ItemRegistry, request: &RequestsEntry<BedrockProtocol>, open: Option<&dyn WindowBehavior>, workbench: bool) -> Option<(Vec<StackAction>, SlotLayout)> {
@@ -506,37 +524,6 @@ pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
     ));
 }
 
-/// Resolves the item a block hands out when it is picked. Block and item share the identifier.
-pub(crate) fn picked_item(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -> Option<ItemStack> {
-    let permutation = blocks.get_permutation(block_id)?;
-    let identifier = permutation.get_identifier();
-    let identifier = identifier
-        .strip_prefix("minecraft:lit_")
-        .map(|rest| format!("minecraft:{rest}"))
-        .filter(|unlit| items.get(unlit).is_some())
-        .unwrap_or_else(|| identifier.to_string());
-    let id = items.get(&identifier)?;
-    let block_runtime_id = if identifier == crate::block::block_id::BED {
-        0
-    } else {
-        let kept: Vec<(&str, BlockState)> = permutation
-            .get_states()
-            .iter()
-            .filter(|(name, _)| !PLACEMENT_STATES.contains(&name.as_ref()))
-            .map(|(name, value)| (name.as_ref(), value.clone()))
-            .collect();
-        blocks.get_block_id_with_states(&identifier, &kept).or_else(|| blocks.get_block_id(&identifier)).unwrap_or(block_id)
-    };
-
-    Some(ItemStack {
-        id,
-        count: 1,
-        meta: 0,
-        block_runtime_id,
-        data: None,
-    })
-}
-
 /// Tells the client what the crafting grid holds. The grid is part of the cursor's UI container.
 pub(crate) fn send_grid(session: &mut Session, inventory: &PlayerInventory, workbench: bool) {
     for slot in 0..GRID_SIZE {
@@ -559,6 +546,22 @@ pub(crate) fn send_grid(session: &mut Session, inventory: &PlayerInventory, work
             }
             .into(),
         ));
+    }
+}
+
+pub fn send_worn_slots(mut reader: MessageReader<ItemWornMessage>, mut players: Query<(&mut Session, &PlayerInventory)>) {
+    for message in reader.read() {
+        let Ok((mut session, inventory)) = players.get_mut(message.entity) else {
+            continue;
+        };
+        if session.get_state() != SessionState::Play {
+            continue;
+        }
+        let (container, slot) = match message.target {
+            WearTarget::Main(slot) => (ContainerID::INVENTORY, slot),
+            WearTarget::Armor(slot) => (ContainerID::ARMOR, slot),
+        };
+        send_slot(&mut session, inventory, container, slot);
     }
 }
 

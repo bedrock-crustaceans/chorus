@@ -1,11 +1,8 @@
 use crate::debug::hud::DebugHud;
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
-use crate::player::block_break::BlockBreaking;
+use crate::movement::InputFlags;
 use crate::player::chunk_view::ChunkView;
 use crate::player::combat::AttackCooldown;
 use crate::player::effect::Effects;
@@ -16,18 +13,14 @@ use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::Health;
 use crate::player::hunger::Hunger;
-use crate::player::inventory::{ARMOR_SIZE, PlayerInventory};
+use crate::player::movement::Locomotion;
 use crate::player::movement::MovementState;
+use crate::server_auth::block::BlockBreaking;
+use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
 use bedrock::protocol::v662::enums::{ActorFlags, PlayerActionType};
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v2168::enums::PlayerAuthInputData;
-use bedrock::protocol::v2168::enums::PlayerPositionMode;
-use bedrock::protocol::v2168::packets::MovePlayerPacket;
-use bedrock::protocol::v2168::types::MovePlayerTeleportData;
 use bevy_ecs::prelude::*;
 use glam::{IVec3, Vec2, Vec3};
 
-pub mod block_break;
 pub mod chunk_view;
 pub mod combat;
 pub mod effect;
@@ -39,12 +32,10 @@ pub mod gamemode;
 pub mod health;
 pub mod hunger;
 pub mod identity;
-pub mod inventory;
+pub mod item_use;
 pub mod movement;
 pub mod persistence;
-pub mod skin;
 pub mod spawn;
-pub mod stack_request;
 pub mod tool;
 pub mod wear;
 
@@ -67,6 +58,7 @@ const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
     Hunger,
     Effects,
     FallTracker,
+    Locomotion,
     MovementState,
     Eater,
     PlayerFlags,
@@ -106,25 +98,21 @@ impl PlayerFlags {
         }
     }
 
-    pub fn apply_input(&mut self, has: impl Fn(PlayerAuthInputData) -> bool) {
-        let toggled = |current: bool, on: &[PlayerAuthInputData], off: PlayerAuthInputData| {
-            if has(off) {
+    pub fn apply_input(&mut self, input: &InputFlags) {
+        let toggled = |current: bool, on: bool, off: bool| {
+            if off {
                 false
-            } else if on.iter().any(|flag| has(flag.clone())) {
+            } else if on {
                 true
             } else {
                 current
             }
         };
-        self.sneaking = toggled(self.sneaking, &[PlayerAuthInputData::StartSneaking, PlayerAuthInputData::Sneaking], PlayerAuthInputData::StopSneaking);
-        self.sprinting = toggled(
-            self.sprinting,
-            &[PlayerAuthInputData::StartSprinting, PlayerAuthInputData::Sprinting],
-            PlayerAuthInputData::StopSprinting,
-        );
-        self.swimming = toggled(self.swimming, &[PlayerAuthInputData::StartSwimming], PlayerAuthInputData::StopSwimming);
-        self.gliding = toggled(self.gliding, &[PlayerAuthInputData::StartGliding], PlayerAuthInputData::StopGliding);
-        self.crawling = toggled(self.crawling, &[PlayerAuthInputData::StartCrawling], PlayerAuthInputData::StopCrawling);
+        self.sneaking = toggled(self.sneaking, input.start_sneaking || input.sneaking, input.stop_sneaking);
+        self.sprinting = toggled(self.sprinting, input.start_sprinting || input.sprinting, input.stop_sprinting);
+        self.swimming = toggled(self.swimming, input.start_swimming, input.stop_swimming);
+        self.gliding = toggled(self.gliding, input.start_gliding, input.stop_gliding);
+        self.crawling = toggled(self.crawling, input.start_crawling, input.stop_crawling);
     }
 
     pub fn actor_flags(&self) -> (i64, i64) {
@@ -185,6 +173,10 @@ impl PendingTeleport {
         self.0.is_some()
     }
 
+    pub fn destination(&self) -> Option<Vec3> {
+        self.0
+    }
+
     pub(crate) fn accepts(&mut self, reported: Vec3) -> bool {
         match self.0 {
             Some(destination) if reported.distance_squared(destination) > TELEPORT_ARRIVAL_DISTANCE * TELEPORT_ARRIVAL_DISTANCE => false,
@@ -202,7 +194,20 @@ pub struct TeleportOptions {
     pub rotation: Option<Vec2>,
 }
 
-pub fn teleport(session: &mut Session, actor: &ActorId, transform: &mut Transform, pending: &mut PendingTeleport, feet: Vec3, options: Option<TeleportOptions>) {
+#[derive(bevy_ecs::message::Message, Clone, Copy, Debug)]
+pub struct PlayerTeleportMessage {
+    pub entity: bevy_ecs::entity::Entity,
+    pub eye: Vec3,
+    pub rotation: Vec2,
+}
+
+#[derive(bevy_ecs::message::Message, Clone, Copy, Debug)]
+pub struct PlayerImpulseMessage {
+    pub entity: bevy_ecs::entity::Entity,
+    pub velocity: Vec3,
+}
+
+pub fn teleport(transform: &mut Transform, pending: &mut PendingTeleport, feet: Vec3, options: Option<TeleportOptions>) -> (Vec3, Vec2) {
     let options = options.unwrap_or_default();
     let eye = feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
     transform.position = eye;
@@ -210,32 +215,16 @@ pub fn teleport(session: &mut Session, actor: &ActorId, transform: &mut Transfor
         transform.rotation = rotation;
     }
     pending.0 = Some(eye);
-    send_move(session, actor, eye, options.rotation.unwrap_or_default());
+    (eye, options.rotation.unwrap_or_default())
 }
 
-pub fn resync(session: &mut Session, actor: &ActorId, transform: &Transform, pending: &mut PendingTeleport) {
+pub fn resync(entity: Entity, transform: &Transform, pending: &mut PendingTeleport) -> PlayerTeleportMessage {
     pending.0 = Some(transform.position);
-    send_move(session, actor, transform.position, transform.rotation);
-}
-
-fn send_move(session: &mut Session, actor: &ActorId, eye: Vec3, rotation: Vec2) {
-    session.send(BedrockProtocol::MovePlayerPacket(
-        MovePlayerPacket {
-            player_runtime_id: ActorRuntimeID(actor.runtime_id),
-            position: (eye.x, eye.y, eye.z),
-            rotation: (rotation.x, rotation.y),
-            y_head_rotation: rotation.y,
-            position_mode: PlayerPositionMode::Teleport,
-            on_ground: false,
-            riding_runtime_id: ActorRuntimeID(0),
-            teleport_data: Some(MovePlayerTeleportData {
-                teleportation_cause: 0,
-                source_actor_type: 0,
-            }),
-            tick: 0,
-        }
-        .into(),
-    ));
+    PlayerTeleportMessage {
+        entity,
+        eye: transform.position,
+        rotation: transform.rotation,
+    }
 }
 
 #[cfg(test)]
@@ -245,13 +234,22 @@ mod tests {
     #[test]
     fn input_flags_start_and_stop_states_and_stop_wins() {
         let mut flags = PlayerFlags::default();
-        flags.apply_input(|flag| matches!(flag, PlayerAuthInputData::StartSneaking | PlayerAuthInputData::StartSwimming));
+        flags.apply_input(&InputFlags {
+            start_sneaking: true,
+            start_swimming: true,
+            ..InputFlags::default()
+        });
         assert!(flags.sneaking && flags.swimming && !flags.sprinting);
 
-        flags.apply_input(|_| false);
+        flags.apply_input(&InputFlags::default());
         assert!(flags.sneaking && flags.swimming);
 
-        flags.apply_input(|flag| matches!(flag, PlayerAuthInputData::StartSneaking | PlayerAuthInputData::StopSneaking | PlayerAuthInputData::StopSwimming));
+        flags.apply_input(&InputFlags {
+            start_sneaking: true,
+            stop_sneaking: true,
+            stop_swimming: true,
+            ..InputFlags::default()
+        });
         assert!(!flags.sneaking && !flags.swimming);
     }
 

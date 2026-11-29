@@ -1,7 +1,7 @@
 use super::engine::Ignition;
 use super::table::RedstoneBlocks;
 use crate::actor::item::{block_drop, spawn_item};
-use crate::actor::kind::{ActorKind, SpawnContext, add_actor_packet, base_tag, read_spawn_context};
+use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::Physics;
 use crate::actor::viewers::Despawn;
@@ -16,26 +16,19 @@ use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
-use crate::network::BedrockProtocol;
-use crate::network::session::Session;
+use crate::player::PlayerImpulseMessage;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
-use crate::player::inventory::PlayerInventory;
 use crate::player::wear::{ItemWearMessage, WearTarget};
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
+use crate::server_auth::block::consume_held_item;
+use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
-use crate::world::block::consume_held_item;
 use crate::world::interaction::BlockUseMessage;
-use bedrock::protocol::v662::enums::ActorFlags;
-use bedrock::protocol::v662::packets::SetActorMotionPacket;
-use bedrock::protocol::v662::types::ActorRuntimeID;
-use bedrock::protocol::v662::types::DataItem;
-use bedrock::protocol::v924::enums::ActorDataIDs;
-use bedrock::protocol::v2168::enums::DataItemType;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, EntityRef, Has, Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, Has, Query, Res, ResMut, World};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
@@ -73,18 +66,6 @@ fn spawn_primed_kind(commands: &mut Commands, context: SpawnContext) -> Entity {
         .id()
 }
 
-fn primed_spawn_packet(kind: &ActorKind, entity: EntityRef) -> Option<BedrockProtocol> {
-    let tnt = entity.get::<PrimedTnt>()?;
-    let mut packet = add_actor_packet(kind, entity)?;
-    if let BedrockProtocol::AddActorPacket(add) = &mut packet {
-        add.actor_data.push(DataItem {
-            data_item_id: ActorDataIDs::FuseTime,
-            data_item_type: DataItemType::Int(tnt.fuse as i32),
-        });
-    }
-    Some(packet)
-}
-
 fn save_primed(world: &World, entity: Entity) -> Option<nbtx::Value> {
     let entity = world.get_entity(entity).ok()?;
     let (tnt, actor, transform) = (entity.get::<PrimedTnt>()?, entity.get::<ActorId>()?, entity.get::<Transform>()?);
@@ -114,8 +95,7 @@ fn load_primed(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option<E
 pub const PRIMED_TNT: ActorKind = ActorKind::new(PRIMED_IDENTIFIER, PRIMED_SIZE, PRIMED_SIZE, spawn_primed_kind)
     .physics(PRIMED_GRAVITY, PRIMED_DRAG)
     .hidden()
-    .flags(&[ActorFlags::Ignited, ActorFlags::HasGravity])
-    .spawn_packet(primed_spawn_packet)
+    .flags(&[ActorFlag::Ignited, ActorFlag::Gravity])
     .storage(save_primed, load_primed);
 
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
@@ -213,8 +193,6 @@ type Victim<'a> = (
     &'a DimensionId,
     Option<&'a Physics>,
     Option<&'a Gamemode>,
-    Option<&'a ActorId>,
-    Option<&'a mut Session>,
     Has<Player>,
     Has<Health>,
     Has<ItemEntity>,
@@ -277,6 +255,7 @@ pub fn explode(
     mut changes: MessageWriter<BlockUpdatedMessage>,
     mut sounds: MessageWriter<LevelSoundMessage>,
     mut server_state: ResMut<ServerState>,
+    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut victims: Query<Victim>,
@@ -314,7 +293,7 @@ pub fn explode(
                 spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), cell.as_vec3() + Vec3::splat(0.5), dimension);
             }
         }
-        for (entity, mut transform, victim_dimension, physics, gamemode, actor, session, is_player, living, is_item, is_orb) in &mut victims {
+        for (entity, mut transform, victim_dimension, physics, gamemode, is_player, living, is_item, is_orb) in &mut victims {
             if victim_dimension.0 != dimension {
                 continue;
             }
@@ -348,15 +327,8 @@ pub fn explode(
             }
             let direction = (if is_player { transform.position } else { middle } - center).normalize_or_zero();
             let motion = direction * impact;
-            if let (Some(mut session), Some(actor)) = (session, actor) {
-                session.send(BedrockProtocol::SetActorMotionPacket(
-                    SetActorMotionPacket {
-                        target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                        motion: (motion.x, motion.y, motion.z),
-                        server_tick: server_state.tick().max(0) as u64,
-                    }
-                    .into(),
-                ));
+            if is_player {
+                impulses.write(PlayerImpulseMessage { entity, velocity: motion });
             } else {
                 transform.velocity += motion;
             }

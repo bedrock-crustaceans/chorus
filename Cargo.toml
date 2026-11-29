@@ -29,6 +29,8 @@ chorus_block_schema = { path = "crates/block_schema" }
 chorus_entity = { path = "crates/entity" }
 chorus_item = { path = "crates/item" }
 chorus_level = { path = "crates/level" }
+chorus_movement = { path = "crates/movement" }
+chorus_interaction = { path = "crates/interaction" }
 chorus_worldgen = { path = "crates/worldgen" }
 chorus_structure_data = { path = "crates/structure_data" }
 bedrock_vanilla = { git = "https://github.com/bedrock-crustaceans/vanilla", branch = "main" }
@@ -105,6 +107,8 @@ chorus_block.workspace = true
 chorus_entity.workspace = true
 chorus_item.workspace = true
 chorus_level.workspace = true
+chorus_movement.workspace = true
+chorus_interaction.workspace = true
 chorus_worldgen.workspace = true
 
 bevy_app.workspace = true

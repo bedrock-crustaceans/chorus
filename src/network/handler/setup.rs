@@ -17,6 +17,7 @@ use crate::player::identity::PlayerIdentity;
 use crate::player::persistence::JoinState;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
+use crate::server_auth::config::ServerAuthConfig;
 use crate::world::announce::{network_difficulty, player_spawn_changed};
 use bedrock::protocol::v662::enums::{ChatRestrictionLevel, EditorWorldType, GamePublishSetting, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
 use bedrock::protocol::v662::packets::ChunkRadiusUpdatedPacket;
@@ -76,6 +77,7 @@ pub struct SetupParams<'w, 's> {
     level: Res<'w, Level>,
     properties: Option<Res<'w, ActorPropertyRegistry>>,
     world_state: Res<'w, WorldState>,
+    config: Res<'w, ServerAuthConfig>,
     state_reader: MessageReader<'w, 's, SessionStateChangedMessage>,
     commands: Commands<'w, 's>,
 }
@@ -88,6 +90,7 @@ pub fn on_enter_setup(params: SetupParams) {
         level,
         properties,
         world_state,
+        config,
         mut state_reader,
         mut commands,
     } = params;
@@ -143,7 +146,18 @@ pub fn on_enter_setup(params: SetupParams) {
             effects,
             experience,
         } = JoinState::for_player(identity, &level, &items, Gamemode::from_id(world_state.default_gamemode).unwrap_or_default());
-        send_start_game(&actor, gamemode, &world_state, position, rotation, dimension, level.spawn, player_properties, &mut session);
+        send_start_game(
+            &actor,
+            gamemode,
+            &world_state,
+            position,
+            rotation,
+            dimension,
+            level.spawn,
+            player_properties,
+            config.movement.rewind_history_size(),
+            &mut session,
+        );
         crate::world::time::send_time(&world_state, &mut session);
 
         if let Some(spawn) = &spawn {
@@ -197,6 +211,7 @@ fn send_start_game(
     dimension: i32,
     spawn: IVec3,
     player_properties: std::collections::HashMap<String, nbtx::Value>,
+    rewind_history_size: i32,
     session: &mut Session,
 ) {
     session.send_immediate(BedrockProtocol::StartGamePacket(
@@ -274,7 +289,7 @@ fn send_start_game(
             template_content_identity: "".to_string(),
             is_trial: false,
             movement_settings: SyncedPlayerMovementSettings {
-                rewind_history_size: 0,
+                rewind_history_size,
                 server_authoritative_block_breaking: true,
             },
             current_level_time: world_state.world_ticks as u64,
@@ -356,7 +371,7 @@ fn handle_request_chunk_radius(
 
     session.send(BedrockProtocol::BiomeDefinitionListPacket(crate::level::biome::definitions::definition_list().into()));
 
-    session.send(crate::camera::presets_packet());
+    session.send(crate::vanilla::camera::presets_packet());
 
     session.send_play_status(PlayStatus::PlayerSpawn, false);
 

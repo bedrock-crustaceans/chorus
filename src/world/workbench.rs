@@ -1,25 +1,18 @@
 use crate::Tick;
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
-use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::{InventoryMessage, send_content, send_grid};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::health::Dead;
-use crate::player::inventory::PlayerInventory;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::server_auth::inventory::PlayerInventory;
+use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
+use crate::world::window::{CraftingGridChangedMessage, WindowForceClosedMessage, WindowSet, WindowTarget};
 use crate::world::window::{OpenWindow, within_reach};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::ContainerOpenPacket;
-use bedrock::protocol::v662::types::ActorUniqueID;
-use bedrock::protocol::v685::packets::ContainerClosePacket;
-use bedrock::protocol::v944::types::NetworkBlockPosition;
-use bedrock::protocol::v2225::enums::ContainerType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res};
@@ -32,6 +25,12 @@ pub struct OpenWorkbench {
     pub window: ContainerID,
     pub dimension: i32,
     pub position: IVec3,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct WorkbenchOpenedMessage {
+    pub entity: Entity,
+    pub open: OpenWorkbench,
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -63,24 +62,22 @@ pub fn return_crafting_grid(inventory: &mut PlayerInventory, items: &ItemRegistr
     leftovers
 }
 
-pub fn settle_grid(entity: Entity, session: &mut Session, inventory: &mut PlayerInventory, items: &ItemRegistry, workbench: bool, dropped: &mut MessageWriter<InventoryMessage>) {
+pub fn settle_grid(entity: Entity, inventory: &mut PlayerInventory, items: &ItemRegistry, dropped: &mut MessageWriter<InventoryMessage>) -> bool {
     if inventory.craft().slots().iter().all(ItemStack::is_empty) {
-        return;
+        return false;
     }
 
     for stack in return_crafting_grid(inventory, items) {
         dropped.write(InventoryMessage::Dropped { entity, stack, randomly: false });
     }
-    send_content(session, inventory, ContainerID::INVENTORY);
-    send_grid(session, inventory, workbench);
+    true
 }
 
 type Opening = (
     Entity,
-    &'static mut Session,
+    &'static Session,
     &'static Transform,
     &'static ChunkView,
-    &'static ActorId,
     Has<Dead>,
     Has<OpenWindow>,
     Option<&'static OpenWorkbench>,
@@ -93,9 +90,10 @@ pub fn open_workbenches(
     mut players: Query<Opening>,
     mut commands: Commands,
     mut inventory_writer: MessageWriter<InventoryMessage>,
+    mut opened: MessageWriter<WorkbenchOpenedMessage>,
 ) {
     for request in requests.read() {
-        let Ok((entity, mut session, transform, view, actor, dead, window_open, current)) = players.get_mut(request.entity) else {
+        let Ok((entity, session, transform, view, dead, window_open, current)) = players.get_mut(request.entity) else {
             continue;
         };
         let (dimension, position) = (request.dimension, request.position);
@@ -115,19 +113,7 @@ pub fn open_workbenches(
             dimension,
             position,
         };
-        session.send(BedrockProtocol::ContainerOpenPacket(
-            ContainerOpenPacket {
-                container_id: open.window,
-                container_type: ContainerType::Workbench,
-                position: NetworkBlockPosition {
-                    x: position.x,
-                    y: position.y,
-                    z: position.z,
-                },
-                target_actor_id: ActorUniqueID(actor.unique_id),
-            }
-            .into(),
-        ));
+        opened.write(WorkbenchOpenedMessage { entity, open });
         commands.entity(entity).insert(open);
         inventory_writer.write(InventoryMessage::Opened {
             entity,
@@ -136,15 +122,7 @@ pub fn open_workbenches(
     }
 }
 
-type WorkbenchViewer = (
-    Entity,
-    &'static mut Session,
-    &'static mut PlayerInventory,
-    &'static Transform,
-    &'static ChunkView,
-    Has<Dead>,
-    &'static OpenWorkbench,
-);
+type WorkbenchViewer = (Entity, &'static mut PlayerInventory, &'static Transform, &'static ChunkView, Has<Dead>, &'static OpenWorkbench);
 
 pub fn close_unreachable_workbenches(
     mut players: Query<WorkbenchViewer>,
@@ -153,23 +131,25 @@ pub fn close_unreachable_workbenches(
     items: Res<ItemRegistry>,
     mut commands: Commands,
     mut inventory_writer: MessageWriter<InventoryMessage>,
+    mut forced: MessageWriter<WindowForceClosedMessage>,
+    mut changed: MessageWriter<InventoryChangedMessage>,
+    mut grid: MessageWriter<CraftingGridChangedMessage>,
 ) {
-    for (entity, mut session, mut inventory, transform, view, dead, open) in &mut players {
+    for (entity, mut inventory, transform, view, dead, open) in &mut players {
         let reachable = !dead && view.dimension == open.dimension && within_reach(transform, open.position) && workbench_at(&level, &blocks, open.dimension, open.position);
         if reachable {
             continue;
         }
 
-        session.send(BedrockProtocol::ContainerClosePacket(
-            ContainerClosePacket {
-                container_id: open.window,
-                container_type: ContainerType::Workbench,
-                server_initiated_close: true,
-            }
-            .into(),
-        ));
+        forced.write(WindowForceClosedMessage {
+            entity,
+            target: WindowTarget::Workbench(*open),
+        });
         commands.entity(entity).remove::<OpenWorkbench>();
-        settle_grid(entity, &mut session, &mut inventory, &items, true, &mut inventory_writer);
+        if settle_grid(entity, &mut inventory, &items, &mut inventory_writer) {
+            changed.write(InventoryChangedMessage { entity });
+            grid.write(CraftingGridChangedMessage { entity, workbench: true });
+        }
         inventory_writer.write(InventoryMessage::Closed {
             entity,
             container_id: open.window.0 as u32,
@@ -182,6 +162,7 @@ pub struct WorkbenchPlugin;
 impl Plugin for WorkbenchPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<OpenWorkbenchRequest>()
-            .add_systems(Tick, (close_unreachable_workbenches, open_workbenches).chain().in_set(GameSet::Actors));
+            .add_message::<WorkbenchOpenedMessage>()
+            .add_systems(Tick, (close_unreachable_workbenches, open_workbenches).chain().in_set(WindowSet::Update));
     }
 }

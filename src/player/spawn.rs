@@ -2,8 +2,16 @@ use crate::level::level::Level;
 use crate::level::player_data::StoredSpawn;
 use crate::registry::block_registry::BlockRegistry;
 use crate::world::bed::bed_spawn_feet;
-use bevy_ecs::prelude::Component;
+use bevy_ecs::message::Message;
+use bevy_ecs::prelude::{Component, Entity};
 use glam::{IVec3, Vec3};
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct SpawnPointChangedMessage {
+    pub entity: Entity,
+    pub position: IVec3,
+    pub dimension: i32,
+}
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpawnPoint {

@@ -1,6 +1,6 @@
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
-use crate::actor::viewers::{Despawn, NetworkOffset, Viewers, send_to_viewers};
+use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::loot_component::LootComponent;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -11,8 +11,6 @@ use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::level::world_state::WorldState;
-use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::{InventoryMessage, picked_item, resync, send_content};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::PLAYER_EYE_HEIGHT;
@@ -20,24 +18,24 @@ use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead, PlayerDeathMessage};
-use crate::player::inventory::PlayerInventory;
 use crate::player::tool::mining;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::world::block::{BlockBreakMessage, BlockDestroyedMessage, held_tool};
-use bedrock::protocol::ProtoVersionPackets;
-use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::{AddItemActorPacket, TakeItemActorPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID};
-use bedrock::protocol::v975::enums::ActorEvent;
-use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, EntityRef, Has, Local, Query, Res, ResMut, With, Without, World};
+use crate::server_auth::block::{BlockBreakMessage, BlockDestroyedMessage, held_tool};
+use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage, PlayerInventory, picked_item};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, With, Without, World};
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
 use std::f32::consts::TAU;
 
-type ActorEventPacket = <BedrockProtocol as ProtoVersionPackets>::ActorEventPacket;
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ItemStackChangedMessage {
+    pub item_entity: Entity,
+    pub runtime_id: u64,
+    pub count: u16,
+}
 
 const MERGE_INTERVAL_TICKS: u32 = 10;
 const MERGE_REACH: f32 = 0.5;
@@ -53,7 +51,6 @@ fn spawn_item_kind(commands: &mut Commands, context: SpawnContext) -> Entity {
 pub const ITEM_KIND: ActorKind = ActorKind::new(ITEM_IDENTIFIER, Physics::item().width, Physics::item().height, spawn_item_kind)
     .physics(Physics::item().gravity, Physics::item().drag)
     .hidden()
-    .spawn_packet(item_spawn_packet)
     .storage(save_item, load_item);
 
 pub fn spawn_item(commands: &mut Commands, server_state: &mut ServerState, item: ItemEntity, center: Vec3, dimension: i32) -> Entity {
@@ -245,11 +242,18 @@ pub fn drops_on_death(gamemode: Gamemode, keep_inventory: bool) -> bool {
     !keep_inventory && matches!(gamemode, Gamemode::Survival | Gamemode::Adventure)
 }
 
-type Dying<'a> = (&'a Transform, &'a ChunkView, &'a Gamemode, &'a mut PlayerInventory, &'a mut Session);
+type Dying<'a> = (&'a Transform, &'a ChunkView, &'a Gamemode, &'a mut PlayerInventory);
 
-pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDeathMessage>, world_state: Res<WorldState>, mut players: Query<Dying>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+pub fn drop_inventory_on_death(
+    mut deaths: MessageReader<PlayerDeathMessage>,
+    world_state: Res<WorldState>,
+    mut players: Query<Dying>,
+    mut server_state: ResMut<ServerState>,
+    mut changed: MessageWriter<InventoryChangedMessage>,
+    mut commands: Commands,
+) {
     for death in deaths.read() {
-        let Ok((transform, view, gamemode, mut inventory, mut session)) = players.get_mut(death.entity) else {
+        let Ok((transform, view, gamemode, mut inventory)) = players.get_mut(death.entity) else {
             continue;
         };
         if !drops_on_death(*gamemode, world_state.rules.keep_inventory) {
@@ -261,9 +265,7 @@ pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDeathMessage>, wo
             spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack), position, scatter_velocity(), view.dimension);
         }
 
-        if session.get_state() == SessionState::Play {
-            resync(&mut session, &inventory);
-        }
+        changed.write(InventoryChangedMessage { entity: death.entity });
     }
 }
 
@@ -301,23 +303,6 @@ pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -
     })
 }
 
-pub fn item_spawn_packet(_: &ActorKind, entity: EntityRef) -> Option<BedrockProtocol> {
-    let (item, actor, transform, offset) = (entity.get::<ItemEntity>()?, entity.get::<ActorId>()?, entity.get::<Transform>()?, entity.get::<NetworkOffset>()?);
-    let position = transform.position;
-    Some(BedrockProtocol::AddItemActorPacket(
-        AddItemActorPacket {
-            target_actor_id: ActorUniqueID(actor.unique_id),
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            item: item.stack().to_actor_descriptor(),
-            position: (position.x, position.y + offset.0, position.z),
-            velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
-            entity_data: vec![],
-            from_fishing: false,
-        }
-        .into(),
-    ))
-}
-
 pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), Without<Despawn>>, mut commands: Commands) {
     for (entity, mut item) in &mut items {
         item.tick_pickup_delay();
@@ -327,9 +312,15 @@ pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), Without<De
     }
 }
 
-type MergeItem<'a> = (Entity, &'a mut ItemEntity, &'a ActorId, &'a Transform, &'a DimensionId, &'a Viewers);
+type MergeItem<'a> = (Entity, &'a mut ItemEntity, &'a ActorId, &'a Transform, &'a DimensionId);
 
-pub fn merge_item_entities(mut items: Query<MergeItem, Without<Despawn>>, registry: Res<ItemRegistry>, mut sessions: Query<&mut Session>, mut commands: Commands, mut ticks: Local<u32>) {
+pub fn merge_item_entities(
+    mut items: Query<MergeItem, Without<Despawn>>,
+    registry: Res<ItemRegistry>,
+    mut changed: MessageWriter<ItemStackChangedMessage>,
+    mut commands: Commands,
+    mut ticks: Local<u32>,
+) {
     *ticks += 1;
     if *ticks < MERGE_INTERVAL_TICKS {
         return;
@@ -340,10 +331,7 @@ pub fn merge_item_entities(mut items: Query<MergeItem, Without<Despawn>>, regist
     let mut removed = HashSet::new();
     let mut pairs = items.iter_combinations_mut();
     while let Some([first, second]) = pairs.fetch_next() {
-        let (
-            (first_entity, mut first_item, first_actor, first_transform, first_dimension, first_viewers),
-            (second_entity, mut second_item, second_actor, second_transform, second_dimension, second_viewers),
-        ) = (first, second);
+        let ((first_entity, mut first_item, first_actor, first_transform, first_dimension), (second_entity, mut second_item, second_actor, second_transform, second_dimension)) = (first, second);
         if first_dimension.0 != second_dimension.0 || removed.contains(&first_entity) || removed.contains(&second_entity) {
             continue;
         }
@@ -353,45 +341,42 @@ pub fn merge_item_entities(mut items: Query<MergeItem, Without<Despawn>>, regist
         }
 
         let first_is_target = first_item.stack().count >= second_item.stack().count;
-        let (target, source, target_actor, source_actor, source_entity, target_viewers, source_viewers) = if first_is_target {
-            (&mut *first_item, &mut *second_item, first_actor, second_actor, second_entity, first_viewers, second_viewers)
+        let (target, source, target_entity, target_actor, source_actor, source_entity) = if first_is_target {
+            (&mut *first_item, &mut *second_item, first_entity, first_actor, second_actor, second_entity)
         } else {
-            (&mut *second_item, &mut *first_item, second_actor, first_actor, first_entity, second_viewers, first_viewers)
+            (&mut *second_item, &mut *first_item, second_entity, second_actor, first_actor, first_entity)
         };
         if target.absorb(source, registry.max_stack_size(target.stack().id)) == 0 {
             continue;
         }
-        send_to_viewers(target_viewers, &mut sessions, &stack_size_packet(target_actor, target.stack().count));
+        changed.write(ItemStackChangedMessage {
+            item_entity: target_entity,
+            runtime_id: target_actor.runtime_id,
+            count: target.stack().count,
+        });
         if source.stack().count == 0 {
             removed.insert(source_entity);
             commands.entity(source_entity).insert(Despawn);
         } else {
-            send_to_viewers(source_viewers, &mut sessions, &stack_size_packet(source_actor, source.stack().count));
+            changed.write(ItemStackChangedMessage {
+                item_entity: source_entity,
+                runtime_id: source_actor.runtime_id,
+                count: source.stack().count,
+            });
         }
     }
 }
 
-fn stack_size_packet(actor: &ActorId, count: u16) -> BedrockProtocol {
-    BedrockProtocol::ActorEventPacket(
-        ActorEventPacket {
-            target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            event_id: ActorEvent::UpdateStackSize,
-            data: count as i32,
-            fire_at_position: None,
-        }
-        .into(),
-    )
-}
-
 type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
-type PickupItem = (Entity, &'static ItemEntity, &'static ActorId, &'static Transform, &'static DimensionId, &'static Viewers);
+type PickupItem = (Entity, &'static ItemEntity, &'static ActorId, &'static Transform, &'static DimensionId);
 
 pub fn handle_item_pickup(
     mut players: Query<PickupPlayer, Without<Dead>>,
     items: Query<PickupItem, Without<Despawn>>,
     registry: Res<ItemRegistry>,
-    mut sessions: Query<&mut Session>,
+    sessions: Query<&Session>,
     mut writer: MessageWriter<ItemTakenMessage>,
+    mut inventory_changed: MessageWriter<InventoryChangedMessage>,
     mut commands: Commands,
 ) {
     let mut claimed = HashSet::new();
@@ -404,7 +389,7 @@ pub fn handle_item_pickup(
         let feet = player_transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
         let mut changed = false;
 
-        for (entity, item, item_actor, item_transform, dimension, viewers) in &items {
+        for (entity, item, item_actor, item_transform, dimension) in &items {
             if claimed.contains(&entity) || dimension.0 != view.dimension || !item.can_be_picked_up() || !within_pickup_reach(item_transform.position, feet) {
                 continue;
             }
@@ -414,14 +399,6 @@ pub fn handle_item_pickup(
 
             claimed.insert(entity);
             changed = true;
-            let take = BedrockProtocol::TakeItemActorPacket(
-                TakeItemActorPacket {
-                    item_runtime_id: ActorRuntimeID(item_actor.runtime_id),
-                    actor_runtime_id: ActorRuntimeID(player_actor.runtime_id),
-                }
-                .into(),
-            );
-            send_to_viewers(viewers, &mut sessions, &take);
             commands.entity(entity).insert(Despawn);
             writer.write(ItemTakenMessage {
                 item_entity: entity,
@@ -432,8 +409,8 @@ pub fn handle_item_pickup(
             });
         }
 
-        if changed && let Ok(mut session) = sessions.get_mut(player) {
-            send_content(&mut session, &inventory, ContainerID::INVENTORY);
+        if changed {
+            inventory_changed.write(InventoryChangedMessage { entity: player });
         }
     }
 }

@@ -12,13 +12,12 @@ use crate::player::chunk_view::ChunkView;
 use crate::schedule::GameSet;
 use crate::server::{ServerMetrics, ServerState};
 use crate::utils::process::process_stats;
-use crate::world::chunks::ChunkSerializer;
+use crate::world::chunks::ChunkPipeline;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
 use chorus_core::schedule::{TICK_RATE, Tick};
 
 pub mod command;
-pub mod packets;
 pub mod page;
 pub mod sample;
 pub mod widget;
@@ -91,7 +90,7 @@ impl BossBar {
 struct ShownBar {
     frame: BossFrame,
     page: Page,
-    dimension_changes: i32,
+    dimension_changes: u32,
 }
 
 #[derive(Default)]
@@ -183,7 +182,7 @@ fn update_huds(
     state: Res<ServerState>,
     metrics: Res<ServerMetrics>,
     level: Res<Level>,
-    serializer: Res<ChunkSerializer>,
+    serializer: Res<ChunkPipeline>,
     players: Query<(), With<Player>>,
     mut huds: Query<(&mut DebugHud, &mut Session, &Transform, &ChunkView, &ActorId)>,
     mut memory_cache: Local<MemoryCache>,
@@ -199,13 +198,13 @@ fn update_huds(
 
         if !hud.actionbar.enabled && hud.state.action_sent.take().is_some() {
             hud.state.action_text.clear();
-            session.send(packets::action_bar(""));
+            session.send(crate::vanilla::hud::action_bar(""));
         }
         let active_page = hud.bossbar.active_page(now - hud.state.rotation_started);
         if active_page.is_none()
             && let Some(shown) = hud.state.boss.take()
         {
-            session.send(packets::boss_bar_remove(actor.unique_id, &shown.frame));
+            session.send(crate::vanilla::hud::boss_bar_remove(actor.unique_id, &shown.frame));
         }
 
         let action_due = hud.actionbar.enabled && is_due(hud.state.action_checked, now, hud.interval_ticks);
@@ -241,7 +240,7 @@ fn update_huds(
             let text = render_line(&hud.actionbar.widgets, &hud.actionbar.separator, &sample);
             let stale = hud.state.action_sent.is_none_or(|sent| now - sent >= ACTION_BAR_KEEPALIVE_TICKS);
             if stale || text != hud.state.action_text {
-                session.send(packets::action_bar(&text));
+                session.send(crate::vanilla::hud::action_bar(&text));
                 hud.state.action_sent = Some(now);
                 hud.state.action_text = text;
             }
@@ -251,17 +250,17 @@ fn update_huds(
             hud.state.boss_checked = Some(now);
             let frame = page.frame(&sample);
             match hud.state.boss.take() {
-                Some(shown) if shown.dimension_changes == view.dimension_changes => {
-                    for packet in packets::boss_bar_updates(actor.unique_id, &frame, frame.changes_from(&shown.frame)) {
+                Some(shown) if shown.dimension_changes == view.switches => {
+                    for packet in crate::vanilla::hud::boss_bar_updates(actor.unique_id, &frame, frame.changes_from(&shown.frame)) {
                         session.send(packet);
                     }
                 }
-                _ => session.send(packets::boss_bar_add(actor.unique_id, &frame)),
+                _ => session.send(crate::vanilla::hud::boss_bar_add(actor.unique_id, &frame)),
             }
             hud.state.boss = Some(ShownBar {
                 frame,
                 page,
-                dimension_changes: view.dimension_changes,
+                dimension_changes: view.switches,
             });
         }
     }

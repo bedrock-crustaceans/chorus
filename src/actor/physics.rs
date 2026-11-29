@@ -7,7 +7,6 @@ use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::prelude::{Component, Query, Res};
 use glam::{IVec3, Vec3};
 
-const DEFAULT_FRICTION: f32 = 0.6;
 const STEP_HEIGHT: f32 = 1.0;
 
 #[derive(Component, Clone, Copy, Debug)]
@@ -68,7 +67,7 @@ impl BlockCollision<'_> {
             .get_block(self.dimension, block.x, block.y, block.z, 0)
             .and_then(|id| self.blocks.get_components(id))
             .and_then(|components| components.get::<FrictionComponent>())
-            .map_or(DEFAULT_FRICTION, |friction| friction.friction)
+            .map_or(FrictionComponent::DEFAULT, |friction| friction.friction)
     }
 
     fn sweep(&self, min: Vec3, max: Vec3, axis: usize, delta: f32) -> f32 {

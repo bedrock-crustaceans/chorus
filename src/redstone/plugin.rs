@@ -12,28 +12,27 @@ use crate::actor::item::spawn_item_at;
 use crate::actor::physics::Physics;
 use crate::core::config::RedstoneConfig;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
-use crate::network::session::Session;
 use crate::player::health::{DamageSet, Health};
 use crate::player::persistence::item_stack;
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, teleport};
+use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
+use crate::server_auth::block::{BlockActionKind, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
 use crate::world::behavior::BlockUpdates;
-use crate::world::block::{BlockDestroyedMessage, BlockPlaceMessage};
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntitySystems};
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With, Without};
+use bevy_ecs::observer::On;
+use bevy_ecs::prelude::{Commands, Entity, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With, Without};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -53,6 +52,7 @@ impl Plugin for RedstonePlugin {
             .init_resource::<ActiveBlockEntities>()
             .add_message::<BlockUpdatedMessage>()
             .add_message::<BlockUseMessage>()
+            .add_message::<PlayerTeleportMessage>()
             .add_message::<BlockPlaceMessage>()
             .add_message::<BlockDestroyedMessage>()
             .add_message::<BlockEntityChangedMessage>()
@@ -62,6 +62,7 @@ impl Plugin for RedstonePlugin {
             .add_message::<Ignition>()
             .add_message::<ExplosionMessage>()
             .add_message::<LevelSoundMessage>()
+            .add_observer(veto_unsupported_placement)
             .add_systems(
                 bevy_app::Startup,
                 (
@@ -140,8 +141,21 @@ fn oriented(component: Component, face: BlockFace, player: BlockFace, looking: B
     }
 }
 
+pub(crate) fn veto_unsupported_placement(mut edit: On<BlockEdit>, level: Res<Level>, blocks: Res<RedstoneBlocks>, players: Query<&Transform>) {
+    if edit.kind != BlockActionKind::Place {
+        return;
+    }
+    let (Some(component), Ok(transform), Ok(face)) = (blocks.component(edit.block_id), players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
+        return;
+    };
+    let desired = oriented(component, face, player_facing(transform), BlockFace::from_pitch_and_yaw(transform.rotation.x, transform.rotation.y));
+    if !super::devices::is_supported(&Grid::new(&level, &blocks, edit.dimension), edit.position, desired) {
+        edit.reject(RejectReason::Unsupported);
+    }
+}
+
 #[derive(SystemParam)]
-struct Inputs<'w, 's> {
+pub(crate) struct Inputs<'w, 's> {
     uses: MessageReader<'w, 's, BlockUseMessage>,
     containers: MessageReader<'w, 's, ContainerChangedMessage>,
     placed: MessageReader<'w, 's, BlockPlaceMessage>,
@@ -168,7 +182,7 @@ impl Inputs<'_, '_> {
 }
 
 #[derive(SystemParam)]
-struct Outputs<'w> {
+pub(crate) struct Outputs<'w> {
     ejections: MessageWriter<'w, Ejection>,
     shoves: MessageWriter<'w, Shove>,
     ignitions: MessageWriter<'w, Ignition>,
@@ -178,7 +192,7 @@ struct Outputs<'w> {
 }
 
 #[derive(SystemParam)]
-struct Storage<'w> {
+pub(crate) struct Storage<'w> {
     updates: ResMut<'w, BlockUpdates>,
     active: ResMut<'w, ActiveBlockEntities>,
     items: Res<'w, ItemRegistry>,
@@ -257,7 +271,7 @@ fn environment(world_state: &WorldState) -> Environment {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_redstone(
+pub(crate) fn run_redstone(
     config: Res<RedstoneConfig>,
     blocks: Res<RedstoneBlocks>,
     world_state: Res<WorldState>,
@@ -341,9 +355,9 @@ fn carried(cells: &[IVec3], feet: Vec3) -> bool {
 }
 
 type Shoved = (&'static mut Transform, &'static DimensionId);
-type Shoveable = (&'static mut Transform, &'static DimensionId, &'static mut Session, &'static ActorId, &'static mut PendingTeleport);
+type Shoveable = (Entity, &'static mut Transform, &'static DimensionId, &'static mut PendingTeleport);
 
-fn shove_entities(mut shoves: MessageReader<Shove>, mut actors: Query<Shoved, Without<Player>>, mut players: Query<Shoveable, With<Player>>) {
+fn shove_entities(mut shoves: MessageReader<Shove>, mut actors: Query<Shoved, Without<Player>>, mut players: Query<Shoveable, With<Player>>, mut teleports: MessageWriter<PlayerTeleportMessage>) {
     let shoves: Vec<&Shove> = shoves.read().collect();
     if shoves.is_empty() {
         return;
@@ -353,10 +367,11 @@ fn shove_entities(mut shoves: MessageReader<Shove>, mut actors: Query<Shoved, Wi
             transform.position += shove.direction.offset().as_vec3();
         }
     }
-    for (mut transform, dimension, mut session, actor, mut pending) in &mut players {
+    for (entity, mut transform, dimension, mut pending) in &mut players {
         let feet = transform.position - Vec3::Y * PLAYER_EYE_HEIGHT;
         if let Some(shove) = shoves.iter().find(|shove| shove.dimension == dimension.0 && carried(&shove.cells, feet)) {
-            teleport(&mut session, actor, &mut transform, &mut pending, feet + shove.direction.offset().as_vec3(), None);
+            let (eye, rotation) = teleport(&mut transform, &mut pending, feet + shove.direction.offset().as_vec3(), None);
+            teleports.write(PlayerTeleportMessage { entity, eye, rotation });
         }
     }
 }

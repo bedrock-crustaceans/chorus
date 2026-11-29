@@ -8,13 +8,16 @@ use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::component::velocity_scale_component::VelocityScaleComponent;
 use crate::const_block;
 use crate::tick::vanilla::liquid;
+use glam::Vec3;
 
 pub static WEB: BlockDefinition = const_block! {
     identifier: block_id::WEB,
     states: [],
     components: [
+        VelocityScaleComponent { scale: Vec3::new(0.25, 0.05, 0.25) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 199, g: 199, b: 199, a: 255 },

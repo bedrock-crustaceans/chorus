@@ -7,6 +7,7 @@ use crate::level::level::Level;
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead};
+use crate::player::movement::Locomotion;
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_app::{App, Plugin};
@@ -71,6 +72,16 @@ impl FallTracker {
     }
 }
 
+pub fn is_standing(level: &Level, blocks: &BlockRegistry, dimension: i32, eye: Vec3) -> bool {
+    let collision = BlockCollision {
+        level,
+        blocks,
+        dimension,
+        air: blocks.get_block_id("minecraft:air"),
+    };
+    is_supported(&collision, eye - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0))
+}
+
 pub struct FallPlugin;
 
 impl Plugin for FallPlugin {
@@ -108,14 +119,17 @@ fn is_supported(collision: &BlockCollision, feet: Vec3) -> bool {
     })
 }
 
-pub fn footing(collision: &BlockCollision, feet: Vec3) -> Footing {
+fn is_cushioned(collision: &BlockCollision, feet: Vec3) -> bool {
     let (x, z) = (feet.x.floor() as i32, feet.z.floor() as i32);
-    let cushioned = [feet.y.floor() as i32, (feet.y + 1.0).floor() as i32]
+    [feet.y.floor() as i32, (feet.y + 1.0).floor() as i32]
         .into_iter()
-        .any(|y| is_cushioning(collision, IVec3::new(x, y, z)));
+        .any(|y| is_cushioning(collision, IVec3::new(x, y, z)))
+}
+
+fn resolve_footing(cushioned: bool, grounded: bool) -> Footing {
     if cushioned {
         Footing::Cushioned
-    } else if is_supported(collision, feet) {
+    } else if grounded {
         Footing::Grounded
     } else {
         Footing::Airborne
@@ -130,11 +144,12 @@ type Falling = (
     &'static PendingTeleport,
     &'static mut FallTracker,
     &'static Effects,
+    &'static Locomotion,
 );
 
 pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Query<Falling, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
     let air = blocks.get_block_id("minecraft:air");
-    for (entity, transform, dimension, gamemode, pending, mut tracker, effects) in &mut players {
+    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, locomotion) in &mut players {
         if pending.is_pending() || gamemode.invulnerable() {
             tracker.reset();
             continue;
@@ -147,7 +162,8 @@ pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Q
             dimension: dimension.0,
             air,
         };
-        let damage = tracker.update_with(feet.y, footing(&collision, feet), effects.fall_forgiveness());
+        let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
+        let damage = tracker.update_with(feet.y, footing, effects.fall_forgiveness());
         if damage > 0.0 {
             requests.write(DamageRequest {
                 id: ids.allocate(),
@@ -226,6 +242,14 @@ mod tests {
         tracker.update(30.0, Footing::Airborne);
         tracker.reset();
         assert_eq!(tracker.update(10.0, Footing::Grounded), 0.0);
+    }
+
+    #[test]
+    fn the_ground_flag_decides_the_footing_unless_cushioned() {
+        assert_eq!(resolve_footing(false, true), Footing::Grounded);
+        assert_eq!(resolve_footing(false, false), Footing::Airborne);
+        assert_eq!(resolve_footing(true, false), Footing::Cushioned);
+        assert_eq!(resolve_footing(true, true), Footing::Cushioned);
     }
 
     #[test]
