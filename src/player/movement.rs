@@ -1,6 +1,8 @@
 use crate::core::config::MovementConfig;
 use crate::player::PendingTeleport;
 use crate::player::effect::{JUMP_RISE_PER_LEVEL, MoveAllowance};
+use crate::player::inventory::PlayerInventory;
+use crate::registry::item_registry::ItemRegistry;
 use bevy_ecs::prelude::Component;
 use glam::Vec3;
 use std::collections::VecDeque;
@@ -63,6 +65,19 @@ impl MovementState {
 
         MoveReview::Verdict(evaluate_move_with(self, limits, from, to, tick, flight, allowance))
     }
+}
+
+const CHEST_ARMOR_SLOT: usize = 1;
+const ELYTRA: &str = "minecraft:elytra";
+
+pub fn elytra_equipped(inventory: &PlayerInventory, items: &ItemRegistry) -> bool {
+    inventory
+        .armor()
+        .slots()
+        .get(CHEST_ARMOR_SLOT)
+        .filter(|stack| !stack.is_empty())
+        .and_then(|stack| items.identifier(stack.id))
+        .is_some_and(|identifier| identifier == ELYTRA)
 }
 
 pub fn glide_allowance(allowance: MoveAllowance, gliding: bool) -> MoveAllowance {

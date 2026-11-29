@@ -17,9 +17,11 @@ use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::{Dead, Health, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
-use crate::player::movement::{MoveReview, MoveVerdict, MovementState, glide_allowance};
+use crate::player::inventory::PlayerInventory;
+use crate::player::movement::{MoveReview, MoveVerdict, MovementState, elytra_equipped, glide_allowance};
 use crate::player::{PendingTeleport, PlayerFlags, resync};
 use crate::registry::command_registry::CommandRegistry;
+use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::types::ActorRuntimeID;
@@ -171,6 +173,7 @@ type PlayingActor = (
     Has<Dead>,
     &'static mut PlayerFlags,
     &'static Effects,
+    &'static PlayerInventory,
 );
 
 #[derive(SystemParam)]
@@ -178,6 +181,7 @@ pub struct PlayParams<'w, 's> {
     network: Res<'w, NetworkConfig>,
     server: Res<'w, ServerConfig>,
     server_state: Res<'w, ServerState>,
+    items: Res<'w, ItemRegistry>,
     packet_reader: MessageReader<'w, 's, PacketReceivedMessage>,
     chat_ids: ResMut<'w, ChatIds>,
     chat_writer: MessageWriter<'w, ChatRequest>,
@@ -194,6 +198,7 @@ pub fn handle_play(params: PlayParams) {
         network,
         server,
         server_state,
+        items,
         mut packet_reader,
         mut chat_ids,
         mut chat_writer,
@@ -205,12 +210,16 @@ pub fn handle_play(params: PlayParams) {
         mut query,
     } = params;
     for ev in packet_reader.read() {
-        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut flags, effects)) = query.get_mut(ev.entity) else {
+        let Ok((mut transform, mut pending_teleport, mut movement, actor, gamemode, mut forms, mut session, identity, dead, mut flags, effects, inventory)) = query.get_mut(ev.entity) else {
             continue;
         };
 
         if session.get_state() != SessionState::Play {
             continue;
+        }
+
+        if flags.gliding && !elytra_equipped(inventory, &items) {
+            flags.gliding = false;
         }
 
         match &ev.packet {
