@@ -45,7 +45,7 @@ pub const CHEST_SIZE: usize = CHEST_SLOTS as usize;
 pub const DOUBLE_CHEST_SIZE: usize = CHEST_SIZE * 2;
 pub const CONTAINER_WINDOW: ContainerID = ContainerID(2);
 
-const CHEST_ENTITY_IDS: [&str; 2] = ["Chest", "Barrel"];
+const CHEST_ENTITY_IDS: [&str; 5] = ["Chest", "Barrel", "Hopper", "Dropper", "Dispenser"];
 const LID_EVENT: i32 = 1;
 const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const FACING_DIRECTION: &str = "facing_direction";
@@ -409,6 +409,42 @@ impl WindowBehavior for ChestWindow {
     }
 }
 
+pub struct TypedWindow {
+    container_type: ContainerType,
+}
+
+impl TypedWindow {
+    pub fn new(container_type: ContainerType) -> Self {
+        Self { container_type }
+    }
+}
+
+impl WindowBehavior for TypedWindow {
+    fn window_id(&self) -> ContainerID {
+        ChestWindow.window_id()
+    }
+
+    fn container_type(&self) -> ContainerType {
+        self.container_type.clone()
+    }
+
+    fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
+        ChestWindow.slot_of(container, slot)
+    }
+
+    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool {
+        ChestWindow.accepts(items, slot, stack)
+    }
+
+    fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
+        ChestWindow.slot_packets(window, inventory)
+    }
+
+    fn resolve(&self, level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3, viewer: Entity) -> Option<WindowSource> {
+        ChestWindow.resolve(level, blocks, dimension, position, viewer)
+    }
+}
+
 #[derive(SystemParam)]
 pub struct UnpairBrokenChestsParams<'w, 's> {
     reader: MessageReader<'w, 's, BlockBreakMessage>,
@@ -578,7 +614,11 @@ impl Plugin for ContainerPlugin {
         for id in CHEST_ENTITY_IDS {
             behaviors.register(id, behavior.clone());
         }
-        app.world_mut().resource_mut::<WindowBehaviors>().register(WindowKind::Chest, Arc::new(ChestWindow));
+        let mut windows = app.world_mut().resource_mut::<WindowBehaviors>();
+        windows.register(WindowKind::Chest, Arc::new(ChestWindow));
+        windows.register(WindowKind::Hopper, Arc::new(TypedWindow::new(ContainerType::Hopper)));
+        windows.register(WindowKind::Dropper, Arc::new(TypedWindow::new(ContainerType::Dropper)));
+        windows.register(WindowKind::Dispenser, Arc::new(TypedWindow::new(ContainerType::Dispenser)));
         app.add_systems(
             Tick,
             (
