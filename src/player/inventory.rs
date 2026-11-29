@@ -44,6 +44,22 @@ impl Inventory {
         self.slots.len()
     }
 
+    pub fn joined(first: &Inventory, second: &Inventory) -> Inventory {
+        Inventory {
+            slots: first.slots.iter().chain(&second.slots).cloned().collect(),
+            stack_ids: first.stack_ids.iter().chain(&second.stack_ids).copied().collect(),
+        }
+    }
+
+    pub fn segment(&self, start: usize, len: usize) -> Inventory {
+        let end = (start + len).min(self.slots.len());
+        let start = start.min(end);
+        Inventory {
+            slots: self.slots[start..end].to_vec(),
+            stack_ids: self.stack_ids[start..end].to_vec(),
+        }
+    }
+
     pub fn slots(&self) -> &[ItemStack] {
         &self.slots
     }
@@ -272,7 +288,6 @@ impl PlayerInventory {
         match self.main.first_empty() {
             None => self.main.set(self.held_slot as usize, item),
             Some(slot) if slot < HOTBAR_SIZE => self.main.set(slot, item) && self.set_held_slot(slot as u8),
-            // the hand is emptied into the free slot so nothing is lost
             Some(slot) => self.main.swap(self.held_slot as usize, slot) && self.main.set(self.held_slot as usize, item),
         }
     }

@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 #[derive(Component)]
 pub struct EntityMob {
-    // NBT fields
     pub active_effects: Option<Vec<HashMap<String, nbtx::Value>>>,
     pub air: i16,
     pub armor: [HashMap<String, nbtx::Value>; 5],
@@ -41,7 +40,7 @@ impl Default for EntityMob {
         Self {
             active_effects: None,
             air: 0,
-            armor: from_fn(|_| HashMap::new()), // TODO: Air::ITEM
+            armor: from_fn(|_| HashMap::new()),
             attack_time: 0,
             attributes: vec![],
             body_rot: None,
@@ -56,9 +55,9 @@ impl Default for EntityMob {
             hurt_time: 0,
             leasher_id: -1,
             limited_life: 0,
-            mainhand: from_fn(|_| HashMap::new()), // TODO: Air::ITEM
+            mainhand: from_fn(|_| HashMap::new()),
             natural_spawn: false,
-            offhand: from_fn(|_| HashMap::new()), // TODO: Air::ITEM
+            offhand: from_fn(|_| HashMap::new()),
             persisting_offers: None,
             persisting_riches: None,
             surface: false,

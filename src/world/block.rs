@@ -22,8 +22,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
-use crate::world::container::{OpenContainerRequest, is_container};
-use crate::world::furnace::{OpenFurnaceRequest, is_furnace};
+use crate::world::window::{OpenWindowRequest, has_window};
 use crate::world::workbench::{OpenWorkbenchRequest, is_workbench};
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
@@ -324,9 +323,8 @@ pub struct BlockActionParams<'w, 's> {
     commands: Commands<'w, 's>,
     event_writer: MessageWriter<'w, LevelEventMessage>,
     rejected: MessageWriter<'w, BlockEditRejected>,
-    open_requests: MessageWriter<'w, OpenContainerRequest>,
     workbench_requests: MessageWriter<'w, OpenWorkbenchRequest>,
-    furnace_requests: MessageWriter<'w, OpenFurnaceRequest>,
+    window_requests: MessageWriter<'w, OpenWindowRequest>,
     sleep_requests: MessageWriter<'w, SleepRequest>,
 }
 
@@ -340,9 +338,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut commands,
         mut event_writer,
         mut rejected,
-        mut open_requests,
         mut workbench_requests,
-        mut furnace_requests,
+        mut window_requests,
         mut sleep_requests,
     } = params;
     for action in action_reader.read() {
@@ -356,14 +353,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
         if matches!(action.action, PlayerActionType::StartItemUseOn) && gamemode.allows_interaction() {
             let clicked = level.get_block(dimension, action.position.x, action.position.y, action.position.z, 0);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
-            if !places_instead && clicked.is_some_and(|block| is_container(&registry, block)) {
-                open_requests.write(OpenContainerRequest {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                });
-                continue;
-            }
             if !places_instead && clicked.is_some_and(|block| is_workbench(&registry, block)) {
                 workbench_requests.write(OpenWorkbenchRequest {
                     entity: action.entity,
@@ -372,8 +361,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 });
                 continue;
             }
-            if !places_instead && clicked.is_some_and(|block| is_furnace(&registry, block)) {
-                furnace_requests.write(OpenFurnaceRequest {
+            if !places_instead && clicked.is_some_and(|block| has_window(&registry, block)) {
+                window_requests.write(OpenWindowRequest {
                     entity: action.entity,
                     dimension,
                     position: action.position,
@@ -389,7 +378,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 continue;
             }
         }
-        // the abilities already stop the client from trying, this catches the ones that don't listen
         if !gamemode.allows_editing() {
             stop_break(&mut breaking, dimension, &mut event_writer);
             reject_action(action, &mut rejected);
@@ -405,8 +393,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
             debug!("block action {:?} at {} face {}", action.action, action.position, action.face);
 
             match action.action {
-                // the client repeats CrackBlock while mining, it only tells us which face the
-                // punch particles should come out of
                 PlayerActionType::CrackBlock => {
                     if let Some(handler) = breaking.current.as_mut()
                         && handler.targets(action.position)
@@ -420,9 +406,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 PlayerActionType::AbortDestroyBlock | PlayerActionType::StopDestroyBlock => {
                     stop_break(&mut breaking, dimension, &mut event_writer);
                 }
-                // vanilla treats this as telemetry, but it is the only placement signal chorus can
-                // read: the item use transaction it belongs to arrives in a packet bedrock-rs
-                // cannot decode yet
                 PlayerActionType::StartItemUseOn => {
                     place_block(action.entity, action, transform, &inventory, dimension, &level, &registry, &items, &mut commands, &mut rejected);
                 }
@@ -464,7 +447,6 @@ fn place_block(
     };
     let position = action.position + face.get_unit_vec().as_ivec3();
 
-    // the block comes from the server's own inventory, never from what the client claims
     let Some(block_id) = placeable_block(inventory.held_item(), registry, items) else {
         debug!("nothing placeable in the held slot");
         reject(rejected, player_entity, position, BlockActionKind::Place, RejectReason::NotPlaceable);
@@ -532,7 +514,6 @@ fn attack_block(
     let tool_speed = efficiency_speed(mining.speed, inventory.held_item().enchantment_level(enchantment::EFFICIENCY));
     let speed = break_speed(hardness, tool_speed * effects.mining_multiplier(), mining.can_harvest);
 
-    // already mining this block, restarting would reset the animation
     if breaking.current.as_ref().is_some_and(|handler| handler.targets(action.position)) {
         return;
     }

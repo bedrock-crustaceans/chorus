@@ -196,7 +196,6 @@ impl ItemRegistry {
             .iter()
             .filter_map(|item| {
                 Some(CreativeItemData {
-                    // ids start at 1, the client uses them to identify what was picked
                     creative_net_id: 0,
                     item_instance: self.describe(item)?,
                     group_id: item.group_index,
@@ -279,7 +278,6 @@ impl ItemRegistry {
             id: runtime_id as i32,
             stack_size: 1,
             aux_value: entry.damage,
-            // zero means the item does not place a block
             block_runtime_id: entry.block_state_b64.as_deref().and_then(block_runtime_id).unwrap_or(0),
             user_data_buffer: vec![],
         })

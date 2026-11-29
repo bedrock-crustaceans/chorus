@@ -4,7 +4,6 @@ use rustc_hash::FxHashMap;
 use std::any::TypeId;
 use std::sync::Arc;
 
-// yeah, most permutations of a block end up with the exact same set, so clones share one map
 #[derive(Clone, Debug)]
 pub struct BlockComponents {
     map: Arc<FxHashMap<TypeId, CowArc<'static, dyn BlockComponent>>>,

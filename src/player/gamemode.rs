@@ -227,14 +227,11 @@ impl Gamemode {
             .into(),
         ));
 
-        // coming out of spectator mid air into creative shouldn't drop the player out of the sky
-        let flying = gamemode.allows_flying() && (!gamemode.has_collision() || !previous.has_collision());
-        session.send(gamemode.abilities_packet(actor, permission, Some(flying), fly_speed));
+        let keeps_flying = gamemode.allows_flying() && (!gamemode.has_collision() || !previous.has_collision());
+        session.send(gamemode.abilities_packet(actor, permission, Some(keeps_flying), fly_speed));
         session.send(gamemode.actor_data_packet(actor));
 
         if !gamemode.has_collision() {
-            // a client standing on the ground when it turns spectator can't sprint while flying,
-            // moving it in place lifts it off the ground first
             let position = transform.position;
             session.send(BedrockProtocol::MovePlayerPacket(
                 MovePlayerPacket {

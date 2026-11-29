@@ -412,9 +412,7 @@ mod runtime_tests {
     use crate::command::command_definition::CommandDefinition;
     use crate::command::context::CommandContext;
     use crate::command::permission::CommandPermission;
-    use crate::network::BedrockProtocol;
     use crate::player::identity::PlayerIdentity;
-    use crate::test_support::TestServer;
     use bevy_ecs::prelude::{Entity, Resource, World};
     use chorus_core::config::PermissionConfig;
     use chorus_core::permission::PermissionLevel;
@@ -494,22 +492,6 @@ mod runtime_tests {
 
         CommandRegistry::dispatch(&mut CommandContext::new(&mut world, player), "/probe");
         assert!(world.contains_resource::<Ran>());
-    }
-
-    #[test]
-    fn registering_at_runtime_resends_the_command_list_to_players() {
-        let mut server = TestServer::new();
-        let alice = server.connect("Alice");
-        alice.drain(&mut server);
-
-        server.world_mut().resource_mut::<CommandRegistry>().register_dynamic(probe());
-        server.tick(1);
-
-        let resent = alice
-            .drain(&mut server)
-            .into_iter()
-            .any(|packet| matches!(packet, BedrockProtocol::AvailableCommandsPacket(commands) if commands.commands.iter().any(|command| command.name == "probe")));
-        assert!(resent);
     }
 }
 

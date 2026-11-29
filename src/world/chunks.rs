@@ -35,11 +35,8 @@ struct ChunkPayload {
     source: Arc<Chunk>,
     sub_chunk_count: u32,
     sub_chunk_limit: u16,
-    // every sub chunk, then all biomes, each with its id; this is what a caching client gets by id
     blobs: Vec<(u64, Arc<[u8]>)>,
-    // border blocks and block entities, never cached
     tail: Vec<u8>,
-    // the whole thing glued back together, only built once some client without the cache needs it
     full: OnceLock<Vec<u8>>,
 }
 
@@ -201,11 +198,8 @@ pub fn update_chunk_order(mut query: Query<(&mut Session, &Transform, &mut Chunk
             }
         }
 
-        // nearest first, so the ground under the player fills in before the edges of the view
         wanted.sort_unstable_by_key(|&(x, z)| (x - center.0).pow(2) + (z - center.1).pow(2));
 
-        // the client drops whatever falls outside the published radius, so it has to be re-sent
-        // if the player ever comes back
         let in_view: HashSet<(i32, i32)> = wanted.iter().copied().collect();
         view.sent.retain(|position| in_view.contains(position));
         let keep_radius = radius + UNLOAD_MARGIN;
@@ -555,7 +549,7 @@ fn build_payload(chunk: Arc<Chunk>) -> ChunkPayload {
         .collect();
     blobs.push(chunk.sub_chunks().iter().flat_map(|sub_chunk| sub_chunk.serialize_biomes()).collect());
 
-    let mut tail = vec![0u8]; // border blocks
+    let mut tail = vec![0u8];
     tail.extend(chunk.serialize_block_entities(None));
 
     ChunkPayload {

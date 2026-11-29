@@ -88,7 +88,6 @@ pub fn on_enter_play(
         session.send(BedrockProtocol::AvailableCommandsPacket(commands.to_packet().into()));
         crate::world::weather::send_weather(&world_state, &mut session);
 
-        // spectators never touch the ground, so one joining starts out flying
         session.send(gamemode.actor_data_packet(actor));
         session.send(gamemode.abilities_packet(actor, permission, Some(!gamemode.has_collision()), *fly_speed));
 

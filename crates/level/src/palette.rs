@@ -161,32 +161,11 @@ impl Palette {
                     return;
                 }
 
-                // This guard prevents removal of a dead palette entry unless every entry from
-                // `old` to the end of the palette is also dead. Removing a middle entry normally
-                // requires remapping all bitarray indices, because `swap_remove_index` moves the
-                // last palette entry into the removed slot. However, if the entire tail is dead,
-                // none of those palette indices appear in the bitarray, so removing them does
-                // not change the meaning of any stored block. This allows safe, remap‑free
-                // cleanup of dead palette entries at the end, while leaving dead middle entries
-                // in place until they naturally drift to the tail.
-                if !{
-                    let mut dead = true;
-                    for i in old..values.len() {
-                        let (_, count) = values.get_index(i).expect("index is in bounds");
-                        if *count > 0 {
-                            dead = false;
-                            break;
-                        }
-                    }
-                    dead
-                } {
+                if !is_dead_tail(values, old) {
                     return;
                 }
 
-                // remove all the dead tail entries
-                while old < values.len() {
-                    values.swap_remove_index(old);
-                }
+                trim_dead_tail_entries(values, old);
 
                 match values.len() {
                     1 => {
@@ -201,11 +180,7 @@ impl Palette {
                             indices.resize(bits);
                         }
                     }
-                    _ => {
-                        // maybe remap bitarray indices & attempt bitarray resize?
-                        // not necessarily required, currently values that aren't the last index will just become "dead"
-                        // and eventually be removed once/if all the other indices after it are removed, essentially acting as a lazy-removal
-                    }
+                    _ => {}
                 }
             }
         }
@@ -244,6 +219,16 @@ impl Palette {
                 }
             }
         }
+    }
+}
+
+fn is_dead_tail(values: &PaletteMap, from: usize) -> bool {
+    (from..values.len()).all(|index| values.get_index(index).is_some_and(|(_, count)| *count == 0))
+}
+
+fn trim_dead_tail_entries(values: &mut PaletteMap, from: usize) {
+    while from < values.len() {
+        values.swap_remove_index(from);
     }
 }
 

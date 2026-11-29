@@ -53,7 +53,6 @@ struct Watcher {
     dimension: i32,
     center: (i32, i32),
     radius: i32,
-    // only spectators get to see other spectators
     sees_hidden: bool,
 }
 

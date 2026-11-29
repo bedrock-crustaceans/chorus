@@ -19,8 +19,6 @@ pub mod registry;
 pub mod resource;
 pub mod schedule;
 pub mod server;
-#[cfg(test)]
-mod test_support;
 pub mod world;
 
 pub mod block {

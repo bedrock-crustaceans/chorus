@@ -1,9 +1,10 @@
 use crate::Tick;
 use crate::actor::item::spawn_item;
 use crate::block::component::block_entity_component::BlockEntityComponent;
-use crate::block::component::inventory_component::{InventoryComponent, InventoryOpening, InventoryPlacement, InventoryWindow};
+use crate::block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
+use crate::block::component::placement_component::{PlacementComponent, PlacementOrientation};
+use crate::block::component::window_component::{OpeningFeedback, WindowKind};
 use crate::block::state::block_state::BlockState;
-use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
@@ -11,13 +12,11 @@ use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::level::{BlockUpdatedMessage, DimensionId};
 use crate::network::BedrockProtocol;
-use crate::network::handler::inventory::{InventoryMessage, send_inventory};
-use crate::network::handler::play::PlayerConnectionMessage;
+use crate::network::handler::inventory::inventory_content_packet;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
-use crate::player::health::Dead;
-use crate::player::inventory::{EnderChest, Inventory};
+use crate::player::inventory::Inventory;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -25,25 +24,28 @@ use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::world::bed::direction_from_yaw;
 use crate::world::block::{BlockBreakMessage, BlockPlaceMessage};
-
+use crate::world::block_entity::{
+    Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntityOutcome, BlockEntityState, BlockEntitySystems,
+};
+use crate::world::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowHookContext, WindowSource, relay_window_updates};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v662::packets::{BlockActorDataPacket, BlockEventPacket, ContainerOpenPacket};
-use bedrock::protocol::v662::types::ActorUniqueID;
-use bedrock::protocol::v685::packets::ContainerClosePacket;
+use bedrock::protocol::v662::packets::BlockActorDataPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Query, Res, ResMut};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
+use std::any::Any;
 use std::collections::HashMap;
+use std::sync::Arc;
 
-pub const CHEST_SIZE: usize = InventoryComponent::chest().slots as usize;
+pub const CHEST_SIZE: usize = CHEST_SLOTS as usize;
 pub const DOUBLE_CHEST_SIZE: usize = CHEST_SIZE * 2;
 pub const CONTAINER_WINDOW: ContainerID = ContainerID(2);
-pub const CONTAINER_REACH: f32 = 8.0;
 
+const CHEST_ENTITY_IDS: [&str; 2] = ["Chest", "Barrel"];
 const LID_EVENT: i32 = 1;
 const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const FACING_DIRECTION: &str = "facing_direction";
@@ -54,101 +56,31 @@ const STEEP_PITCH: f32 = 45.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContainerKind {
     block: i32,
-    component: InventoryComponent,
-    entity: &'static str,
+    sharing: InventorySharing,
+    placement: Option<PlacementOrientation>,
 }
 
 impl ContainerKind {
     pub fn of(blocks: &BlockRegistry, block: i32) -> Option<Self> {
-        let component = blocks.component::<InventoryComponent>(block).filter(|component| component.is_open_storage())?;
-        let entity = blocks.component::<BlockEntityComponent>(block)?.id;
+        let inventory = blocks.component::<InventoryComponent>(block)?;
+        if !inventory.access.is_empty() {
+            return None;
+        }
         let definition = blocks.get_block_id(blocks.get_permutation(block)?.get_identifier())?;
         Some(Self {
             block: definition,
-            component: *component,
-            entity,
+            sharing: inventory.sharing,
+            placement: blocks.component::<PlacementComponent>(block).map(|component| component.orientation),
         })
     }
 
-    pub fn block_entity_id(self) -> &'static str {
-        self.entity
-    }
-
-    pub fn slots(self) -> usize {
-        self.component.slots as usize
-    }
-
-    pub fn window_type(self) -> ContainerType {
-        match self.component.window {
-            InventoryWindow::Chest => ContainerType::Container,
-            InventoryWindow::Hopper => ContainerType::Hopper,
-            InventoryWindow::Dropper => ContainerType::Dropper,
-            InventoryWindow::Dispenser => ContainerType::Dispenser,
-        }
-    }
-
     pub fn pairs(self) -> bool {
-        self.component.pairs
-    }
-
-    pub fn has_lid(self) -> bool {
-        self.component.opening == InventoryOpening::Lid
-    }
-
-    pub fn opens_by_state(self) -> bool {
-        self.component.opening == InventoryOpening::OpenBit
+        self.sharing == InventorySharing::Paired
     }
 
     pub fn is_personal(self) -> bool {
-        self.component.personal
+        self.sharing == InventorySharing::PerPlayer
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ContainerKey {
-    Block(i32, IVec3),
-    Ender(Entity),
-}
-
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OpenContainer {
-    pub window: ContainerID,
-    pub dimension: i32,
-    pub position: IVec3,
-    pub key: ContainerKey,
-    pub kind: ContainerKind,
-}
-
-impl OpenContainer {
-    pub fn key(&self) -> ContainerKey {
-        self.key
-    }
-
-    fn at(&self, dimension: i32, position: IVec3) -> bool {
-        self.dimension == dimension && self.position == position
-    }
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct OpenContainerRequest {
-    pub entity: Entity,
-    pub dimension: i32,
-    pub position: IVec3,
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct ContainerClosedMessage {
-    pub entity: Entity,
-    pub dimension: i32,
-    pub position: IVec3,
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct BlockEventMessage {
-    pub dimension_id: i32,
-    pub position: IVec3,
-    pub event_type: i32,
-    pub value: i32,
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -157,43 +89,8 @@ pub struct BlockEntityChangedMessage {
     pub position: IVec3,
 }
 
-/// Containers that someone has open. The chunk's block entity list is the persistent copy of a
-/// block container: it is read from there when first opened and written back after every change.
-/// An ender chest lives in its owner's `EnderChest` component instead.
-#[derive(Resource, Default)]
-pub struct ContainerStore {
-    chests: HashMap<ContainerKey, Inventory>,
-    changed: Vec<(ContainerKey, Entity)>,
-}
-
-impl ContainerStore {
-    pub fn get(&self, key: &ContainerKey) -> Option<&Inventory> {
-        self.chests.get(key)
-    }
-
-    pub fn get_mut(&mut self, key: &ContainerKey) -> Option<&mut Inventory> {
-        self.chests.get_mut(key)
-    }
-
-    pub fn mark_changed(&mut self, key: ContainerKey, by: Entity) {
-        self.changed.push((key, by));
-    }
-}
-
-pub fn container_kind(blocks: &BlockRegistry, block_id: i32) -> Option<ContainerKind> {
-    ContainerKind::of(blocks, block_id)
-}
-
-pub fn is_container(blocks: &BlockRegistry, block_id: i32) -> bool {
-    container_kind(blocks, block_id).is_some()
-}
-
 fn kind_at(level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3) -> Option<ContainerKind> {
-    level.get_block(dimension, position.x, position.y, position.z, 0).and_then(|block| container_kind(blocks, block))
-}
-
-pub(crate) fn within_reach(transform: &Transform, position: IVec3) -> bool {
-    transform.position.distance_squared(position.as_vec3() + Vec3::splat(0.5)) <= CONTAINER_REACH * CONTAINER_REACH
+    level.get_block(dimension, position.x, position.y, position.z, 0).and_then(|block| ContainerKind::of(blocks, block))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,28 +112,22 @@ pub fn chest_pair(nbt: &nbtx::Value) -> Option<ChestPair> {
     })
 }
 
-fn container_tag(kind: ContainerKind, position: IVec3) -> nbtx::Compound {
-    let mut tag = nbtx::Compound::new();
-    tag.insert("id".into(), nbtx::Value::String(kind.block_entity_id().into()));
-    tag.insert("x".into(), nbtx::Value::Int(position.x));
-    tag.insert("y".into(), nbtx::Value::Int(position.y));
-    tag.insert("z".into(), nbtx::Value::Int(position.z));
-    tag.insert("isMovable".into(), nbtx::Value::Byte(1));
-    tag.insert("Findable".into(), nbtx::Value::Byte(0));
-    tag
-}
-
 fn insert_pair(tag: &mut nbtx::Compound, pair: ChestPair) {
     tag.insert("pairlead".into(), nbtx::Value::Byte(pair.lead as i8));
     tag.insert("pairx".into(), nbtx::Value::Int(pair.partner.x));
     tag.insert("pairz".into(), nbtx::Value::Int(pair.partner.z));
 }
 
-pub fn container_to_nbt(kind: ContainerKind, position: IVec3, pair: Option<ChestPair>, inventory: &Inventory, items: &ItemRegistry, blocks: &BlockRegistry) -> nbtx::Value {
-    let mut tag = container_tag(kind, position);
-    let follower = pair.is_some_and(|pair| !pair.lead);
-    let stored = if follower { Vec::new() } else { stored_slots(inventory, items, blocks) };
-    tag.insert("Items".into(), slots_to_nbt(&stored));
+fn fresh_tag(blocks: &BlockRegistry, block: i32, position: IVec3) -> Option<nbtx::Compound> {
+    let mut tag = blocks.component::<BlockEntityComponent>(block)?.base_tag(position.x, position.y, position.z);
+    tag.insert("Findable".into(), nbtx::Value::Byte(0));
+    tag.insert("Items".into(), slots_to_nbt(&[]));
+    Some(tag)
+}
+
+pub fn container_to_nbt(mut tag: nbtx::Compound, pair: Option<ChestPair>, inventory: &Inventory, items: &ItemRegistry, blocks: &BlockRegistry) -> nbtx::Value {
+    tag.insert("Findable".into(), nbtx::Value::Byte(0));
+    tag.insert("Items".into(), slots_to_nbt(&stored_slots(inventory, items, blocks)));
     if let Some(pair) = pair {
         insert_pair(&mut tag, pair);
     }
@@ -251,10 +142,6 @@ pub fn container_from_nbt(nbt: &nbtx::Value, size: usize, items: &ItemRegistry, 
     inventory
 }
 
-pub fn chest_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> Inventory {
-    container_from_nbt(nbt, CHEST_SIZE, items, level)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedContainer {
     pub kind: ContainerKind,
@@ -263,10 +150,6 @@ pub struct ResolvedContainer {
 }
 
 impl ResolvedContainer {
-    pub fn size(&self) -> usize {
-        if self.follower.is_some() { DOUBLE_CHEST_SIZE } else { self.kind.slots() }
-    }
-
     pub fn positions(&self) -> impl Iterator<Item = IVec3> {
         std::iter::once(self.lead).chain(self.follower)
     }
@@ -277,7 +160,7 @@ fn adjacent(a: IVec3, b: IVec3) -> bool {
 }
 
 fn pair_at(level: &Level, dimension: i32, position: IVec3) -> Option<ChestPair> {
-    level.dimension(dimension)?.get_block_entity(position.x, position.y, position.z).and_then(chest_pair)
+    level.get_block_entity(dimension, position.x, position.y, position.z).and_then(chest_pair)
 }
 
 fn broken_pair(level: &Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
@@ -299,16 +182,17 @@ fn valid_partner(level: &Level, blocks: &BlockRegistry, dimension: i32, kind: Co
         && pair_at(level, dimension, own.partner).is_some_and(|other| other.partner == position && other.lead != own.lead)
 }
 
+fn valid_pair(level: &Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
+    if !kind.pairs() {
+        return None;
+    }
+    pair_at(level, dimension, position).filter(|own| valid_partner(level, blocks, dimension, kind, position, *own))
+}
+
 pub fn resolve_container(level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3) -> Option<ResolvedContainer> {
     let kind = kind_at(level, blocks, dimension, position)?;
     let single = ResolvedContainer { kind, lead: position, follower: None };
-    if !kind.pairs() {
-        return Some(single);
-    }
-    let Some(own) = pair_at(level, dimension, position) else { return Some(single) };
-    if !valid_partner(level, blocks, dimension, kind, position, own) {
-        return Some(single);
-    }
+    let Some(own) = valid_pair(level, blocks, dimension, kind, position) else { return Some(single) };
     Some(if own.lead {
         ResolvedContainer {
             kind,
@@ -322,37 +206,6 @@ pub fn resolve_container(level: &Level, blocks: &BlockRegistry, dimension: i32, 
             follower: Some(position),
         }
     })
-}
-
-fn load_container(level: &Level, items: &ItemRegistry, dimension: i32, resolved: &ResolvedContainer) -> Inventory {
-    let size = resolved.size();
-    level
-        .dimension(dimension)
-        .and_then(|dimension| dimension.get_block_entity(resolved.lead.x, resolved.lead.y, resolved.lead.z))
-        .map_or_else(|| Inventory::new(size), |nbt| container_from_nbt(nbt, size, items, level))
-}
-
-pub fn merge_into_double(lead: &Inventory) -> Inventory {
-    let mut double = Inventory::new(DOUBLE_CHEST_SIZE);
-    for (slot, stack) in lead.slots().iter().take(CHEST_SIZE).enumerate() {
-        double.set(slot, stack.clone());
-    }
-    double
-}
-
-pub fn split_double(double: &Inventory, broken_is_lead: bool) -> (Vec<ItemStack>, Inventory) {
-    let (broken_range, kept_range) = if broken_is_lead {
-        (0..CHEST_SIZE, CHEST_SIZE..DOUBLE_CHEST_SIZE)
-    } else {
-        (CHEST_SIZE..DOUBLE_CHEST_SIZE, 0..CHEST_SIZE)
-    };
-    let slots = double.slots();
-    let dropped = slots[broken_range].iter().filter(|stack| !stack.is_empty()).cloned().collect();
-    let mut survivor = Inventory::new(CHEST_SIZE);
-    for (slot, stack) in slots[kept_range].iter().enumerate() {
-        survivor.set(slot, stack.clone());
-    }
-    (dropped, survivor)
 }
 
 pub fn chest_facing(yaw: f32) -> &'static str {
@@ -377,7 +230,7 @@ pub fn barrel_facing(pitch: f32, yaw: f32) -> i32 {
 pub fn pair_sides(facing: &str) -> [IVec3; 2] {
     match facing {
         "north" | "south" => [IVec3::X, IVec3::NEG_X],
-        _ => [IVec3::Z, IVec3::NEG_Z],
+        _ => [IVec3::NEG_Z, IVec3::Z],
     }
 }
 
@@ -390,258 +243,187 @@ fn facing_of(blocks: &BlockRegistry, block: i32) -> Option<String> {
 
 fn oriented_block(blocks: &BlockRegistry, block: i32, kind: ContainerKind, pitch: f32, yaw: f32) -> Option<i32> {
     let identifier = blocks.get_permutation(block)?.get_identifier().to_owned();
-    match kind.component.placement {
-        InventoryPlacement::Unchanged => None,
-        InventoryPlacement::PitchFacing => blocks.get_block_id_with_states(&identifier, &[(FACING_DIRECTION, BlockState::Int(barrel_facing(pitch, yaw))), (OPEN_BIT, BlockState::Bool(false))]),
-        InventoryPlacement::Cardinal => blocks.get_block_id_with_states(&identifier, &[(CARDINAL_DIRECTION, BlockState::Enum(chest_facing(yaw).into()))]),
+    match kind.placement {
+        None => None,
+        Some(PlacementOrientation::PitchFacing) => blocks.get_block_id_with_states(&identifier, &[(FACING_DIRECTION, BlockState::Int(barrel_facing(pitch, yaw))), (OPEN_BIT, BlockState::Bool(false))]),
+        Some(PlacementOrientation::Cardinal) => blocks.get_block_id_with_states(&identifier, &[(CARDINAL_DIRECTION, BlockState::Enum(chest_facing(yaw).into()))]),
     }
 }
 
-fn set_barrel_open(level: &mut Level, blocks: &BlockRegistry, dimension: i32, position: IVec3, open: bool, writer: &mut MessageWriter<BlockUpdatedMessage>) {
-    let Some(block) = level.get_block(dimension, position.x, position.y, position.z, 0) else { return };
-    let Some(permutation) = blocks.get_permutation(block) else { return };
-    if !ContainerKind::of(blocks, block).is_some_and(ContainerKind::opens_by_state) {
-        return;
-    }
+fn barrel_effect(level: &Level, blocks: &BlockRegistry, at: BlockEntityKey, open: bool) -> Option<WindowEffect> {
+    let block = level.get_block(at.dimension, at.position.x, at.position.y, at.position.z, 0)?;
+    let permutation = blocks.get_permutation(block)?;
     let identifier = permutation.get_identifier().to_owned();
-    let Some(BlockState::Int(facing)) = permutation.get_state_value(FACING_DIRECTION) else { return };
-    let Some(target) = blocks.get_block_id_with_states(&identifier, &[(FACING_DIRECTION, BlockState::Int(*facing)), (OPEN_BIT, BlockState::Bool(open))]) else {
-        return;
+    let Some(BlockState::Int(facing)) = permutation.get_state_value(FACING_DIRECTION) else {
+        return None;
     };
-    if target != block {
-        level.set_block_keeping_entity(dimension, position.x, position.y, position.z, 0, target, writer);
-    }
+    let target = blocks.get_block_id_with_states(&identifier, &[(FACING_DIRECTION, BlockState::Int(*facing)), (OPEN_BIT, BlockState::Bool(open))])?;
+    (target != block).then_some(WindowEffect::ReplaceBlock { at, block: target })
 }
 
-pub fn open_container_packets(session: &mut Session, actor: &ActorId, open: &OpenContainer, inventory: &Inventory) {
-    session.send(BedrockProtocol::ContainerOpenPacket(
-        ContainerOpenPacket {
-            container_id: open.window,
-            container_type: open.kind.window_type(),
-            position: NetworkBlockPosition {
-                x: open.position.x,
-                y: open.position.y,
-                z: open.position.z,
-            },
-            target_actor_id: ActorUniqueID(actor.unique_id),
+pub struct ChestState {
+    pub slots: Inventory,
+    pub loot_table: Option<String>,
+    pub loot_seed: i32,
+}
+
+impl BlockEntityState for ChestState {
+    fn tick(&mut self, _ctx: &BlockEntityContext) -> BlockEntityOutcome {
+        BlockEntityOutcome::default()
+    }
+
+    fn is_active(&self) -> bool {
+        false
+    }
+
+    fn to_nbt(&self, ctx: &BlockEntityContext) -> nbtx::Value {
+        let base = ctx
+            .blocks
+            .component::<BlockEntityComponent>(ctx.block_id)
+            .map_or_else(nbtx::Compound::new, |component| component.base_tag(ctx.position.x, ctx.position.y, ctx.position.z));
+        let pair = ContainerKind::of(ctx.blocks, ctx.block_id).and_then(|kind| valid_pair(ctx.level, ctx.blocks, ctx.dimension, kind, ctx.position));
+        let mut value = container_to_nbt(base, pair, &self.slots, ctx.items, ctx.blocks);
+        if let (Some(table), nbtx::Value::Compound(tag)) = (&self.loot_table, &mut value) {
+            tag.insert("LootTable".into(), nbtx::Value::String(table.as_str().into()));
+            tag.insert("LootTableSeed".into(), nbtx::Value::Int(self.loot_seed));
         }
-        .into(),
-    ));
-    send_inventory(session, inventory, open.window, ContainerEnumName::LevelEntityContainer);
-}
-
-fn send_close(session: &mut Session, window: ContainerID) {
-    session.send(BedrockProtocol::ContainerClosePacket(
-        ContainerClosePacket {
-            container_id: window,
-            container_type: ContainerType::Container,
-            server_initiated_close: true,
-        }
-        .into(),
-    ));
-}
-
-fn lid_events(resolved: &ResolvedContainer, dimension: i32, value: i32, lids: &mut MessageWriter<BlockEventMessage>) {
-    if !resolved.kind.has_lid() {
-        return;
+        value
     }
-    for position in resolved.positions() {
-        lids.write(BlockEventMessage {
-            dimension_id: dimension,
-            position,
-            event_type: LID_EVENT,
-            value,
-        });
+
+    fn drops(&self) -> Vec<ItemStack> {
+        self.slots.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect()
+    }
+
+    fn inventory(&self) -> Option<&Inventory> {
+        Some(&self.slots)
+    }
+
+    fn inventory_mut(&mut self) -> Option<&mut Inventory> {
+        Some(&mut self.slots)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
     }
 }
 
-type Opening = (
-    Entity,
-    &'static mut Session,
-    &'static Transform,
-    &'static ChunkView,
-    &'static ActorId,
-    Has<Dead>,
-    Option<&'static OpenContainer>,
-    Option<&'static EnderChest>,
-);
-
-#[derive(SystemParam)]
-pub struct OpenContainersParams<'w, 's> {
-    requests: MessageReader<'w, 's, OpenContainerRequest>,
-    level: ResMut<'w, Level>,
-    blocks: Res<'w, BlockRegistry>,
-    items: Res<'w, ItemRegistry>,
-    store: ResMut<'w, ContainerStore>,
-    players: Query<'w, 's, Opening>,
-    commands: Commands<'w, 's>,
-    lids: MessageWriter<'w, BlockEventMessage>,
-    closed: MessageWriter<'w, ContainerClosedMessage>,
-    inventory_writer: MessageWriter<'w, InventoryMessage>,
-    block_writer: MessageWriter<'w, BlockUpdatedMessage>,
+fn string_of(tag: &nbtx::Compound, key: &str) -> Option<String> {
+    match tag.get(key.as_bytes()) {
+        Some(nbtx::Value::String(value)) if !value.is_empty() => Some(value.to_string()),
+        _ => None,
+    }
 }
 
-pub fn open_containers(params: OpenContainersParams) {
-    let OpenContainersParams {
-        mut requests,
-        mut level,
-        blocks,
-        items,
-        mut store,
-        mut players,
-        mut commands,
-        mut lids,
-        mut closed,
-        mut inventory_writer,
-        mut block_writer,
-    } = params;
-    for request in requests.read() {
-        let Ok((entity, mut session, transform, view, actor, dead, current, ender)) = players.get_mut(request.entity) else {
-            continue;
+fn int_of(tag: &nbtx::Compound, key: &str) -> Option<i32> {
+    match tag.get(key.as_bytes()) {
+        Some(nbtx::Value::Int(value)) => Some(*value),
+        _ => None,
+    }
+}
+
+pub struct ChestBehavior;
+
+impl BlockEntityBehavior for ChestBehavior {
+    fn activation(&self) -> Activation {
+        Activation::WhileActive
+    }
+
+    fn create(&self, nbt: Option<&nbtx::Value>, ctx: &BlockEntityContext) -> Box<dyn BlockEntityState> {
+        let size = ctx.blocks.component::<InventoryComponent>(ctx.block_id).map_or(CHEST_SIZE, |component| component.slots as usize);
+        let (slots, loot_table, loot_seed) = match nbt {
+            Some(value @ nbtx::Value::Compound(tag)) => (
+                container_from_nbt(value, size, ctx.items, ctx.level),
+                string_of(tag, "LootTable"),
+                int_of(tag, "LootTableSeed").unwrap_or(0),
+            ),
+            _ => (Inventory::new(size), None, 0),
         };
-        let (dimension, position) = (request.dimension, request.position);
-        if dead || session.get_state() != SessionState::Play || view.dimension != dimension || !within_reach(transform, position) {
-            continue;
-        }
-        let Some(resolved) = resolve_container(&level, &blocks, dimension, position) else {
-            continue;
-        };
-
-        let (key, shown_at) = if resolved.kind.is_personal() {
-            (ContainerKey::Ender(entity), position)
-        } else {
-            (ContainerKey::Block(dimension, resolved.lead), resolved.lead)
-        };
-        let open = OpenContainer {
-            window: CONTAINER_WINDOW,
-            dimension,
-            position: shown_at,
-            key,
-            kind: resolved.kind,
-        };
-        if let Some(current) = current {
-            if *current == open {
-                continue;
-            }
-            send_close(&mut session, current.window);
-            closed.write(ContainerClosedMessage {
-                entity,
-                dimension: current.dimension,
-                position: current.position,
-            });
-            inventory_writer.write(InventoryMessage::Closed {
-                entity,
-                container_id: current.window.0 as u32,
-            });
-        }
-
-        if store.chests.get(&key).is_some_and(|held| held.size() != resolved.size()) {
-            store.chests.remove(&key);
-        }
-        let inventory = store.chests.entry(key).or_insert_with(|| match ender {
-            Some(chest) if resolved.kind.is_personal() => chest.0.clone(),
-            _ if resolved.kind.is_personal() => EnderChest::new().0,
-            _ => load_container(&level, &items, dimension, &resolved),
-        });
-        open_container_packets(&mut session, actor, &open, inventory);
-        commands.entity(entity).insert(open);
-        lid_events(&resolved, dimension, 1, &mut lids);
-        if resolved.kind.opens_by_state() {
-            set_barrel_open(&mut level, &blocks, dimension, position, true, &mut block_writer);
-        }
-        inventory_writer.write(InventoryMessage::Opened {
-            entity,
-            container_id: open.window.0 as u32,
-        });
+        Box::new(ChestState { slots, loot_table, loot_seed })
     }
 }
 
-type Viewing = (Entity, &'static mut Session, &'static Transform, &'static ChunkView, &'static OpenContainer, Has<Dead>);
+pub struct ChestWindow;
 
-pub fn close_unreachable_containers(
-    mut players: Query<Viewing>,
-    level: Res<Level>,
-    blocks: Res<BlockRegistry>,
-    store: Res<ContainerStore>,
-    mut commands: Commands,
-    mut closed: MessageWriter<ContainerClosedMessage>,
-    mut inventory_writer: MessageWriter<InventoryMessage>,
-) {
-    for (entity, mut session, transform, view, open, dead) in &mut players {
-        let intact = resolve_container(&level, &blocks, open.dimension, open.position)
-            .is_some_and(|resolved| (resolved.kind.is_personal() || resolved.lead == open.position) && store.get(&open.key).is_some_and(|held| held.size() == resolved.size()));
-        let reachable = !dead && view.dimension == open.dimension && within_reach(transform, open.position) && intact;
-        if reachable {
-            continue;
-        }
-
-        send_close(&mut session, open.window);
-        commands.entity(entity).remove::<OpenContainer>();
-        closed.write(ContainerClosedMessage {
-            entity,
-            dimension: open.dimension,
-            position: open.position,
-        });
-        inventory_writer.write(InventoryMessage::Closed {
-            entity,
-            container_id: open.window.0 as u32,
-        });
-    }
-}
-
-pub fn close_leaving_containers(mut quits: MessageReader<PlayerConnectionMessage>, viewers: Query<&OpenContainer>, mut closed: MessageWriter<ContainerClosedMessage>) {
-    for message in quits.read() {
-        let PlayerConnectionMessage::Quit { entity, .. } = message else { continue };
-        let Ok(open) = viewers.get(*entity) else { continue };
-        closed.write(ContainerClosedMessage {
-            entity: *entity,
-            dimension: open.dimension,
-            position: open.position,
-        });
-    }
-}
-
-pub fn settle_closed_containers(
-    mut reader: MessageReader<ContainerClosedMessage>,
-    viewers: Query<(Entity, &OpenContainer)>,
-    mut level: ResMut<Level>,
-    blocks: Res<BlockRegistry>,
-    mut lids: MessageWriter<BlockEventMessage>,
-    mut block_writer: MessageWriter<BlockUpdatedMessage>,
-) {
-    let closing: Vec<ContainerClosedMessage> = reader.read().copied().collect();
-    for message in &closing {
-        let watched = viewers
-            .iter()
-            .any(|(entity, open)| open.at(message.dimension, message.position) && !closing.iter().any(|closed| closed.entity == entity));
-        if watched {
-            continue;
-        }
-        let Some(resolved) = resolve_container(&level, &blocks, message.dimension, message.position) else {
-            continue;
+impl ChestWindow {
+    fn feedback(ctx: &WindowHookContext, open: bool) -> Vec<WindowEffect> {
+        let anchor = ctx.open.key();
+        let Some(resolved) = resolve_container(ctx.level, ctx.blocks, anchor.dimension, anchor.position) else {
+            return Vec::new();
         };
-        lid_events(&resolved, message.dimension, 0, &mut lids);
-        if resolved.kind.opens_by_state() {
-            set_barrel_open(&mut level, &blocks, message.dimension, message.position, false, &mut block_writer);
+        match ctx.opening {
+            Some(OpeningFeedback::Lid) => resolved
+                .positions()
+                .map(|position| WindowEffect::BlockEvent {
+                    at: BlockEntityKey::new(anchor.dimension, position),
+                    event: LID_EVENT,
+                    value: i32::from(open),
+                })
+                .collect(),
+            Some(OpeningFeedback::OpenBit) => barrel_effect(ctx.level, ctx.blocks, anchor, open).into_iter().collect(),
+            None => Vec::new(),
         }
+    }
+}
+
+impl WindowBehavior for ChestWindow {
+    fn window_id(&self) -> ContainerID {
+        CONTAINER_WINDOW
+    }
+
+    fn container_type(&self) -> ContainerType {
+        ContainerType::Container
+    }
+
+    fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
+        matches!(container, ContainerEnumName::LevelEntityContainer).then_some(slot)
+    }
+
+    fn accepts(&self, _items: &ItemRegistry, _slot: usize, _stack: &ItemStack) -> bool {
+        true
+    }
+
+    fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
+        vec![inventory_content_packet(inventory, window, ContainerEnumName::LevelEntityContainer)]
+    }
+
+    fn resolve(&self, level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3, viewer: Entity) -> Option<WindowSource> {
+        let resolved = resolve_container(level, blocks, dimension, position)?;
+        let key = |position| BlockEntityKey::new(dimension, position);
+        Some(match resolved.follower {
+            _ if resolved.kind.is_personal() => WindowSource::Player { owner: viewer, anchor: key(position) },
+            Some(follower) => WindowSource::paired(key(resolved.lead), key(follower)),
+            None => WindowSource::Block(key(resolved.lead)),
+        })
+    }
+
+    fn on_open(&self, ctx: &WindowHookContext) -> Vec<WindowEffect> {
+        Self::feedback(ctx, true)
+    }
+
+    fn on_close(&self, ctx: &WindowHookContext) -> Vec<WindowEffect> {
+        Self::feedback(ctx, false)
     }
 }
 
 #[derive(SystemParam)]
-pub struct DropBrokenContainersParams<'w, 's> {
+pub struct UnpairBrokenChestsParams<'w, 's> {
     reader: MessageReader<'w, 's, BlockBreakMessage>,
     views: Query<'w, 's, &'static ChunkView>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
-    store: ResMut<'w, ContainerStore>,
+    store: ResMut<'w, ActiveBlockEntities>,
     level: ResMut<'w, Level>,
     server_state: ResMut<'w, ServerState>,
     commands: Commands<'w, 's>,
     changed: MessageWriter<'w, BlockEntityChangedMessage>,
 }
 
-pub fn drop_broken_containers(params: DropBrokenContainersParams) {
-    let DropBrokenContainersParams {
+pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
+    let UnpairBrokenChestsParams {
         mut reader,
         views,
         blocks,
@@ -653,47 +435,35 @@ pub fn drop_broken_containers(params: DropBrokenContainersParams) {
         mut changed,
     } = params;
     for message in reader.read() {
-        let Some(kind) = container_kind(&blocks, message.block_id) else { continue };
-        if kind.is_personal() {
+        let Some(kind) = ContainerKind::of(&blocks, message.block_id).filter(|kind| kind.pairs()) else {
             continue;
-        }
+        };
         let Ok(view) = views.get(message.entity) else { continue };
         let (dimension, position) = (view.dimension, message.position);
+        let Some(pair) = broken_pair(&level, &blocks, dimension, kind, position) else { continue };
 
-        let pair = broken_pair(&level, &blocks, dimension, kind, position);
-        let dropped: Vec<ItemStack> = match pair {
-            Some(pair) => {
-                let lead = if pair.lead { position } else { pair.partner };
-                let key = ContainerKey::Block(dimension, lead);
-                let resolved = ResolvedContainer {
-                    kind,
-                    lead,
-                    follower: Some(if pair.lead { pair.partner } else { position }),
-                };
-                let double = store.chests.remove(&key).unwrap_or_else(|| load_container(&level, &items, dimension, &resolved));
-                store.changed.retain(|(changed, _)| *changed != key);
-                let (dropped, survivor) = split_double(&double, pair.lead);
-                if let Some(target) = level.dimension_mut(dimension) {
-                    target.remove_block_entity(position.x, position.y, position.z);
-                    target.set_block_entity(pair.partner.x, pair.partner.y, pair.partner.z, container_to_nbt(kind, pair.partner, None, &survivor, &items, &blocks));
-                }
-                changed.write(BlockEntityChangedMessage {
-                    dimension_id: dimension,
-                    position: pair.partner,
-                });
-                dropped
-            }
-            None => {
-                let key = ContainerKey::Block(dimension, position);
-                let resolved = ResolvedContainer { kind, lead: position, follower: None };
-                let inventory = store.chests.remove(&key).unwrap_or_else(|| load_container(&level, &items, dimension, &resolved));
-                store.changed.retain(|(changed, _)| *changed != key);
-                if let Some(target) = level.dimension_mut(dimension) {
-                    target.remove_block_entity(position.x, position.y, position.z);
-                }
-                inventory.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect()
-            }
+        let broken = BlockEntityKey::new(dimension, position);
+        let dropped = match store.take(&broken) {
+            Some(state) => state.drops(),
+            None => level
+                .get_block_entity(dimension, position.x, position.y, position.z)
+                .map(|nbt| container_from_nbt(nbt, CHEST_SIZE, &items, &level))
+                .map(|inventory| inventory.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect())
+                .unwrap_or_default(),
         };
+        level.remove_block_entity(dimension, position.x, position.y, position.z);
+
+        let partner = pair.partner;
+        if let Some(nbtx::Value::Compound(mut tag)) = level.get_block_entity(dimension, partner.x, partner.y, partner.z).cloned() {
+            tag.shift_remove("pairlead".as_bytes());
+            tag.shift_remove("pairx".as_bytes());
+            tag.shift_remove("pairz".as_bytes());
+            level.set_block_entity(dimension, partner.x, partner.y, partner.z, nbtx::Value::Compound(tag));
+        }
+        changed.write(BlockEntityChangedMessage {
+            dimension_id: dimension,
+            position: partner,
+        });
 
         for stack in dropped {
             spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), position.as_vec3() + Vec3::splat(0.5), dimension);
@@ -701,82 +471,10 @@ pub fn drop_broken_containers(params: DropBrokenContainersParams) {
     }
 }
 
-pub fn persist_containers(
-    mut store: ResMut<ContainerStore>,
-    mut level: ResMut<Level>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    viewers: Query<(Entity, &OpenContainer)>,
-    mut sessions: Query<&mut Session>,
-    mut enders: Query<&mut EnderChest>,
-) {
-    let changes = std::mem::take(&mut store.changed);
-    for (index, &(key, by)) in changes.iter().enumerate() {
-        if changes[..index].iter().any(|&(earlier, earlier_by)| earlier == key && earlier_by == by) {
-            continue;
-        }
-        let Some(inventory) = store.chests.get(&key) else { continue };
-
-        match key {
-            ContainerKey::Block(dimension, position) => {
-                let Some(resolved) = resolve_container(&level, &blocks, dimension, position).filter(|resolved| resolved.lead == position) else {
-                    continue;
-                };
-                let pair = resolved.follower.map(|partner| ChestPair { lead: true, partner });
-                if let Some(target) = level.dimension_mut(dimension) {
-                    target.set_block_entity(position.x, position.y, position.z, container_to_nbt(resolved.kind, position, pair, inventory, &items, &blocks));
-                }
-            }
-            ContainerKey::Ender(owner) => {
-                if let Ok(mut chest) = enders.get_mut(owner) {
-                    chest.0 = inventory.clone();
-                }
-            }
-        }
-
-        for (viewer, open) in &viewers {
-            if open.key() != key || viewer == by {
-                continue;
-            }
-            if let Ok(mut session) = sessions.get_mut(viewer) {
-                send_inventory(&mut session, inventory, open.window, ContainerEnumName::LevelEntityContainer);
-            }
-        }
-    }
-
-    store.chests.retain(|key, _| viewers.iter().any(|(_, open)| open.key() == *key));
-}
-
-pub fn broadcast_block_events(mut reader: MessageReader<BlockEventMessage>, mut sessions: Query<(&mut Session, &ChunkView)>) {
-    for message in reader.read() {
-        for (mut session, view) in &mut sessions {
-            if session.get_state() != SessionState::Play || view.dimension != message.dimension_id {
-                continue;
-            }
-
-            session.send(BedrockProtocol::BlockEventPacket(
-                BlockEventPacket {
-                    block_position: NetworkBlockPosition {
-                        x: message.position.x,
-                        y: message.position.y,
-                        z: message.position.z,
-                    },
-                    event_type: message.event_type,
-                    event_value: message.value,
-                }
-                .into(),
-            ));
-        }
-    }
-}
-
 pub fn broadcast_block_entities(mut reader: MessageReader<BlockEntityChangedMessage>, level: Res<Level>, mut sessions: Query<(&mut Session, &ChunkView)>) {
     for message in reader.read() {
         let position = message.position;
-        let Some(nbtx::Value::Compound(tag)) = level
-            .dimension(message.dimension_id)
-            .and_then(|dimension| dimension.get_block_entity(position.x, position.y, position.z))
-        else {
+        let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(message.dimension_id, position.x, position.y, position.z) else {
             continue;
         };
         let actor_data_tags: HashMap<String, nbtx::Value> = tag
@@ -804,57 +502,66 @@ pub fn broadcast_block_entities(mut reader: MessageReader<BlockEntityChangedMess
     }
 }
 
-fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, position: IVec3, facing: &str, changed: &mut MessageWriter<BlockEntityChangedMessage>) {
+fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, placed_block: i32, position: IVec3, facing: &str) -> Option<IVec3> {
     let neighbour = pair_sides(facing).into_iter().map(|side| position + side).find(|&candidate| {
         let same_facing = level
             .get_block(dimension, candidate.x, candidate.y, candidate.z, 0)
-            .is_some_and(|block| container_kind(blocks, block) == Some(kind) && facing_of(blocks, block).as_deref() == Some(facing));
+            .is_some_and(|block| ContainerKind::of(blocks, block) == Some(kind) && facing_of(blocks, block).as_deref() == Some(facing));
         same_facing && pair_at(level, dimension, candidate).is_none()
-    });
-    let Some(neighbour) = neighbour else { return };
-    let Some(target) = level.dimension_mut(dimension) else { return };
+    })?;
+    let neighbour_block = level.get_block(dimension, neighbour.x, neighbour.y, neighbour.z, 0)?;
 
-    let mut lead_tag = match target.get_block_entity(neighbour.x, neighbour.y, neighbour.z) {
+    let mut lead_tag = match level.get_block_entity(dimension, neighbour.x, neighbour.y, neighbour.z) {
         Some(nbtx::Value::Compound(tag)) => tag.clone(),
-        _ => {
-            let mut tag = container_tag(kind, neighbour);
-            tag.insert("Items".into(), slots_to_nbt(&[]));
-            tag
-        }
+        _ => fresh_tag(blocks, neighbour_block, neighbour)?,
     };
     insert_pair(&mut lead_tag, ChestPair { lead: true, partner: position });
-    let mut follower_tag = container_tag(kind, position);
-    follower_tag.insert("Items".into(), slots_to_nbt(&[]));
+    let mut follower_tag = fresh_tag(blocks, placed_block, position)?;
     insert_pair(&mut follower_tag, ChestPair { lead: false, partner: neighbour });
-    target.set_block_entity(neighbour.x, neighbour.y, neighbour.z, nbtx::Value::Compound(lead_tag));
-    target.set_block_entity(position.x, position.y, position.z, nbtx::Value::Compound(follower_tag));
-
-    for position in [neighbour, position] {
-        changed.write(BlockEntityChangedMessage { dimension_id: dimension, position });
-    }
+    level.set_block_entity(dimension, neighbour.x, neighbour.y, neighbour.z, nbtx::Value::Compound(lead_tag));
+    level.set_block_entity(dimension, position.x, position.y, position.z, nbtx::Value::Compound(follower_tag));
+    Some(neighbour)
 }
 
-pub fn complete_container_placement(
+pub fn orient_placed_containers(
     mut reader: MessageReader<BlockPlaceMessage>,
     players: Query<(&Transform, &DimensionId)>,
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
     mut block_writer: MessageWriter<BlockUpdatedMessage>,
-    mut changed: MessageWriter<BlockEntityChangedMessage>,
 ) {
     for message in reader.read() {
-        let Some(kind) = container_kind(&blocks, message.block_id) else { continue };
+        let Some(kind) = ContainerKind::of(&blocks, message.block_id) else { continue };
         let Ok((transform, dimension)) = players.get(message.entity) else { continue };
         let (dimension, position) = (dimension.0, message.position);
-        let (pitch, yaw) = (transform.rotation.x, transform.rotation.y);
-
-        if let Some(oriented) = oriented_block(&blocks, message.block_id, kind, pitch, yaw)
+        if let Some(oriented) = oriented_block(&blocks, message.block_id, kind, transform.rotation.x, transform.rotation.y)
             && level.get_block(dimension, position.x, position.y, position.z, 0) == Some(message.block_id)
         {
             level.set_block_keeping_entity(dimension, position.x, position.y, position.z, 0, oriented, &mut block_writer);
         }
-        if kind.pairs() {
-            try_pair(&mut level, &blocks, dimension, kind, position, chest_facing(yaw), &mut changed);
+    }
+}
+
+pub fn pair_placed_containers(
+    mut reader: MessageReader<BlockPlaceMessage>,
+    players: Query<(&Transform, &DimensionId)>,
+    mut level: ResMut<Level>,
+    blocks: Res<BlockRegistry>,
+    mut store: ResMut<ActiveBlockEntities>,
+    mut changed: MessageWriter<BlockEntityChangedMessage>,
+) {
+    for message in reader.read() {
+        let Some(kind) = ContainerKind::of(&blocks, message.block_id).filter(|kind| kind.pairs()) else {
+            continue;
+        };
+        let Ok((transform, dimension)) = players.get(message.entity) else { continue };
+        let (dimension, position) = (dimension.0, message.position);
+        let Some(neighbour) = try_pair(&mut level, &blocks, dimension, kind, message.block_id, position, chest_facing(transform.rotation.y)) else {
+            continue;
+        };
+        for position in [neighbour, position] {
+            store.take(&BlockEntityKey::new(dimension, position));
+            changed.write(BlockEntityChangedMessage { dimension_id: dimension, position });
         }
     }
 }
@@ -863,40 +570,41 @@ pub struct ContainerPlugin;
 
 impl Plugin for ContainerPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ContainerStore>()
-            .add_message::<OpenContainerRequest>()
-            .add_message::<ContainerClosedMessage>()
-            .add_message::<BlockEventMessage>()
-            .add_message::<BlockEntityChangedMessage>()
-            .add_systems(
-                Tick,
-                (
-                    complete_container_placement.in_set(GameSet::World).after(crate::world::block::handle_block_actions),
-                    (
-                        persist_containers,
-                        drop_broken_containers,
-                        close_leaving_containers,
-                        close_unreachable_containers,
-                        open_containers,
-                        settle_closed_containers,
-                    )
-                        .chain()
-                        .in_set(GameSet::Actors),
-                    (broadcast_block_events, broadcast_block_entities).in_set(GameSet::Broadcast),
-                ),
-            );
+        app.init_resource::<BlockEntityBehaviors>()
+            .init_resource::<WindowBehaviors>()
+            .add_message::<BlockEntityChangedMessage>();
+        let behavior: Arc<dyn BlockEntityBehavior> = Arc::new(ChestBehavior);
+        let mut behaviors = app.world_mut().resource_mut::<BlockEntityBehaviors>();
+        for id in CHEST_ENTITY_IDS {
+            behaviors.register(id, behavior.clone());
+        }
+        app.world_mut().resource_mut::<WindowBehaviors>().register(WindowKind::Chest, Arc::new(ChestWindow));
+        app.add_systems(
+            Tick,
+            (
+                orient_placed_containers.in_set(GameSet::World).after(crate::world::block::handle_block_actions),
+                unpair_broken_chests.in_set(GameSet::Actors).before(BlockEntitySystems),
+                pair_placed_containers.in_set(GameSet::Actors).after(BlockEntitySystems).before(relay_window_updates),
+                broadcast_block_entities.in_set(GameSet::Broadcast),
+            ),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item::item_stack::ItemStack;
+    use crate::block::component::window_component::WindowComponent;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
 
-    fn chest(blocks: &BlockRegistry) -> ContainerKind {
-        ContainerKind::of(blocks, blocks.get_block_id("minecraft:chest").unwrap()).unwrap()
+    fn base_tag(blocks: &BlockRegistry, name: &str, position: IVec3) -> nbtx::Compound {
+        let block = blocks.get_block_id(name).unwrap();
+        blocks.component::<BlockEntityComponent>(block).unwrap().base_tag(position.x, position.y, position.z)
+    }
+
+    fn chest_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> Inventory {
+        container_from_nbt(nbt, CHEST_SIZE, items, level)
     }
 
     fn registries() -> (ItemRegistry, BlockRegistry) {
@@ -940,7 +648,7 @@ mod tests {
             },
         );
 
-        let nbt = container_to_nbt(chest(&blocks), IVec3::new(3, 70, -5), None, &inventory, &items, &blocks);
+        let nbt = container_to_nbt(base_tag(&blocks, "minecraft:chest", IVec3::new(3, 70, -5)), None, &inventory, &items, &blocks);
         let nbtx::Value::Compound(tag) = &nbt else { panic!("chest nbt is a compound") };
         assert_eq!(tag.get("id".as_bytes()), Some(&nbtx::Value::String("Chest".into())));
         assert_eq!(tag.get("x".as_bytes()), Some(&nbtx::Value::Int(3)));
@@ -959,7 +667,7 @@ mod tests {
         let mut inventory = Inventory::new(CHEST_SIZE);
         inventory.set(5, stack(&items, "minecraft:apple", 3));
 
-        let nbt = container_to_nbt(chest(&blocks), IVec3::new(1, 2, 3), None, &inventory, &items, &blocks);
+        let nbt = container_to_nbt(base_tag(&blocks, "minecraft:chest", IVec3::new(1, 2, 3)), None, &inventory, &items, &blocks);
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
 
@@ -982,7 +690,7 @@ mod tests {
     }
 
     fn kind_named(blocks: &BlockRegistry, name: &str) -> Option<ContainerKind> {
-        container_kind(blocks, blocks.get_block_id(name).unwrap())
+        ContainerKind::of(blocks, blocks.get_block_id(name).unwrap())
     }
 
     #[test]
@@ -997,13 +705,15 @@ mod tests {
         assert!(kind_named(&blocks, "minecraft:ender_chest").unwrap().is_personal());
         assert!(kind_named(&blocks, "minecraft:chest").unwrap().pairs());
         assert!(kind_named(&blocks, "minecraft:trapped_chest").unwrap().pairs());
-        assert!(kind_named(&blocks, "minecraft:barrel").unwrap().opens_by_state());
+        let opening = |name: &str| blocks.component::<WindowComponent>(blocks.get_block_id(name).unwrap()).unwrap().opening;
+        assert_eq!(opening("minecraft:barrel"), Some(OpeningFeedback::OpenBit));
+        assert_eq!(opening("minecraft:chest"), Some(OpeningFeedback::Lid));
     }
 
     #[test]
     fn block_entity_ids_follow_vanilla() {
         let (_, blocks) = registries();
-        let id = |name: &str| kind_named(&blocks, name).unwrap().block_entity_id();
+        let id = |name: &str| blocks.component::<BlockEntityComponent>(blocks.get_block_id(name).unwrap()).unwrap().id;
         assert_eq!(id("minecraft:chest"), "Chest");
         assert_eq!(id("minecraft:trapped_chest"), "Chest");
         assert_eq!(id("minecraft:barrel"), "Barrel");
@@ -1011,15 +721,29 @@ mod tests {
     }
 
     #[test]
-    fn pair_data_roundtrips_and_followers_store_no_items() {
+    fn paired_chests_each_store_their_own_slots() {
         let (items, blocks) = registries();
-        let mut inventory = Inventory::new(DOUBLE_CHEST_SIZE);
-        inventory.set(40, stack(&items, "minecraft:apple", 2));
+        let mut lead_inventory = Inventory::new(CHEST_SIZE);
+        lead_inventory.set(3, stack(&items, "minecraft:apple", 2));
+        let mut follower_inventory = Inventory::new(CHEST_SIZE);
+        follower_inventory.set(5, stack(&items, "minecraft:stone", 7));
         let lead_at = IVec3::new(0, 64, 0);
         let follower_at = IVec3::new(1, 64, 0);
 
-        let lead = container_to_nbt(chest(&blocks), lead_at, Some(ChestPair { lead: true, partner: follower_at }), &inventory, &items, &blocks);
-        let follower = container_to_nbt(chest(&blocks), follower_at, Some(ChestPair { lead: false, partner: lead_at }), &inventory, &items, &blocks);
+        let lead = container_to_nbt(
+            base_tag(&blocks, "minecraft:chest", lead_at),
+            Some(ChestPair { lead: true, partner: follower_at }),
+            &lead_inventory,
+            &items,
+            &blocks,
+        );
+        let follower = container_to_nbt(
+            base_tag(&blocks, "minecraft:chest", follower_at),
+            Some(ChestPair { lead: false, partner: lead_at }),
+            &follower_inventory,
+            &items,
+            &blocks,
+        );
 
         assert_eq!(chest_pair(&lead), Some(ChestPair { lead: true, partner: follower_at }));
         assert_eq!(chest_pair(&follower), Some(ChestPair { lead: false, partner: lead_at }));
@@ -1028,28 +752,8 @@ mod tests {
         assert_eq!(tag.get("pairx".as_bytes()), Some(&nbtx::Value::Int(1)));
         assert_eq!(tag.get("pairz".as_bytes()), Some(&nbtx::Value::Int(0)));
         let level = Level::in_memory("test", 0);
-        assert_eq!(container_from_nbt(&lead, DOUBLE_CHEST_SIZE, &items, &level).slots(), inventory.slots());
-        assert!(container_from_nbt(&follower, DOUBLE_CHEST_SIZE, &items, &level).slots().iter().all(ItemStack::is_empty));
-    }
-
-    #[test]
-    fn merging_and_splitting_keep_each_half_with_its_owner() {
-        let (items, _) = registries();
-        let mut lead = Inventory::new(CHEST_SIZE);
-        lead.set(3, stack(&items, "minecraft:apple", 4));
-        let mut double = merge_into_double(&lead);
-        double.set(30, stack(&items, "minecraft:stone", 9));
-
-        let (dropped, survivor) = split_double(&double, true);
-        assert_eq!(dropped.len(), 1);
-        assert_eq!(dropped[0].count, 4);
-        assert_eq!(survivor.size(), CHEST_SIZE);
-        assert_eq!(survivor.get(3).unwrap().count, 9);
-
-        let (dropped, survivor) = split_double(&double, false);
-        assert_eq!(dropped.len(), 1);
-        assert_eq!(dropped[0].count, 9);
-        assert_eq!(survivor.get(3).unwrap().count, 4);
+        assert_eq!(container_from_nbt(&lead, CHEST_SIZE, &items, &level).slots(), lead_inventory.slots());
+        assert_eq!(container_from_nbt(&follower, CHEST_SIZE, &items, &level).slots(), follower_inventory.slots());
     }
 
     #[test]
@@ -1060,8 +764,8 @@ mod tests {
         assert_eq!(chest_facing(270.0), "west");
         assert_eq!(pair_sides("north"), [IVec3::X, IVec3::NEG_X]);
         assert_eq!(pair_sides("south"), [IVec3::X, IVec3::NEG_X]);
-        assert_eq!(pair_sides("east"), [IVec3::Z, IVec3::NEG_Z]);
-        assert_eq!(pair_sides("west"), [IVec3::Z, IVec3::NEG_Z]);
+        assert_eq!(pair_sides("east"), [IVec3::NEG_Z, IVec3::Z]);
+        assert_eq!(pair_sides("west"), [IVec3::NEG_Z, IVec3::Z]);
     }
 
     #[test]
@@ -1079,16 +783,16 @@ mod tests {
         let (_, blocks) = registries();
         for name in ["minecraft:chest", "minecraft:trapped_chest", "minecraft:ender_chest"] {
             let block = blocks.get_block_id(name).unwrap();
-            let kind = container_kind(&blocks, block).unwrap();
+            let kind = ContainerKind::of(&blocks, block).unwrap();
             for yaw in [0.0, 90.0, 180.0, 270.0] {
                 let id = oriented_block(&blocks, block, kind, 0.0, yaw).expect("oriented block");
-                assert_eq!(container_kind(&blocks, id).map(ContainerKind::block_entity_id), Some(kind.block_entity_id()));
+                assert_eq!(ContainerKind::of(&blocks, id), Some(kind));
                 assert_eq!(facing_of(&blocks, id).as_deref(), Some(chest_facing(yaw)));
             }
         }
         let block = blocks.get_block_id("minecraft:barrel").unwrap();
-        let barrel = oriented_block(&blocks, block, container_kind(&blocks, block).unwrap(), 80.0, 0.0).expect("barrel");
-        assert!(container_kind(&blocks, barrel).is_some_and(ContainerKind::opens_by_state));
+        let barrel = oriented_block(&blocks, block, ContainerKind::of(&blocks, block).unwrap(), 80.0, 0.0).expect("barrel");
+        assert_eq!(ContainerKind::of(&blocks, barrel), ContainerKind::of(&blocks, block));
     }
 
     #[test]
@@ -1099,5 +803,187 @@ mod tests {
         assert!(!adjacent(origin, IVec3::new(1, 64, 1)));
         assert!(!adjacent(origin, IVec3::new(0, 65, 0)));
         assert!(!adjacent(origin, IVec3::new(2, 64, 0)));
+    }
+
+    const LEAD: IVec3 = IVec3::new(4, 10, 4);
+    const FOLLOWER: IVec3 = IVec3::new(5, 10, 4);
+
+    fn paired_level(blocks: &BlockRegistry) -> Level {
+        let mut level = crate::world::block::tests::flat_level(blocks);
+        let chest = oriented_block(
+            blocks,
+            blocks.get_block_id("minecraft:chest").unwrap(),
+            ContainerKind::of(blocks, blocks.get_block_id("minecraft:chest").unwrap()).unwrap(),
+            0.0,
+            0.0,
+        )
+        .unwrap();
+        for position in [LEAD, FOLLOWER] {
+            assert!(level.dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, chest));
+        }
+        for (position, pair) in [(LEAD, ChestPair { lead: true, partner: FOLLOWER }), (FOLLOWER, ChestPair { lead: false, partner: LEAD })] {
+            let mut tag = fresh_tag(blocks, chest, position).unwrap();
+            insert_pair(&mut tag, pair);
+            level.set_block_entity(0, position.x, position.y, position.z, nbtx::Value::Compound(tag));
+        }
+        level
+    }
+
+    #[test]
+    fn the_chest_window_resolves_pairs_to_the_lead_and_ender_chests_to_their_owner() {
+        let (_, blocks) = registries();
+        let level = paired_level(&blocks);
+        let mut world = World::new();
+        let viewer = world.spawn_empty().id();
+        let key = |position| BlockEntityKey::new(0, position);
+
+        for clicked in [LEAD, FOLLOWER] {
+            assert_eq!(ChestWindow.resolve(&level, &blocks, 0, clicked, viewer), Some(WindowSource::paired(key(LEAD), key(FOLLOWER))));
+        }
+
+        let ender = blocks.get_block_id("minecraft:ender_chest").unwrap();
+        let mut level = level;
+        let spot = IVec3::new(8, 10, 8);
+        assert!(level.dimension_mut(0).unwrap().set_block(spot.x, spot.y, spot.z, 0, ender));
+        assert_eq!(ChestWindow.resolve(&level, &blocks, 0, spot, viewer), Some(WindowSource::Player { owner: viewer, anchor: key(spot) }));
+    }
+
+    #[test]
+    fn each_half_of_a_pair_owns_its_own_slots() {
+        let (items, blocks) = registries();
+        let level = paired_level(&blocks);
+        let chest = level.get_block(0, LEAD.x, LEAD.y, LEAD.z, 0).unwrap();
+        let size_at = |position: IVec3| {
+            let ctx = BlockEntityContext {
+                blocks: &blocks,
+                items: &items,
+                level: &level,
+                dimension: 0,
+                position,
+                block_id: chest,
+            };
+            ChestBehavior.create(level.get_block_entity(0, position.x, position.y, position.z), &ctx).inventory().unwrap().size()
+        };
+        assert_eq!(size_at(LEAD), CHEST_SIZE);
+        assert_eq!(size_at(FOLLOWER), CHEST_SIZE);
+    }
+
+    #[test]
+    fn opening_a_double_chest_lifts_both_lids_and_closing_lowers_them() {
+        let (_, blocks) = registries();
+        let level = paired_level(&blocks);
+        let key = |position| BlockEntityKey::new(0, position);
+        let open = crate::world::window::OpenWindow {
+            source: WindowSource::paired(key(LEAD), key(FOLLOWER)),
+            window: CONTAINER_WINDOW,
+            kind: WindowKind::Chest,
+        };
+        let ctx = WindowHookContext {
+            level: &level,
+            blocks: &blocks,
+            open: &open,
+            opening: Some(OpeningFeedback::Lid),
+        };
+        let event = |position, value| WindowEffect::BlockEvent {
+            at: key(position),
+            event: LID_EVENT,
+            value,
+        };
+        assert_eq!(ChestWindow.on_open(&ctx), vec![event(LEAD, 1), event(FOLLOWER, 1)]);
+        assert_eq!(ChestWindow.on_close(&ctx), vec![event(LEAD, 0), event(FOLLOWER, 0)]);
+    }
+
+    #[test]
+    fn barrels_swap_their_open_bit_through_the_hook() {
+        let (_, blocks) = registries();
+        let mut level = crate::world::block::tests::flat_level(&blocks);
+        let barrel = blocks.get_block_id("minecraft:barrel").unwrap();
+        let closed = oriented_block(&blocks, barrel, ContainerKind::of(&blocks, barrel).unwrap(), 0.0, 0.0).unwrap();
+        let spot = IVec3::new(8, 10, 8);
+        assert!(level.dimension_mut(0).unwrap().set_block(spot.x, spot.y, spot.z, 0, closed));
+        let at = BlockEntityKey::new(0, spot);
+        let open = crate::world::window::OpenWindow {
+            source: WindowSource::Block(at),
+            window: CONTAINER_WINDOW,
+            kind: WindowKind::Chest,
+        };
+        let ctx = WindowHookContext {
+            level: &level,
+            blocks: &blocks,
+            open: &open,
+            opening: Some(OpeningFeedback::OpenBit),
+        };
+        let [WindowEffect::ReplaceBlock { block: opened, .. }] = ChestWindow.on_open(&ctx)[..] else {
+            panic!("one replacement")
+        };
+        assert_ne!(opened, closed);
+        assert!(ChestWindow.on_close(&ctx).is_empty());
+    }
+
+    #[test]
+    fn loot_table_and_seed_survive_a_chest_state_round_trip() {
+        let (items, blocks) = registries();
+        let mut level = crate::world::block::tests::flat_level(&blocks);
+        let chest = blocks.get_block_id("minecraft:chest").unwrap();
+        let position = IVec3::new(4, 10, 4);
+        assert!(level.dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, chest));
+
+        let mut tag = base_tag(&blocks, "minecraft:chest", position);
+        tag.insert("LootTable".into(), nbtx::Value::String("minecraft:chests/igloo_chest".into()));
+        tag.insert("LootTableSeed".into(), nbtx::Value::Int(42));
+        tag.insert("Items".into(), slots_to_nbt(&[]));
+        let nbt = nbtx::Value::Compound(tag);
+
+        let ctx = BlockEntityContext {
+            blocks: &blocks,
+            items: &items,
+            level: &level,
+            dimension: 0,
+            position,
+            block_id: chest,
+        };
+        let saved = ChestBehavior.create(Some(&nbt), &ctx).to_nbt(&ctx);
+        let nbtx::Value::Compound(tag) = &saved else { panic!("compound") };
+        assert_eq!(tag.get("LootTable".as_bytes()), Some(&nbtx::Value::String("minecraft:chests/igloo_chest".into())));
+        assert_eq!(tag.get("LootTableSeed".as_bytes()), Some(&nbtx::Value::Int(42)));
+
+        let plain = ChestBehavior.create(None, &ctx).to_nbt(&ctx);
+        let nbtx::Value::Compound(tag) = &plain else { panic!("compound") };
+        assert!(tag.get("LootTable".as_bytes()).is_none());
+        assert!(tag.get("LootTableSeed".as_bytes()).is_none());
+    }
+
+    #[test]
+    fn the_paired_window_joins_and_splits_the_two_halves() {
+        let (items, blocks) = registries();
+        let level = paired_level(&blocks);
+        let mut behaviors = BlockEntityBehaviors::default();
+        behaviors.register("Chest", Arc::new(ChestBehavior));
+        let env = crate::world::block_entity::BlockEntityEnv {
+            blocks: &blocks,
+            items: &items,
+            level: &level,
+            behaviors: &behaviors,
+        };
+        let mut store = ActiveBlockEntities::default();
+        let lead = BlockEntityKey::new(0, LEAD);
+        let follower = BlockEntityKey::new(0, FOLLOWER);
+        assert!(store.activate(env, lead));
+        assert!(store.activate(env, follower));
+        store.inventory_mut(&lead).unwrap().set(2, stack(&items, "minecraft:apple", 3));
+        store.inventory_mut(&follower).unwrap().set(4, stack(&items, "minecraft:stone", 5));
+
+        let source = WindowSource::paired(lead, follower);
+        let joined = crate::world::window::window_inventory(&source, &store, None).unwrap();
+        assert_eq!(joined.size(), DOUBLE_CHEST_SIZE);
+        assert_eq!(joined.get(2).unwrap().id, items.get("minecraft:apple").unwrap());
+        assert_eq!(joined.get(CHEST_SIZE + 4).unwrap().id, items.get("minecraft:stone").unwrap());
+
+        let mut edited = joined;
+        edited.set(0, stack(&items, "minecraft:dirt", 1));
+        edited.set(CHEST_SIZE + 4, stack(&items, "minecraft:coal", 2));
+        crate::world::window::commit_window_inventory(&source, &mut store, None, edited);
+        assert_eq!(store.inventory(&lead).unwrap().get(0).unwrap().id, items.get("minecraft:dirt").unwrap());
+        assert_eq!(store.inventory(&follower).unwrap().get(4).unwrap().id, items.get("minecraft:coal").unwrap());
     }
 }
