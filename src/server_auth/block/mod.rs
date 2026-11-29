@@ -36,6 +36,8 @@ use tracing::{debug, warn};
 pub mod breaking;
 
 #[cfg(test)]
+mod inventory_sync_tests;
+#[cfg(test)]
 mod placement_tests;
 
 pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};

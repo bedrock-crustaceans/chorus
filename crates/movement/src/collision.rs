@@ -38,8 +38,11 @@ pub fn fits(world: &dyn CollisionWorld, bounds: Bounds, position: Vec3) -> bool 
     for x in from.x..=to.x {
         for y in from.y..=to.y {
             for z in from.z..=to.z {
-                let Some((block_min, block_max)) = world.collision_box(IVec3::new(x, y, z)) else { continue };
-                if (0..3).all(|axis| min[axis] < block_max[axis] && max[axis] > block_min[axis]) {
+                let mut blocked = false;
+                world.collision_boxes(IVec3::new(x, y, z), &mut |block_min, block_max| {
+                    blocked |= (0..3).all(|axis| min[axis] < block_max[axis] && max[axis] > block_min[axis]);
+                });
+                if blocked {
                     return false;
                 }
             }
@@ -110,16 +113,17 @@ fn sweep_axis(world: &dyn CollisionWorld, min: Vec3, max: Vec3, axis: usize, del
     for x in from.x..=to.x {
         for y in from.y..=to.y {
             for z in from.z..=to.z {
-                let Some((block_min, block_max)) = world.collision_box(IVec3::new(x, y, z)) else { continue };
-                let overlaps = (0..3).filter(|&other| other != axis).all(|other| min[other] < block_max[other] && max[other] > block_min[other]);
-                if !overlaps {
-                    continue;
-                }
-                if delta > 0.0 && block_min[axis] >= max[axis] {
-                    allowed = allowed.min(block_min[axis] - max[axis]);
-                } else if delta < 0.0 && block_max[axis] <= min[axis] {
-                    allowed = allowed.max(block_max[axis] - min[axis]);
-                }
+                world.collision_boxes(IVec3::new(x, y, z), &mut |block_min, block_max| {
+                    let overlaps = (0..3).filter(|&other| other != axis).all(|other| min[other] < block_max[other] && max[other] > block_min[other]);
+                    if !overlaps {
+                        return;
+                    }
+                    if delta > 0.0 && block_min[axis] >= max[axis] {
+                        allowed = allowed.min(block_min[axis] - max[axis]);
+                    } else if delta < 0.0 && block_max[axis] <= min[axis] {
+                        allowed = allowed.max(block_max[axis] - min[axis]);
+                    }
+                });
             }
         }
     }

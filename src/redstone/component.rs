@@ -321,9 +321,18 @@ fn cardinal(states: &States) -> Option<BlockFace> {
 fn torch_mount(name: &str) -> Option<BlockFace> {
     match name {
         "top" => Some(BlockFace::Down),
-        "unknown" => None,
+        "unknown" => Some(BlockFace::Down),
         other => BlockFace::from_name(other),
     }
+}
+
+pub(crate) fn is_unplaced_torch(states: &States) -> bool {
+    text(states, "torch_facing_direction") == Some("unknown")
+}
+
+fn piston_arm_direction(state: i32) -> Option<BlockFace> {
+    let face = BlockFace::from_index(usize::try_from(state).ok()?).ok()?;
+    Some(if face.is_horizontal() { face.get_opposite() } else { face })
 }
 
 impl Component {
@@ -374,11 +383,11 @@ impl Component {
                 power: number(states, "redstone_signal")? as u8,
             }),
             RedstoneDevice::Piston { sticky } => Component::Piston(Piston {
-                facing: BlockFace::from_index(number(states, "facing_direction")? as usize).ok()?,
+                facing: piston_arm_direction(number(states, "facing_direction")?)?,
                 sticky,
             }),
             RedstoneDevice::PistonArm { sticky } => Component::PistonArm(PistonArm {
-                facing: BlockFace::from_index(number(states, "facing_direction")? as usize).ok()?,
+                facing: piston_arm_direction(number(states, "facing_direction")?)?,
                 sticky,
             }),
             RedstoneDevice::Hopper => Component::Hopper(Hopper {

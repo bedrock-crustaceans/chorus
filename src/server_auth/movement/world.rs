@@ -1,6 +1,7 @@
 use crate::block::component::bounce_component::BounceComponent;
 use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
+use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::component::friction_component::FrictionComponent;
 use crate::block::component::velocity_scale_component::VelocityScaleComponent;
@@ -24,10 +25,34 @@ impl CollisionWorld for LevelCollision<'_> {
             return None;
         }
         let origin = block.as_vec3();
+        if let Some(volumes) = self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxesComponent>()) {
+            return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
+        }
         match self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
             Some(collision) if !collision.enabled => None,
             Some(collision) => Some((origin + collision.origin, origin + collision.origin + collision.size)),
             None => Some((origin, origin + Vec3::ONE)),
+        }
+    }
+
+    fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        let volumes = self
+            .level
+            .get_block(self.dimension, block.x, block.y, block.z, 0)
+            .and_then(|id| self.blocks.get_components(id))
+            .and_then(|components| components.get::<CollisionBoxesComponent>());
+        match volumes {
+            Some(volumes) => {
+                let origin = block.as_vec3();
+                for volume in volumes.volumes {
+                    visit(origin + volume.origin, origin + volume.origin + volume.size);
+                }
+            }
+            None => {
+                if let Some((min, max)) = self.collision_box(block) {
+                    visit(min, max);
+                }
+            }
         }
     }
 

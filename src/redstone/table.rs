@@ -112,8 +112,10 @@ impl RedstoneBlocks {
             let device = registry.component::<RedstoneComponent>(block_id).map(|component| component.device);
             if let Some(component) = device.and_then(|device| Component::decode(block_id, device, permutation.get_states())) {
                 table.components.insert(block_id, component);
-                table.ids.entry(component).or_insert(block_id);
-                table.variants.entry(component).or_default().push(block_id);
+                if !super::component::is_unplaced_torch(permutation.get_states()) {
+                    table.ids.entry(component).or_insert(block_id);
+                    table.variants.entry(component).or_default().push(block_id);
+                }
                 if matches!(
                     component,
                     Component::Door(_) | Component::Trapdoor(_) | Component::Gate(_) | Component::Bulb(_) | Component::Bell(_) | Component::Rail(_) | Component::Tripwire(_) | Component::Hook(_)
@@ -364,5 +366,20 @@ mod tests {
         assert!(matches!(table.component(id(block_id::STONE_BUTTON)), Some(Component::Button(_))));
         assert!(matches!(table.component(id(block_id::UNPOWERED_REPEATER)), Some(Component::Repeater(_))));
         assert!(table.component(id(block_id::STONE)).is_none());
+    }
+
+    #[test]
+    fn a_torch_in_its_default_state_is_a_floor_torch_and_never_the_written_variant() {
+        let registry = registry();
+        let table = RedstoneBlocks::from_registry(&registry);
+        let id = |identifier: &str| registry.get_block_id(identifier).unwrap();
+        let floor = crate::redstone::component::Torch {
+            lit: true,
+            mount: crate::core::math::enums::block_face::BlockFace::Down,
+        };
+        assert_eq!(table.component(id(block_id::REDSTONE_TORCH)), Some(Component::Torch(floor)));
+        let written = table.id_of(Component::Torch(floor)).unwrap();
+        assert_ne!(written, id(block_id::REDSTONE_TORCH));
+        assert_eq!(table.component(written), Some(Component::Torch(floor)));
     }
 }

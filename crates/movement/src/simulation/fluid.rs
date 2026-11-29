@@ -17,10 +17,14 @@ pub(super) fn step_water(parameters: &MovementParameters, state: &mut MovementSt
         velocity.y -= fluid.sink_speed;
     }
     velocity.y -= fluid.water_gravity;
-    velocity *= fluid.water_drag;
 
     let collision = sweep(parameters, state, world, velocity, false);
-    commit(state, input, &collision, collision.velocity, MovementMedium::Water)
+    let horizontal_drag = if state.sprinting { fluid.sprint_drag } else { fluid.water_drag };
+    let mut velocity = collision.velocity;
+    velocity.x *= horizontal_drag;
+    velocity.z *= horizontal_drag;
+    velocity.y *= fluid.water_drag;
+    commit(state, input, &collision, velocity, MovementMedium::Water)
 }
 
 pub(super) fn step_lava(parameters: &MovementParameters, state: &mut MovementState, input: &MovementInput, world: &dyn CollisionWorld) -> MovementOutput {

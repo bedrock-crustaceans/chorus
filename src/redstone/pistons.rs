@@ -152,7 +152,7 @@ fn should_extend(grid: &Grid, position: IVec3, facing: BlockFace) -> bool {
 pub fn evaluate(grid: &Grid, position: IVec3, piston: Piston, fx: &mut Effects) {
     let state = stored(grid, position).state;
     let wanted = should_extend(grid, position, piston.facing);
-    let settled_wrong = (state == STATE_RETRACTED && wanted) || (state == STATE_EXTENDED && !wanted);
+    let settled_wrong = (state == STATE_RETRACTED && wanted) || (state == STATE_EXTENDED && (!wanted || !has_arm(grid, position, piston)));
     if settled_wrong {
         fx.schedule(position, PISTON_DELAY);
     }
@@ -163,11 +163,21 @@ pub fn tick(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Eff
     let wanted = should_extend(grid, position, piston.facing);
     match current.state {
         STATE_RETRACTED if wanted => extend(grid, position, piston, now, fx),
+        STATE_EXTENDED if !has_arm(grid, position, piston) => fx.store_entity(position, at_rest(position, piston.sticky, false)),
         STATE_EXTENDED if !wanted => retract(grid, position, piston, now, fx),
         STATE_EXTENDING | STATE_RETRACTING if now >= current.finish_at => finish(position, piston, current, fx),
         STATE_EXTENDING | STATE_RETRACTING => fx.schedule(position, current.finish_at - now),
         _ => {}
     }
+}
+
+fn has_arm(grid: &Grid, position: IVec3, piston: Piston) -> bool {
+    matches!(grid.component(piston.facing.step(position)), Some(Component::PistonArm(arm)) if arm.facing == piston.facing && arm.sticky == piston.sticky)
+}
+
+pub fn base_of_arm(grid: &Grid, position: IVec3, arm: PistonArm) -> Option<IVec3> {
+    let base = arm.facing.get_opposite().step(position);
+    matches!(grid.component(base), Some(Component::Piston(piston)) if piston.facing == arm.facing && piston.sticky == arm.sticky).then_some(base)
 }
 
 pub fn evaluate_arm(grid: &Grid, position: IVec3, arm: PistonArm, fx: &mut Effects) {

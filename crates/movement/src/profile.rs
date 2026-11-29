@@ -54,6 +54,7 @@ pub mod vanilla {
             },
             fluid: FluidParameters {
                 water_drag: 0.8,
+                sprint_drag: 0.9,
                 water_gravity: 0.005,
                 swim_up_speed: 0.04,
                 sink_speed: 0.04,

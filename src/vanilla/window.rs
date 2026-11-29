@@ -1,4 +1,3 @@
-use crate::entity::components::actor_id::ActorId;
 use crate::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
@@ -10,6 +9,7 @@ use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::window::{BlockEventMessage, CraftingGridChangedMessage, WindowBehaviors, WindowForceClosedMessage, WindowOpenedMessage, WindowRefreshMessage, WindowTarget, window_inventory};
 use crate::world::workbench::WorkbenchOpenedMessage;
+use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::{BlockActorDataPacket, BlockEventPacket, ContainerOpenPacket};
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v685::packets::ContainerClosePacket;
@@ -20,6 +20,20 @@ use bevy_ecs::prelude::{Query, Res};
 use glam::IVec3;
 use std::collections::HashMap;
 
+const BLOCK_CONTAINER_ACTOR: i64 = -1;
+
+fn block_container_open(container_id: ContainerID, container_type: ContainerType, position: IVec3) -> BedrockProtocol {
+    BedrockProtocol::ContainerOpenPacket(
+        ContainerOpenPacket {
+            container_id,
+            container_type,
+            position: block_position(position),
+            target_actor_id: ActorUniqueID(BLOCK_CONTAINER_ACTOR),
+        }
+        .into(),
+    )
+}
+
 fn block_position(position: IVec3) -> NetworkBlockPosition {
     NetworkBlockPosition {
         x: position.x,
@@ -28,14 +42,9 @@ fn block_position(position: IVec3) -> NetworkBlockPosition {
     }
 }
 
-pub fn send_window_opened(
-    mut reader: MessageReader<WindowOpenedMessage>,
-    windows: Res<WindowBehaviors>,
-    store: Res<ActiveBlockEntities>,
-    mut players: Query<(&mut Session, &ActorId, Option<&EnderChest>)>,
-) {
+pub fn send_window_opened(mut reader: MessageReader<WindowOpenedMessage>, windows: Res<WindowBehaviors>, store: Res<ActiveBlockEntities>, mut players: Query<(&mut Session, Option<&EnderChest>)>) {
     for message in reader.read() {
-        let Ok((mut session, actor, ender)) = players.get_mut(message.entity) else {
+        let Ok((mut session, ender)) = players.get_mut(message.entity) else {
             continue;
         };
         let open = message.open;
@@ -46,15 +55,7 @@ pub fn send_window_opened(
             continue;
         };
         let anchor = open.key();
-        session.send(BedrockProtocol::ContainerOpenPacket(
-            ContainerOpenPacket {
-                container_id: open.window,
-                container_type: behavior.container_type(),
-                position: block_position(anchor.position),
-                target_actor_id: ActorUniqueID(actor.unique_id),
-            }
-            .into(),
-        ));
+        session.send(block_container_open(open.window, behavior.container_type(), anchor.position));
         for packet in behavior.slot_packets(open.window, &inventory) {
             session.send(packet);
         }
@@ -66,20 +67,12 @@ pub fn send_window_opened(
     }
 }
 
-pub fn send_workbench_opened(mut reader: MessageReader<WorkbenchOpenedMessage>, mut players: Query<(&mut Session, &ActorId)>) {
+pub fn send_workbench_opened(mut reader: MessageReader<WorkbenchOpenedMessage>, mut players: Query<&mut Session>) {
     for message in reader.read() {
-        let Ok((mut session, actor)) = players.get_mut(message.entity) else {
+        let Ok(mut session) = players.get_mut(message.entity) else {
             continue;
         };
-        session.send(BedrockProtocol::ContainerOpenPacket(
-            ContainerOpenPacket {
-                container_id: message.open.window,
-                container_type: ContainerType::Workbench,
-                position: block_position(message.open.position),
-                target_actor_id: ActorUniqueID(actor.unique_id),
-            }
-            .into(),
-        ));
+        session.send(block_container_open(message.open.window, ContainerType::Workbench, message.open.position));
     }
 }
 
@@ -180,6 +173,28 @@ pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChangedMessag
                 }
                 .into(),
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_containers_open_without_a_target_actor() {
+        for container_type in [
+            ContainerType::Container,
+            ContainerType::Dispenser,
+            ContainerType::Dropper,
+            ContainerType::Hopper,
+            ContainerType::Workbench,
+        ] {
+            let BedrockProtocol::ContainerOpenPacket(packet) = block_container_open(ContainerID::FIRST, container_type, IVec3::new(1, 2, 3)) else {
+                panic!("expected a container open packet");
+            };
+            assert_eq!(packet.target_actor_id.0, -1);
+            assert_eq!((packet.position.x, packet.position.y, packet.position.z), (1, 2, 3));
         }
     }
 }

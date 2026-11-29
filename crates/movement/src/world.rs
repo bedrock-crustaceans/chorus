@@ -29,5 +29,10 @@ impl BlockProperties {
 
 pub trait CollisionWorld: Send + Sync {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)>;
+    fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        if let Some((min, max)) = self.collision_box(block) {
+            visit(min, max);
+        }
+    }
     fn properties(&self, block: IVec3) -> BlockProperties;
 }

@@ -81,6 +81,7 @@ pub struct FlightParameters {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FluidParameters {
     pub water_drag: f32,
+    pub sprint_drag: f32,
     pub water_gravity: f32,
     pub swim_up_speed: f32,
     pub sink_speed: f32,

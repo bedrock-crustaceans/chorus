@@ -231,6 +231,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                     session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses: rejected }.into()));
                     resync(&mut session, &inventory);
                     send_grid(&mut session, &inventory, workbench.is_some());
+                    send_held_item(&mut session, &inventory, actor);
                 }
             }
             _ => {}
@@ -307,15 +308,21 @@ pub fn send_inventory_results(
     }
 
     for (entity, responses, rejected) in batches {
-        let Ok((mut session, inventory, _, workbench, window, ender)) = players.get_mut(entity) else {
+        let Ok((mut session, inventory, actor, workbench, window, ender)) = players.get_mut(entity) else {
             continue;
         };
         session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
         if !rejected {
             continue;
         }
+        debug!(
+            "item stack request rejected, inventory, grid, held slot {} and cursor resent: player={:?}",
+            inventory.held_slot(),
+            entity
+        );
         resync(&mut session, inventory);
         send_grid(&mut session, inventory, workbench.is_some());
+        send_held_item(&mut session, inventory, actor);
         let behavior = window.and_then(|window| windows.get(window.kind));
         let open = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
         if let (Some(window), Some(behavior), Some(contents)) = (window, behavior, open.as_ref()) {
@@ -573,7 +580,7 @@ pub(crate) fn send_slot(session: &mut Session, inventory: &PlayerInventory, cont
             container_id: container.0 as u32,
             slot: slot as u32,
             container_name_data: Some(FullContainerName {
-                container: ContainerEnumName::AnvilInputContainer,
+                container: container_name(&container),
                 dynamic_id: None,
             }),
             storage_item: Some(ItemStack::air().to_descriptor(None)),
@@ -584,7 +591,7 @@ pub(crate) fn send_slot(session: &mut Session, inventory: &PlayerInventory, cont
 }
 
 pub(crate) fn send_content(session: &mut Session, inventory: &PlayerInventory, container: ContainerID) {
-    send_inventory(session, container_of(inventory, &container), container, ContainerEnumName::AnvilInputContainer);
+    send_inventory(session, container_of(inventory, &container), container, container_name(&container));
 }
 
 pub(crate) fn send_inventory(session: &mut Session, inventory: &Inventory, container: ContainerID, name: ContainerEnumName) {
@@ -630,5 +637,13 @@ fn container_of<'a>(inventory: &'a PlayerInventory, container: &ContainerID) -> 
         ContainerID::OFFHAND => inventory.offhand(),
         ContainerID::ARMOR => inventory.armor(),
         _ => inventory.main(),
+    }
+}
+
+fn container_name(container: &ContainerID) -> ContainerEnumName {
+    match *container {
+        ContainerID::OFFHAND => ContainerEnumName::OffhandContainer,
+        ContainerID::ARMOR => ContainerEnumName::ArmorContainer,
+        _ => ContainerEnumName::CombinedHotbarAndInventoryContainer,
     }
 }

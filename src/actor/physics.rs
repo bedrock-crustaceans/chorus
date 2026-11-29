@@ -1,4 +1,5 @@
 use crate::block::component::collision_box_component::CollisionBoxComponent;
+use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
@@ -45,6 +46,9 @@ pub fn collision_box_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, posit
     let origin = position.as_vec3();
     if Some(id) == air {
         return None;
+    }
+    if let Some(volumes) = blocks.get_components(id).and_then(|components| components.get::<CollisionBoxesComponent>()) {
+        return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
     }
     match blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
         Some(collision) if !collision.enabled => None,

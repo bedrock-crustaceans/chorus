@@ -542,3 +542,96 @@ fn custom_parameters_change_the_behaviour() {
     }
     assert!((state.position.y - 10.0).abs() < 1e-3);
 }
+
+fn pool() -> TestWorld {
+    let mut world = world();
+    for y in 4..40 {
+        for x in -4..=4 {
+            for z in -4..=4 {
+                world.water.insert(IVec3::new(x, y, z));
+            }
+        }
+    }
+    world
+}
+
+#[test]
+fn water_gravity_applies_before_the_move_and_drag_after() {
+    let world = pool();
+    let simulator = ParametricSimulator::vanilla();
+    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
+    let mut displacements = Vec::new();
+    for _ in 0..4 {
+        let before = state.position.y;
+        simulator.step(&mut state, &input(Vec2::ZERO), &world);
+        displacements.push(state.position.y - before);
+    }
+    let expected = [-0.005, -0.009, -0.0122, -0.0148];
+    for (actual, expected) in displacements.iter().zip(expected) {
+        assert!((actual - expected).abs() < 5e-4, "displacements {displacements:?}");
+    }
+}
+
+#[test]
+fn entering_water_at_speed_moves_by_the_incoming_velocity_then_slows() {
+    let world = pool();
+    let simulator = ParametricSimulator::vanilla();
+    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
+    state.velocity = Vec3::new(0.0, -0.58, 0.0);
+    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
+    assert!((state.position.y - (20.0 - 0.585)).abs() < 1e-3, "moved to {}", state.position.y);
+    assert!((output.velocity.y - -0.468).abs() < 1e-3, "velocity {}", output.velocity.y);
+}
+
+#[test]
+fn a_sprinting_swimmer_keeps_more_horizontal_momentum() {
+    let world = pool();
+    let simulator = ParametricSimulator::vanilla();
+    let run = |sprinting: bool| {
+        let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
+        state.velocity = Vec3::new(0.0, 0.0, 0.27);
+        state.sprinting = sprinting;
+        simulator.step(&mut state, &input(Vec2::new(0.0, 1.0)), &world).velocity.z
+    };
+    let sprinting = run(true);
+    let walking = run(false);
+    assert!(sprinting > walking, "{sprinting} vs {walking}");
+    assert!((sprinting - 0.9 * (0.27 + 0.02)).abs() < 2e-3, "sprint velocity {sprinting}");
+    assert!((walking - 0.8 * (0.27 + 0.02)).abs() < 2e-3, "walk velocity {walking}");
+}
+
+#[test]
+fn a_swimmer_at_the_surface_keeps_swimming_while_the_head_is_dry() {
+    let mut world = world();
+    world.water.insert(IVec3::new(0, 4, 0));
+    world.water.insert(IVec3::new(0, 5, 0));
+    let simulator = ParametricSimulator::vanilla();
+    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
+    state.swimming = true;
+    simulator.step(&mut state, &input(Vec2::ZERO), &world);
+    assert!(state.swimming);
+}
+
+#[test]
+fn a_flying_creative_player_ignores_water() {
+    let world = pool();
+    let simulator = ParametricSimulator::vanilla();
+    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
+    state.may_fly = true;
+    state.flying = true;
+    state.creative = true;
+    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
+    assert_eq!(output.medium, crate::MovementMedium::Flight);
+    assert!(state.position.y > 19.99, "flying player sank to {}", state.position.y);
+}
+
+#[test]
+fn a_creative_player_falling_into_water_is_in_water_not_flight() {
+    let world = pool();
+    let simulator = ParametricSimulator::vanilla();
+    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
+    state.may_fly = true;
+    state.creative = true;
+    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
+    assert_eq!(output.medium, crate::MovementMedium::Water);
+}

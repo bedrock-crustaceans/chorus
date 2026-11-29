@@ -18,13 +18,14 @@ use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
+use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageSet, Health};
 use crate::player::persistence::item_stack;
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
-use crate::server_auth::block::{BlockActionKind, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
+use crate::server_auth::block::{BlockActionKind, BlockBreakMessage, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntitySystems};
 use crate::world::container::BlockEntityChangedMessage;
@@ -74,6 +75,7 @@ impl Plugin for RedstonePlugin {
                 Tick,
                 (
                     sense_contacts,
+                    break_piston_base,
                     run_redstone,
                     collect_dropped_items,
                     spawn_ejections,
@@ -96,11 +98,59 @@ fn redstone_enabled(config: Res<RedstoneConfig>) -> bool {
     config.enabled
 }
 
-fn player_facing(transform: &Transform) -> BlockFace {
-    BlockFace::from_yaw(transform.rotation.y)
+const PLAYER_HEIGHT: f32 = 1.8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Vertical {
+    Level,
+    Below,
+    Above,
 }
 
-fn oriented(component: Component, face: BlockFace, player: BlockFace, looking: BlockFace) -> Component {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Stance {
+    player: BlockFace,
+    vertical: Vertical,
+}
+
+impl Stance {
+    fn new(transform: &Transform, position: IVec3) -> Stance {
+        let feet = transform.position.y - PLAYER_EYE_HEIGHT;
+        let near = (transform.position.x.floor() as i32 - position.x).abs() < 2 && (transform.position.z.floor() as i32 - position.z).abs() < 2;
+        let vertical = if !near {
+            Vertical::Level
+        } else if (position.y as f32) < feet {
+            Vertical::Below
+        } else if feet + PLAYER_HEIGHT < position.y as f32 {
+            Vertical::Above
+        } else {
+            Vertical::Level
+        };
+        Stance {
+            player: BlockFace::from_yaw(transform.rotation.y),
+            vertical,
+        }
+    }
+
+    fn toward_player(self) -> BlockFace {
+        match self.vertical {
+            Vertical::Below => BlockFace::Up,
+            Vertical::Above => BlockFace::Down,
+            Vertical::Level => self.player.get_opposite(),
+        }
+    }
+
+    fn observer(self) -> BlockFace {
+        match self.vertical {
+            Vertical::Below => BlockFace::Down,
+            Vertical::Above => BlockFace::Up,
+            Vertical::Level => self.player.get_opposite(),
+        }
+    }
+}
+
+fn oriented(component: Component, face: BlockFace, stance: Stance) -> Component {
+    let player = stance.player;
     match component {
         Component::Lever(lever) => Component::Lever(Lever {
             orientation: LeverOrientation::placed_against(face, player),
@@ -117,24 +167,24 @@ fn oriented(component: Component, face: BlockFace, player: BlockFace, looking: B
             ..comparator
         }),
         Component::Observer(observer) => Component::Observer(Observer {
-            facing: player.get_opposite(),
+            facing: stance.observer(),
             ..observer
         }),
         Component::Piston(piston) => Component::Piston(Piston {
-            facing: looking.get_opposite(),
+            facing: stance.toward_player(),
             ..piston
         }),
         Component::Hook(hook) if face.is_horizontal() => Component::Hook(Hook { facing: face, ..hook }),
         Component::Hopper(hopper) => Component::Hopper(Hopper {
-            facing: if face == BlockFace::Up { BlockFace::Down } else { face.get_opposite() },
+            facing: if face.is_horizontal() { face.get_opposite() } else { BlockFace::Down },
             ..hopper
         }),
         Component::Dropper(launcher) => Component::Dropper(Launcher {
-            facing: looking.get_opposite(),
+            facing: stance.toward_player(),
             ..launcher
         }),
         Component::Dispenser(launcher) => Component::Dispenser(Launcher {
-            facing: looking.get_opposite(),
+            facing: stance.toward_player(),
             ..launcher
         }),
         other => other,
@@ -148,7 +198,7 @@ pub(crate) fn veto_unsupported_placement(mut edit: On<BlockEdit>, level: Res<Lev
     let (Some(component), Ok(transform), Ok(face)) = (blocks.component(edit.block_id), players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
         return;
     };
-    let desired = oriented(component, face, player_facing(transform), BlockFace::from_pitch_and_yaw(transform.rotation.x, transform.rotation.y));
+    let desired = oriented(component, face, Stance::new(transform, edit.position));
     if !super::devices::is_supported(&Grid::new(&level, &blocks, edit.dimension), edit.position, desired) {
         edit.reject(RejectReason::Unsupported);
     }
@@ -172,7 +222,7 @@ impl Inputs<'_, '_> {
             let (Ok((transform, dimension)), Ok(face)) = (self.players.get(message.entity), BlockFace::from_index(message.face as usize)) else {
                 continue;
             };
-            let desired = oriented(component, face, player_facing(transform), BlockFace::from_pitch_and_yaw(transform.rotation.x, transform.rotation.y));
+            let desired = oriented(component, face, Stance::new(transform, message.position));
             if desired != component {
                 placements.push(((dimension.0, message.position), desired));
             }
@@ -333,6 +383,35 @@ pub(crate) fn run_redstone(
     }));
 }
 
+pub(crate) fn break_piston_base(
+    mut broken: MessageReader<BlockBreakMessage>,
+    players: Query<(&Gamemode, &DimensionId)>,
+    blocks: Res<RedstoneBlocks>,
+    mut level: ResMut<Level>,
+    mut changes: MessageWriter<BlockUpdatedMessage>,
+    mut storage: Storage,
+) {
+    for message in broken.read() {
+        let Some(Component::PistonArm(arm)) = blocks.component(message.block_id) else {
+            continue;
+        };
+        let Ok((gamemode, dimension)) = players.get(message.entity) else {
+            continue;
+        };
+        if *gamemode != Gamemode::Creative {
+            continue;
+        }
+        let Some(base) = super::pistons::base_of_arm(&Grid::new(&level, &blocks, dimension.0), message.position, arm) else {
+            continue;
+        };
+        let air = blocks.air();
+        if level.set_block(dimension.0, base.x, base.y, base.z, 0, air, &mut changes) {
+            level.remove_block_entity(dimension.0, base.x, base.y, base.z);
+            storage.updates.notify(dimension.0, base);
+        }
+    }
+}
+
 const EJECT_OFFSET: f32 = 0.7;
 const EJECT_SPEED: f32 = 0.3;
 
@@ -372,6 +451,95 @@ fn shove_entities(mut shoves: MessageReader<Shove>, mut actors: Query<Shoved, Wi
         if let Some(shove) = shoves.iter().find(|shove| shove.dimension == dimension.0 && carried(&shove.cells, feet)) {
             let (eye, rotation) = teleport(&mut transform, &mut pending, feet + shove.direction.offset().as_vec3(), None);
             teleports.write(PlayerTeleportMessage { entity, eye, rotation });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec2;
+
+    fn player_at(feet: Vec3, yaw: f32) -> Transform {
+        Transform {
+            position: feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0),
+            rotation: Vec2::new(0.0, yaw),
+            ..Transform::default()
+        }
+    }
+
+    fn piston() -> Component {
+        Component::Piston(Piston {
+            facing: BlockFace::Down,
+            sticky: false,
+        })
+    }
+
+    fn dispenser() -> Component {
+        Component::Dispenser(Launcher {
+            facing: BlockFace::Down,
+            triggered: false,
+        })
+    }
+
+    fn facing_of(component: Component) -> BlockFace {
+        match component {
+            Component::Piston(piston) => piston.facing,
+            Component::Dispenser(launcher) | Component::Dropper(launcher) => launcher.facing,
+            Component::Observer(observer) => observer.facing,
+            Component::Hopper(hopper) => hopper.facing,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn place(component: Component, face: BlockFace, feet: Vec3, yaw: f32, position: IVec3) -> BlockFace {
+        facing_of(oriented(component, face, Stance::new(&player_at(feet, yaw), position)))
+    }
+
+    #[test]
+    fn piston_head_faces_the_player() {
+        let feet = Vec3::new(0.5, 64.0, 0.5);
+        let target = IVec3::new(0, 64, 5);
+        assert_eq!(place(piston(), BlockFace::Up, feet, 0.0, target), BlockFace::North);
+        assert_eq!(place(piston(), BlockFace::Up, feet, 90.0, IVec3::new(-5, 64, 0)), BlockFace::East);
+        assert_eq!(place(piston(), BlockFace::Up, feet, 180.0, IVec3::new(0, 64, -5)), BlockFace::South);
+        assert_eq!(place(piston(), BlockFace::Up, feet, 270.0, IVec3::new(5, 64, 0)), BlockFace::West);
+    }
+
+    #[test]
+    fn dispenser_faces_the_player() {
+        let feet = Vec3::new(0.5, 64.0, 0.5);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 0.0, IVec3::new(0, 64, 5)), BlockFace::North);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 90.0, IVec3::new(-5, 64, 0)), BlockFace::East);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 180.0, IVec3::new(0, 64, -5)), BlockFace::South);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 270.0, IVec3::new(5, 64, 0)), BlockFace::West);
+    }
+
+    #[test]
+    fn blocks_next_to_the_player_face_vertically() {
+        let feet = Vec3::new(0.5, 64.0, 0.5);
+        let below = IVec3::new(0, 63, 1);
+        let above = IVec3::new(0, 66, 1);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 0.0, below), BlockFace::Up);
+        assert_eq!(place(dispenser(), BlockFace::Down, feet, 0.0, above), BlockFace::Down);
+        assert_eq!(place(piston(), BlockFace::Up, feet, 0.0, below), BlockFace::Up);
+        assert_eq!(place(piston(), BlockFace::Down, feet, 0.0, above), BlockFace::Down);
+        assert_eq!(place(dispenser(), BlockFace::Up, feet, 0.0, IVec3::new(0, 63, 4)), BlockFace::North);
+    }
+
+    #[test]
+    fn hopper_points_away_from_the_clicked_face() {
+        let stance = Stance::new(&player_at(Vec3::new(0.5, 64.0, 0.5), 0.0), IVec3::new(0, 64, 3));
+        for (face, expected) in [
+            (BlockFace::Down, BlockFace::Down),
+            (BlockFace::Up, BlockFace::Down),
+            (BlockFace::North, BlockFace::South),
+            (BlockFace::South, BlockFace::North),
+            (BlockFace::West, BlockFace::East),
+            (BlockFace::East, BlockFace::West),
+        ] {
+            let hopper = Component::Hopper(Hopper { facing: BlockFace::Up, locked: false });
+            assert_eq!(facing_of(oriented(hopper, face, stance)), expected);
         }
     }
 }

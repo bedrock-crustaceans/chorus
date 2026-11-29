@@ -1201,3 +1201,82 @@ fn an_open_container_takes_over_what_redstone_wrote() {
         .sum();
     assert_eq!(held, 3);
 }
+
+#[test]
+fn a_piston_extends_toward_the_head_side_of_its_stored_facing_direction() {
+    for facing in BlockFace::ALL {
+        let mut sim = Sim::new();
+        let origin = IVec3::new(3, 8, 3);
+        sim.place_component(origin, piston(facing, false));
+        sim.settle();
+        let block = sim.level.get_block(DIMENSION, origin.x, origin.y, origin.z, 0).unwrap();
+        let stored = match sim.registry.get_permutation(block).unwrap().get_state_value("facing_direction") {
+            Some(crate::block::state::block_state::BlockState::Int(value)) => *value as usize,
+            other => panic!("unexpected state {other:?}"),
+        };
+        let expected_state = if facing.is_horizontal() { facing.get_opposite() } else { facing };
+        assert_eq!(stored, expected_state.get_index(), "stored state for {facing:?}");
+        sim.place(facing.get_opposite().step(origin), block_id::REDSTONE_BLOCK);
+        sim.run(4);
+        assert!(is_arm(&sim, facing.step(origin)), "head cell for {facing:?}");
+        for other in BlockFace::ALL.into_iter().filter(|other| *other != facing) {
+            assert!(!is_arm(&sim, other.step(origin)), "arm on {other:?} for {facing:?}");
+        }
+    }
+}
+
+#[test]
+fn an_extended_arm_collides_with_the_plate_on_the_head_side_and_a_thin_rod_toward_the_base() {
+    use crate::movement::CollisionWorld;
+    use crate::server_auth::movement::world::LevelCollision;
+    use glam::Vec3;
+    for sticky in [false, true] {
+        for facing in BlockFace::ALL {
+            let mut sim = Sim::new();
+            let origin = IVec3::new(3, 8, 3);
+            sim.place_component(origin, Component::PistonArm(PistonArm { facing, sticky }));
+            let collision = LevelCollision {
+                level: &sim.level,
+                blocks: &sim.registry,
+                dimension: DIMENSION,
+                air: sim.registry.get_block_id(block_id::AIR),
+            };
+            let mut boxes = Vec::new();
+            collision.collision_boxes(origin, &mut |min, max| boxes.push((min - origin.as_vec3(), max - origin.as_vec3())));
+            assert_eq!(boxes.len(), 3, "{facing:?}");
+            let inside = |point: Vec3| boxes.iter().any(|(min, max)| point.cmpgt(*min).all() && point.cmplt(*max).all());
+            let axis = facing.offset().as_vec3();
+            let across = Vec3::ONE - axis.abs();
+            let point = |along: f32, spread: f32| Vec3::splat(0.5) + axis * (along - 0.5) + across * spread;
+            assert!(inside(point(0.9, 0.45)), "plate corner {facing:?}");
+            assert!(inside(point(0.9, -0.45)), "plate corner {facing:?}");
+            assert!(inside(point(0.5, 0.0)), "rod {facing:?}");
+            assert!(inside(point(0.1, 0.0)), "rod root {facing:?}");
+            assert!(!inside(point(0.5, 0.3)), "beside the rod {facing:?}");
+            assert!(!inside(point(0.1, 0.4)), "beside the rod root {facing:?}");
+            assert!(boxes.iter().all(|(min, max)| min.cmpge(Vec3::splat(-1e-6)).all() && max.cmple(Vec3::splat(1.0 + 1e-6)).all()));
+        }
+    }
+}
+
+#[test]
+fn a_piston_whose_arm_was_broken_is_retracted_again_and_can_extend() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, false));
+    sim.settle();
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    sim.run(6);
+    fn extended(sim: &Sim) -> bool {
+        super::pistons::is_extended(&super::power::Grid::new(&sim.level, &sim.blocks, DIMENSION), at(2, 0))
+    }
+    assert!(is_arm(&sim, at(3, 0)));
+    assert!(extended(&sim));
+    sim.clear(at(3, 0));
+    sim.run(6);
+    assert!(!extended(&sim));
+    sim.clear(at(2, 1));
+    sim.run(6);
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    sim.run(6);
+    assert!(is_arm(&sim, at(3, 0)));
+}

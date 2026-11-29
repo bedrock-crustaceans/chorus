@@ -296,7 +296,7 @@ fn send_start_game(
             enchantment_seed: 0,
             block_properties: BLOCK_PROPERTIES.clone(),
             multiplayer_correlation_id: "".to_string(),
-            enable_item_stack_net_manager: false,
+            enable_item_stack_net_manager: true,
             server_version: BedrockProtocol::GAME_VERSION.to_string(),
             player_property_data: player_properties,
             server_block_type_registry_checksum: 0,

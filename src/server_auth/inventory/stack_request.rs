@@ -187,11 +187,14 @@ impl RequestContext<'_> {
         }
 
         let moved = self.checked_source(source, amount)?;
-        let held = self.stack(destination)?;
+        let mut held = self.stack(destination)?;
         self.check_id(destination)?;
         let max = (self.rules.max_stack)(&moved);
         if !held.is_empty() && !held.is_same(&moved) {
-            return Err(StackError::DifferentItem);
+            if !self.replaces_in_creative(source, &held, &moved) {
+                return Err(StackError::DifferentItem);
+            }
+            held = ItemStack::air();
         }
         if held.count.checked_add(amount).is_none_or(|total| total > max) {
             return Err(StackError::StackFull);
@@ -202,6 +205,10 @@ impl RequestContext<'_> {
         self.store(source.address, remaining(source_stack, amount));
         self.store(destination.address, ItemStack { count: held.count + amount, ..moved });
         Ok(())
+    }
+
+    fn replaces_in_creative(&self, source: &SlotRef, held: &ItemStack, moved: &ItemStack) -> bool {
+        self.rules.creative && source.address.container == Container::CreatedOutput && !held.is_empty() && !held.is_same(moved)
     }
 
     fn swap(&mut self, source: &SlotRef, destination: &SlotRef) -> Result<(), StackError> {
@@ -607,6 +614,26 @@ mod tests {
 
         assert_eq!(inventory.main().get(2), Some(&stack(5, 64)));
         assert_eq!(applied.touched, vec![SlotAddress::new(Container::Main, 2)]);
+    }
+
+    #[test]
+    fn a_created_item_replaces_a_different_item_in_the_destination() {
+        let mut inventory = with_slot(2, stack(7, 1));
+        let craft = StackAction::CraftCreative { item: stack(5, 1) };
+        let place = StackAction::Place {
+            amount: 64,
+            source: SlotRef {
+                address: SlotAddress::new(Container::CreatedOutput, 0),
+                stack_id: -1,
+            },
+            destination: main(2, &inventory),
+        };
+
+        apply(&mut inventory, &[craft.clone(), place.clone()], &ALL).unwrap();
+        assert_eq!(inventory.main().get(2), Some(&stack(5, 64)));
+
+        let mut survival = with_slot(2, stack(7, 1));
+        assert_eq!(apply(&mut survival, &[craft, place], &SURVIVAL), Err(StackError::NotAllowed));
     }
 
     #[test]

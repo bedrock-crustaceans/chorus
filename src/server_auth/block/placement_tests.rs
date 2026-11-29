@@ -16,16 +16,16 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::system::RunSystemOnce;
 use std::sync::Arc;
 
-const FLOOR: i32 = 3;
-const TARGET: IVec3 = IVec3::new(8, FLOOR, 8);
-const UP: i32 = 1;
+pub(super) const FLOOR: i32 = 3;
+pub(super) const TARGET: IVec3 = IVec3::new(8, FLOOR, 8);
+pub(super) const UP: i32 = 1;
 
-struct Harness {
-    world: World,
-    player: Entity,
+pub(super) struct Harness {
+    pub(super) world: World,
+    pub(super) player: Entity,
 }
 
-fn harness() -> Harness {
+pub(super) fn harness() -> Harness {
     let mut blocks = BlockRegistry::new();
     blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
     let level = flat_level(&blocks);
@@ -61,6 +61,13 @@ fn harness() -> Harness {
     world.init_resource::<Messages<crate::redstone::engine::Ignition>>();
     world.init_resource::<Messages<LevelSoundMessage>>();
     world.init_resource::<Messages<crate::network::session::state::SessionStateChangedMessage>>();
+    world.init_resource::<Messages<crate::network::handler::PacketReceivedMessage>>();
+    world.init_resource::<Messages<crate::server_auth::inventory::InventoryMessage>>();
+    world.init_resource::<Messages<crate::server_auth::inventory::InventoryRequestMessage>>();
+    world.init_resource::<Messages<crate::server_auth::inventory::InventoryResultMessage>>();
+    world.init_resource::<Messages<crate::world::window::WindowCloseRequested>>();
+    world.init_resource::<crate::world::window::WindowBehaviors>();
+    world.init_resource::<crate::vanilla::inventory::InventoryReplies>();
 
     let session = Session::new(
         Entity::PLACEHOLDER,
@@ -82,6 +89,7 @@ fn harness() -> Harness {
             Transform::at(Vec3::new(8.5, 5.6, 6.5)),
             BlockBreaking::default(),
             PlayerInventory::default(),
+            crate::entity::components::actor_id::ActorId { unique_id: 1, runtime_id: 1 },
             ChunkView::default(),
             Gamemode::Creative,
             PlayerFlags::default(),
@@ -102,13 +110,13 @@ fn harness() -> Harness {
 }
 
 impl Harness {
-    fn hold(&mut self, stack: ItemStack) {
+    pub(super) fn hold(&mut self, stack: ItemStack) {
         let mut inventory = self.world.get_mut::<PlayerInventory>(self.player).unwrap();
         inventory.main_mut().set(0, stack);
         inventory.set_held_slot(0);
     }
 
-    fn creative_stack(&self, identifier: &str) -> ItemStack {
+    pub(super) fn creative_stack(&self, identifier: &str) -> ItemStack {
         let items = self.world.resource::<ItemRegistry>();
         let id = items.get(identifier).unwrap_or_else(|| panic!("no item {identifier}"));
         let block_runtime_id = items
@@ -137,12 +145,12 @@ impl Harness {
         }
     }
 
-    fn set(&mut self, position: IVec3, identifier: &str) {
+    pub(super) fn set(&mut self, position: IVec3, identifier: &str) {
         let block = self.world.resource::<BlockRegistry>().get_block_id(identifier).unwrap_or_else(|| panic!("no block {identifier}"));
         self.world.resource_mut::<Level>().dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, block);
     }
 
-    fn click(&mut self, position: IVec3, face: i32) {
+    pub(super) fn click(&mut self, position: IVec3, face: i32) {
         self.world.resource_mut::<Messages<BlockActionMessage>>().write(BlockActionMessage {
             entity: self.player,
             action: BlockAction::Place,
@@ -156,12 +164,12 @@ impl Harness {
         self.world.flush();
     }
 
-    fn identifier_at(&self, position: IVec3) -> String {
+    pub(super) fn identifier_at(&self, position: IVec3) -> String {
         let block = self.world.resource::<Level>().get_block(0, position.x, position.y, position.z, 0).expect("loaded");
         self.world.resource::<BlockRegistry>().get_permutation(block).expect("known block").get_identifier().to_string()
     }
 
-    fn rejections(&mut self) -> Vec<(IVec3, RejectReason)> {
+    pub(super) fn rejections(&mut self) -> Vec<(IVec3, RejectReason)> {
         self.world
             .resource_mut::<Messages<BlockEditRejected>>()
             .drain()
@@ -349,4 +357,46 @@ fn block_names_in_diagnostics_fall_back_for_unloaded_cells() {
     let registry = harness.world.resource::<BlockRegistry>();
     assert_eq!(block_name(level, registry, 0, TARGET), "minecraft:stone");
     assert_eq!(block_name(level, registry, 0, IVec3::new(5000, 4, 5000)), "unloaded");
+}
+
+#[test]
+fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
+    use crate::redstone::component::{Component, Piston, PistonArm};
+    use crate::redstone::plugin::break_piston_base;
+    for sticky in [false, true] {
+        for gamemode in [Gamemode::Creative, Gamemode::Survival] {
+            for facing in [BlockFace::East, BlockFace::North, BlockFace::Up, BlockFace::Down] {
+                let mut harness = harness();
+                let base = TARGET + IVec3::Y * 4;
+                let arm_cell = facing.step(base);
+                let (base_id, arm_id) = {
+                    let table = harness.world.resource::<RedstoneBlocks>();
+                    (
+                        table.id_of(Component::Piston(Piston { facing, sticky })).unwrap(),
+                        table.id_of(Component::PistonArm(PistonArm { facing, sticky })).unwrap(),
+                    )
+                };
+                {
+                    let mut level = harness.world.resource_mut::<Level>();
+                    let dimension = level.dimension_mut(0).unwrap();
+                    dimension.set_block(base.x, base.y, base.z, 0, base_id);
+                    dimension.set_block(arm_cell.x, arm_cell.y, arm_cell.z, 0, arm_id);
+                }
+                *harness.world.get_mut::<Gamemode>(harness.player).unwrap() = gamemode;
+                harness.world.resource_mut::<Messages<BlockBreakMessage>>().write(BlockBreakMessage {
+                    entity: harness.player,
+                    position: arm_cell,
+                    block_id: arm_id,
+                });
+                harness.world.run_system_once(break_piston_base).expect("base break runs");
+                let remaining = harness.identifier_at(base);
+                let expected = match (gamemode, sticky) {
+                    (Gamemode::Creative, _) => "minecraft:air",
+                    (_, false) => "minecraft:piston",
+                    (_, true) => "minecraft:sticky_piston",
+                };
+                assert_eq!(remaining, expected, "{gamemode:?} sticky={sticky} {facing:?}");
+            }
+        }
+    }
 }

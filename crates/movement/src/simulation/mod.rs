@@ -25,12 +25,14 @@ enum Medium {
 
 impl Medium {
     fn detect(state: &MovementState, world: &dyn CollisionWorld) -> Self {
-        if state.gliding {
-            Medium::Glide
+        if state.flying || state.no_clip {
+            Medium::Ground
         } else if occupies(world, state.position, |properties| properties.fluid == Some(Fluid::Water)) {
             Medium::Water
         } else if occupies(world, state.position, |properties| properties.fluid == Some(Fluid::Lava)) {
             Medium::Lava
+        } else if state.gliding {
+            Medium::Glide
         } else {
             Medium::Ground
         }
