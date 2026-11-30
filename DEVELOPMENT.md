@@ -32,3 +32,7 @@ cargo run -p xtask -- block-data [branch]          # network
 The root package `chorus` (`src/`) is the server: network, commands, players, tick loop and the binary. Lower layers are in `crates/`: `core`, `block`, `item`, `entity`, `level` (world state, storage, generation framework), `structure_data`, `worldgen` (overworld, Nether and End generators), `network` and the transports `nethernet` (default) and `raknet` (optional).
 
 Dependencies only point downwards. The root crate re-exports every crate as a module (`chorus::level`, ...); downstream users such as Pyrite depend on `chorus` alone. Shared dependency versions are in `[workspace.dependencies]`.
+
+## Threading
+
+Chorus must run fully single-threaded (`threads = 1`) as well as multi-threaded, with no design that needs extra threads to function. Never spawn OS threads (`std::thread`, background writer or worker threads, `tracing_appender::non_blocking`). Run background work as tasks on the Bevy task pools (`IoTaskPool`, `AsyncComputeTaskPool`, `ComputeTaskPool`), which are ticked on the main thread when a pool has no threads. Cooperative work that should share the time between ticks, such as chunk compaction or saving, can run on our own scheduler (`Scheduler::register` in `crates/core/src/schedule.rs`): a task is a system that gets a time `Budget`, does a bounded slice of work and returns a `Wake` (when to run again), and tasks share the idle time by priority.
