@@ -98,12 +98,15 @@ static GUARDS: Mutex<Option<LogGuards>> = Mutex::new(None);
 
 pub struct LogGuards {
     console: async_sink::AsyncSink,
-    _file: Option<tracing_appender::non_blocking::WorkerGuard>,
+    file: Option<async_sink::AsyncSink>,
 }
 
 impl Drop for LogGuards {
     fn drop(&mut self) {
         self.console.flush();
+        if let Some(file) = &self.file {
+            file.flush();
+        }
     }
 }
 
@@ -123,20 +126,19 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
     #[cfg(feature = "profile")]
     let console_layer = console_layer.map_writer(|writer| crate::profiler::Timed::new(crate::profiler::LogSink::Console, writer));
 
-    let mut file_guard = None;
+    let mut file_sink = None;
     let file_layer = if log.to_file && std::fs::create_dir_all(&log.directory).is_ok() {
         let file_path = format!("{}.log", Local::now().format("%Y-%m-%d_%H-%M-%S"));
 
-        let appender = rolling::never(log.directory.display().to_string(), file_path);
+        let mut appender = rolling::never(log.directory.display().to_string(), file_path);
 
-        let (appender, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
-            .buffered_lines_limit(FILE_BUFFERED_LINES)
-            .lossy(true)
-            .finish(appender);
-        file_guard = Some(guard);
+        let sink = async_sink::AsyncSink::spawn(FILE_BUFFERED_LINES, move |bytes| {
+            let _ = std::io::Write::write_all(&mut appender, bytes);
+        });
+        file_sink = Some(sink.clone());
         #[cfg(feature = "profile")]
-        let appender = crate::profiler::Timed::new(crate::profiler::LogSink::File, appender);
-        Some(fmt::layer().with_writer(appender).with_ansi(false).event_format(PrettyFormatter { with_target: true }))
+        let sink = crate::profiler::Timed::new(crate::profiler::LogSink::File, sink);
+        Some(fmt::layer().with_writer(sink).with_ansi(false).event_format(PrettyFormatter { with_target: true }))
     } else {
         None
     };
@@ -146,7 +148,7 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
         .with(file_layer.map(|layer| layer.with_filter(env_filter(log))));
     #[cfg(feature = "profile")]
     let registry = registry.with(crate::profiler::layer());
-    (registry, LogGuards { console, _file: file_guard })
+    (registry, LogGuards { console, file: file_sink })
 }
 
 #[derive(Resource, Clone)]

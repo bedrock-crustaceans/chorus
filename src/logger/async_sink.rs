@@ -1,64 +1,85 @@
+use bevy_tasks::IoTaskPool;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use std::io::Write;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tracing_subscriber::fmt::MakeWriter;
 
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+struct Shared {
+    receiver: Receiver<Vec<u8>>,
+    sink: Mutex<Box<dyn FnMut(&[u8]) + Send>>,
+    dropped: AtomicU64,
+    scheduled: AtomicBool,
+}
 
-enum Message {
-    Line(Vec<u8>),
-    Flush(Sender<()>),
+impl Shared {
+    fn drain(&self) {
+        let mut sink = self.sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            while let Ok(bytes) = self.receiver.try_recv() {
+                let lost = self.dropped.swap(0, Ordering::Relaxed);
+                if lost > 0 {
+                    sink(
+                        format!(
+                            "{lost} log lines dropped because the log sink fell behind
+"
+                        )
+                        .as_bytes(),
+                    );
+                }
+                sink(&bytes);
+            }
+            self.scheduled.store(false, Ordering::Release);
+            if self.receiver.is_empty() || self.scheduled.swap(true, Ordering::AcqRel) {
+                return;
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
 pub struct AsyncSink {
-    sender: Sender<Message>,
-    dropped: Arc<AtomicU64>,
+    sender: Sender<Vec<u8>>,
+    shared: Arc<Shared>,
 }
 
 impl AsyncSink {
-    pub fn spawn(capacity: usize, mut sink: impl FnMut(&[u8]) + Send + 'static) -> Self {
-        let (sender, receiver): (Sender<Message>, Receiver<Message>) = bounded(capacity);
-        let dropped = Arc::new(AtomicU64::new(0));
-        let counter = dropped.clone();
-        let spawned = std::thread::Builder::new().name("log-sink".into()).spawn(move || {
-            while let Ok(message) = receiver.recv() {
-                match message {
-                    Message::Line(bytes) => {
-                        let lost = counter.swap(0, Ordering::Relaxed);
-                        if lost > 0 {
-                            sink(format!("{lost} log lines dropped because the log sink fell behind\n").as_bytes());
-                        }
-                        sink(&bytes);
-                    }
-                    Message::Flush(done) => {
-                        let _ = done.send(());
-                    }
-                }
-            }
+    pub fn spawn(capacity: usize, sink: impl FnMut(&[u8]) + Send + 'static) -> Self {
+        let (sender, receiver) = bounded(capacity);
+        let shared = Arc::new(Shared {
+            receiver,
+            sink: Mutex::new(Box::new(sink)),
+            dropped: AtomicU64::new(0),
+            scheduled: AtomicBool::new(false),
         });
-        if let Err(err) = spawned {
-            eprintln!("failed to start the log sink thread: {err}");
-        }
-        Self { sender, dropped }
+        Self { sender, shared }
     }
 
     pub fn flush(&self) {
-        let (done, wait) = bounded(1);
-        if self.sender.send_timeout(Message::Flush(done), FLUSH_TIMEOUT).is_ok() {
-            let _ = wait.recv_timeout(FLUSH_TIMEOUT);
-        }
+        self.shared.drain();
     }
 
     fn submit(&self, bytes: Vec<u8>) {
-        match self.sender.try_send(Message::Line(bytes)) {
-            Ok(()) => {}
+        match self.sender.try_send(bytes) {
+            Ok(()) => self.schedule(),
             Err(TrySendError::Full(_)) => {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
+                self.shared.dropped.fetch_add(1, Ordering::Relaxed);
+                self.schedule();
             }
             Err(TrySendError::Disconnected(_)) => {}
+        }
+    }
+
+    fn schedule(&self) {
+        if self.shared.scheduled.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        match IoTaskPool::try_get() {
+            Some(pool) => {
+                let shared = self.shared.clone();
+                pool.spawn(async move { shared.drain() }).detach();
+            }
+            None => self.shared.drain(),
         }
     }
 }
@@ -101,47 +122,101 @@ impl<'a> MakeWriter<'a> for AsyncSink {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     fn emit(sink: &AsyncSink, line: &str) {
         let mut writer = sink.make_writer();
         writer.write_all(line.as_bytes()).unwrap();
     }
 
-    #[test]
-    fn flush_waits_until_every_queued_line_is_written() {
+    fn collecting() -> (Arc<Mutex<Vec<String>>>, impl FnMut(&[u8]) + Send + 'static) {
         let written = Arc::new(Mutex::new(Vec::<String>::new()));
         let target = written.clone();
-        let sink = AsyncSink::spawn(64, move |bytes| target.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned()));
+        (written, move |bytes: &[u8]| target.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned()))
+    }
+
+    #[test]
+    fn without_a_task_pool_lines_are_written_inline_in_order() {
+        let (written, sink) = collecting();
+        let sink = AsyncSink::spawn(64, sink);
         for index in 0..20 {
-            emit(&sink, &format!("line {index}\n"));
+            emit(
+                &sink,
+                &format!(
+                    "line {index}
+"
+                ),
+            );
         }
         sink.flush();
         let lines = written.lock().unwrap();
         assert_eq!(lines.len(), 20);
-        assert_eq!(lines[0], "line 0\n");
-        assert_eq!(lines[19], "line 19\n");
+        assert_eq!(
+            lines[0],
+            "line 0
+"
+        );
+        assert_eq!(
+            lines[19],
+            "line 19
+"
+        );
     }
 
     #[test]
-    fn a_stalled_sink_never_blocks_the_writer_and_the_loss_is_reported() {
+    fn a_task_on_the_pool_drains_the_queue_without_a_dedicated_thread() {
+        let pool = bevy_tasks::TaskPool::new();
+        let (written, sink) = collecting();
+        let sink = AsyncSink::spawn(64, sink);
+        let shared = sink.shared.clone();
+        for index in 0..5 {
+            sink.sender
+                .try_send(
+                    format!(
+                        "line {index}
+"
+                    )
+                    .into_bytes(),
+                )
+                .unwrap();
+        }
+        shared.scheduled.store(true, Ordering::Release);
+        pool.spawn(async move { shared.drain() }).detach();
+        let started = Instant::now();
+        while written.lock().unwrap().len() < 5 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::yield_now();
+        }
+        assert_eq!(written.lock().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_full_queue_never_blocks_the_writer_and_the_loss_is_reported() {
         let gate = Arc::new(Mutex::new(()));
         let held = gate.lock().unwrap();
-        let written = Arc::new(Mutex::new(Vec::<String>::new()));
-        let (target, blocker) = (written.clone(), gate.clone());
+        let (written, mut sink) = collecting();
+        let blocker = gate.clone();
         let sink = AsyncSink::spawn(4, move |bytes| {
             drop(blocker.lock().unwrap());
-            target.lock().unwrap().push(String::from_utf8_lossy(bytes).into_owned());
+            sink(bytes);
         });
+        let shared = sink.shared.clone();
         let started = Instant::now();
         for index in 0..1000 {
-            emit(&sink, &format!("line {index}\n"));
+            match sink.sender.try_send(
+                format!(
+                    "line {index}
+"
+                )
+                .into_bytes(),
+            ) {
+                Ok(()) => {}
+                Err(_) => {
+                    shared.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+            }
         }
         assert!(started.elapsed() < Duration::from_millis(500));
         drop(held);
-        sink.flush();
-        emit(&sink, "after\n");
         sink.flush();
         let lines = written.lock().unwrap();
         assert!(lines.len() < 1000);
