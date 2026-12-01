@@ -69,10 +69,55 @@ pub struct ItemDefinition {
     pub component_based: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemFood {
     pub nutrition: f32,
     pub saturation: f32,
+    pub always_edible: bool,
+    pub converts_to: Option<i16>,
+    pub effects: Vec<FoodEffect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoodEffect {
+    pub name: String,
+    pub id: Option<i32>,
+    pub amplifier: u8,
+    pub duration_seconds: f32,
+    pub chance: f32,
+}
+
+fn nbt_number(compound: &nbtx::Compound, key: &str) -> Option<f32> {
+    match compound.get(key.as_bytes())? {
+        nbtx::Value::Byte(value) => Some(f32::from(*value)),
+        nbtx::Value::Short(value) => Some(f32::from(*value)),
+        nbtx::Value::Int(value) => Some(*value as f32),
+        nbtx::Value::Long(value) => Some(*value as f32),
+        nbtx::Value::Float(value) => Some(*value),
+        nbtx::Value::Double(value) => Some(*value as f32),
+        _ => None,
+    }
+}
+
+fn nbt_string(compound: &nbtx::Compound, key: &str) -> Option<String> {
+    match compound.get(key.as_bytes())? {
+        nbtx::Value::String(value) => Some(value.to_string()).filter(|value| !value.is_empty()),
+        _ => None,
+    }
+}
+
+fn namespaced(name: &str) -> String {
+    if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+}
+
+fn food_effect(effect: &nbtx::Compound) -> Option<FoodEffect> {
+    Some(FoodEffect {
+        name: nbt_string(effect, "name")?,
+        id: nbt_number(effect, "id").map(|id| id as i32),
+        amplifier: nbt_number(effect, "amplifier").unwrap_or(0.0) as u8,
+        duration_seconds: nbt_number(effect, "duration").unwrap_or(0.0),
+        chance: nbt_number(effect, "chance").unwrap_or(1.0),
+    })
 }
 
 #[derive(Resource, Default)]
@@ -349,17 +394,17 @@ impl ItemRegistry {
         let nbtx::Value::Compound(food) = components.get("minecraft:food".as_bytes())? else {
             return None;
         };
-        let number = |key: &str| match food.get(key.as_bytes())? {
-            nbtx::Value::Byte(value) => Some(f32::from(*value)),
-            nbtx::Value::Short(value) => Some(f32::from(*value)),
-            nbtx::Value::Int(value) => Some(*value as f32),
-            nbtx::Value::Float(value) => Some(*value),
-            _ => None,
+        let nutrition = nbt_number(food, "nutrition")?;
+        let effects = match food.get("effects".as_bytes()) {
+            Some(nbtx::Value::List(nbtx::ValueList::Compound(effects))) => effects.iter().filter_map(food_effect).collect(),
+            _ => Vec::new(),
         };
-        let nutrition = number("nutrition")?;
         Some(ItemFood {
             nutrition,
-            saturation: nutrition * number("saturation_modifier").unwrap_or(0.0) * 2.0,
+            saturation: nutrition * nbt_number(food, "saturation_modifier").unwrap_or(0.0) * 2.0,
+            always_edible: nbt_number(food, "can_always_eat").is_some_and(|value| value != 0.0),
+            converts_to: nbt_string(food, "using_converts_to").and_then(|name| self.get(&namespaced(&name))),
+            effects,
         })
     }
 

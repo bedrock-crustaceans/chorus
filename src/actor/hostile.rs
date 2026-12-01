@@ -1,12 +1,9 @@
 use crate::actor::ai::{GoalContext, GoalDef, GoalStatus, clear_state, no_start};
 use crate::actor::viewers::ActorSwingMessage;
 use crate::level::world_state::Difficulty;
-use crate::player::combat::{armor_of, reduce_for_armor};
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
-use crate::registry::item_registry::ItemRegistry;
-use crate::server_auth::inventory::PlayerInventory;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Query, Res, ResMut, Without};
+use bevy_ecs::prelude::{Component, Entity, Query, ResMut, Without};
 use glam::Vec3;
 
 pub const FOLLOW_RANGE: f32 = 16.0;
@@ -170,26 +167,19 @@ pub const NEAREST_PLAYER_TARGET: GoalDef = GoalDef {
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_mob_attacks(
     mut attacks: MessageReader<MobAttackMessage>,
-    items: Res<ItemRegistry>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
-    attackers: Query<(), Without<Dead>>,
-    victims: Query<Option<&PlayerInventory>, Without<Dead>>,
+    living: Query<(), Without<Dead>>,
     mut swings: MessageWriter<ActorSwingMessage>,
 ) {
     for attack in attacks.read() {
-        let (Ok(()), Ok(inventory)) = (attackers.get(attack.attacker), victims.get(attack.target)) else {
+        if !living.contains(attack.attacker) || !living.contains(attack.target) {
             continue;
-        };
-        let mut damage = attack.damage;
-        if let Some(inventory) = inventory {
-            let (points, toughness) = armor_of(inventory, &items);
-            damage = reduce_for_armor(damage, points, toughness);
         }
         requests.write(DamageRequest {
             id: ids.allocate(),
             entity: attack.target,
-            amount: damage,
+            amount: attack.damage,
             source: DamageSource::Mob(attack.attacker),
         });
         swings.write(ActorSwingMessage { actor: attack.attacker });

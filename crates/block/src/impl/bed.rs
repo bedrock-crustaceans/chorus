@@ -3,6 +3,7 @@ use crate::block_id;
 use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::component::bounce_component::BounceComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::fall_damage_component::FallDamageComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
@@ -17,6 +18,7 @@ pub static BED: BlockDefinition = const_block! {
     identifier: block_id::BED,
     states: [DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT],
     components: [
+        FallDamageComponent { multiplier: 0.5 },
         PlacedByItemComponent { item: "minecraft:bed" },
         BlockMechanicComponent::new(BlockMechanic::Bed),
         BounceComponent { bounciness: 0.66 },

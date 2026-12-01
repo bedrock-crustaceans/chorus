@@ -129,6 +129,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             pvp: flag("pvp").unwrap_or(defaults.rules.pvp),
             show_coordinates: flag("showcoordinates").unwrap_or(defaults.rules.show_coordinates),
             do_weather_cycle: flag("doweathercycle").unwrap_or(defaults.rules.do_weather_cycle),
+            natural_regeneration: flag("naturalregeneration").unwrap_or(defaults.rules.natural_regeneration),
         },
         time_sync_pending: false,
         weather: Weather::from_saved(
@@ -186,6 +187,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("pvp".into(), flag(state.rules.pvp));
     tag.insert("showcoordinates".into(), flag(state.rules.show_coordinates));
     tag.insert("doweathercycle".into(), flag(state.rules.do_weather_cycle));
+    tag.insert("naturalregeneration".into(), flag(state.rules.natural_regeneration));
     tag.insert("rainLevel".into(), nbtx::Value::Float(state.weather.rain_level));
     tag.insert("rainTime".into(), nbtx::Value::Int(state.weather.rain_time));
     tag.insert("lightningLevel".into(), nbtx::Value::Float(state.weather.lightning_level));

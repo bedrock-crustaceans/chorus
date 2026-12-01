@@ -1,6 +1,7 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::bounce_component::BounceComponent;
+use crate::component::fall_damage_component::FallDamageComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static SLIME: BlockDefinition = const_block! {
     identifier: block_id::SLIME,
     states: [],
     components: [
+        FallDamageComponent { multiplier: 0.0 },
         BounceComponent { bounciness: 1.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 127, g: 178, b: 56, a: 255 },

@@ -3,6 +3,7 @@ use crate::entity::components::transform::Transform;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundMessage};
+use crate::player::combat::armor_stats;
 use crate::player::health::{DamageDealtMessage, DamageSet, DamageSource};
 use crate::player::tool::{Tool, ToolKind};
 use crate::registry::item_registry::ItemRegistry;
@@ -14,7 +15,7 @@ use bevy_ecs::prelude::{Entity, Query, Res};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 const SOUND_ITEM_BREAK: &str = "item.break";
-const ARMOR_DAMAGE_DIVISOR: f32 = 4.0;
+const ARMOR_DAMAGE_DIVISOR: i32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WearTarget {
@@ -58,8 +59,8 @@ pub fn attack_wear(kind: ToolKind) -> i32 {
     }
 }
 
-pub fn armor_wear(dealt: f32) -> i32 {
-    ((dealt / ARMOR_DAMAGE_DIVISOR) as i32).max(1)
+pub fn armor_wear(incoming: f32) -> i32 {
+    (incoming as i32 / ARMOR_DAMAGE_DIVISOR).max(1)
 }
 
 pub fn wears_armor(source: DamageSource) -> bool {
@@ -87,11 +88,12 @@ pub fn wear_armor(mut dealt: MessageReader<DamageDealtMessage>, players: Query<&
         }
         let Ok(inventory) = players.get(message.entity) else { continue };
         for (slot, stack) in inventory.armor().slots().iter().enumerate() {
-            if !stack.is_empty() && items.max_durability(stack.id).is_some() {
+            let protective = items.identifier(stack.id).is_some_and(|identifier| armor_stats(identifier).0 > 0);
+            if !stack.is_empty() && protective && items.max_durability(stack.id).is_some() {
                 writer.write(ItemWearMessage {
                     entity: message.entity,
                     target: WearTarget::Armor(slot),
-                    amount: armor_wear(message.amount),
+                    amount: armor_wear(message.incoming),
                 });
             }
         }

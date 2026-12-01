@@ -7,7 +7,16 @@ use chorus_core::permission::PermissionLevel;
 
 const GAME_RULES: CommandEnum = CommandEnum::new(
     "GameRule",
-    values!["dodaylightcycle", "randomtickspeed", "keepinventory", "domobspawning", "pvp", "showcoordinates", "doweathercycle"],
+    values![
+        "dodaylightcycle",
+        "randomtickspeed",
+        "keepinventory",
+        "domobspawning",
+        "pvp",
+        "showcoordinates",
+        "doweathercycle",
+        "naturalregeneration"
+    ],
 );
 const BOOLEAN: CommandEnum = CommandEnum::new("Boolean", values!["true", "false"]);
 

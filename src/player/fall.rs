@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::actor::physics::BlockCollision;
-use crate::block::block_id;
+use crate::block::component::climbable_component::ClimbableComponent;
+use crate::block::component::fall_damage_component::FallDamageComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::level::Level;
@@ -8,7 +9,7 @@ use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead};
 use crate::player::movement::Locomotion;
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player};
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
@@ -20,15 +21,22 @@ pub const SAFE_FALL_DISTANCE: f32 = 3.0;
 
 const PLAYER_HALF_WIDTH: f32 = 0.3;
 const GROUND_TOLERANCE: f32 = 0.05;
-const CUSHIONING_BLOCKS: [&str; 4] = [block_id::WATER, block_id::FLOWING_WATER, block_id::LADDER, block_id::VINE];
 
 pub fn fall_damage(distance: f32) -> f32 {
     fall_damage_with(distance, 0.0)
 }
 
 pub fn fall_damage_with(distance: f32, forgiveness: f32) -> f32 {
+    scaled_fall_damage(distance, forgiveness, 1.0)
+}
+
+pub fn scaled_fall_damage(distance: f32, forgiveness: f32, multiplier: f32) -> f32 {
     let safe = SAFE_FALL_DISTANCE + forgiveness;
-    if distance.is_finite() && distance > safe { (distance - safe).ceil() } else { 0.0 }
+    if distance.is_finite() && distance > safe {
+        ((distance - safe) * multiplier).ceil().max(0.0)
+    } else {
+        0.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,12 +66,16 @@ impl FallTracker {
     }
 
     pub fn update_with(&mut self, feet_y: f32, footing: Footing, forgiveness: f32) -> f32 {
+        self.update_landing(feet_y, footing, forgiveness, 1.0)
+    }
+
+    pub fn update_landing(&mut self, feet_y: f32, footing: Footing, forgiveness: f32, multiplier: f32) -> f32 {
         if let Some(previous) = self.last_feet_y.replace(feet_y) {
             self.distance = (self.distance + previous - feet_y).max(0.0);
         }
         match footing {
             Footing::Airborne => 0.0,
-            Footing::Grounded => fall_damage_with(std::mem::take(&mut self.distance), forgiveness),
+            Footing::Grounded => scaled_fall_damage(std::mem::take(&mut self.distance), forgiveness, multiplier),
             Footing::Cushioned => {
                 self.distance = 0.0;
                 0.0
@@ -90,12 +102,31 @@ impl Plugin for FallPlugin {
     }
 }
 
-fn is_cushioning(collision: &BlockCollision, block: IVec3) -> bool {
-    collision
-        .level
-        .get_block(collision.dimension, block.x, block.y, block.z, 0)
-        .and_then(|id| collision.blocks.get_permutation(id))
-        .is_some_and(|permutation| CUSHIONING_BLOCKS.contains(&permutation.get_identifier()))
+fn block_at(collision: &BlockCollision, block: IVec3) -> Option<i32> {
+    collision.level.get_block(collision.dimension, block.x, block.y, block.z, 0)
+}
+
+fn fall_multiplier(collision: &BlockCollision, block: IVec3) -> Option<f32> {
+    block_at(collision, block)
+        .and_then(|id| collision.blocks.component::<FallDamageComponent>(id))
+        .map(|component| component.multiplier)
+}
+
+fn is_climbable(collision: &BlockCollision, block: IVec3) -> bool {
+    block_at(collision, block)
+        .and_then(|id| collision.blocks.component::<ClimbableComponent>(id))
+        .is_some_and(|component| component.climbable)
+}
+
+fn footprint(feet: Vec3) -> impl Iterator<Item = (i32, i32)> {
+    let (min_x, max_x) = ((feet.x - PLAYER_HALF_WIDTH).floor() as i32, (feet.x + PLAYER_HALF_WIDTH).floor() as i32);
+    let (min_z, max_z) = ((feet.z - PLAYER_HALF_WIDTH).floor() as i32, (feet.z + PLAYER_HALF_WIDTH).floor() as i32);
+    (min_x..=max_x).flat_map(move |x| (min_z..=max_z).map(move |z| (x, z)))
+}
+
+fn landing_multiplier(collision: &BlockCollision, feet: Vec3) -> f32 {
+    let below = (feet.y - GROUND_TOLERANCE).floor() as i32;
+    fall_multiplier(collision, IVec3::new(feet.x.floor() as i32, below, feet.z.floor() as i32)).unwrap_or(1.0)
 }
 
 fn is_supported(collision: &BlockCollision, feet: Vec3) -> bool {
@@ -120,10 +151,10 @@ fn is_supported(collision: &BlockCollision, feet: Vec3) -> bool {
 }
 
 fn is_cushioned(collision: &BlockCollision, feet: Vec3) -> bool {
-    let (x, z) = (feet.x.floor() as i32, feet.z.floor() as i32);
-    [feet.y.floor() as i32, (feet.y + 1.0).floor() as i32]
-        .into_iter()
-        .any(|y| is_cushioning(collision, IVec3::new(x, y, z)))
+    let layers = [feet.y.floor() as i32, (feet.y + 1.0).floor() as i32];
+    let centre = (feet.x.floor() as i32, feet.z.floor() as i32);
+    let inside_cushion = footprint(feet).any(|(x, z)| layers.iter().any(|&y| fall_multiplier(collision, IVec3::new(x, y, z)) == Some(0.0)));
+    inside_cushion || layers.iter().any(|&y| is_climbable(collision, IVec3::new(centre.0, y, centre.1)))
 }
 
 fn resolve_footing(cushioned: bool, grounded: bool) -> Footing {
@@ -145,12 +176,13 @@ type Falling = (
     &'static mut FallTracker,
     &'static Effects,
     &'static Locomotion,
+    Option<&'static PlayerFlags>,
 );
 
 pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Query<Falling, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
     let air = blocks.get_block_id("minecraft:air");
-    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, locomotion) in &mut players {
-        if pending.is_pending() || gamemode.invulnerable() {
+    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, locomotion, flags) in &mut players {
+        if pending.is_pending() || gamemode.invulnerable() || flags.is_some_and(|flags| flags.gliding) {
             tracker.reset();
             continue;
         }
@@ -163,7 +195,8 @@ pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Q
             air,
         };
         let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
-        let damage = tracker.update_with(feet.y, footing, effects.fall_forgiveness());
+        let multiplier = if footing == Footing::Grounded { landing_multiplier(&collision, feet) } else { 1.0 };
+        let damage = tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier);
         if damage > 0.0 {
             requests.write(DamageRequest {
                 id: ids.allocate(),
@@ -189,6 +222,18 @@ mod tests {
         assert_eq!(fall_damage(23.0), 20.0);
         assert_eq!(fall_damage(f32::NAN), 0.0);
         assert_eq!(fall_damage(f32::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn landing_blocks_scale_the_damage_before_rounding() {
+        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.2), 4.0);
+        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.5), 10.0);
+        assert_eq!(scaled_fall_damage(5.0, 0.0, 0.2), 1.0);
+        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.0), 0.0);
+
+        let mut tracker = FallTracker::default();
+        tracker.update(30.0, Footing::Airborne);
+        assert_eq!(tracker.update_landing(10.0, Footing::Grounded, 0.0, 0.5), 9.0);
     }
 
     #[test]

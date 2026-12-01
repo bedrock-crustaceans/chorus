@@ -6,14 +6,17 @@ use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::dimension_type::DimensionType;
 use crate::level::level::Level;
+use crate::player::combat::{armor_of, reduce_for_armor, reduce_for_enchantments};
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
+use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
+use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without};
@@ -23,11 +26,40 @@ use std::collections::HashSet;
 pub const PLAYER_MAX_HEALTH: f32 = 20.0;
 pub const VOID_DAMAGE: f32 = 4.0;
 pub const VOID_DAMAGE_INTERVAL_TICKS: i64 = 10;
+pub const HURT_TICKS: i64 = 10;
+
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct HurtTime {
+    until: i64,
+    last: f32,
+}
+
+impl HurtTime {
+    pub fn admit(&mut self, source: DamageSource, amount: f32, now: i64) -> Option<f32> {
+        if source.ignores_hurt_time() {
+            return Some(amount);
+        }
+        if now < self.until {
+            let excess = amount - self.last;
+            if excess <= 0.0 {
+                return None;
+            }
+            self.last = amount;
+            return Some(excess);
+        }
+        self.until = now + HURT_TICKS;
+        self.last = amount;
+        Some(amount)
+    }
+}
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[require(HurtTime)]
 pub struct Health {
     current: f32,
     max: f32,
+    base_max: f32,
+    absorption: f32,
 }
 
 impl Default for Health {
@@ -57,6 +89,18 @@ pub enum DamageSource {
 impl DamageSource {
     pub fn bypasses_invulnerability(self) -> bool {
         matches!(self, Self::Void | Self::Kill)
+    }
+
+    pub fn ignores_hurt_time(self) -> bool {
+        matches!(self, Self::Kill)
+    }
+
+    pub fn reduced_by_armor(self) -> bool {
+        matches!(self, Self::Player(_) | Self::Mob(_))
+    }
+
+    pub fn is_fire(self) -> bool {
+        matches!(self, Self::Fire)
     }
 
     pub fn bypasses_resistance(self) -> bool {
@@ -102,7 +146,25 @@ pub enum DamageOutcome {
 
 impl Health {
     pub fn new(max: f32) -> Self {
-        Self { current: max, max }
+        Self {
+            current: max,
+            max,
+            base_max: max,
+            absorption: 0.0,
+        }
+    }
+
+    pub fn set_max_bonus(&mut self, bonus: f32) {
+        self.max = self.base_max + bonus.max(0.0);
+        self.current = self.current.min(self.max);
+    }
+
+    pub fn absorption(&self) -> f32 {
+        self.absorption
+    }
+
+    pub fn set_absorption(&mut self, absorption: f32) {
+        self.absorption = absorption.max(0.0);
     }
 
     pub fn with_current(current: f32) -> Self {
@@ -142,13 +204,18 @@ impl Health {
             return DamageOutcome::Ignored;
         }
 
-        let dealt = match source {
-            DamageSource::Kill => self.current,
-            _ if amount.is_finite() && amount > 0.0 => amount.min(self.current),
+        let (absorbed, dealt) = match source {
+            DamageSource::Kill => (0.0, self.current),
+            _ if amount.is_finite() && amount > 0.0 => {
+                let absorbed = amount.min(self.absorption);
+                (absorbed, (amount - absorbed).min(self.current))
+            }
             _ => return DamageOutcome::Ignored,
         };
 
+        self.absorption -= absorbed;
         self.current -= dealt;
+        let dealt = absorbed + dealt;
         if self.is_dead() { DamageOutcome::Killed { dealt } } else { DamageOutcome::Hurt { dealt } }
     }
 }
@@ -198,6 +265,7 @@ pub struct CancelDamage {
 #[derive(Message, Clone, Debug)]
 pub struct DamageDealtMessage {
     pub entity: Entity,
+    pub incoming: f32,
     pub amount: f32,
     pub source: DamageSource,
 }
@@ -268,7 +336,14 @@ type Respawning = (
     &'static mut DimensionId,
     Option<&'static SpawnPoint>,
 );
-type Victim = (&'static mut Health, Option<&'static Gamemode>, Option<&'static PlayerIdentity>, Option<&'static Effects>);
+type Victim = (
+    &'static mut Health,
+    &'static mut HurtTime,
+    Option<&'static Gamemode>,
+    Option<&'static PlayerIdentity>,
+    Option<&'static Effects>,
+    Option<&'static PlayerInventory>,
+);
 type DeadMob = (With<Dead>, Without<Player>, Without<Despawn>);
 
 pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
@@ -290,6 +365,8 @@ pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Pla
 }
 
 pub fn apply_damage(
+    state: Res<ServerState>,
+    items: Res<ItemRegistry>,
     mut vetoes: MessageReader<CancelDamage>,
     mut requests: MessageReader<DamageRequest>,
     mut victims: Query<Victim, Without<Dead>>,
@@ -303,16 +380,33 @@ pub fn apply_damage(
         if vetoed.contains(&request.id) {
             continue;
         }
-        let Ok((mut health, gamemode, identity, effects)) = victims.get_mut(request.entity) else {
+        let Ok((mut health, mut hurt, gamemode, identity, effects, inventory)) = victims.get_mut(request.entity) else {
             continue;
         };
-        let amount = effects.map_or(request.amount, |effects| effects.reduce_damage(request.source, request.amount));
+        let mut amount = request.amount;
+        if let Some(inventory) = inventory {
+            if request.source.reduced_by_armor() {
+                let (points, toughness) = armor_of(inventory, &items);
+                amount = reduce_for_armor(amount, points, toughness);
+            }
+            amount = reduce_for_enchantments(amount, inventory.armor().slots(), request.source);
+        }
+        let amount = effects.map_or(amount, |effects| effects.reduce_damage(request.source, amount));
+        let gamemode = gamemode.copied().unwrap_or_default();
+        let usable = request.source.ignores_hurt_time() || (amount.is_finite() && amount > 0.0);
+        if health.is_dead() || (gamemode.invulnerable() && !request.source.bypasses_invulnerability()) || !usable {
+            continue;
+        }
+        let Some(amount) = hurt.admit(request.source, amount, state.tick()) else {
+            continue;
+        };
 
-        match health.apply(request.source, amount, gamemode.copied().unwrap_or_default()) {
+        match health.apply(request.source, amount, gamemode) {
             DamageOutcome::Ignored => {}
             DamageOutcome::Hurt { dealt } => {
                 dealt_writer.write(DamageDealtMessage {
                     entity: request.entity,
+                    incoming: request.amount,
                     amount: dealt,
                     source: request.source,
                 });
@@ -321,6 +415,7 @@ pub fn apply_damage(
                 commands.entity(request.entity).insert(Dead);
                 dealt_writer.write(DamageDealtMessage {
                     entity: request.entity,
+                    incoming: request.amount,
                     amount: dealt,
                     source: request.source,
                 });
@@ -430,8 +525,20 @@ mod tests {
         app.insert_resource(ServerState::new())
             .insert_resource(Level::in_memory("test", 0))
             .insert_resource(BlockRegistry::new())
+            .insert_resource(ItemRegistry::default())
             .add_plugins(HealthPlugin);
         app
+    }
+
+    #[test]
+    fn a_second_hit_in_the_hurt_window_deals_only_the_excess() {
+        let mut hurt = HurtTime::default();
+        assert_eq!(hurt.admit(DamageSource::Generic, 4.0, 100), Some(4.0));
+        assert_eq!(hurt.admit(DamageSource::Generic, 3.0, 105), None);
+        assert_eq!(hurt.admit(DamageSource::Generic, 6.0, 106), Some(2.0));
+        assert_eq!(hurt.admit(DamageSource::Generic, 6.0, 109), None);
+        assert_eq!(hurt.admit(DamageSource::Generic, 1.0, 110), Some(1.0));
+        assert_eq!(hurt.admit(DamageSource::Kill, 0.0, 111), Some(0.0));
     }
 
     #[test]
@@ -442,6 +549,23 @@ mod tests {
         assert_eq!(health.apply(DamageSource::Generic, 100.0, Gamemode::Survival), DamageOutcome::Killed { dealt: 14.0 });
         assert!(health.is_dead());
         assert_eq!(health.apply(DamageSource::Generic, 1.0, Gamemode::Survival), DamageOutcome::Ignored);
+    }
+
+    #[test]
+    fn absorption_takes_damage_before_health_and_boost_raises_the_maximum() {
+        let mut health = Health::default();
+        health.set_absorption(4.0);
+        assert_eq!(health.apply(DamageSource::Generic, 3.0, Gamemode::Survival), DamageOutcome::Hurt { dealt: 3.0 });
+        assert_eq!((health.absorption(), health.current()), (1.0, PLAYER_MAX_HEALTH));
+        assert_eq!(health.apply(DamageSource::Generic, 3.0, Gamemode::Survival), DamageOutcome::Hurt { dealt: 3.0 });
+        assert_eq!((health.absorption(), health.current()), (0.0, PLAYER_MAX_HEALTH - 2.0));
+
+        health.set_max_bonus(8.0);
+        assert_eq!(health.max(), PLAYER_MAX_HEALTH + 8.0);
+        health.restore();
+        assert_eq!(health.current(), PLAYER_MAX_HEALTH + 8.0);
+        health.set_max_bonus(0.0);
+        assert_eq!((health.max(), health.current()), (PLAYER_MAX_HEALTH, PLAYER_MAX_HEALTH));
     }
 
     #[test]

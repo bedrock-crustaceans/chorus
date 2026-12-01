@@ -62,6 +62,7 @@ pub struct GameRules {
     pub pvp: bool,
     pub show_coordinates: bool,
     pub do_weather_cycle: bool,
+    pub natural_regeneration: bool,
 }
 
 impl Default for GameRules {
@@ -73,11 +74,21 @@ impl Default for GameRules {
             pvp: true,
             show_coordinates: false,
             do_weather_cycle: true,
+            natural_regeneration: true,
         }
     }
 }
 
-pub const RULE_NAMES: [&str; 7] = ["dodaylightcycle", "randomtickspeed", "keepinventory", "domobspawning", "pvp", "showcoordinates", "doweathercycle"];
+pub const RULE_NAMES: [&str; 8] = [
+    "dodaylightcycle",
+    "randomtickspeed",
+    "keepinventory",
+    "domobspawning",
+    "pvp",
+    "showcoordinates",
+    "doweathercycle",
+    "naturalregeneration",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleValue {
@@ -256,6 +267,7 @@ impl WorldState {
             "pvp" => RuleValue::Bool(self.rules.pvp),
             "showcoordinates" => RuleValue::Bool(self.rules.show_coordinates),
             "doweathercycle" => RuleValue::Bool(self.rules.do_weather_cycle),
+            "naturalregeneration" => RuleValue::Bool(self.rules.natural_regeneration),
             _ => return None,
         })
     }
@@ -273,6 +285,7 @@ impl WorldState {
             "pvp" => self.rules.pvp = parse_bool(raw)?,
             "showcoordinates" => self.rules.show_coordinates = parse_bool(raw)?,
             "doweathercycle" => self.rules.do_weather_cycle = parse_bool(raw)?,
+            "naturalregeneration" => self.rules.natural_regeneration = parse_bool(raw)?,
             _ => return Err(RuleError::Unknown),
         }
         self.rule(name).ok_or(RuleError::Unknown)

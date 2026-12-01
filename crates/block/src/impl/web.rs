@@ -1,6 +1,7 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::fall_damage_component::FallDamageComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
@@ -17,6 +18,7 @@ pub static WEB: BlockDefinition = const_block! {
     identifier: block_id::WEB,
     states: [],
     components: [
+        FallDamageComponent { multiplier: 0.0 },
         VelocityScaleComponent { scale: Vec3::new(0.25, 0.05, 0.25) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

@@ -8,6 +8,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Added, Component, Entity, Has, Query, ResMut, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 pub const REGENERATION_INTERVAL_TICKS: i32 = 50;
@@ -21,6 +22,8 @@ pub const INSTANT_DAMAGE_BASE: f32 = 6.0;
 pub const STRENGTH_DAMAGE_PER_LEVEL: f32 = 3.0;
 pub const WEAKNESS_DAMAGE_PER_LEVEL: f32 = 4.0;
 pub const RESISTANCE_PER_LEVEL: f32 = 0.2;
+pub const HEALTH_BOOST_PER_LEVEL: f32 = 4.0;
+pub const ABSORPTION_PER_LEVEL: f32 = 4.0;
 pub const SPEED_PER_LEVEL: f32 = 0.2;
 pub const SLOWNESS_PER_LEVEL: f32 = 0.15;
 pub const HASTE_PER_LEVEL: f32 = 0.2;
@@ -209,6 +212,10 @@ impl EffectKind {
     const fn touches_movement(self) -> bool {
         matches!(self, Self::Speed | Self::Slowness)
     }
+
+    const fn touches_health(self) -> bool {
+        matches!(self, Self::HealthBoost | Self::Absorption)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,10 +238,6 @@ impl ActiveEffect {
 
     pub fn level(&self) -> u32 {
         u32::from(self.amplifier) + 1
-    }
-
-    fn supersedes(&self, current: &Self) -> bool {
-        self.amplifier > current.amplifier || (self.amplifier == current.amplifier && self.remaining > current.remaining)
     }
 }
 
@@ -285,9 +288,11 @@ pub fn seconds_to_ticks(seconds: i32) -> i32 {
 #[derive(Component, Default, Clone, Debug)]
 pub struct Effects {
     active: BTreeMap<EffectKind, ActiveEffect>,
+    hidden: BTreeMap<EffectKind, Vec<ActiveEffect>>,
     changes: Vec<(EffectKind, EffectChange)>,
     instants: Vec<(EffectKind, u8)>,
     movement_dirty: bool,
+    health_dirty: bool,
 }
 
 impl Effects {
@@ -351,22 +356,52 @@ impl Effects {
         let change = if self.active.insert(kind, effect).is_some() { EffectChange::Updated } else { EffectChange::Added };
         self.changes.push((kind, change));
         self.movement_dirty |= kind.touches_movement();
+        self.health_dirty |= kind.touches_health();
     }
 
     pub fn apply(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
-        if self.active.get(&kind).is_some_and(|current| !effect.supersedes(current)) {
-            return false;
+        let Some(current) = self.active.get(&kind).copied() else {
+            self.set(kind, effect);
+            return true;
+        };
+        match effect.amplifier.cmp(&current.amplifier) {
+            Ordering::Greater => {
+                if effect.remaining < current.remaining {
+                    self.hide(kind, current);
+                }
+                self.set(kind, effect);
+                true
+            }
+            Ordering::Equal if effect.remaining > current.remaining => {
+                self.set(kind, effect);
+                true
+            }
+            Ordering::Equal => false,
+            Ordering::Less => {
+                if effect.remaining >= current.remaining {
+                    self.hide(kind, effect);
+                }
+                false
+            }
         }
-        self.set(kind, effect);
-        true
+    }
+
+    fn hide(&mut self, kind: EffectKind, effect: ActiveEffect) {
+        let hidden = self.hidden.entry(kind).or_default();
+        match hidden.iter_mut().find(|other| other.amplifier == effect.amplifier) {
+            Some(other) => other.remaining = other.remaining.max(effect.remaining),
+            None => hidden.push(effect),
+        }
     }
 
     pub fn remove(&mut self, kind: EffectKind) -> bool {
+        self.hidden.remove(&kind);
         if self.active.remove(&kind).is_none() {
             return false;
         }
         self.changes.push((kind, EffectChange::Removed));
         self.movement_dirty |= kind.touches_movement();
+        self.health_dirty |= kind.touches_health();
         true
     }
 
@@ -403,6 +438,13 @@ impl Effects {
     }
 
     pub fn advance(&mut self) {
+        for hidden in self.hidden.values_mut() {
+            for effect in hidden.iter_mut() {
+                effect.remaining -= 1;
+            }
+            hidden.retain(|effect| effect.remaining > 0);
+        }
+        self.hidden.retain(|_, hidden| !hidden.is_empty());
         let mut expired = Vec::new();
         for (kind, effect) in &mut self.active {
             effect.remaining -= 1;
@@ -411,7 +453,12 @@ impl Effects {
             }
         }
         for kind in expired {
-            self.remove(kind);
+            match self.hidden.get_mut(&kind).filter(|hidden| !hidden.is_empty()).map(|hidden| hidden.remove(0)) {
+                Some(resumed) => self.set(kind, resumed),
+                None => {
+                    self.remove(kind);
+                }
+            }
         }
     }
 
@@ -420,6 +467,9 @@ impl Effects {
     }
 
     pub fn reduce_damage(&self, source: DamageSource, amount: f32) -> f32 {
+        if source.is_fire() && self.get(EffectKind::FireResistance).is_some() {
+            return 0.0;
+        }
         if source.bypasses_resistance() {
             return amount;
         }
@@ -471,17 +521,45 @@ impl Effects {
     pub fn take_movement_dirty(&mut self) -> bool {
         std::mem::take(&mut self.movement_dirty)
     }
+
+    pub fn take_health_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.health_dirty)
+    }
+
+    pub fn max_health_bonus(&self) -> f32 {
+        self.level(EffectKind::HealthBoost) as f32 * HEALTH_BOOST_PER_LEVEL
+    }
+
+    pub fn absorption(&self) -> f32 {
+        self.level(EffectKind::Absorption) as f32 * ABSORPTION_PER_LEVEL
+    }
 }
 
 pub struct EffectPlugin;
 
 impl Plugin for EffectPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, ((apply_instant_effects, tick_effects).chain().in_set(DamageSet::Request), clear_on_death.in_set(DamageSet::Done)));
+        app.add_systems(
+            Tick,
+            (
+                (apply_instant_effects, tick_effects, apply_health_effects).chain().in_set(DamageSet::Request),
+                clear_on_death.in_set(DamageSet::Done),
+            ),
+        );
     }
 }
 
 type Instant = (Entity, &'static mut Effects, &'static mut Health);
+
+pub fn apply_health_effects(mut targets: Query<(Entity, &mut Effects, &mut Health), Without<Dead>>, mut changed: MessageWriter<HealthChangedMessage>) {
+    for (entity, mut effects, mut health) in &mut targets {
+        if effects.take_health_dirty() {
+            health.set_max_bonus(effects.max_health_bonus());
+            health.set_absorption(effects.absorption());
+            changed.write(HealthChangedMessage { entity });
+        }
+    }
+}
 
 pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>, mut healed: MessageWriter<HealthChangedMessage>) {
     for ((entity, mut effects, mut health), dead) in &mut targets {
@@ -645,6 +723,25 @@ mod tests {
     }
 
     #[test]
+    fn a_weaker_longer_effect_resumes_when_the_stronger_one_ends() {
+        let mut effects = Effects::default();
+        effects.apply(EffectKind::Speed, ActiveEffect::new(0, 100));
+        effects.apply(EffectKind::Speed, ActiveEffect::new(1, 10));
+        effects.apply(EffectKind::Slowness, ActiveEffect::new(1, 5));
+        effects.apply(EffectKind::Slowness, ActiveEffect::new(0, 50));
+        for _ in 0..10 {
+            effects.advance();
+        }
+        assert_eq!(effects.get(EffectKind::Speed).map(|effect| (effect.amplifier, effect.remaining)), Some((0, 90)));
+        assert_eq!(effects.get(EffectKind::Slowness).map(|effect| (effect.amplifier, effect.remaining)), Some((0, 40)));
+
+        effects.apply(EffectKind::Speed, ActiveEffect::new(2, 5));
+        assert!(effects.remove(EffectKind::Speed));
+        effects.advance();
+        assert!(effects.get(EffectKind::Speed).is_none());
+    }
+
+    #[test]
     fn removing_and_clearing_queue_removals() {
         let mut effects = Effects::default();
         effects.set(EffectKind::Speed, ActiveEffect::new(0, 100));
@@ -751,6 +848,27 @@ mod tests {
         assert_eq!(effects.fall_forgiveness(), 2.0);
         effects.set(EffectKind::SlowFalling, ActiveEffect::new(0, 100));
         assert!(effects.fall_forgiveness().is_infinite());
+    }
+
+    #[test]
+    fn health_boost_and_absorption_give_four_points_per_level() {
+        let mut effects = Effects::default();
+        assert!(!effects.take_health_dirty());
+        effects.set(EffectKind::HealthBoost, ActiveEffect::new(1, 100));
+        effects.set(EffectKind::Absorption, ActiveEffect::new(0, 100));
+        assert!(effects.take_health_dirty());
+        assert_eq!((effects.max_health_bonus(), effects.absorption()), (8.0, 4.0));
+        effects.remove(EffectKind::Absorption);
+        assert!(effects.take_health_dirty());
+        assert_eq!(effects.absorption(), 0.0);
+    }
+
+    #[test]
+    fn fire_resistance_blocks_only_fire_damage() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::FireResistance, ActiveEffect::new(0, 100));
+        assert_eq!(effects.reduce_damage(DamageSource::Fire, 10.0), 0.0);
+        assert_eq!(effects.reduce_damage(DamageSource::Generic, 10.0), 10.0);
     }
 
     #[test]

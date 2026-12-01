@@ -20,6 +20,7 @@ fn sample() -> LevelData {
                 pvp: false,
                 show_coordinates: true,
                 do_weather_cycle: false,
+                natural_regeneration: false,
             },
             time_sync_pending: false,
             weather: Weather::from_saved(0.5, 4321, 1.0, 1234),

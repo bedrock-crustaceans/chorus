@@ -1,20 +1,23 @@
 use crate::Tick;
 use crate::actor::physics::Physics;
 use crate::entity::components::transform::Transform;
+use crate::interaction::Aabb;
 use crate::item::item_data::enchantment;
+use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
-use crate::player::effect::Effects;
+use crate::movement::Dimensions;
+use crate::player::effect::{EffectKind, Effects};
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::hunger::Hunger;
 use crate::player::tool::{Tool, ToolKind, ToolTier};
 use crate::player::wear::{ItemWearMessage, attack_wear, held_wear};
-use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerImpulseMessage};
+use crate::player::{Player, PlayerImpulseMessage};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::server_auth::interaction::PlayerAttackMessage;
+use crate::server_auth::interaction::{PlayerAttackMessage, body_bounds};
 use crate::server_auth::inventory::PlayerInventory;
 use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
@@ -35,15 +38,11 @@ pub const KNOCKBACK_STRENGTH: f32 = 0.4;
 pub const SPRINT_KNOCKBACK_BONUS: f32 = 0.5;
 pub const KNOCKBACK_MAX_LIFT: f32 = 0.4;
 
-const PLAYER_WIDTH: f32 = 0.6;
-const PLAYER_HEIGHT: f32 = 1.8;
 const MAX_ARMOR_POINTS: f32 = 20.0;
-const TRIDENT_DAMAGE: f32 = 9.0;
-
-const SWORD_DAMAGE: [f32; 5] = [4.0, 5.0, 6.0, 7.0, 8.0];
-const AXE_DAMAGE: [f32; 5] = [7.0, 9.0, 9.0, 9.0, 10.0];
-const PICKAXE_DAMAGE: [f32; 5] = [2.0, 3.0, 4.0, 5.0, 6.0];
-const SHOVEL_DAMAGE: [f32; 5] = [2.5, 3.5, 4.5, 5.5, 6.5];
+const MAX_ENCHANT_PROTECTION: i32 = 20;
+const REDUCTION_PER_ENCHANT_PROTECTION: f32 = 0.04;
+const TRIDENT_BONUS: f32 = 8.0;
+const SHARPNESS_PER_LEVEL: f32 = 1.25;
 
 struct ArmorSet {
     prefix: &'static str,
@@ -101,40 +100,43 @@ impl AttackCooldown {
     }
 }
 
-fn tier_rank(tier: ToolTier) -> usize {
+fn tier_damage(tier: ToolTier) -> f32 {
     match tier {
-        ToolTier::Wood | ToolTier::Gold => 0,
-        ToolTier::Stone | ToolTier::Copper => 1,
-        ToolTier::Iron => 2,
-        ToolTier::Diamond => 3,
-        ToolTier::Netherite => 4,
+        ToolTier::Wood | ToolTier::Gold => 0.0,
+        ToolTier::Stone | ToolTier::Copper => 1.0,
+        ToolTier::Iron => 2.0,
+        ToolTier::Diamond => 3.0,
+        ToolTier::Netherite => 4.0,
+    }
+}
+
+fn kind_damage(kind: ToolKind) -> Option<f32> {
+    match kind {
+        ToolKind::Sword => Some(4.0),
+        ToolKind::Axe => Some(3.0),
+        ToolKind::Pickaxe | ToolKind::Hoe => Some(2.0),
+        ToolKind::Shovel => Some(1.0),
+        ToolKind::Shears => None,
     }
 }
 
 pub fn attack_damage(identifier: Option<&str>) -> f32 {
     let Some(identifier) = identifier else { return FIST_DAMAGE };
     if identifier == "minecraft:trident" {
-        return TRIDENT_DAMAGE;
+        return FIST_DAMAGE + TRIDENT_BONUS;
     }
     let Some(Tool { kind, tier: Some(tier) }) = Tool::from_item(identifier) else {
         return FIST_DAMAGE;
     };
-    let rank = tier_rank(tier);
-    match kind {
-        ToolKind::Sword => SWORD_DAMAGE[rank],
-        ToolKind::Axe => AXE_DAMAGE[rank],
-        ToolKind::Pickaxe => PICKAXE_DAMAGE[rank],
-        ToolKind::Shovel => SHOVEL_DAMAGE[rank],
-        ToolKind::Hoe | ToolKind::Shears => FIST_DAMAGE,
-    }
+    kind_damage(kind).map_or(FIST_DAMAGE, |bonus| FIST_DAMAGE + bonus + tier_damage(tier))
 }
 
 pub fn sharpness_bonus(level: u16) -> f32 {
-    if level == 0 { 0.0 } else { 0.5 * level as f32 + 0.5 }
+    f32::from(level) * SHARPNESS_PER_LEVEL
 }
 
-pub fn critical_damage(damage: f32, falling: bool, sprinting: bool) -> f32 {
-    if falling && !sprinting { damage * CRITICAL_MULTIPLIER } else { damage }
+pub fn critical_damage(damage: f32, falling: bool) -> f32 {
+    if falling { damage * CRITICAL_MULTIPLIER } else { damage }
 }
 
 pub fn armor_stats(identifier: &str) -> (u32, f32) {
@@ -193,13 +195,12 @@ type Attacker = (
     &'static DimensionId,
     &'static Gamemode,
     &'static PlayerInventory,
-    &'static Hunger,
     &'static FallTracker,
     &'static mut AttackCooldown,
     &'static Effects,
 );
 type Knocked = (&'static Transform, Option<&'static mut AuthoritativeMovement>);
-type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static PlayerInventory>, Has<Player>);
+type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static AuthoritativeMovement>, Has<Player>);
 
 pub fn armor_slot(identifier: &str) -> Option<usize> {
     let name = identifier.strip_prefix("minecraft:")?;
@@ -229,6 +230,28 @@ pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32)
         })
 }
 
+fn protection_per_level(enchantment: u16, source: DamageSource) -> f32 {
+    match (enchantment, source) {
+        (enchantment::PROTECTION, _) => 1.0,
+        (enchantment::FIRE_PROTECTION, DamageSource::Fire) => 2.0,
+        (enchantment::FEATHER_FALLING, DamageSource::Fall) => 3.0,
+        _ => 0.0,
+    }
+}
+
+pub fn reduce_for_enchantments(damage: f32, armor: &[ItemStack], source: DamageSource) -> f32 {
+    if source.bypasses_resistance() {
+        return damage;
+    }
+    let protection: i32 = armor
+        .iter()
+        .filter_map(|stack| stack.data.as_ref())
+        .flat_map(|data| data.enchantments.iter())
+        .map(|&(id, level)| (level as f32 * protection_per_level(id, source)) as i32)
+        .sum();
+    damage * (1.0 - protection.min(MAX_ENCHANT_PROTECTION) as f32 * REDUCTION_PER_ENCHANT_PROTECTION)
+}
+
 #[derive(SystemParam)]
 pub struct ResolveAttacksParams<'w, 's> {
     attacks: MessageReader<'w, 's, PlayerAttackMessage>,
@@ -256,7 +279,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
     } = params;
     let tick = state.tick();
     for attack in attacks.read() {
-        let Ok((transform, dimension, gamemode, inventory, hunger, tracker, mut cooldown, effects)) = attackers.get_mut(attack.attacker) else {
+        let Ok((transform, dimension, gamemode, inventory, tracker, mut cooldown, effects)) = attackers.get_mut(attack.attacker) else {
             continue;
         };
         if *gamemode == Gamemode::Spectator {
@@ -271,7 +294,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         if target == attack.attacker {
             continue;
         }
-        let Ok((target_transform, target_dimension, physics, target_inventory, is_player)) = targets.get(target) else {
+        let Ok((target_transform, target_dimension, physics, movement, is_player)) = targets.get(target) else {
             debug!("attack ignored: attacker={:?} target={:?} cannot be damaged (dead or no health)", attack.attacker, target);
             continue;
         };
@@ -283,14 +306,11 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             continue;
         }
 
-        let (feet, width, height) = if is_player {
-            (target_transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), PLAYER_WIDTH, PLAYER_HEIGHT)
-        } else {
-            let (width, height) = physics.map_or((PLAYER_WIDTH, PLAYER_HEIGHT), |physics| (physics.width, physics.height));
-            (target_transform.position, width, height)
-        };
-        let half = Vec3::new(width / 2.0, 0.0, width / 2.0);
-        let distance = distance_to_box(transform.position, feet - half, feet + half + Vec3::new(0.0, height, 0.0));
+        let bounds = body_bounds(target_transform, movement, physics, is_player).unwrap_or_else(|| {
+            let standing = Dimensions::default();
+            Aabb::from_feet(target_transform.position, standing.half_width, standing.height)
+        });
+        let distance = distance_to_box(transform.position, bounds.min, bounds.max);
         if distance > reach_limit(*gamemode) {
             debug!(
                 "attack ignored: attacker={:?} target={:?} distance {:.2} beyond reach {:.2} ({:?})",
@@ -306,14 +326,12 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         cooldown.start(tick);
         let held = items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty());
         let base = (attack_damage(held) + effects.attack_bonus()).max(0.0);
-        let mut damage = critical_damage(base, tracker.distance() > 0.0, hunger.is_sprinting());
-        if !inventory.held_item().is_empty() {
-            damage += sharpness_bonus(inventory.held_item().enchantment_level(enchantment::SHARPNESS));
-        }
-        if let Some(target_inventory) = target_inventory {
-            let (points, toughness) = armor_of(target_inventory, &items);
-            damage = reduce_for_armor(damage, points, toughness);
-        }
+        let sharpness = if inventory.held_item().is_empty() {
+            0.0
+        } else {
+            sharpness_bonus(inventory.held_item().enchantment_level(enchantment::SHARPNESS))
+        };
+        let damage = critical_damage(base + sharpness, tracker.distance() > 0.0 && effects.level(EffectKind::Blindness) == 0);
         if *gamemode == Gamemode::Survival
             && let Some(message) = held_wear(attack.attacker, inventory, &items, attack_wear)
         {
@@ -373,33 +391,32 @@ mod tests {
     fn held_items_set_the_base_damage() {
         assert_eq!(attack_damage(None), 1.0);
         assert_eq!(attack_damage(Some("minecraft:stick")), 1.0);
-        assert_eq!(attack_damage(Some("minecraft:wooden_sword")), 4.0);
-        assert_eq!(attack_damage(Some("minecraft:golden_sword")), 4.0);
-        assert_eq!(attack_damage(Some("minecraft:stone_sword")), 5.0);
-        assert_eq!(attack_damage(Some("minecraft:iron_sword")), 6.0);
-        assert_eq!(attack_damage(Some("minecraft:diamond_sword")), 7.0);
-        assert_eq!(attack_damage(Some("minecraft:netherite_sword")), 8.0);
-        assert_eq!(attack_damage(Some("minecraft:wooden_axe")), 7.0);
-        assert_eq!(attack_damage(Some("minecraft:diamond_axe")), 9.0);
-        assert_eq!(attack_damage(Some("minecraft:stone_pickaxe")), 3.0);
-        assert_eq!(attack_damage(Some("minecraft:netherite_shovel")), 6.5);
-        assert_eq!(attack_damage(Some("minecraft:iron_hoe")), 1.0);
+        assert_eq!(attack_damage(Some("minecraft:wooden_sword")), 5.0);
+        assert_eq!(attack_damage(Some("minecraft:golden_sword")), 5.0);
+        assert_eq!(attack_damage(Some("minecraft:stone_sword")), 6.0);
+        assert_eq!(attack_damage(Some("minecraft:iron_sword")), 7.0);
+        assert_eq!(attack_damage(Some("minecraft:diamond_sword")), 8.0);
+        assert_eq!(attack_damage(Some("minecraft:netherite_sword")), 9.0);
+        assert_eq!(attack_damage(Some("minecraft:wooden_axe")), 4.0);
+        assert_eq!(attack_damage(Some("minecraft:diamond_axe")), 7.0);
+        assert_eq!(attack_damage(Some("minecraft:stone_pickaxe")), 4.0);
+        assert_eq!(attack_damage(Some("minecraft:netherite_shovel")), 6.0);
+        assert_eq!(attack_damage(Some("minecraft:iron_hoe")), 5.0);
         assert_eq!(attack_damage(Some("minecraft:trident")), 9.0);
     }
 
     #[test]
     fn sharpness_adds_half_a_heart_per_level_plus_half() {
         assert_eq!(sharpness_bonus(0), 0.0);
-        assert_eq!(sharpness_bonus(1), 1.0);
-        assert_eq!(sharpness_bonus(3), 2.0);
-        assert_eq!(sharpness_bonus(5), 3.0);
+        assert_eq!(sharpness_bonus(1), 1.25);
+        assert_eq!(sharpness_bonus(3), 3.75);
+        assert_eq!(sharpness_bonus(5), 6.25);
     }
 
     #[test]
     fn criticals_need_a_fall_and_no_sprint() {
-        assert_eq!(critical_damage(6.0, true, false), 9.0);
-        assert_eq!(critical_damage(6.0, true, true), 6.0);
-        assert_eq!(critical_damage(6.0, false, false), 6.0);
+        assert_eq!(critical_damage(6.0, true), 9.0);
+        assert_eq!(critical_damage(6.0, false), 6.0);
     }
 
     #[test]
@@ -428,6 +445,27 @@ mod tests {
         assert!((reduce_for_armor(10.0, 20.0, 8.0) - 3.0).abs() < 1e-5);
         assert!((reduce_for_armor(1.0, 20.0, 0.0) - 0.22).abs() < 1e-5);
         assert!((reduce_for_armor(100.0, 20.0, 12.0) - 84.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn protection_enchantments_reduce_by_four_percent_per_point_up_to_twenty() {
+        let enchanted = |enchantments: &[(u16, u16)]| {
+            let mut stack = ItemStack::default();
+            stack.edit_data(|data| enchantments.iter().for_each(|&(id, level)| data.enchant(id, level)));
+            stack
+        };
+        let armor = [enchanted(&[(enchantment::PROTECTION, 4)]), enchanted(&[(enchantment::FEATHER_FALLING, 4)]), ItemStack::default()];
+
+        assert!((reduce_for_enchantments(10.0, &armor, DamageSource::Generic) - 8.4).abs() < 1e-5);
+        assert!((reduce_for_enchantments(10.0, &armor, DamageSource::Fall) - 3.6).abs() < 1e-5);
+        assert_eq!(reduce_for_enchantments(10.0, &armor, DamageSource::Void), 10.0);
+        assert_eq!(reduce_for_enchantments(10.0, &armor, DamageSource::Starvation), 10.0);
+
+        let capped = [
+            enchanted(&[(enchantment::PROTECTION, 4), (enchantment::FEATHER_FALLING, 4)]),
+            enchanted(&[(enchantment::PROTECTION, 4)]),
+        ];
+        assert!((reduce_for_enchantments(10.0, &capped, DamageSource::Fall) - 2.0).abs() < 1e-5);
     }
 
     #[test]

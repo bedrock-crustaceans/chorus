@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::level::world_state::{Difficulty, WorldState};
 use crate::network::handler::play::PlayerInputMessage;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
@@ -7,7 +8,7 @@ use crate::player::movement::Locomotion;
 use crate::server_auth::block::BlockBreakMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Has, Query, RemovedComponents, ResMut, With, Without};
+use bevy_ecs::prelude::{Component, Entity, Has, Query, RemovedComponents, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub const MAX_FOOD: f32 = 20.0;
@@ -19,7 +20,7 @@ pub const HEAL_AMOUNT: f32 = 1.0;
 pub const HEAL_EXHAUSTION: f32 = 6.0;
 pub const STARVE_INTERVAL_TICKS: u32 = 80;
 pub const STARVE_DAMAGE: f32 = 1.0;
-pub const STARVE_MIN_HEALTH: f32 = 1.0;
+pub const PEACEFUL_FOOD_INTERVAL_TICKS: u32 = 10;
 pub const SPRINT_EXHAUSTION_PER_METRE: f32 = 0.1;
 pub const JUMP_EXHAUSTION: f32 = 0.05;
 pub const SPRINT_JUMP_EXHAUSTION: f32 = 0.2;
@@ -27,6 +28,38 @@ pub const BREAK_EXHAUSTION: f32 = 0.005;
 
 pub fn drains_hunger(gamemode: Gamemode) -> bool {
     matches!(gamemode, Gamemode::Survival | Gamemode::Adventure)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HungerRules {
+    pub difficulty: Difficulty,
+    pub natural_regeneration: bool,
+}
+
+impl Default for HungerRules {
+    fn default() -> Self {
+        Self {
+            difficulty: Difficulty::Normal,
+            natural_regeneration: true,
+        }
+    }
+}
+
+impl HungerRules {
+    pub fn of(world: &WorldState) -> Self {
+        Self {
+            difficulty: world.difficulty,
+            natural_regeneration: world.rules.natural_regeneration,
+        }
+    }
+
+    fn starves(&self, health: f32) -> bool {
+        match self.difficulty {
+            Difficulty::Hard => true,
+            Difficulty::Normal => health > 1.0,
+            Difficulty::Easy | Difficulty::Peaceful => health > 10.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +76,7 @@ pub struct Hunger {
     pub exhaustion: f32,
     sprinting: bool,
     timer: u32,
+    age: u32,
     dirty: bool,
 }
 
@@ -54,6 +88,7 @@ impl Default for Hunger {
             exhaustion: 0.0,
             sprinting: false,
             timer: 0,
+            age: 0,
             dirty: false,
         }
     }
@@ -107,7 +142,7 @@ impl Hunger {
         }
     }
 
-    pub fn tick(&mut self, health: f32, max_health: f32, gamemode: Gamemode) -> HungerEffect {
+    pub fn tick(&mut self, health: f32, max_health: f32, gamemode: Gamemode, rules: HungerRules) -> HungerEffect {
         if !drains_hunger(gamemode) {
             self.timer = 0;
             return HungerEffect::Nothing;
@@ -123,18 +158,26 @@ impl Hunger {
             self.dirty = true;
         }
 
-        if self.food >= HEAL_MIN_FOOD && health < max_health {
+        self.age = self.age.wrapping_add(1);
+        if rules.difficulty == Difficulty::Peaceful && self.age.is_multiple_of(PEACEFUL_FOOD_INTERVAL_TICKS) && self.food < MAX_FOOD {
+            self.food = (self.food + 1.0).min(MAX_FOOD);
+            self.dirty = true;
+        }
+
+        if rules.natural_regeneration && self.food >= HEAL_MIN_FOOD && health < max_health {
             self.timer += 1;
             if self.timer >= HEAL_INTERVAL_TICKS {
                 self.timer = 0;
                 self.exhaustion += HEAL_EXHAUSTION;
                 return HungerEffect::Heal;
             }
-        } else if self.food <= 0.0 && health > STARVE_MIN_HEALTH {
+        } else if self.food <= 0.0 {
             self.timer += 1;
             if self.timer >= STARVE_INTERVAL_TICKS {
                 self.timer = 0;
-                return HungerEffect::Starve;
+                if rules.starves(health) {
+                    return HungerEffect::Starve;
+                }
             }
         } else {
             self.timer = 0;
@@ -197,13 +240,15 @@ pub fn exert_from_activity(
 type Feeding = (Entity, &'static mut Hunger, &'static mut Health, &'static Gamemode);
 
 pub fn tick_hunger(
+    world: Res<WorldState>,
     mut players: Query<Feeding, (With<Player>, Without<Dead>)>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut healed: MessageWriter<HealthChangedMessage>,
 ) {
+    let rules = HungerRules::of(&world);
     for (entity, mut hunger, mut health, gamemode) in &mut players {
-        match hunger.tick(health.current(), health.max(), *gamemode) {
+        match hunger.tick(health.current(), health.max(), *gamemode, rules) {
             HungerEffect::Nothing => {}
             HungerEffect::Heal => {
                 if health.heal(HEAL_AMOUNT) {
@@ -231,8 +276,12 @@ mod tests {
     }
 
     fn run(hunger: &mut Hunger, ticks: u32, health: f32) -> Vec<(u32, HungerEffect)> {
+        run_with(hunger, ticks, health, HungerRules::default())
+    }
+
+    fn run_with(hunger: &mut Hunger, ticks: u32, health: f32, rules: HungerRules) -> Vec<(u32, HungerEffect)> {
         (1..=ticks)
-            .map(|tick| (tick, hunger.tick(health, 20.0, Gamemode::Survival)))
+            .map(|tick| (tick, hunger.tick(health, 20.0, Gamemode::Survival, rules)))
             .filter(|(_, effect)| *effect != HungerEffect::Nothing)
             .collect()
     }
@@ -241,7 +290,7 @@ mod tests {
     fn exhaustion_below_the_threshold_is_kept() {
         let mut hunger = Hunger::default();
         hunger.exert(3.9, Gamemode::Survival);
-        hunger.tick(20.0, 20.0, Gamemode::Survival);
+        hunger.tick(20.0, 20.0, Gamemode::Survival, HungerRules::default());
         assert_eq!((hunger.food, hunger.saturation), (20.0, 5.0));
         assert!((hunger.exhaustion - 3.9).abs() < 1e-6);
     }
@@ -250,18 +299,18 @@ mod tests {
     fn exhaustion_drains_saturation_then_food() {
         let mut hunger = Hunger::default();
         hunger.exert(4.0, Gamemode::Survival);
-        hunger.tick(20.0, 20.0, Gamemode::Survival);
+        hunger.tick(20.0, 20.0, Gamemode::Survival, HungerRules::default());
         assert_eq!((hunger.food, hunger.saturation, hunger.exhaustion), (20.0, 4.0, 0.0));
 
         hunger.saturation = 0.0;
         hunger.exert(8.5, Gamemode::Survival);
-        hunger.tick(20.0, 20.0, Gamemode::Survival);
+        hunger.tick(20.0, 20.0, Gamemode::Survival, HungerRules::default());
         assert_eq!(hunger.food, 18.0);
         assert!((hunger.exhaustion - 0.5).abs() < 1e-6);
 
         hunger.food = 0.0;
         hunger.exert(4.0, Gamemode::Survival);
-        hunger.tick(20.0, 20.0, Gamemode::Survival);
+        hunger.tick(20.0, 20.0, Gamemode::Survival, HungerRules::default());
         assert_eq!(hunger.food, 0.0);
     }
 
@@ -293,7 +342,7 @@ mod tests {
 
             hunger.food = 0.0;
             for _ in 0..200 {
-                assert_eq!(hunger.tick(10.0, 20.0, gamemode), HungerEffect::Nothing);
+                assert_eq!(hunger.tick(10.0, 20.0, gamemode, HungerRules::default()), HungerEffect::Nothing);
             }
         }
     }
@@ -316,6 +365,37 @@ mod tests {
         let mut hunger = with_food(0.0);
         assert_eq!(run(&mut hunger, 160, 10.0), vec![(80, HungerEffect::Starve), (160, HungerEffect::Starve)]);
         assert!(run(&mut hunger, 200, 1.0).is_empty());
+    }
+
+    #[test]
+    fn starvation_stops_at_a_floor_set_by_difficulty() {
+        let rules = |difficulty| HungerRules { difficulty, ..HungerRules::default() };
+        let starves = |difficulty, health| !run_with(&mut with_food(0.0), 80, health, rules(difficulty)).is_empty();
+        assert!(starves(Difficulty::Hard, 1.0));
+        assert!(!starves(Difficulty::Normal, 1.0));
+        assert!(starves(Difficulty::Normal, 2.0));
+        assert!(!starves(Difficulty::Easy, 10.0));
+        assert!(starves(Difficulty::Easy, 11.0));
+    }
+
+    #[test]
+    fn natural_regeneration_off_stops_hunger_healing() {
+        let rules = HungerRules {
+            natural_regeneration: false,
+            ..HungerRules::default()
+        };
+        assert!(run_with(&mut Hunger::default(), 240, 10.0, rules).is_empty());
+    }
+
+    #[test]
+    fn peaceful_restores_a_food_point_every_ten_ticks() {
+        let rules = HungerRules {
+            difficulty: Difficulty::Peaceful,
+            ..HungerRules::default()
+        };
+        let mut hunger = with_food(10.0);
+        run_with(&mut hunger, 30, 20.0, rules);
+        assert_eq!(hunger.food, 13.0);
     }
 
     #[test]

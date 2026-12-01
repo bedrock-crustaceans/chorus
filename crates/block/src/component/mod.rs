@@ -7,6 +7,7 @@ pub mod climbable_component;
 pub mod collision_box_component;
 pub mod collision_boxes_component;
 pub mod explosive_component;
+pub mod fall_damage_component;
 pub mod flammable_component;
 pub mod fluid_component;
 pub mod friction_component;

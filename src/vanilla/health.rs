@@ -18,21 +18,34 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Entity, Has, Query, Without};
 
 const HEALTH_ATTRIBUTE: &str = "minecraft:health";
+const ABSORPTION_ATTRIBUTE: &str = "minecraft:absorption";
 
 pub(crate) fn health_attribute_packet(actor: &ActorId, health: &Health) -> BedrockProtocol {
     BedrockProtocol::UpdateAttributesPacket(
         UpdateAttributesPacket {
             target_runtime_id: ActorRuntimeID(actor.runtime_id),
-            attribute_list: vec![AttributeData {
-                min_value: 0.0,
-                max_value: health.max(),
-                current_value: health.current(),
-                default_min: 0.0,
-                default_max: health.max(),
-                default_value: health.max(),
-                attribute_name: HEALTH_ATTRIBUTE.to_string(),
-                attribute_modifiers: vec![],
-            }],
+            attribute_list: vec![
+                AttributeData {
+                    min_value: 0.0,
+                    max_value: health.max(),
+                    current_value: health.current(),
+                    default_min: 0.0,
+                    default_max: health.max(),
+                    default_value: health.max(),
+                    attribute_name: HEALTH_ATTRIBUTE.to_string(),
+                    attribute_modifiers: vec![],
+                },
+                AttributeData {
+                    min_value: 0.0,
+                    max_value: f32::MAX,
+                    current_value: health.absorption(),
+                    default_min: 0.0,
+                    default_max: f32::MAX,
+                    default_value: 0.0,
+                    attribute_name: ABSORPTION_ATTRIBUTE.to_string(),
+                    attribute_modifiers: vec![],
+                },
+            ],
             ticks_since_sim_started: 0,
         }
         .into(),
