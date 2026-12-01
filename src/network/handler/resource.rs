@@ -213,7 +213,6 @@ fn send_chunk(session: &mut Session, resource_packs: &ResourcePacks, resource_na
     Some(chunk_id + 1 == pack.chunk_count())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_client_response(
     entity: Entity,
     packs: &PackConfig,

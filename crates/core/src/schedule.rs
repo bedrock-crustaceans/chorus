@@ -16,9 +16,6 @@ const OVERLOAD_WARN_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tick;
 
-#[derive(Resource, Clone, Copy)]
-pub struct OverloadHook(pub fn());
-
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TickSet {
     First,
@@ -338,19 +335,14 @@ pub fn run_fixed_tick(world: &mut World) {
     }
 
     let mut clock = world.resource_mut::<TickClock>();
-    let mut overloaded = false;
     if ticks_run == MAX_TICKS_PER_UPDATE {
         clock.accumulated = Duration::ZERO;
         if accumulated >= tick_duration && clock.last_overload_warning.is_none_or(|last| now.duration_since(last) >= OVERLOAD_WARN_INTERVAL) {
             clock.last_overload_warning = Some(now);
             warn!("server is overloaded, dropped {} ms of ticks", accumulated.as_millis());
-            overloaded = true;
         }
     } else {
         clock.accumulated = accumulated;
-    }
-    if overloaded && let Some(hook) = world.get_resource::<OverloadHook>().copied() {
-        (hook.0)();
     }
 }
 

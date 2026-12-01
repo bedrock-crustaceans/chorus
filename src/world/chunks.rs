@@ -14,10 +14,10 @@ use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet};
 use bevy_ecs::system::{Res, SystemParam};
 use bevy_tasks::ComputeTaskPool;
 use chorus_core::schedule::Scheduler;
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tracing::debug;
 
 pub trait ChunkPayload: Any + Send + Sync {
@@ -69,26 +69,25 @@ pub struct ViewStats {
 pub struct ChunkPipeline {
     build: ChunkBuilder,
     sender: Sender<(ChunkKey, SharedPayload)>,
-    receiver: Mutex<Receiver<(ChunkKey, SharedPayload)>>,
+    receiver: Receiver<(ChunkKey, SharedPayload)>,
     in_flight: HashSet<ChunkKey>,
     ready: HashMap<ChunkKey, SharedPayload>,
 }
 
 impl ChunkPipeline {
     pub fn new(build: ChunkBuilder) -> Self {
-        let (sender, receiver) = channel();
+        let (sender, receiver) = unbounded();
         Self {
             build,
             sender,
-            receiver: Mutex::new(receiver),
+            receiver,
             in_flight: HashSet::new(),
             ready: HashMap::new(),
         }
     }
 
     pub fn collect(&mut self) {
-        let receiver = self.receiver.get_mut().expect("the receiver is never locked elsewhere");
-        while let Ok((key, payload)) = receiver.try_recv() {
+        while let Ok((key, payload)) = self.receiver.try_recv() {
             self.in_flight.remove(&key);
             self.ready.insert(key, payload);
         }

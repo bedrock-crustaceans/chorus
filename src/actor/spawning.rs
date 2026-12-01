@@ -476,7 +476,6 @@ type Removable = (With<Hostile>, Without<Dead>, Without<Despawn>);
 
 type Burner = (Entity, &'static Transform, &'static DimensionId, Option<&'static Burning>);
 
-#[allow(clippy::too_many_arguments)]
 pub fn burn_in_daylight(
     mut clock: Local<i64>,
     world_state: Res<WorldState>,

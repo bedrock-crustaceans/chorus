@@ -1,9 +1,12 @@
 use super::complete::{Analysis, Completions};
+use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::{cursor, queue, terminal};
 use indicatif::{ProgressDrawTarget, TermLike};
-use std::io::{Write, stdout};
-use std::sync::{Arc, Mutex, Weak};
+use std::collections::BTreeMap;
+use std::io::{StdoutLock, Write, stdout};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 const PROMPT: &str = "\x1b[1;36m❯\x1b[0m ";
@@ -11,14 +14,34 @@ const ECHO_PROMPT: &str = "\x1b[90m❯\x1b[0m ";
 const PROMPT_WIDTH: usize = 2;
 const MAX_HISTORY: usize = 100;
 const BAR_REFRESH_HZ: u8 = 10;
+const STOP_WAIT: Duration = Duration::from_millis(200);
 
-static STATE: Mutex<Option<Prompt>> = Mutex::new(None);
-static BARS: Mutex<Vec<Weak<Mutex<Frame>>>> = Mutex::new(Vec::new());
-static COMPLETIONS: Mutex<Option<Completions>> = Mutex::new(None);
+static SHOWN: AtomicBool = AtomicBool::new(false);
+static NEXT_BAR: AtomicU64 = AtomicU64::new(0);
+
+enum Request {
+    Print(Vec<u8>),
+    Reply(String),
+    Completions(Completions),
+    Bar(u64, BarEdit),
+    CloseBar(u64),
+    Refresh,
+}
+
+enum BarEdit {
+    Up(usize),
+    Down(usize),
+    Line(String),
+    Text(String),
+    ClearLine,
+}
 
 #[derive(Default)]
 struct Prompt {
+    running: bool,
     visible: bool,
+    completions: Option<Completions>,
+    bars: BTreeMap<u64, Frame>,
     cycle: Option<Cycle>,
     line: Vec<char>,
     cursor: usize,
@@ -43,6 +66,46 @@ pub enum Input {
 }
 
 impl Prompt {
+    fn shown(&self) -> bool {
+        self.running && self.visible
+    }
+
+    fn apply(&mut self, request: Request, out: &mut impl Write) {
+        match request {
+            Request::Print(bytes) if self.shown() => {
+                self.clear(out);
+                for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+                    let _ = out.write_all(line.strip_suffix(b"\n").unwrap_or(line));
+                    if line.ends_with(b"\n") {
+                        let _ = out.write_all(b"\r\n");
+                    }
+                }
+                self.draw(out);
+            }
+            Request::Print(bytes) => {
+                let _ = out.write_all(&bytes);
+            }
+            Request::Reply(text) if self.shown() => {
+                self.clear(out);
+                self.panel.extend(text.lines().map(str::to_owned));
+                self.draw(out);
+            }
+            Request::Reply(text) => {
+                let _ = writeln!(out, "{text}");
+            }
+            Request::Completions(completions) => {
+                self.completions = Some(completions);
+                self.redraw(out);
+            }
+            Request::Bar(id, edit) => self.bars.entry(id).or_default().edit(edit),
+            Request::CloseBar(id) => {
+                self.bars.remove(&id);
+                self.redraw(out);
+            }
+            Request::Refresh => self.redraw(out),
+        }
+    }
+
     fn clear(&mut self, out: &mut impl Write) {
         if !self.visible {
             return;
@@ -61,7 +124,7 @@ impl Prompt {
             return;
         }
         let analysis = self.analysis();
-        let mut pinned = pinned_lines();
+        let mut pinned: Vec<String> = self.bars.values().flat_map(Frame::pinned).collect();
         pinned.extend(self.panel_view(pinned.len()));
         for line in &pinned {
             let _ = write!(out, "{line}\x1b[0m\r\n");
@@ -106,8 +169,7 @@ impl Prompt {
 
     fn analysis(&self) -> Analysis {
         let before: String = self.line[..self.cursor].iter().collect();
-        let completions = COMPLETIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        match completions.as_ref() {
+        match self.completions.as_ref() {
             Some(completions) if !before.trim().is_empty() => completions.analyze(&before),
             _ => Analysis::default(),
         }
@@ -264,70 +326,148 @@ impl Prompt {
     }
 }
 
+struct Console {
+    requests: Sender<Request>,
+    pending: Receiver<Request>,
+    give: Sender<Prompt>,
+    take: Receiver<Prompt>,
+}
+
+fn console() -> &'static Console {
+    static CONSOLE: OnceLock<Console> = OnceLock::new();
+    CONSOLE.get_or_init(|| {
+        let (requests, pending) = unbounded();
+        let (give, take) = bounded(1);
+        let _ = give.send(Prompt::default());
+        Console { requests, pending, give, take }
+    })
+}
+
+impl Console {
+    fn submit(&self, request: Request) {
+        let _ = self.requests.send(request);
+        self.serve(|_, _| ());
+    }
+
+    fn serve<R>(&self, work: impl FnOnce(&mut Prompt, &mut StdoutLock<'static>) -> R) -> Option<R> {
+        let prompt = self.take.try_recv().ok()?;
+        let mut held = Held { console: self, prompt: Some(prompt) };
+        let prompt = held.prompt.as_mut()?;
+        let mut out = stdout().lock();
+        self.apply_pending(prompt, &mut out);
+        let result = work(prompt, &mut out);
+        let _ = out.flush();
+        Some(result)
+    }
+
+    fn apply_pending(&self, prompt: &mut Prompt, out: &mut impl Write) {
+        while let Ok(request) = self.pending.try_recv() {
+            prompt.apply(request, out);
+        }
+    }
+
+    fn give_back(&self, mut prompt: Prompt) {
+        loop {
+            let _ = self.give.send(prompt);
+            if self.pending.is_empty() {
+                return;
+            }
+            let Ok(next) = self.take.try_recv() else { return };
+            prompt = next;
+            let mut out = stdout().lock();
+            self.apply_pending(&mut prompt, &mut out);
+            let _ = out.flush();
+        }
+    }
+}
+
+struct Held<'a> {
+    console: &'a Console,
+    prompt: Option<Prompt>,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let Some(prompt) = self.prompt.take() else { return };
+        if std::thread::panicking() {
+            let _ = self.console.give.send(prompt);
+        } else {
+            self.console.give_back(prompt);
+        }
+    }
+}
+
 pub fn start(visible: bool) -> std::io::Result<()> {
     terminal::enable_raw_mode()?;
-    let mut prompt = Prompt { visible, ..Default::default() };
-    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut out = stdout().lock();
-    prompt.draw(&mut out);
-    let _ = out.flush();
-    *state = Some(prompt);
+    let console = console();
+    let Ok(prompt) = console.take.recv_timeout(STOP_WAIT) else { return Ok(()) };
+    let mut held = Held { console, prompt: Some(prompt) };
+    if let Some(prompt) = held.prompt.as_mut() {
+        prompt.running = true;
+        prompt.visible = visible;
+        let mut out = stdout().lock();
+        prompt.draw(&mut out);
+        let _ = out.flush();
+    }
+    SHOWN.store(visible, Ordering::Release);
     Ok(())
 }
 
 pub fn stop() {
-    let Some(mut prompt) = STATE.lock().map(|mut state| state.take()).ok().flatten() else { return };
+    SHOWN.store(false, Ordering::Release);
+    let console = console();
+    let Ok(prompt) = console.take.recv_timeout(STOP_WAIT) else {
+        let _ = terminal::disable_raw_mode();
+        return;
+    };
+    let mut held = Held { console, prompt: Some(prompt) };
+    let Some(prompt) = held.prompt.as_mut().filter(|prompt| prompt.running) else { return };
     let mut out = stdout().lock();
+    console.apply_pending(prompt, &mut out);
     prompt.clear(&mut out);
+    prompt.running = false;
+    prompt.visible = false;
     let _ = out.flush();
     let _ = terminal::disable_raw_mode();
 }
 
 pub fn read() -> Vec<Input> {
-    let mut inputs = Vec::new();
-    let mut state = STATE.lock().expect("console prompt lock poisoned");
-    let Some(prompt) = state.as_mut() else { return inputs };
-    let mut out = stdout().lock();
-    while event::poll(Duration::ZERO).unwrap_or(false) {
-        match event::read() {
-            Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => inputs.extend(prompt.handle(key, &mut out)),
-            Ok(Event::Paste(text)) => {
-                for char in text.chars().filter(|char| !char.is_control()) {
-                    prompt.line.insert(prompt.cursor, char);
-                    prompt.cursor += 1;
-                }
-                prompt.redraw(&mut out);
+    console()
+        .serve(|prompt, out| {
+            let mut inputs = Vec::new();
+            if !prompt.running {
+                return inputs;
             }
-            Ok(Event::Resize(..)) => prompt.redraw(&mut out),
-            Ok(_) => {}
-            Err(_) => break,
-        }
-    }
-    let _ = out.flush();
-    inputs
+            while event::poll(Duration::ZERO).unwrap_or(false) {
+                match event::read() {
+                    Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => inputs.extend(prompt.handle(key, out)),
+                    Ok(Event::Paste(text)) => {
+                        for char in text.chars().filter(|char| !char.is_control()) {
+                            prompt.line.insert(prompt.cursor, char);
+                            prompt.cursor += 1;
+                        }
+                        prompt.redraw(out);
+                    }
+                    Ok(Event::Resize(..)) => prompt.redraw(out),
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            inputs
+        })
+        .unwrap_or_default()
 }
 
 pub fn print(bytes: &[u8]) {
-    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut out = stdout().lock();
-    let Some(prompt) = state.as_mut().filter(|prompt| prompt.visible) else {
-        let _ = out.write_all(bytes);
-        return;
-    };
-    prompt.clear(&mut out);
-    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
-        let _ = out.write_all(line.strip_suffix(b"\n").unwrap_or(line));
-        if line.ends_with(b"\n") {
-            let _ = out.write_all(b"\r\n");
-        }
-    }
-    prompt.draw(&mut out);
-    let _ = out.flush();
+    console().submit(Request::Print(bytes.to_vec()));
 }
 
 pub fn set_completions(completions: Completions) {
-    *COMPLETIONS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(completions);
-    refresh();
+    console().submit(Request::Completions(completions));
+}
+
+pub fn reply(text: &str) {
+    console().submit(Request::Reply(text.to_owned()));
 }
 
 fn common_prefix(values: &[String]) -> String {
@@ -336,20 +476,6 @@ fn common_prefix(values: &[String]) -> String {
         first.iter().zip(value.chars()).take(length).take_while(|(a, b)| a.eq_ignore_ascii_case(b)).count()
     });
     first[..length].iter().collect()
-}
-
-pub fn reply(text: &str) {
-    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(prompt) = state.as_mut().filter(|prompt| prompt.visible) else {
-        drop(state);
-        print(format!("{text}\n").as_bytes());
-        return;
-    };
-    let mut out = stdout().lock();
-    prompt.clear(&mut out);
-    prompt.panel.extend(text.lines().map(str::to_owned));
-    prompt.draw(&mut out);
-    let _ = out.flush();
 }
 
 fn wrap(line: &str, width: usize) -> Vec<String> {
@@ -380,36 +506,12 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     rows
 }
 
-fn refresh() {
-    let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(prompt) = state.as_mut().filter(|prompt| prompt.visible) else { return };
-    let mut out = stdout().lock();
-    prompt.redraw(&mut out);
-    let _ = out.flush();
-}
-
 pub fn draw_target() -> ProgressDrawTarget {
-    let visible = STATE.lock().ok().is_some_and(|state| state.as_ref().is_some_and(|prompt| prompt.visible));
-    if !visible {
+    if !SHOWN.load(Ordering::Acquire) {
         return ProgressDrawTarget::hidden();
     }
-    let frame = Arc::new(Mutex::new(Frame::default()));
-    BARS.lock().expect("console bars lock poisoned").push(Arc::downgrade(&frame));
-    ProgressDrawTarget::term_like_with_hz(Box::new(Capture(frame)), BAR_REFRESH_HZ)
-}
-
-fn pinned_lines() -> Vec<String> {
-    let mut bars = BARS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    bars.retain(|frame| frame.strong_count() > 0);
-    bars.iter()
-        .filter_map(Weak::upgrade)
-        .flat_map(|frame| {
-            let frame = frame.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let lines: Vec<String> = frame.lines.iter().map(|line| line.trim_end().to_owned()).collect();
-            let end = lines.iter().rposition(|line| !line.is_empty()).map_or(0, |index| index + 1);
-            lines.into_iter().take(end).collect::<Vec<_>>()
-        })
-        .collect()
+    let id = NEXT_BAR.fetch_add(1, Ordering::Relaxed);
+    ProgressDrawTarget::term_like_with_hz(Box::new(Capture(id)), BAR_REFRESH_HZ)
 }
 
 #[derive(Debug, Default)]
@@ -425,15 +527,39 @@ impl Frame {
         }
         &mut self.lines[self.row]
     }
+
+    fn edit(&mut self, edit: BarEdit) {
+        match edit {
+            BarEdit::Up(rows) => self.row = self.row.saturating_sub(rows),
+            BarEdit::Down(rows) => self.row += rows,
+            BarEdit::Line(text) => {
+                self.line().push_str(&text);
+                self.row += 1;
+            }
+            BarEdit::Text(text) => self.line().push_str(&text),
+            BarEdit::ClearLine => self.line().clear(),
+        }
+    }
+
+    fn pinned(&self) -> impl Iterator<Item = String> + '_ {
+        let end = self.lines.iter().rposition(|line| !line.trim_end().is_empty()).map_or(0, |index| index + 1);
+        self.lines[..end].iter().map(|line| line.trim_end().to_owned())
+    }
 }
 
 #[derive(Debug)]
-struct Capture(Arc<Mutex<Frame>>);
+struct Capture(u64);
 
 impl Capture {
-    fn with(&self, f: impl FnOnce(&mut Frame)) -> std::io::Result<()> {
-        f(&mut self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    fn edit(&self, edit: BarEdit) -> std::io::Result<()> {
+        console().submit(Request::Bar(self.0, edit));
         Ok(())
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        console().submit(Request::CloseBar(self.0));
     }
 }
 
@@ -443,11 +569,11 @@ impl TermLike for Capture {
     }
 
     fn move_cursor_up(&self, n: usize) -> std::io::Result<()> {
-        self.with(|frame| frame.row = frame.row.saturating_sub(n))
+        self.edit(BarEdit::Up(n))
     }
 
     fn move_cursor_down(&self, n: usize) -> std::io::Result<()> {
-        self.with(|frame| frame.row += n)
+        self.edit(BarEdit::Down(n))
     }
 
     fn move_cursor_right(&self, _: usize) -> std::io::Result<()> {
@@ -459,22 +585,19 @@ impl TermLike for Capture {
     }
 
     fn write_line(&self, s: &str) -> std::io::Result<()> {
-        self.with(|frame| {
-            frame.line().push_str(&s.replace('\r', ""));
-            frame.row += 1;
-        })
+        self.edit(BarEdit::Line(s.replace('\r', "")))
     }
 
     fn write_str(&self, s: &str) -> std::io::Result<()> {
-        self.with(|frame| frame.line().push_str(&s.replace('\r', "")))
+        self.edit(BarEdit::Text(s.replace('\r', "")))
     }
 
     fn clear_line(&self) -> std::io::Result<()> {
-        self.with(|frame| frame.line().clear())
+        self.edit(BarEdit::ClearLine)
     }
 
     fn flush(&self) -> std::io::Result<()> {
-        refresh();
+        console().submit(Request::Refresh);
         Ok(())
     }
 }
@@ -498,5 +621,27 @@ impl Drop for ConsoleWriter {
         if !self.0.is_empty() {
             print(&self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_print_raw_until_shown_and_bars_pin_until_closed() {
+        let mut prompt = Prompt::default();
+        let mut out = Vec::new();
+        prompt.apply(Request::Print(b"hello\n".to_vec()), &mut out);
+        prompt.apply(Request::Reply(String::from("done")), &mut out);
+        assert_eq!(out, b"hello\ndone\n");
+
+        prompt.apply(Request::Bar(3, BarEdit::Line(String::from("progress  "))), &mut out);
+        prompt.apply(Request::Bar(3, BarEdit::Line(String::new())), &mut out);
+        prompt.apply(Request::Bar(1, BarEdit::Text(String::from("first"))), &mut out);
+        let pinned: Vec<String> = prompt.bars.values().flat_map(Frame::pinned).collect();
+        assert_eq!(pinned, ["first", "progress"]);
+        prompt.apply(Request::CloseBar(1), &mut out);
+        assert_eq!(prompt.bars.len(), 1);
     }
 }

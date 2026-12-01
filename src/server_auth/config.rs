@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct ServerAuthConfig {
     pub movement: MovementConfig,
-    pub inventory: bool,
     pub interaction: bool,
 }
 
@@ -14,7 +13,6 @@ impl Default for ServerAuthConfig {
     fn default() -> Self {
         Self {
             movement: MovementConfig::default(),
-            inventory: true,
             interaction: true,
         }
     }

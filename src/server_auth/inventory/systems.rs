@@ -146,7 +146,6 @@ fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, view: &ChunkV
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_stack(
     entity: Entity,
     inventory: &mut PlayerInventory,

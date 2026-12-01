@@ -164,7 +164,6 @@ pub const NEAREST_PLAYER_TARGET: GoalDef = GoalDef {
     stop: no_start,
 };
 
-#[allow(clippy::too_many_arguments)]
 pub fn resolve_mob_attacks(
     mut attacks: MessageReader<MobAttackMessage>,
     mut ids: ResMut<DamageIds>,

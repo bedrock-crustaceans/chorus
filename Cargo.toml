@@ -100,7 +100,6 @@ workspace = true
 
 [features]
 debug = ["chorus_level/debug"]
-profile = ["bevy_ecs/trace"]
 
 [dependencies]
 chorus_core.workspace = true

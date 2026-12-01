@@ -14,8 +14,6 @@ pub mod format;
 pub mod logger;
 pub mod network;
 pub mod player;
-#[cfg(feature = "profile")]
-pub mod profiler;
 pub mod redstone;
 pub mod registry;
 pub mod resource;
@@ -102,6 +100,7 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
             }
         }
     }
+    logger::flush();
     console::shutdown();
 }
 
@@ -306,8 +305,6 @@ impl Plugin for ChorusPlugin {
         }
 
         app.add_plugins(chorus_nethernet::NetherNetPlugin);
-        #[cfg(feature = "profile")]
-        app.add_plugins(profiler::ProfilerPlugin);
         app.add_plugins(server_auth::ServerAuthPlugin);
         app.add_plugins(vanilla::VanillaProtocolPlugin);
 

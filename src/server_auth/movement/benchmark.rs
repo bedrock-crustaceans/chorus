@@ -76,8 +76,6 @@ fn flying_player_under_constant_corrections() {
         use tracing_subscriber::Layer as _;
         use tracing_subscriber::layer::SubscriberExt;
         let subscriber = tracing_subscriber::registry().with(EventCounter(events.clone()).with_filter(tracing_subscriber::filter::LevelFilter::DEBUG));
-        #[cfg(feature = "profile")]
-        let subscriber = subscriber.with(crate::profiler::layer());
         tracing::subscriber::set_default(subscriber)
     };
     let mut blocks = BlockRegistry::new();
@@ -158,6 +156,4 @@ fn flying_player_under_constant_corrections() {
         samples[samples.len() - 1]
     );
     println!("debug events {}", events.load(std::sync::atomic::Ordering::Relaxed));
-    #[cfg(feature = "profile")]
-    println!("{}", crate::profiler::report().render());
 }

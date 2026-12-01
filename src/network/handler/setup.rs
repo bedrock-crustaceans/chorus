@@ -201,7 +201,6 @@ fn game_rules(state: &WorldState) -> Vec<GameRuleLegacyChanged> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn send_start_game(
     actor: &ActorId,
     gamemode: Gamemode,

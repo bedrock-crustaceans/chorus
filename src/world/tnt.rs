@@ -289,7 +289,6 @@ fn centre_in_water(level: &Level, blocks: &BlockRegistry, dimension: i32, center
         .is_some_and(|found| found.flow.liquid == liquid::WATER)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn explode(
     mut explosions: MessageReader<ExplosionMessage>,
     mut level: ResMut<Level>,

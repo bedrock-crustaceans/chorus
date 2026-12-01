@@ -1,20 +1,27 @@
 use bevy_tasks::IoTaskPool;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use std::io::Write;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use tracing_subscriber::fmt::MakeWriter;
+
+type Sink = Box<dyn FnMut(&[u8]) + Send>;
 
 struct Shared {
     receiver: Receiver<Vec<u8>>,
-    sink: Mutex<Box<dyn FnMut(&[u8]) + Send>>,
+    sink_return: Sender<Sink>,
+    sink_take: Receiver<Sink>,
     dropped: AtomicU64,
     scheduled: AtomicBool,
 }
 
 impl Shared {
-    fn drain(&self) {
-        let mut sink = self.sink.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn drain(&self, wait: bool) {
+        let taken = if wait { self.sink_take.recv().ok() } else { self.sink_take.try_recv().ok() };
+        let Some(mut sink) = taken else {
+            self.scheduled.store(false, Ordering::Release);
+            return;
+        };
         loop {
             while let Ok(bytes) = self.receiver.try_recv() {
                 let lost = self.dropped.swap(0, Ordering::Relaxed);
@@ -29,9 +36,14 @@ impl Shared {
                 }
                 sink(&bytes);
             }
+            let _ = self.sink_return.send(sink);
             self.scheduled.store(false, Ordering::Release);
             if self.receiver.is_empty() || self.scheduled.swap(true, Ordering::AcqRel) {
                 return;
+            }
+            match self.sink_take.try_recv() {
+                Ok(next) => sink = next,
+                Err(_) => return,
             }
         }
     }
@@ -46,9 +58,12 @@ pub struct AsyncSink {
 impl AsyncSink {
     pub fn spawn(capacity: usize, sink: impl FnMut(&[u8]) + Send + 'static) -> Self {
         let (sender, receiver) = bounded(capacity);
+        let (sink_return, sink_take) = bounded::<Sink>(1);
+        let _ = sink_return.send(Box::new(sink));
         let shared = Arc::new(Shared {
             receiver,
-            sink: Mutex::new(Box::new(sink)),
+            sink_return,
+            sink_take,
             dropped: AtomicU64::new(0),
             scheduled: AtomicBool::new(false),
         });
@@ -56,7 +71,7 @@ impl AsyncSink {
     }
 
     pub fn flush(&self) {
-        self.shared.drain();
+        self.shared.drain(true);
     }
 
     fn submit(&self, bytes: Vec<u8>) {
@@ -77,9 +92,9 @@ impl AsyncSink {
         match IoTaskPool::try_get() {
             Some(pool) => {
                 let shared = self.shared.clone();
-                pool.spawn(async move { shared.drain() }).detach();
+                pool.spawn(async move { shared.drain(false) }).detach();
             }
-            None => self.shared.drain(),
+            None => self.shared.drain(false),
         }
     }
 }
@@ -122,6 +137,7 @@ impl<'a> MakeWriter<'a> for AsyncSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     fn emit(sink: &AsyncSink, line: &str) {
@@ -181,7 +197,7 @@ mod tests {
                 .unwrap();
         }
         shared.scheduled.store(true, Ordering::Release);
-        pool.spawn(async move { shared.drain() }).detach();
+        pool.spawn(async move { shared.drain(false) }).detach();
         let started = Instant::now();
         while written.lock().unwrap().len() < 5 && started.elapsed() < Duration::from_secs(5) {
             std::thread::yield_now();

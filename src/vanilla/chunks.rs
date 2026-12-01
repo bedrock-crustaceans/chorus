@@ -318,8 +318,11 @@ pub fn handle_sub_chunk_request(
                     None => (SubChunkRequestResult::LevelChunkDoesntExist, None),
                     Some(chunk) => {
                         let heights = column_heights.entry((cx, cz)).or_insert_with(|| dim.light_table().map(|table| heightmap::compute(chunk, table)));
-                        height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), cy);
-                        match chunk.get_sub_chunk(cy) {
+                        let sub_chunk = chunk.get_sub_chunk(cy);
+                        if sub_chunk.is_some() {
+                            height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), cy);
+                        }
+                        match sub_chunk {
                             None => (SubChunkRequestResult::IndexOutOfBounds, None),
                             Some(sc) if sc.is_all_air() => (SubChunkRequestResult::SuccessAllAir, None),
                             Some(sc) => {

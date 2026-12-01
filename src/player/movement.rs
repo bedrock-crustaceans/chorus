@@ -72,7 +72,6 @@ impl MovementState {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn review(&mut self, pending: &mut PendingTeleport, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool, allowance: MoveAllowance) -> MoveReview {
         if !pending.accepts(to) {
             self.last_tick = None;

@@ -6,7 +6,7 @@ use bedrock::protocol::ProtoVersion;
 use bevy_ecs::prelude::Resource;
 use bevy_ecs::system::Res;
 use chrono::Local;
-use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use tracing::level_filters::LevelFilter;
 use tracing::{Event, Level, Subscriber};
@@ -72,21 +72,18 @@ where
 }
 
 fn env_filter(log: &LogConfig) -> EnvFilter {
-    let filter = EnvFilter::builder()
+    EnvFilter::builder()
         .with_default_directive(LevelFilter::INFO.into())
         .parse_lossy(log.level.clone())
         .add_directive("reqwest=warn".parse().unwrap())
         .add_directive("hyper=warn".parse().unwrap())
-        .add_directive("h2=warn".parse().unwrap());
-    #[cfg(feature = "profile")]
-    let filter = filter.add_directive("bevy_ecs=warn".parse().unwrap());
-    filter
+        .add_directive("h2=warn".parse().unwrap())
 }
 
 pub fn setup_logger(log: Res<LogConfig>) {
     let (subscriber, guards) = build_subscriber(&log);
     if tracing::subscriber::set_global_default(subscriber).is_ok() {
-        *GUARDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(guards);
+        let _ = GUARDS.set(guards);
     }
     crate::console::banner(
         &format!("Chorus v{}", env!("CARGO_PKG_VERSION")),
@@ -94,24 +91,20 @@ pub fn setup_logger(log: Res<LogConfig>) {
     );
 }
 
-static GUARDS: Mutex<Option<LogGuards>> = Mutex::new(None);
+static GUARDS: OnceLock<LogGuards> = OnceLock::new();
 
 pub struct LogGuards {
     console: async_sink::AsyncSink,
     file: Option<async_sink::AsyncSink>,
 }
 
-impl Drop for LogGuards {
-    fn drop(&mut self) {
-        self.console.flush();
-        if let Some(file) = &self.file {
+pub fn flush() {
+    if let Some(guards) = GUARDS.get() {
+        guards.console.flush();
+        if let Some(file) = &guards.file {
             file.flush();
         }
     }
-}
-
-pub fn flush() {
-    GUARDS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
 }
 
 const CONSOLE_BUFFERED_LINES: usize = 8192;
@@ -123,8 +116,6 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
         .event_format(PrettyFormatter { with_target: false })
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .with_writer(console.clone());
-    #[cfg(feature = "profile")]
-    let console_layer = console_layer.map_writer(|writer| crate::profiler::Timed::new(crate::profiler::LogSink::Console, writer));
 
     let mut file_sink = None;
     let file_layer = if log.to_file && std::fs::create_dir_all(&log.directory).is_ok() {
@@ -136,8 +127,6 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
             let _ = std::io::Write::write_all(&mut appender, bytes);
         });
         file_sink = Some(sink.clone());
-        #[cfg(feature = "profile")]
-        let sink = crate::profiler::Timed::new(crate::profiler::LogSink::File, sink);
         Some(fmt::layer().with_writer(sink).with_ansi(false).event_format(PrettyFormatter { with_target: true }))
     } else {
         None
@@ -146,8 +135,6 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
     let registry = tracing_subscriber::registry()
         .with(console_layer.with_filter(env_filter(log)))
         .with(file_layer.map(|layer| layer.with_filter(env_filter(log))));
-    #[cfg(feature = "profile")]
-    let registry = registry.with(crate::profiler::layer());
     (registry, LogGuards { console, file: file_sink })
 }
 

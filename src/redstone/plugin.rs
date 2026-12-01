@@ -311,7 +311,6 @@ fn environment(world_state: &WorldState) -> Environment {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_redstone(
     config: Res<RedstoneConfig>,
     blocks: Res<RedstoneBlocks>,

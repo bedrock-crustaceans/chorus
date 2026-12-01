@@ -60,10 +60,6 @@ impl NeighborContext<'_> {
         self.dimension.get_block(position.x, position.y, position.z, 0)
     }
 
-    pub fn light_dampening_at(&self, position: IVec3) -> Option<i32> {
-        self.block_at(position).map(|block| self.registry.light_dampening(block))
-    }
-
     pub fn is_air_at(&self, position: IVec3) -> bool {
         self.block_at(position) == Some(self.registry.air())
     }

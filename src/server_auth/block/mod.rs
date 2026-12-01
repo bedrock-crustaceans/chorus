@@ -632,7 +632,6 @@ pub(crate) fn placement_position(level: &Level, registry: &BlockRegistry, dimens
     if replaces_clicked { clicked } else { clicked + face.get_unit_vec().as_ivec3() }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn place_block(
     player_entity: Entity,
     action: &BlockActionMessage,
@@ -749,7 +748,6 @@ fn obstructing_entity(registry: &BlockRegistry, block_id: i32, air: Option<i32>,
         .map(|(entity, ..)| entity)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attack_block(
     action: &BlockActionMessage,
     transform: &Transform,
@@ -839,7 +837,6 @@ fn stop_break(breaking: &mut BlockBreaking, dimension: i32, event_writer: &mut M
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn break_block(
     player_entity: Entity,
     action: &BlockActionMessage,

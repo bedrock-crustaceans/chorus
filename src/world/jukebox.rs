@@ -75,7 +75,6 @@ fn stored_record(level: &Level, dimension: i32, position: IVec3) -> Option<Strin
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn use_jukebox(
     mut uses: MessageReader<BlockUseMessage>,
     blocks: Res<BlockRegistry>,
