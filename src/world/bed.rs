@@ -14,6 +14,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead};
 use crate::player::spawn::{SpawnPoint, SpawnPointChangedMessage};
 use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
+use crate::redstone::tnt::ExplosionMessage;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
@@ -34,11 +35,13 @@ pub const SLEEP_REACH_HORIZONTAL: f32 = 3.0;
 pub const SLEEP_REACH_VERTICAL: f32 = 2.0;
 pub const SLEEP_TICKS_TO_SKIP_NIGHT: u32 = 100;
 const THUNDER_SLEEP_LEVEL: f32 = 0.9;
+const BED_EXPLOSION_POWER: f32 = 5.0;
 const BED_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 const NO_SLEEP: &str = "tile.bed.noSleep";
 const TOO_FAR: &str = "tile.bed.tooFar";
 const OCCUPIED: &str = "tile.bed.occupied";
+const OBSTRUCTED: &str = "tile.bed.obstructed";
 pub const NOT_VALID: &str = "tile.bed.notValid";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,7 +124,9 @@ fn is_support(level: &Level, registry: &BlockRegistry, dimension: i32, position:
 
 pub fn bed_placeable(level: &Level, registry: &BlockRegistry, dimension: i32, foot: IVec3, yaw: f32) -> bool {
     let (_, head) = placed_halves(foot, yaw);
-    placement_free(level, registry, dimension, foot) && placement_free(level, registry, dimension, head) && is_support(level, registry, dimension, foot - IVec3::Y)
+    [foot, head]
+        .into_iter()
+        .all(|half| placement_free(level, registry, dimension, half) && is_support(level, registry, dimension, half - IVec3::Y))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +134,7 @@ pub enum SleepError {
     NotNight,
     TooFar,
     Occupied,
+    Obstructed,
 }
 
 impl SleepError {
@@ -137,6 +143,7 @@ impl SleepError {
             Self::NotNight => NO_SLEEP,
             Self::TooFar => TOO_FAR,
             Self::Occupied => OCCUPIED,
+            Self::Obstructed => OBSTRUCTED,
         }
     }
 }
@@ -145,19 +152,23 @@ pub fn is_night(time: i64) -> bool {
     (NIGHT_START..=NIGHT_END).contains(&time)
 }
 
-pub fn sleep_check(time: i64, thundering: bool, feet: Vec3, bed: IVec3, occupied: bool) -> Result<(), SleepError> {
-    if !is_night(time) && !thundering {
-        return Err(SleepError::NotNight);
+pub fn bed_check(feet: Vec3, bed: IVec3, occupied: bool, obstructed: bool) -> Result<(), SleepError> {
+    if occupied {
+        return Err(SleepError::Occupied);
     }
     let center = bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     let offset = (feet - center).abs();
     if offset.x > SLEEP_REACH_HORIZONTAL || offset.z > SLEEP_REACH_HORIZONTAL || offset.y > SLEEP_REACH_VERTICAL {
         return Err(SleepError::TooFar);
     }
-    if occupied {
-        return Err(SleepError::Occupied);
+    if obstructed {
+        return Err(SleepError::Obstructed);
     }
     Ok(())
+}
+
+pub fn night_check(time: i64, thundering: bool) -> Result<(), SleepError> {
+    if is_night(time) || thundering { Ok(()) } else { Err(SleepError::NotNight) }
 }
 
 pub fn night_skip_ready(sleep_ticks: &[Option<u32>]) -> bool {
@@ -298,6 +309,7 @@ pub struct StartSleepingParams<'w, 's> {
     rejections: MessageWriter<'w, PlayerTranslatedMessage>,
     spawn_changes: MessageWriter<'w, SpawnPointChangedMessage>,
     sleep_changes: MessageWriter<'w, SleepStateChangedMessage>,
+    explosions: MessageWriter<'w, ExplosionMessage>,
     commands: Commands<'w, 's>,
 }
 
@@ -313,6 +325,7 @@ pub fn start_sleeping(params: StartSleepingParams) {
         mut rejections,
         mut spawn_changes,
         mut sleep_changes,
+        mut explosions,
         mut commands,
     } = params;
     for request in requests.read() {
@@ -330,18 +343,31 @@ pub fn start_sleeping(params: StartSleepingParams) {
             continue;
         };
         let (foot, head) = state.halves(position);
-        let occupied = sleepers.iter().any(|other| other.dimension == request.dimension && other.head == head);
-        let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
-        let thundering = world_state.weather.lightning_level > THUNDER_SLEEP_LEVEL;
-        if let Err(error) = sleep_check(world_state.time, thundering, feet, position, occupied) {
-            rejections.write(PlayerTranslatedMessage {
-                entity: request.entity,
-                key: error.message_key().to_owned(),
-                parameters: Vec::new(),
-            });
+        if !level.dimension(request.dimension).is_some_and(|dimension| dimension.definition().bed_respawn) {
+            explosions.write(explode_bed(&mut level, &registry, request.dimension, foot, head, &mut block_writer));
             continue;
         }
-        if [foot, head].into_iter().any(|half| !is_passable(&level, &registry, request.dimension, half + IVec3::Y)) {
+        let occupied = sleepers.iter().any(|other| other.dimension == request.dimension && other.head == head);
+        let obstructed = [foot, head].into_iter().any(|half| !is_passable(&level, &registry, request.dimension, half + IVec3::Y));
+        let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+        if let Err(error) = bed_check(feet, position, occupied, obstructed) {
+            rejections.write(rejection(request.entity, error));
+            continue;
+        }
+
+        commands.entity(request.entity).insert(SpawnPoint {
+            dimension: request.dimension,
+            position: head,
+            forced: false,
+        });
+        spawn_changes.write(SpawnPointChangedMessage {
+            entity: request.entity,
+            position: head,
+            dimension: request.dimension,
+        });
+        let thundering = world_state.weather.lightning_level > THUNDER_SLEEP_LEVEL;
+        if let Err(error) = night_check(world_state.time, thundering) {
+            rejections.write(rejection(request.entity, error));
             continue;
         }
 
@@ -353,20 +379,28 @@ pub fn start_sleeping(params: StartSleepingParams) {
         };
         set_occupied(&mut level, &registry, &sleeper, true, &mut block_writer);
         flags.sleeping = Some(head);
-        commands.entity(request.entity).insert((
-            sleeper,
-            SpawnPoint {
-                dimension: request.dimension,
-                position: head,
-                forced: false,
-            },
-        ));
-        spawn_changes.write(SpawnPointChangedMessage {
-            entity: request.entity,
-            position: head,
-            dimension: request.dimension,
-        });
+        commands.entity(request.entity).insert(sleeper);
         sleep_changes.write(SleepStateChangedMessage { entity: request.entity });
+    }
+}
+
+fn rejection(entity: Entity, error: SleepError) -> PlayerTranslatedMessage {
+    PlayerTranslatedMessage {
+        entity,
+        key: error.message_key().to_owned(),
+        parameters: Vec::new(),
+    }
+}
+
+fn explode_bed(level: &mut Level, registry: &BlockRegistry, dimension: i32, foot: IVec3, head: IVec3, block_writer: &mut MessageWriter<BlockUpdatedMessage>) -> ExplosionMessage {
+    let air = registry.get_block_id(block_id::AIR).unwrap_or_default();
+    for half in [foot, head] {
+        level.set_block(dimension, half.x, half.y, half.z, 0, air, block_writer);
+    }
+    ExplosionMessage {
+        dimension,
+        center: (foot + head).as_vec3() / 2.0 + Vec3::splat(0.5),
+        radius: BED_EXPLOSION_POWER,
     }
 }
 
@@ -408,9 +442,10 @@ pub fn update_sleepers(
         }
     }
 
+    let sleeps_here = |dimension: i32| level.dimension(dimension).is_some_and(|dimension| dimension.definition().bed_respawn);
     let overworld: Vec<Option<u32>> = players
         .iter()
-        .filter(|(_, session, dimension, gamemode, _, _, dead)| dimension.0 == 0 && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
+        .filter(|(_, session, dimension, gamemode, _, _, dead)| sleeps_here(dimension.0) && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
         .map(|(.., sleeper, _)| sleeper.map(|sleeper| sleeper.ticks))
         .collect();
     if !night_skip_ready(&overworld) {
@@ -447,6 +482,7 @@ impl Plugin for BedPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<SleepRequest>()
             .add_message::<SleepStateChangedMessage>()
+            .add_message::<ExplosionMessage>()
             .configure_sets(Tick, (BedSet::Update, BedSet::Notify).chain().in_set(GameSet::Actors))
             .add_systems(
                 Tick,
@@ -491,20 +527,22 @@ mod tests {
     }
 
     #[test]
-    fn sleeping_needs_night_or_thunder_reach_and_a_free_bed() {
+    fn sleeping_needs_a_free_reachable_unobstructed_bed_then_night_or_thunder() {
         let bed = IVec3::new(0, 4, 0);
         let near = Vec3::new(0.5, 4.0, 2.5);
-        assert_eq!(sleep_check(0, false, near, bed, false), Err(SleepError::NotNight));
-        assert_eq!(sleep_check(NIGHT_START - 1, false, near, bed, false), Err(SleepError::NotNight));
-        assert_eq!(sleep_check(NIGHT_START, false, near, bed, false), Ok(()));
-        assert_eq!(sleep_check(NIGHT_END, false, near, bed, false), Ok(()));
-        assert_eq!(sleep_check(NIGHT_END + 1, false, near, bed, false), Err(SleepError::NotNight));
-        assert_eq!(sleep_check(1000, true, near, bed, false), Ok(()));
-        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(4.0, 4.0, 0.5), bed, false), Err(SleepError::TooFar));
-        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(3.4, 4.0, 0.5), bed, false), Ok(()));
-        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(0.5, 6.5, 0.5), bed, false), Err(SleepError::TooFar));
-        assert_eq!(sleep_check(NIGHT_START, false, Vec3::new(0.5, 6.0, 0.5), bed, false), Ok(()));
-        assert_eq!(sleep_check(NIGHT_START, false, near, bed, true), Err(SleepError::Occupied));
+        assert_eq!(night_check(0, false), Err(SleepError::NotNight));
+        assert_eq!(night_check(NIGHT_START - 1, false), Err(SleepError::NotNight));
+        assert_eq!(night_check(NIGHT_START, false), Ok(()));
+        assert_eq!(night_check(NIGHT_END, false), Ok(()));
+        assert_eq!(night_check(NIGHT_END + 1, false), Err(SleepError::NotNight));
+        assert_eq!(night_check(1000, true), Ok(()));
+        assert_eq!(bed_check(near, bed, false, false), Ok(()));
+        assert_eq!(bed_check(Vec3::new(4.0, 4.0, 0.5), bed, false, false), Err(SleepError::TooFar));
+        assert_eq!(bed_check(Vec3::new(3.4, 4.0, 0.5), bed, false, false), Ok(()));
+        assert_eq!(bed_check(Vec3::new(0.5, 6.5, 0.5), bed, false, false), Err(SleepError::TooFar));
+        assert_eq!(bed_check(Vec3::new(0.5, 6.0, 0.5), bed, false, false), Ok(()));
+        assert_eq!(bed_check(Vec3::new(4.0, 4.0, 0.5), bed, true, false), Err(SleepError::Occupied));
+        assert_eq!(bed_check(near, bed, false, true), Err(SleepError::Obstructed));
     }
 
     #[test]
@@ -513,5 +551,33 @@ mod tests {
         assert!(night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT), Some(500)]));
         assert!(!night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT), None]));
         assert!(!night_skip_ready(&[Some(SLEEP_TICKS_TO_SKIP_NIGHT - 1)]));
+    }
+
+    #[test]
+    fn an_exploding_bed_clears_both_halves_and_blasts_from_their_middle() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
+        let stone = blocks.get_block_id("minecraft:stone").unwrap();
+        let (foot, head) = (IVec3::new(2, 4, 2), IVec3::new(2, 4, 3));
+        for half in [foot, head] {
+            assert!(level.dimension_mut(0).unwrap().set_block(half.x, half.y, half.z, 0, stone));
+        }
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(blocks);
+        world.insert_resource(level);
+        world.init_resource::<bevy_ecs::message::Messages<BlockUpdatedMessage>>();
+
+        let explosion = world
+            .run_system_once(move |mut level: ResMut<Level>, blocks: Res<BlockRegistry>, mut writer: MessageWriter<BlockUpdatedMessage>| explode_bed(&mut level, &blocks, 0, foot, head, &mut writer))
+            .unwrap();
+
+        assert_eq!(explosion.center, Vec3::new(2.5, 4.5, 3.0));
+        assert_eq!(explosion.radius, BED_EXPLOSION_POWER);
+        let air = world.resource::<BlockRegistry>().get_block_id(block_id::AIR).unwrap();
+        for half in [foot, head] {
+            assert_eq!(world.resource::<Level>().get_block(0, half.x, half.y, half.z, 0), Some(air));
+        }
     }
 }

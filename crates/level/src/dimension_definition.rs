@@ -13,6 +13,12 @@ pub struct DimensionDefinition {
     pub height: i32,
     #[serde(default)]
     pub ultrawarm: bool,
+    #[serde(default = "respawns_via_bed")]
+    pub bed_respawn: bool,
+}
+
+const fn respawns_via_bed() -> bool {
+    true
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,11 +34,21 @@ impl std::error::Error for DefinitionError {}
 
 impl DimensionDefinition {
     pub const OVERWORLD: Self = Self::new(-64, 384);
-    pub const NETHER: Self = Self::new(0, 128).ultrawarm();
-    pub const END: Self = Self::new(0, 256);
+    pub const NETHER: Self = Self::new(0, 128).ultrawarm().no_bed_respawn();
+    pub const END: Self = Self::new(0, 256).no_bed_respawn();
 
     pub const fn new(min_y: i32, height: i32) -> Self {
-        Self { min_y, height, ultrawarm: false }
+        Self {
+            min_y,
+            height,
+            ultrawarm: false,
+            bed_respawn: respawns_via_bed(),
+        }
+    }
+
+    pub const fn no_bed_respawn(mut self) -> Self {
+        self.bed_respawn = false;
+        self
     }
 
     pub const fn ultrawarm(mut self) -> Self {
