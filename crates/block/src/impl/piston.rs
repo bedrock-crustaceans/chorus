@@ -15,7 +15,7 @@ pub static PISTON: BlockDefinition = const_block! {
     identifier: block_id::PISTON,
     states: [FACING_DIRECTION],
     components: [
-        BlockEntityComponent::new("PistonArm"),
+        BlockEntityComponent::movable("PistonArm"),
         RedstoneComponent::new(RedstoneDevice::Piston { sticky: false }),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

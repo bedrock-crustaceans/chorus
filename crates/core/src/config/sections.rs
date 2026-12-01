@@ -365,7 +365,8 @@ impl ConfigSection for PermissionConfig {
 pub struct RedstoneConfig {
     pub enabled: bool,
     pub updates_per_tick: usize,
-    pub wire_network_limit: usize,
+    #[serde(alias = "wire_network_limit")]
+    pub wires_per_tick: usize,
 }
 
 impl Default for RedstoneConfig {
@@ -373,7 +374,7 @@ impl Default for RedstoneConfig {
         Self {
             enabled: true,
             updates_per_tick: 4096,
-            wire_network_limit: 2048,
+            wires_per_tick: 16384,
         }
     }
 }

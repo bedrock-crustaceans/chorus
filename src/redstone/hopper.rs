@@ -25,5 +25,6 @@ pub fn tick(grid: &Grid, position: IVec3, hopper: Hopper, fx: &mut Effects) {
     }
     fx.move_item(position, hopper.facing.step(position), hopper.facing.get_opposite());
     fx.move_item(BlockFace::Up.step(position), position, BlockFace::Up);
+    fx.collect(position);
     fx.schedule_aligned(position, HOPPER_INTERVAL);
 }

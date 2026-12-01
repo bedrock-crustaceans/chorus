@@ -16,7 +16,7 @@ pub static STICKY_PISTON: BlockDefinition = const_block! {
     identifier: block_id::STICKY_PISTON,
     states: [FACING_DIRECTION],
     components: [
-        BlockEntityComponent::new("PistonArm"),
+        BlockEntityComponent::movable("PistonArm"),
         RedstoneComponent::new(RedstoneDevice::Piston { sticky: true }),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

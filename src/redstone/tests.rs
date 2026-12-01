@@ -25,6 +25,7 @@ pub struct Sim {
     pub destroyed: Vec<Destroyed>,
     pub ejections: Vec<super::engine::Ejection>,
     pub shoves: Vec<super::engine::Shove>,
+    pub collections: Vec<super::engine::Collection>,
     pub ignitions: Vec<super::engine::Ignition>,
 }
 
@@ -73,6 +74,7 @@ impl Sim {
             destroyed: Vec::new(),
             ejections: Vec::new(),
             shoves: Vec::new(),
+            collections: Vec::new(),
             ignitions: Vec::new(),
         }
     }
@@ -87,6 +89,7 @@ impl Sim {
         self.destroyed.append(&mut engine.destroyed);
         self.ejections.append(&mut engine.ejections);
         self.shoves.append(&mut engine.shoves);
+        self.collections.append(&mut engine.collections);
         self.ignitions.append(&mut engine.ignitions);
         result
     }
@@ -139,6 +142,19 @@ impl Sim {
             for position in due {
                 engine.due(DIMENSION, position);
             }
+            engine.run();
+        });
+        self.now += 1;
+    }
+
+    pub fn tick_sensing(&mut self, sensed: &[(IVec3, Contacts)]) {
+        self.state.clear_contacts();
+        let dimension = self.level.dimension_mut(DIMENSION).unwrap();
+        dimension.tick_scheduled(&self.registry, &mut 0);
+        let due = dimension.due_ticks().map(|tick| (DIMENSION, tick.pos)).collect();
+        let contacts = sensed.iter().map(|&(position, contacts)| ((DIMENSION, position), contacts)).collect();
+        self.with_engine(|engine| {
+            engine.process(super::engine::Inbox { due, contacts, ..Default::default() });
             engine.run();
         });
         self.now += 1;
@@ -435,6 +451,22 @@ fn a_pressure_plate_follows_its_contacts() {
 }
 
 #[test]
+fn an_occupied_pressure_plate_stays_on_through_its_recheck() {
+    let mut sim = Sim::new();
+    sim.place_component(at(0, 0), Component::Plate(Plate { kind: PlateKind::Stone, power: 0 }));
+    sim.place_component(at(1, 0), wire(0));
+    sim.settle();
+    let standing = [(at(0, 0), Contacts { living: 1, other: 0 })];
+    sim.tick_sensing(&standing);
+    let sounds = sim.sounds.len();
+    for _ in 0..45 {
+        sim.tick_sensing(&standing);
+        assert_eq!(sim.power(at(1, 0)), 15);
+    }
+    assert_eq!(sim.sounds.len(), sounds, "no off and on again while someone stands on it");
+}
+
+#[test]
 fn a_wire_without_a_floor_breaks() {
     let mut sim = Sim::new();
     sim.place_component(at(0, 0), wire(0));
@@ -495,6 +527,20 @@ fn a_lone_wire_is_a_dot() {
 }
 
 #[test]
+fn dust_points_at_power_components_but_not_at_consumers() {
+    let is_dot = |neighbour: &str| {
+        let mut sim = Sim::new();
+        sim.place_component(at(1, 1), wire(0));
+        sim.place(at(2, 1), neighbour);
+        sim.settle();
+        matches!(sim.component(at(1, 1)), Some(Component::Wire(wire)) if wire.is_dot())
+    };
+    assert!(is_dot(block_id::REDSTONE_LAMP));
+    assert!(is_dot(block_id::NOTEBLOCK));
+    assert!(!is_dot(block_id::REDSTONE_BLOCK));
+}
+
+#[test]
 fn wire_climbs_a_block_and_descends_again() {
     let mut sim = Sim::new();
     sim.place_component(at(0, 0), lever_on_floor(false));
@@ -531,6 +577,30 @@ fn a_comparator_passes_a_signal_and_subtracts_a_side_signal() {
     sim.place(at(3, 1), block_id::REDSTONE_BLOCK);
     sim.run(4);
     assert_eq!(sim.power(at(4, 2)), 0, "a 14 input minus a side input of 15 leaves nothing");
+}
+
+#[test]
+fn a_lit_comparator_passes_on_a_changed_signal() {
+    let mut sim = Sim::new();
+    sim.place_component(at(0, 2), lever_on_floor(false));
+    sim.place_component(at(1, 2), wire(0));
+    sim.place_component(at(2, 2), wire(0));
+    sim.place_component(
+        at(3, 2),
+        Component::Comparator(Comparator {
+            input: BlockFace::West,
+            subtract: false,
+            lit: false,
+        }),
+    );
+    sim.place_component(at(4, 2), wire(0));
+    sim.settle();
+    sim.use_block(at(0, 2));
+    sim.run(4);
+    assert_eq!(sim.power(at(4, 2)), 14);
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert_eq!(sim.power(at(4, 2)), 15);
 }
 
 fn place_with(sim: &mut Sim, position: IVec3, identifier: &str, states: &[(&str, crate::block::state::block_state::BlockState)]) {
@@ -636,6 +706,31 @@ fn a_piston_pushes_a_block_and_leaves_it_when_it_retracts() {
 }
 
 #[test]
+fn dust_running_past_a_piston_powers_it_whatever_its_shape() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, false));
+    sim.place(at(3, 0), block_id::STONE);
+    for x in 1..=3 {
+        sim.place_component(at(x, 1), wire(0));
+    }
+    sim.settle();
+    sim.place(at(0, 1), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert!(is_arm(&sim, at(3, 0)));
+    assert!(is_block(&sim, at(4, 0), block_id::STONE));
+}
+
+#[test]
+fn power_beside_the_space_above_a_piston_does_not_extend_it() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, false));
+    sim.settle();
+    sim.place(above(at(1, 0)), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert!(!is_arm(&sim, at(3, 0)), "Bedrock pistons have no quasi-connectivity");
+}
+
+#[test]
 fn a_sticky_piston_pulls_the_block_in_front_of_its_head() {
     let mut sim = Sim::new();
     sim.place_component(at(2, 0), piston(BlockFace::East, true));
@@ -649,6 +744,34 @@ fn a_sticky_piston_pulls_the_block_in_front_of_its_head() {
     sim.run(4);
     assert!(is_block(&sim, at(3, 0), block_id::STONE));
     assert!(sim.level.get_block(DIMENSION, 4, FLOOR, 0, 0) == Some(sim.blocks.air()));
+}
+
+#[test]
+fn a_piston_pushes_a_chest_with_its_contents() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, false));
+    sim.place(at(3, 0), block_id::CHEST);
+    sim.fill(at(3, 0), "minecraft:stone", 5);
+    sim.settle();
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert!(is_arm(&sim, at(3, 0)));
+    assert!(is_block(&sim, at(4, 0), block_id::CHEST));
+    assert_eq!(sim.count(at(4, 0), "minecraft:stone"), 5);
+    let moved = sim.level.get_block_entity(DIMENSION, 4, FLOOR, 0);
+    assert!(matches!(moved, Some(nbtx::Value::Compound(tag)) if tag.get("x".as_bytes()) == Some(&nbtx::Value::Int(4))));
+}
+
+#[test]
+fn a_piston_pushes_a_retracted_piston() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, false));
+    sim.place_component(at(3, 0), piston(BlockFace::South, false));
+    sim.settle();
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert!(is_arm(&sim, at(3, 0)));
+    assert_eq!(sim.component(at(4, 0)), Some(piston(BlockFace::South, false)));
 }
 
 #[test]
@@ -824,6 +947,25 @@ fn a_hopper_moves_one_item_per_eight_ticks() {
 }
 
 #[test]
+fn a_hopper_collects_dropped_items_on_its_own_cycle() {
+    let mut sim = Sim::new();
+    sim.place_component(above(at(0, 0)), hopper(BlockFace::Down));
+    sim.run(33);
+    let collections = sim.collections.len();
+    assert!((3..=5).contains(&collections), "{collections}");
+    assert!(sim.collections.iter().all(|collection| collection.hopper == above(at(0, 0))));
+}
+
+#[test]
+fn a_hopper_under_a_container_does_not_collect_dropped_items() {
+    let mut sim = Sim::new();
+    sim.place(above(above(at(0, 0))), block_id::CHEST);
+    sim.place_component(above(at(0, 0)), hopper(BlockFace::Down));
+    sim.run(33);
+    assert!(sim.collections.is_empty());
+}
+
+#[test]
 fn a_powered_hopper_stops_moving_items() {
     let mut sim = Sim::new();
     let top = above(above(at(0, 0)));
@@ -983,7 +1125,7 @@ fn an_extending_piston_reports_the_cells_it_moves_so_entities_can_be_shoved() {
     sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
     sim.run(4);
     assert_eq!(sim.shoves.len(), 1);
-    assert_eq!(sim.shoves[0].cells, vec![at(3, 0)]);
+    assert_eq!(sim.shoves[0].cells, vec![at(3, 0), at(4, 0)]);
     assert_eq!(sim.shoves[0].direction, BlockFace::East);
 }
 
@@ -1142,6 +1284,53 @@ fn a_hopper_overflows_into_the_second_half_of_a_double_chest() {
     assert_eq!(sim.stored(follower)[0].slot, 0);
 }
 
+fn store_slots(sim: &mut Sim, position: IVec3, items: &[(u8, &str, u8)]) {
+    use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
+    let block = sim.level.get_block(DIMENSION, position.x, position.y, position.z, 0).expect("a block");
+    let mut tag = sim.blocks.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z);
+    let stored: Vec<StoredSlot> = items
+        .iter()
+        .map(|&(slot, name, count)| StoredSlot {
+            slot,
+            item: StoredItem {
+                name: name.into(),
+                count,
+                damage: 0,
+                block: None,
+                tag: None,
+            },
+        })
+        .collect();
+    tag.insert("Items".into(), slots_to_nbt(&stored));
+    sim.level.set_block_entity(DIMENSION, position.x, position.y, position.z, nbtx::Value::Compound(tag));
+}
+
+#[test]
+fn a_hopper_passes_over_an_item_its_target_refuses() {
+    let mut sim = Sim::new();
+    let furnace = above(at(0, 0));
+    sim.place(furnace, block_id::FURNACE);
+    sim.place_component(above(furnace), hopper(BlockFace::Down));
+    let source = above(above(furnace));
+    sim.place(source, block_id::CHEST);
+    store_slots(&mut sim, source, &[(0, "minecraft:stick", 4), (1, "minecraft:raw_iron", 2)]);
+    sim.run(60);
+    assert!(sim.stored(furnace).iter().any(|slot| slot.item.name == "minecraft:raw_iron"));
+}
+
+#[test]
+fn hoppers_leave_an_ender_chest_alone_and_empty_stacks_are_ignored() {
+    let mut sim = Sim::new();
+    let ender = at(0, 0);
+    sim.place(ender, "minecraft:ender_chest");
+    assert!(super::inventory::Contents::read(&sim.level, &sim.blocks, DIMENSION, ender).is_none());
+    let chest = at(2, 0);
+    sim.place(chest, block_id::CHEST);
+    store_slots(&mut sim, chest, &[(0, "minecraft:stone", 0)]);
+    let contents = super::inventory::Contents::read(&sim.level, &sim.blocks, DIMENSION, chest).expect("a chest");
+    assert!(contents.is_empty());
+}
+
 #[test]
 fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     let mut sim = Sim::new();
@@ -1279,4 +1468,49 @@ fn a_piston_whose_arm_was_broken_is_retracted_again_and_can_extend() {
     sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
     sim.run(6);
     assert!(is_arm(&sim, at(3, 0)));
+}
+
+#[test]
+fn dust_survives_on_glass_and_on_top_of_a_hopper() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::GLASS);
+    sim.place_component(above(at(0, 0)), wire(0));
+    sim.place_component(at(2, 0), hopper(BlockFace::Down));
+    sim.place_component(above(at(2, 0)), wire(0));
+    sim.settle();
+    assert!(sim.destroyed.is_empty());
+    assert!(matches!(sim.component(above(at(0, 0))), Some(Component::Wire(_))));
+    assert!(matches!(sim.component(above(at(2, 0))), Some(Component::Wire(_))));
+}
+
+#[test]
+fn a_wall_lever_needs_a_full_face_behind_it() {
+    let mut sim = Sim::new();
+    let lever = Component::Lever(Lever {
+        orientation: LeverOrientation::East,
+        on: false,
+    });
+    let support = LeverOrientation::East.mount().step(at(4, 0));
+    sim.place(support, block_id::GLASS);
+    let grid = super::power::Grid::new(&sim.level, &sim.blocks, DIMENSION);
+    assert!(super::devices::is_supported(&grid, at(4, 0), lever));
+    sim.place_component(support, hopper(BlockFace::Down));
+    let grid = super::power::Grid::new(&sim.level, &sim.blocks, DIMENSION);
+    assert!(!super::devices::is_supported(&grid, at(4, 0), lever));
+}
+
+#[test]
+fn a_lever_whose_support_is_in_an_unloaded_chunk_stays_supported() {
+    let sim = Sim::new();
+    let grid = super::power::Grid::new(&sim.level, &sim.blocks, DIMENSION);
+    let edge = at(31, 0);
+    for orientation in [LeverOrientation::East, LeverOrientation::West] {
+        let lever = Component::Lever(Lever { orientation, on: false });
+        let support = orientation.mount().step(edge);
+        if grid.block(support).is_none() {
+            assert!(super::devices::is_supported(&grid, edge, lever), "{orientation:?}");
+            return;
+        }
+    }
+    panic!("no wall lever at the edge has its support outside the loaded chunks");
 }

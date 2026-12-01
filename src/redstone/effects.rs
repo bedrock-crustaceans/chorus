@@ -13,11 +13,22 @@ pub enum Effect {
     ComparatorOutput { position: IVec3, signal: u8 },
     Shove { cells: Vec<IVec3>, direction: BlockFace },
     Ignite(IVec3),
-    SetMoving { position: IVec3, block: i32, piston: IVec3, expanding: bool },
+    SetMoving(Moving),
     FinishMoving(IVec3),
     Aligned { position: IVec3, interval: i64 },
     Move { from: IVec3, to: IVec3, entering: BlockFace },
     Launch { from: IVec3, facing: BlockFace, dropper: bool },
+    Collect(IVec3),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moving {
+    pub position: IVec3,
+    pub from: IVec3,
+    pub block: i32,
+    pub entity: Option<nbtx::Value>,
+    pub piston: IVec3,
+    pub expanding: bool,
 }
 
 #[derive(Default, Debug)]
@@ -62,8 +73,8 @@ impl Effects {
         self.list.push(Effect::Shove { cells, direction });
     }
 
-    pub fn set_moving(&mut self, position: IVec3, block: i32, piston: IVec3, expanding: bool) {
-        self.list.push(Effect::SetMoving { position, block, piston, expanding });
+    pub fn set_moving(&mut self, moving: Moving) {
+        self.list.push(Effect::SetMoving(moving));
     }
 
     pub fn finish_moving(&mut self, position: IVec3) {
@@ -84,6 +95,10 @@ impl Effects {
 
     pub fn launch(&mut self, from: IVec3, facing: BlockFace, dropper: bool) {
         self.list.push(Effect::Launch { from, facing, dropper });
+    }
+
+    pub fn collect(&mut self, hopper: IVec3) {
+        self.list.push(Effect::Collect(hopper));
     }
 
     pub fn drain(&mut self) -> std::vec::Drain<'_, Effect> {

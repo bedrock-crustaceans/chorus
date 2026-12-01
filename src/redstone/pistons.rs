@@ -1,5 +1,5 @@
 use super::component::{Component, Piston, PistonArm};
-use super::effects::Effects;
+use super::effects::{Effects, Moving};
 use super::power::{Grid, Wires};
 use super::sound;
 use crate::block::component::moveable_component::Movement;
@@ -14,6 +14,7 @@ pub const PISTON_DELAY: i64 = 1;
 pub const MOVE_TICKS: i64 = 2;
 pub const PISTON_ENTITY_ID: &str = "PistonArm";
 pub const MOVING_ENTITY_ID: &str = "MovingBlock";
+const MOVING_ENTITY_KEY: &str = "movingEntity";
 
 const STATE_RETRACTED: i8 = 0;
 const STATE_EXTENDING: i8 = 1;
@@ -69,7 +70,7 @@ fn at_rest(position: IVec3, sticky: bool, extended: bool) -> Value {
     )
 }
 
-pub fn moving_entity(position: IVec3, block: i32, block_nbt: Option<Value>, piston: IVec3, expanding: bool) -> Value {
+pub fn moving_entity(position: IVec3, block: i32, block_nbt: Option<Value>, carried: Option<Value>, piston: IVec3, expanding: bool) -> Value {
     let mut tag = Compound::new();
     tag.insert("id".into(), Value::String(MOVING_ENTITY_ID.into()));
     tag.insert("x".into(), Value::Int(position.x));
@@ -84,7 +85,32 @@ pub fn moving_entity(position: IVec3, block: i32, block_nbt: Option<Value>, pist
     if let Some(block_nbt) = block_nbt {
         tag.insert("movingBlock".into(), block_nbt);
     }
+    if let Some(carried) = carried {
+        tag.insert(MOVING_ENTITY_KEY.into(), carried);
+    }
     Value::Compound(tag)
+}
+
+pub fn carry_entity(level: &mut Level, dimension: i32, position: IVec3, carried: Value) {
+    if let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.x, position.y, position.z) {
+        let mut tag = tag.clone();
+        tag.insert(MOVING_ENTITY_KEY.into(), carried);
+        level.set_block_entity(dimension, position.x, position.y, position.z, Value::Compound(tag));
+    }
+}
+
+pub fn carried_entity(level: &Level, dimension: i32, position: IVec3) -> Option<Value> {
+    let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.x, position.y, position.z) else {
+        return None;
+    };
+    let Some(Value::Compound(carried)) = tag.get(MOVING_ENTITY_KEY.as_bytes()) else {
+        return None;
+    };
+    let mut carried = carried.clone();
+    carried.insert("x".into(), Value::Int(position.x));
+    carried.insert("y".into(), Value::Int(position.y));
+    carried.insert("z".into(), Value::Int(position.z));
+    Some(Value::Compound(carried))
 }
 
 pub fn moving_block_id(level: &Level, dimension: i32, position: IVec3) -> Option<i32> {
@@ -137,16 +163,9 @@ fn is_busy(grid: &Grid, position: IVec3) -> bool {
 }
 
 fn should_extend(grid: &Grid, position: IVec3, facing: BlockFace) -> bool {
-    let direct = BlockFace::ALL
-        .into_iter()
-        .filter(|side| *side != facing)
-        .any(|side| grid.received_from(position, side, Wires::Included) > 0);
-    let above = BlockFace::Up.step(position);
-    direct
-        || BlockFace::ALL
-            .into_iter()
-            .filter(|side| *side != BlockFace::Down)
-            .any(|side| grid.received_from(above, side, Wires::Included) > 0)
+    BlockFace::ALL.into_iter().filter(|side| *side != facing).any(|side| {
+        grid.received_from(position, side, Wires::Included) > 0 || (side != BlockFace::Down && matches!(grid.component(side.step(position)), Some(Component::Wire(wire)) if wire.power > 0))
+    })
 }
 
 pub fn evaluate(grid: &Grid, position: IVec3, piston: Piston, fx: &mut Effects) {
@@ -195,7 +214,7 @@ pub struct Plan {
 }
 
 fn movable_in_place(grid: &Grid, position: IVec3, block: i32, pulling: bool) -> bool {
-    if grid.level.get_block_entity(grid.dimension, position.x, position.y, position.z).is_some() {
+    if grid.level.get_block_entity(grid.dimension, position.x, position.y, position.z).is_some() && !grid.blocks.block_entity(block).is_some_and(|entity| entity.movable) {
         return false;
     }
     if matches!(grid.component(position), Some(Component::Piston(_))) && is_busy(grid, position) {
@@ -258,14 +277,23 @@ fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, exp
     for cell in &plan.broken {
         fx.break_block(*cell);
     }
-    fx.shove(plan.moved.clone(), direction);
     let destinations: Vec<IVec3> = plan.moved.iter().map(|cell| direction.step(*cell)).collect();
+    let mut swept = plan.moved.clone();
+    swept.extend(destinations.iter().filter(|cell| !plan.moved.contains(cell)));
+    fx.shove(swept, direction);
     for cell in plan.moved.iter().filter(|cell| !destinations.contains(cell)) {
         fx.set_block(*cell, grid.blocks.air());
     }
     for (cell, destination) in plan.moved.iter().zip(&destinations) {
         if let Some(block) = grid.block(*cell) {
-            fx.set_moving(*destination, block, piston, expanding);
+            fx.set_moving(Moving {
+                position: *destination,
+                from: *cell,
+                block,
+                entity: grid.level.get_block_entity(grid.dimension, cell.x, cell.y, cell.z).cloned(),
+                piston,
+                expanding,
+            });
         }
     }
     destinations

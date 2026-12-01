@@ -57,6 +57,7 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<ContainerChangedMessage>>();
     world.init_resource::<Messages<BlockEntityChangedMessage>>();
     world.init_resource::<Messages<crate::redstone::engine::Ejection>>();
+    world.init_resource::<Messages<crate::redstone::engine::Collection>>();
     world.init_resource::<Messages<crate::redstone::engine::Shove>>();
     world.init_resource::<Messages<crate::redstone::engine::Ignition>>();
     world.init_resource::<Messages<LevelSoundMessage>>();

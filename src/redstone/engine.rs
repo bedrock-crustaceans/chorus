@@ -1,6 +1,6 @@
 use super::component::{Component, Repeater};
 use super::devices::{self, Contacts, Environment, TORCH_BURNOUT_WINDOW, TickContext};
-use super::effects::{Effect, Effects};
+use super::effects::{Effect, Effects, Moving};
 use super::inventory::{self, Contents};
 use super::pistons;
 use super::power::{COMPARATOR_SIGNAL_KEY, Grid};
@@ -21,18 +21,19 @@ use glam::{IVec3, Vec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
+use tracing::warn;
 
 pub type Cell = (i32, IVec3);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub updates: usize,
-    pub wire_network: usize,
+    pub wires: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { updates: 4096, wire_network: 2048 }
+        Self { updates: 4096, wires: 16384 }
     }
 }
 
@@ -65,6 +66,12 @@ pub struct Ejection {
     pub item: StoredItem,
 }
 
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Collection {
+    pub dimension: i32,
+    pub hopper: IVec3,
+}
+
 #[derive(Default)]
 pub struct Inbox {
     pub changes: Vec<Cell>,
@@ -86,6 +93,7 @@ pub struct RedstoneState {
     contacts: FxHashMap<Cell, Contacts>,
     torch_toggles: FxHashMap<Cell, VecDeque<i64>>,
     random: u64,
+    deferring: bool,
 }
 
 impl RedstoneState {
@@ -144,6 +152,8 @@ pub struct Engine<'a> {
     pub entity_changes: Vec<Cell>,
     pub structural: Vec<Cell>,
     pub ejections: Vec<Ejection>,
+    pub collections: Vec<Collection>,
+    pub relocations: Vec<(i32, IVec3, IVec3)>,
     pub shoves: Vec<Shove>,
     pub ignitions: Vec<Ignition>,
     effects: Effects,
@@ -166,6 +176,8 @@ impl<'a> Engine<'a> {
             entity_changes: Vec::new(),
             structural: Vec::new(),
             ejections: Vec::new(),
+            collections: Vec::new(),
+            relocations: Vec::new(),
             shoves: Vec::new(),
             ignitions: Vec::new(),
             effects: Effects::default(),
@@ -305,6 +317,7 @@ impl<'a> Engine<'a> {
     }
 
     pub fn process(&mut self, inbox: Inbox) {
+        self.state.contacts.extend(inbox.contacts.iter().copied());
         for (dimension, position) in inbox.changes {
             self.block_changed(dimension, position);
         }
@@ -326,20 +339,29 @@ impl<'a> Engine<'a> {
     }
 
     pub fn run(&mut self) {
-        let mut budget = self.limits.updates;
-        while budget > 0 {
-            while budget > 0
+        let mut updates = self.limits.updates;
+        let mut wires = self.limits.wires;
+        loop {
+            while updates > 0
                 && let Some(cell) = self.state.queue.pop_front()
             {
                 let refresh = self.state.queued.remove(&cell).unwrap_or(false);
-                budget -= 1;
+                updates -= 1;
                 self.evaluate(cell, refresh);
             }
-            if budget == 0 || self.state.dirty_wires.is_empty() {
+            if updates == 0 || wires == 0 || self.state.dirty_wires.is_empty() {
                 break;
             }
-            budget = budget.saturating_sub(self.solve_wires());
+            wires = wires.saturating_sub(self.solve_wires(wires));
         }
+        let pending = self.state.pending();
+        if pending > 0 && !self.state.deferring {
+            warn!(
+                "redstone ran out of its budget ({} updates, {} wires per tick), {pending} updates wait for the next tick",
+                self.limits.updates, self.limits.wires
+            );
+        }
+        self.state.deferring = pending > 0;
     }
 
     fn evaluate(&mut self, (dimension, position): Cell, refresh: bool) {
@@ -360,22 +382,31 @@ impl<'a> Engine<'a> {
         self.apply(dimension);
     }
 
-    fn solve_wires(&mut self) -> usize {
+    fn solve_wires(&mut self, budget: usize) -> usize {
         let mut dirty = std::mem::take(&mut self.state.dirty_wires);
         self.state.dirty_lookup.clear();
         dirty.sort_by_key(|(_, refresh)| !refresh);
         let mut covered: FxHashSet<Cell> = FxHashSet::default();
         let mut work = 0;
-        for ((dimension, position), refresh) in dirty {
+        let mut dirty = dirty.into_iter();
+        for ((dimension, position), refresh) in dirty.by_ref() {
             if covered.contains(&(dimension, position)) {
                 continue;
             }
-            let solved = wire::solve(&Grid::new(self.level, self.blocks, dimension), position, self.limits.wire_network, refresh);
+            let solved = wire::solve(&Grid::new(self.level, self.blocks, dimension), position, refresh);
             work += solved.covered.len();
             covered.extend(solved.covered.iter().map(|covered| (dimension, *covered)));
             self.settled.extend(solved.covered.iter().map(|covered| (dimension, *covered)));
             for (changed, wire) in solved.changes {
                 self.replace(dimension, changed, Component::Wire(wire));
+            }
+            if work >= budget {
+                break;
+            }
+        }
+        for (cell, refresh) in dirty {
+            if !covered.contains(&cell) {
+                self.mark_wire(cell, refresh);
             }
         }
         work
@@ -402,14 +433,15 @@ impl<'a> Engine<'a> {
                 Effect::ComparatorOutput { position, signal } => self.store_comparator_output(dimension, position, signal),
                 Effect::Shove { cells, direction } => self.shoves.push(Shove { dimension, cells, direction }),
                 Effect::Ignite(position) => self.light(dimension, position),
-                Effect::SetMoving { position, block, piston, expanding } => self.set_moving(dimension, position, block, piston, expanding),
+                Effect::SetMoving(moving) => self.set_moving(dimension, moving),
                 Effect::FinishMoving(position) => self.finish_moving(dimension, position),
                 Effect::Aligned { position, interval } => {
                     let delay = interval - self.now.rem_euclid(interval);
                     self.schedule(dimension, position, delay, 0);
                 }
-                Effect::Move { from, to, entering } => self.move_item(dimension, from, to, entering),
+                Effect::Move { from, to, entering } => self.move_item(dimension, from, to, entering, None),
                 Effect::Launch { from, facing, dropper } => self.launch(dimension, from, facing, dropper),
+                Effect::Collect(hopper) => self.collect(dimension, hopper),
             }
         }
         self.effects = pending;
@@ -506,11 +538,17 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn move_item(&mut self, dimension: i32, from: IVec3, to: IVec3, entering: BlockFace) {
-        if let Some(positions) = inventory::move_one(self.level, self.blocks, dimension, from, to, entering) {
+    fn move_item(&mut self, dimension: i32, from: IVec3, to: IVec3, entering: BlockFace, slot: Option<usize>) {
+        if let Some(positions) = inventory::move_one(self.level, self.blocks, dimension, from, to, entering, slot) {
             for position in positions {
                 self.contents_changed(dimension, position);
             }
+        }
+    }
+
+    fn collect(&mut self, dimension: i32, hopper: IVec3) {
+        if Contents::read(self.level, self.blocks, dimension, BlockFace::Up.step(hopper)).is_none() {
+            self.collections.push(Collection { dimension, hopper });
         }
     }
 
@@ -526,7 +564,7 @@ impl<'a> Engine<'a> {
         };
         let front = facing.step(from);
         if dropper && Contents::read(self.level, self.blocks, dimension, front).is_some() {
-            self.move_item(dimension, from, front, facing.get_opposite());
+            self.move_item(dimension, from, front, facing.get_opposite(), Some(slot));
             return;
         }
         if !dropper && self.dispense_special(dimension, &mut contents, slot, front) {
@@ -573,13 +611,27 @@ impl<'a> Engine<'a> {
         true
     }
 
-    fn set_moving(&mut self, dimension: i32, position: IVec3, block: i32, piston: IVec3, expanding: bool) {
-        let Some(moving) = self.blocks.moving() else {
+    fn set_moving(&mut self, dimension: i32, moving: Moving) {
+        let Some(moving_block) = self.blocks.moving() else {
             return;
         };
+        let Moving {
+            position,
+            from,
+            block,
+            entity,
+            piston,
+            expanding,
+        } = moving;
+        if entity.is_some() {
+            self.relocations.push((dimension, from, position));
+            if Grid::new(self.level, self.blocks, dimension).block(from) == Some(self.blocks.air()) && self.level.remove_block_entity(dimension, from.x, from.y, from.z) {
+                self.entity_changes.push((dimension, from));
+            }
+        }
         self.level.remove_block_entity(dimension, position.x, position.y, position.z);
-        self.replace_block(dimension, position, moving);
-        let entity = pistons::moving_entity(position, block, self.blocks.block_nbt(block), piston, expanding);
+        self.replace_block(dimension, position, moving_block);
+        let entity = pistons::moving_entity(position, block, self.blocks.block_nbt(block), entity, piston, expanding);
         self.level.set_block_entity(dimension, position.x, position.y, position.z, entity);
         self.entity_changes.push((dimension, position));
     }
@@ -588,8 +640,13 @@ impl<'a> Engine<'a> {
         let Some(block) = pistons::moving_block_id(self.level, dimension, position) else {
             return;
         };
+        let carried = pistons::carried_entity(self.level, dimension, position);
         self.level.remove_block_entity(dimension, position.x, position.y, position.z);
         self.replace_block(dimension, position, block);
+        if let Some(carried) = carried {
+            self.level.set_block_entity(dimension, position.x, position.y, position.z, carried);
+            self.entity_changes.push((dimension, position));
+        }
     }
 
     fn light(&mut self, dimension: i32, position: IVec3) {
@@ -601,6 +658,7 @@ impl<'a> Engine<'a> {
     }
 
     fn store_comparator_output(&mut self, dimension: i32, position: IVec3, signal: u8) {
+        let previous = Grid::new(self.level, self.blocks, dimension).comparator_signal(position);
         let mut tag = nbtx::Compound::new();
         tag.insert("id".into(), nbtx::Value::String("Comparator".into()));
         tag.insert("x".into(), nbtx::Value::Int(position.x));
@@ -608,5 +666,8 @@ impl<'a> Engine<'a> {
         tag.insert("z".into(), nbtx::Value::Int(position.z));
         tag.insert(COMPARATOR_SIGNAL_KEY.into(), nbtx::Value::Int(signal as i32));
         self.level.set_block_entity(dimension, position.x, position.y, position.z, nbtx::Value::Compound(tag));
+        if previous != signal {
+            self.notify_around(dimension, position, false);
+        }
     }
 }

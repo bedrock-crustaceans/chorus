@@ -20,8 +20,36 @@ fn connects_to(grid: &Grid, position: IVec3, from_wire: BlockFace) -> bool {
         Some(Component::Wire(_)) => true,
         Some(Component::Repeater(repeater)) => repeater.input == from_wire || repeater.input.get_opposite() == from_wire,
         Some(Component::Observer(observer)) => observer.facing == from_wire,
-        Some(Component::Lamp { .. }) | None => false,
-        Some(_) => true,
+        Some(Component::Piston(piston)) => piston.facing != from_wire,
+        Some(
+            Component::Block
+            | Component::Torch(_)
+            | Component::Lever(_)
+            | Component::Button(_)
+            | Component::Plate(_)
+            | Component::Comparator(_)
+            | Component::Daylight(_)
+            | Component::Bell(_)
+            | Component::Hook(_)
+            | Component::Jukebox,
+        ) => true,
+        Some(
+            Component::Lamp { .. }
+            | Component::Door(_)
+            | Component::Trapdoor(_)
+            | Component::Gate(_)
+            | Component::Bulb(_)
+            | Component::PistonArm(_)
+            | Component::NoteBlock
+            | Component::Hopper(_)
+            | Component::Dropper(_)
+            | Component::Dispenser(_)
+            | Component::Rail(_)
+            | Component::Tripwire(_)
+            | Component::Tnt
+            | Component::Moving,
+        )
+        | None => false,
     }
 }
 
@@ -85,7 +113,7 @@ pub struct Solved {
     pub covered: Vec<IVec3>,
 }
 
-pub fn solve(grid: &Grid, start: IVec3, limit: usize, refresh: bool) -> Solved {
+pub fn solve(grid: &Grid, start: IVec3, refresh: bool) -> Solved {
     let Some(first) = wire_at(grid, start) else {
         return Solved {
             changes: Vec::new(),
@@ -106,7 +134,7 @@ pub fn solve(grid: &Grid, start: IVec3, limit: usize, refresh: bool) -> Solved {
         for &(neighbour, wire) in &found {
             if let Some(&index) = indices.get(&neighbour) {
                 edges.push(index);
-            } else if order.len() < limit {
+            } else {
                 indices.insert(neighbour, order.len());
                 edges.push(order.len());
                 order.push(neighbour);

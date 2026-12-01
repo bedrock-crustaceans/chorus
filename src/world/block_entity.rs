@@ -228,6 +228,12 @@ impl ActiveBlockEntities {
         self.entries.remove(key).map(|entry| entry.state)
     }
 
+    pub fn take_as_nbt(&mut self, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, key: BlockEntityKey, block_id: i32) -> Option<nbtx::Value> {
+        let entry = self.entries.remove(&key)?;
+        self.edited.retain(|(edited, _)| *edited != key);
+        Some(entry.state.to_nbt(&context(blocks, items, level, key, block_id)))
+    }
+
     pub fn is_pinned(&self, key: &BlockEntityKey) -> bool {
         self.pins.contains(key)
     }

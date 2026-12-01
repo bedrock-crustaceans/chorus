@@ -66,7 +66,10 @@ fn support_side(component: Component) -> Option<BlockFace> {
 }
 
 pub fn is_supported(grid: &Grid, position: IVec3, component: Component) -> bool {
-    support_side(component).is_none_or(|side| grid.is_conductor(side.step(position)))
+    support_side(component).is_none_or(|side| {
+        let support = side.step(position);
+        grid.block(support).is_none_or(|block| grid.blocks.supports(block, side.get_opposite()))
+    })
 }
 
 pub fn evaluate(grid: &Grid, position: IVec3, component: Component, fx: &mut Effects) {

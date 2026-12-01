@@ -72,6 +72,9 @@ fn segment_at(level: &Level, blocks: &RedstoneBlocks, dimension: i32, position: 
 impl Contents {
     pub fn read(level: &Level, blocks: &RedstoneBlocks, dimension: i32, position: IVec3) -> Option<Contents> {
         let (own, inventory) = segment_at(level, blocks, dimension, position)?;
+        if inventory.sharing == InventorySharing::PerPlayer {
+            return None;
+        }
         let partner = entity_tag(level, dimension, position)
             .filter(|_| inventory.sharing == InventorySharing::Paired)
             .and_then(|tag| pair_partner(tag, position))
@@ -87,7 +90,7 @@ impl Contents {
         for segment in &segments {
             let stored = entity_tag(level, dimension, segment.position).map(|tag| slots_from_nbt(tag, "Items")).unwrap_or_default();
             for StoredSlot { slot, item } in stored {
-                if (slot as usize) < segment.size {
+                if (slot as usize) < segment.size && item.count > 0 {
                     slots[segment.offset + slot as usize] = Some(item);
                 }
             }
@@ -136,9 +139,9 @@ impl Contents {
         (fill / self.slots.len() as f32 * 14.0).floor() as u8 + 1
     }
 
-    pub fn first_removable(&self, from_below: bool) -> Option<usize> {
-        let removable = |slot: usize| self.access.is_empty() || (from_below && matches!(self.access.get(slot), Some(SlotAccess::Extract)));
-        self.slots.iter().enumerate().find(|(slot, item)| item.is_some() && removable(*slot)).map(|(slot, _)| slot)
+    pub fn removable_slots(&self, from_below: bool) -> impl Iterator<Item = usize> + '_ {
+        let removable = move |slot: usize| self.access.is_empty() || (from_below && matches!(self.access.get(slot), Some(SlotAccess::Extract)));
+        self.slots.iter().enumerate().filter(move |(slot, item)| item.is_some() && removable(*slot)).map(|(slot, _)| slot)
     }
 
     pub fn random_occupied(&self, roll: u64) -> Option<usize> {
@@ -226,17 +229,19 @@ impl Contents {
     }
 }
 
-pub fn move_one(level: &mut Level, blocks: &RedstoneBlocks, dimension: i32, from: IVec3, to: IVec3, entering: BlockFace) -> Option<Vec<IVec3>> {
+pub fn move_one(level: &mut Level, blocks: &RedstoneBlocks, dimension: i32, from: IVec3, to: IVec3, entering: BlockFace, slot: Option<usize>) -> Option<Vec<IVec3>> {
     let mut source = Contents::read(level, blocks, dimension, from)?;
     let mut target = Contents::read(level, blocks, dimension, to)?;
     if source.lead() == target.lead() {
         return None;
     }
-    let slot = source.first_removable(entering == BlockFace::Up)?;
-    let candidate = source.slots[slot].clone()?;
-    if !target.insert_one(blocks, &candidate, entering) {
-        return None;
-    }
+    let slots: Vec<usize> = match slot {
+        Some(slot) => vec![slot],
+        None => source.removable_slots(entering == BlockFace::Up).collect(),
+    };
+    let slot = slots
+        .into_iter()
+        .find(|&slot| source.slots[slot].as_ref().is_some_and(|candidate| target.insert_one(blocks, candidate, entering)))?;
     source.take_one(slot);
     source.write(level, dimension);
     target.write(level, dimension);

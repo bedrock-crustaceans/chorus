@@ -13,7 +13,7 @@ pub static NOTEBLOCK: BlockDefinition = const_block! {
     identifier: block_id::NOTEBLOCK,
     states: [],
     components: [
-        BlockEntityComponent::new("Music"),
+        BlockEntityComponent::movable("Music"),
         NoteInstrumentComponent { instrument: Instrument::Bass },
         RedstoneComponent::new(RedstoneDevice::NoteBlock),
         InteractableComponent::always(),

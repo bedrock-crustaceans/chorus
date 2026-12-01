@@ -1,9 +1,10 @@
 use super::collect::collect_dropped_items;
 use super::component::{Comparator, Component, Hook, Hopper, Launcher, Lever, LeverOrientation, Observer, Piston, Repeater};
 use super::devices::{Contacts, Environment};
-use super::engine::{Cell, Ejection, Engine, Ignition, Inbox, Limits, RedstoneState, Shove};
+use super::engine::{Cell, Collection, Ejection, Engine, Ignition, Inbox, Limits, RedstoneState, Shove};
 use super::inventory::{ContainerChangedMessage, sync_active_containers};
 use super::jukebox::use_jukebox;
+use super::pistons;
 use super::power::Grid;
 use super::table::RedstoneBlocks;
 use super::tnt::{ExplosionMessage, burn_fuses, explode, light_ignitions, light_with_items};
@@ -27,7 +28,7 @@ use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockActionKind, BlockBreakMessage, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
 use crate::world::behavior::BlockUpdates;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntitySystems};
+use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey, BlockEntitySystems};
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
 use bevy_app::{App, Plugin};
@@ -59,6 +60,7 @@ impl Plugin for RedstonePlugin {
             .add_message::<BlockEntityChangedMessage>()
             .add_message::<ContainerChangedMessage>()
             .add_message::<Ejection>()
+            .add_message::<Collection>()
             .add_message::<Shove>()
             .add_message::<Ignition>()
             .add_message::<ExplosionMessage>()
@@ -234,6 +236,7 @@ impl Inputs<'_, '_> {
 #[derive(SystemParam)]
 pub(crate) struct Outputs<'w> {
     ejections: MessageWriter<'w, Ejection>,
+    collections: MessageWriter<'w, Collection>,
     shoves: MessageWriter<'w, Shove>,
     ignitions: MessageWriter<'w, Ignition>,
     sounds: MessageWriter<'w, LevelSoundMessage>,
@@ -246,6 +249,7 @@ pub(crate) struct Storage<'w> {
     updates: ResMut<'w, BlockUpdates>,
     active: ResMut<'w, ActiveBlockEntities>,
     items: Res<'w, ItemRegistry>,
+    registry: Res<'w, BlockRegistry>,
 }
 
 type Sensed<'a> = (&'a Transform, &'a DimensionId, Option<&'a Physics>, Has<Health>, Has<Player>);
@@ -348,7 +352,7 @@ pub(crate) fn run_redstone(
     };
     let limits = Limits {
         updates: config.updates_per_tick,
-        wire_network: config.wire_network_limit,
+        wires: config.wires_per_tick,
     };
     let mut engine = Engine::new(&mut level, &blocks, &mut state, world_state.world_ticks, environment(&world_state), limits);
     engine.process(inbox);
@@ -360,10 +364,20 @@ pub(crate) fn run_redstone(
         ignitions,
         shoves,
         ejections,
+        collections,
+        relocations,
         sounds,
         destroyed,
         ..
     } = engine;
+    for (dimension, from, to) in relocations {
+        let Some(block) = pistons::moving_block_id(&level, dimension, to) else {
+            continue;
+        };
+        if let Some(nbt) = storage.active.take_as_nbt(&level, &storage.registry, &storage.items, BlockEntityKey::new(dimension, from), block) {
+            pistons::carry_entity(&mut level, dimension, to, nbt);
+        }
+    }
     changes.p1().write_batch(block_changes);
     for (dimension, position) in structural {
         storage.updates.notify(dimension, position);
@@ -375,6 +389,7 @@ pub(crate) fn run_redstone(
     outputs.ignitions.write_batch(ignitions);
     outputs.shoves.write_batch(shoves);
     outputs.ejections.write_batch(ejections);
+    outputs.collections.write_batch(collections);
     outputs.sounds.write_batch(sounds);
     outputs.destroyed.write_batch(destroyed.into_iter().map(|broken| BlockDestroyedMessage {
         dimension: broken.dimension,

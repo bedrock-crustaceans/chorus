@@ -200,6 +200,13 @@ tick_distance = 2"
     }
 
     #[test]
+    fn the_old_wire_network_limit_key_sets_the_wire_budget() {
+        let config = config("[redstone]
+wire_network_limit = 512");
+        assert_eq!(config.try_get::<RedstoneConfig>().unwrap().wires_per_tick, 512);
+    }
+
+    #[test]
     fn with_replaces_a_section() {
         let config = config("[example]\nlimit = 3").with(Example { enabled: true, limit: 9 });
 

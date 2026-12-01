@@ -10,6 +10,7 @@ use crate::block::component::note_instrument_component::NoteInstrumentComponent;
 use crate::block::component::placed_by_item_component::PlacedByItemComponent;
 use crate::block::component::redstone_component::RedstoneComponent;
 use crate::block::component::solid_component::SolidComponent;
+use crate::block::component::support_component::{SupportComponent, SupportFaces};
 use crate::block::component::transparent_component::TransparentComponent;
 use crate::block::state::block_state::BlockState;
 use crate::core::math::enums::block_face::BlockFace;
@@ -40,6 +41,7 @@ pub struct RedstoneBlocks {
     ids: FxHashMap<Component, i32>,
     variants: FxHashMap<Component, Vec<i32>>,
     conductors: FxHashSet<i32>,
+    supports: FxHashMap<i32, SupportFaces>,
     flips: FxHashMap<(i32, &'static str), i32>,
     mobilities: FxHashMap<i32, MoveableComponent>,
     inventories: FxHashMap<i32, InventoryComponent>,
@@ -130,6 +132,9 @@ impl RedstoneBlocks {
             if is_conductor(registry, block_id) {
                 table.conductors.insert(block_id);
             }
+            if let Some(support) = registry.component::<SupportComponent>(block_id) {
+                table.supports.insert(block_id, support.faces);
+            }
             if let Some(explosive) = registry.component::<ExplosiveComponent>(block_id) {
                 table.explosives.insert(block_id, *explosive);
                 if let Some(interactable) = registry.component::<InteractableComponent>(block_id) {
@@ -144,9 +149,9 @@ impl RedstoneBlocks {
             }
             if let Some(inventory) = registry.component::<InventoryComponent>(block_id) {
                 table.inventories.insert(block_id, *inventory);
-                if let Some(entity) = registry.component::<BlockEntityComponent>(block_id) {
-                    table.entities.insert(block_id, *entity);
-                }
+            }
+            if let Some(entity) = registry.component::<BlockEntityComponent>(block_id) {
+                table.entities.insert(block_id, *entity);
             }
             if let Some(moveable) = registry.component::<MoveableComponent>(block_id) {
                 table.mobilities.insert(block_id, *moveable);
@@ -304,6 +309,14 @@ impl RedstoneBlocks {
 
     pub fn is_conductor(&self, block_id: i32) -> bool {
         self.conductors.contains(&block_id)
+    }
+
+    pub fn supports(&self, block_id: i32, face: BlockFace) -> bool {
+        match self.supports.get(&block_id) {
+            Some(SupportFaces::All) => true,
+            Some(SupportFaces::Top) => face == BlockFace::Up,
+            Some(SupportFaces::None) | None => self.is_conductor(block_id),
+        }
     }
 
     pub fn len(&self) -> usize {
