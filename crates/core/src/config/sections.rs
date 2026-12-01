@@ -63,8 +63,9 @@ impl PermissionConfig {
     pub fn level_of(&self, name: &str, xuid: &str) -> PermissionLevel {
         self.players
             .iter()
-            .find(|(player, _)| player.eq_ignore_ascii_case(name) || (!xuid.is_empty() && *player == xuid))
-            .and_then(|(_, permission)| permission.level())
+            .filter(|(player, _)| player.eq_ignore_ascii_case(name) || (!xuid.is_empty() && *player == xuid))
+            .filter_map(|(_, permission)| permission.level())
+            .max()
             .unwrap_or(self.default)
     }
 }

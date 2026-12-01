@@ -17,6 +17,13 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
     let player = args.string("player").ok_or("missing player")?.to_owned();
     let xuid = xuid_of(context, &player);
     let permissions = context.world_mut().get_resource_mut::<Permissions>().ok_or("permissions are not available")?.into_inner();
+    let key = match args.overload() {
+        GRANT | REVOKE | GROUP_ADD | GROUP_REMOVE if !xuid.is_empty() => {
+            permissions.adopt(&player, &xuid).map_err(|err| err.to_string())?;
+            xuid.clone()
+        }
+        _ => player.clone(),
+    };
 
     let message = match args.overload() {
         CHECK => {
@@ -29,7 +36,7 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
         }
         GRANT => {
             let node = node(args)?;
-            permissions.grant(&player, node).map_err(|err| err.to_string())?;
+            permissions.grant(&key, node).map_err(|err| err.to_string())?;
             match permissions.resolve(&player, &xuid, node) {
                 Some(true) => format!("Granted {node} to {player}"),
                 _ => format!("Stored {node} for {player}, but a config or group rule still overrides it"),
@@ -37,7 +44,7 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
         }
         REVOKE => {
             let node = node(args)?;
-            permissions.revoke(&player, node).map_err(|err| err.to_string())?;
+            permissions.revoke(&key, node).map_err(|err| err.to_string())?;
             match permissions.resolve(&player, &xuid, node) {
                 Some(false) => format!("Revoked {node} from {player}"),
                 _ => format!("Stored the revoke of {node} for {player}, but a config or group rule still overrides it"),
@@ -45,14 +52,14 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
         }
         GROUP_ADD => {
             let group = group(args)?;
-            match permissions.add_group(&player, group)? {
+            match permissions.add_group(&key, group)? {
                 true => format!("Added {player} to {group}"),
                 false => format!("{player} is already in {group}"),
             }
         }
         GROUP_REMOVE => {
             let group = group(args)?;
-            match permissions.remove_group(&player, group)? {
+            match permissions.remove_group(&key, group)? {
                 true => format!("Removed {player} from {group}"),
                 false => format!("{player} is not in {group}"),
             }
@@ -75,9 +82,21 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
 .aliases(crate::values!["perm"])
 .permission(PermissionLevel::Admin)
 .overloads(crate::overloads![
-    [CommandParameter::literal("check"), CommandParameter::new("player", ArgumentType::String), CommandParameter::new("node", ArgumentType::String)],
-    [CommandParameter::literal("grant"), CommandParameter::new("player", ArgumentType::String), CommandParameter::new("node", ArgumentType::String)],
-    [CommandParameter::literal("revoke"), CommandParameter::new("player", ArgumentType::String), CommandParameter::new("node", ArgumentType::String)],
+    [
+        CommandParameter::literal("check"),
+        CommandParameter::new("player", ArgumentType::String),
+        CommandParameter::new("node", ArgumentType::String)
+    ],
+    [
+        CommandParameter::literal("grant"),
+        CommandParameter::new("player", ArgumentType::String),
+        CommandParameter::new("node", ArgumentType::String)
+    ],
+    [
+        CommandParameter::literal("revoke"),
+        CommandParameter::new("player", ArgumentType::String),
+        CommandParameter::new("node", ArgumentType::String)
+    ],
     [
         CommandParameter::literal("group"),
         CommandParameter::literal("add"),

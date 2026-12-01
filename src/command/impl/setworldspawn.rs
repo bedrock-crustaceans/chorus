@@ -8,6 +8,8 @@ use crate::world::announce::{broadcast, world_spawn_changed};
 use chorus_core::permission::PermissionLevel;
 use glam::{Vec2, Vec3};
 
+const OVERWORLD: i32 = 0;
+
 pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("setworldspawn", "Sets the world spawn", |context, args| {
     let (feet, rotation) = context
         .get::<Transform>()
@@ -19,9 +21,11 @@ pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("set
         None => return Err("A position is required when running from the console.".to_owned()),
     };
 
+    if context.get::<DimensionId>().is_some_and(|dimension| dimension.0 != OVERWORLD) {
+        return Err("The world spawn can not be set in this dimension.".to_owned());
+    }
     context.world_mut().resource_mut::<Level>().spawn = spawn;
-    let dimension = context.get::<DimensionId>().map_or(0, |dimension| dimension.0);
-    broadcast(context.world_mut(), world_spawn_changed(spawn, dimension));
+    broadcast(context.world_mut(), world_spawn_changed(spawn, OVERWORLD));
     context.reply_translated(
         "commands.setworldspawn.success",
         vec![spawn.x.to_string(), spawn.y.to_string(), spawn.z.to_string()],

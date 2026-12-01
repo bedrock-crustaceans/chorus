@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use tracing::warn;
+use tracing::error;
 
 pub const PERMISSIONS_PATH: &str = "permissions.toml";
 pub const DEFAULT_GROUP: &str = "default";
@@ -90,6 +90,7 @@ pub struct Permissions {
     configured: BTreeMap<String, Subject>,
     stored: BTreeMap<String, Subject>,
     path: Option<PathBuf>,
+    unreadable: bool,
 }
 
 impl Permissions {
@@ -116,10 +117,16 @@ impl Permissions {
         match fs::read_to_string(&path) {
             Ok(text) => match toml::from_str::<PermissionStore>(&text) {
                 Ok(store) => self.stored = store.players.into_iter().map(|(player, subject)| (player.to_ascii_lowercase(), subject)).collect(),
-                Err(err) => warn!("could not parse {}: {err}", path.display()),
+                Err(err) => {
+                    error!("could not parse {}, stored permissions are ignored and will not be saved until it is fixed: {err}", path.display());
+                    self.unreadable = true;
+                }
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-            Err(err) => warn!("could not read {}: {err}", path.display()),
+            Err(err) => {
+                error!("could not read {}, stored permissions are ignored and will not be saved until it is fixed: {err}", path.display());
+                self.unreadable = true;
+            }
         }
         self.path = Some(path);
         self
@@ -169,6 +176,43 @@ impl Permissions {
             rules.extend(subject.nodes.iter().map(|node| NodeRule::parse(node)));
         }
         resolve_node(&rules, node)
+    }
+
+    pub fn name_keys(&self) -> Vec<&str> {
+        let mut keys: Vec<&str> = self.configured.keys().chain(self.stored.keys()).map(String::as_str).filter(|key| !is_xuid(key)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    pub fn adopt(&mut self, name: &str, xuid: &str) -> io::Result<()> {
+        if xuid.is_empty() {
+            return Ok(());
+        }
+        let name_key = name.to_ascii_lowercase();
+        let Some(by_name) = self.stored.remove(&name_key) else { return Ok(()) };
+        let previous = self.stored.get(xuid).cloned();
+        let subject = self.stored.entry(xuid.to_owned()).or_default();
+        for node in by_name.nodes.iter() {
+            let pattern = NodeRule::parse(node).pattern().to_owned();
+            if !subject.nodes.iter().any(|existing| NodeRule::parse(existing).pattern() == pattern) {
+                subject.nodes.push(node.clone());
+            }
+        }
+        for group in by_name.groups.iter() {
+            if !subject.groups.contains(group) {
+                subject.groups.push(group.clone());
+            }
+        }
+        let saved = self.save();
+        if saved.is_err() {
+            self.stored.insert(name_key, by_name);
+            match previous {
+                Some(previous) => self.stored.insert(xuid.to_owned(), previous),
+                None => self.stored.remove(xuid),
+            };
+        }
+        saved
     }
 
     pub fn grant(&mut self, player: &str, node: &str) -> io::Result<()> {
@@ -235,6 +279,9 @@ impl Permissions {
 
     pub fn save(&self) -> io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
+        if self.unreadable {
+            return Err(io::Error::other(format!("{} could not be loaded, fix it and restart before changing permissions", path.display())));
+        }
         let store = PermissionStore {
             players: self
                 .stored
@@ -254,6 +301,10 @@ impl Permissions {
     }
 }
 
+pub fn is_xuid(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +321,21 @@ mod tests {
 
     fn permissions(text: &str) -> Permissions {
         Permissions::from_config(&parse(text))
+    }
+
+    #[test]
+    fn adopting_moves_name_grants_to_the_xuid_and_keeps_existing_xuid_rules() {
+        let mut permissions = permissions("");
+        permissions.grant("Steve", "chorus.fly").unwrap();
+        permissions.grant("Steve", "chorus.build").unwrap();
+        permissions.revoke("123", "chorus.build").unwrap();
+
+        permissions.adopt("Steve", "123").unwrap();
+
+        assert_eq!(permissions.resolve("Steve", "", "chorus.fly"), None);
+        assert_eq!(permissions.resolve("Renamed", "123", "chorus.fly"), Some(true));
+        assert_eq!(permissions.resolve("Renamed", "123", "chorus.build"), Some(false));
+        assert_eq!(permissions.name_keys(), Vec::<&str>::new());
     }
 
     #[test]
@@ -396,6 +462,28 @@ Steve = { nodes = [\"-chorus.command.tp\"] }",
     }
 
     #[test]
+    fn an_unparseable_store_is_never_overwritten() {
+        let path = std::env::temp_dir().join(format!("chorus-permissions-bad-{}.toml", std::process::id()));
+        fs::write(
+            &path,
+            "[players.steve
+nodes = [\"-chorus.command.kill\"]",
+        )
+        .unwrap();
+
+        let mut permissions = Permissions::from_config(&PermissionConfig::default()).load_from(&path);
+
+        assert!(permissions.grant("Alex", "chorus.command.tp").is_err());
+        assert!(permissions.nodes_of("alex", "").is_empty());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[players.steve
+nodes = [\"-chorus.command.kill\"]"
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn plain_levels_still_parse() {
         let config = parse("[permissions]\ndefault = \"member\"\n[permissions.players]\nSteve = \"operator\"\nAlex = { level = \"admin\" }");
 
@@ -403,6 +491,19 @@ Steve = { nodes = [\"-chorus.command.tp\"] }",
         assert_eq!(config.level_of("Alex", ""), PermissionLevel::Admin);
         assert_eq!(config.level_of("Other", ""), PermissionLevel::Member);
         assert!(matches!(config.players["Steve"], PlayerPermission::Level(PermissionLevel::Operator)));
+    }
+
+    #[test]
+    fn a_player_gets_the_highest_level_of_every_matching_entry() {
+        let config = parse(
+            "[permissions.players]
+1337 = { groups = [\"builders\"] }
+leet = \"admin\"
+Leet = \"operator\"",
+        );
+
+        assert_eq!(config.level_of("leet", "1337"), PermissionLevel::Admin);
+        assert_eq!(config.level_of("someone", "1337"), PermissionLevel::Member);
     }
 
     #[test]

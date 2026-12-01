@@ -9,7 +9,8 @@ use bevy_ecs::message::{Message, MessageWriter};
 use bevy_ecs::prelude::{Commands, ResMut, Resource};
 use indexmap::{IndexMap, IndexSet};
 use std::collections::HashMap;
-use tracing::{debug, info};
+use std::sync::Arc;
+use tracing::{debug, info, warn};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandResult {
@@ -64,8 +65,10 @@ impl CommandRegistry {
         C: Into<CowArc<'static, CommandDefinition>>,
     {
         let command = command.into();
-        let position = match self.index.get(&command.name.to_ascii_lowercase()) {
-            Some(&existing) => {
+        let name = command.name.to_ascii_lowercase();
+        let replaced = self.index.get(&name).copied().filter(|&existing| self.commands[existing].name.eq_ignore_ascii_case(&command.name));
+        let position = match replaced {
+            Some(existing) => {
                 self.index.retain(|_, position| *position != existing);
                 self.commands[existing] = command.clone();
                 existing
@@ -76,9 +79,18 @@ impl CommandRegistry {
             }
         };
 
-        self.index.insert(command.name.to_ascii_lowercase(), position);
+        if let Some(&other) = self.index.get(&name).filter(|&&other| other != position) {
+            warn!("command {:?} takes over an alias of {:?}", command.name, self.commands[other].name);
+        }
+        self.index.insert(name, position);
         for alias in command.aliases.iter() {
-            self.index.insert(alias.to_ascii_lowercase(), position);
+            let alias = alias.to_ascii_lowercase();
+            match self.index.get(&alias) {
+                Some(&other) if other != position => warn!("alias {alias:?} of {:?} is already used by {:?}, ignored", command.name, self.commands[other].name),
+                _ => {
+                    self.index.insert(alias, position);
+                }
+            }
         }
         for parameter in command.overloads.iter().flat_map(|overload| overload.parameters.iter()) {
             if let ParameterKind::SoftEnum(name, defaults) = &parameter.kind {
@@ -91,10 +103,8 @@ impl CommandRegistry {
         self.commands_changed = true;
     }
 
-    pub fn register_dynamic(&mut self, command: CommandDefinition) -> &'static CommandDefinition {
-        let command: &'static CommandDefinition = Box::leak(Box::new(command));
-        self.register(command);
-        command
+    pub fn register_dynamic(&mut self, command: CommandDefinition) {
+        self.register(Arc::new(command));
     }
 
     pub fn take_commands_changed(&mut self) -> bool {
@@ -274,6 +284,18 @@ mod runtime_tests {
 
         assert_eq!(registry.commands().count(), 1);
         assert_eq!(crate::vanilla::commands::available_commands(&registry).commands.len(), 1);
+    }
+
+    #[test]
+    fn colliding_aliases_never_replace_another_command() {
+        let mut registry = CommandRegistry::new();
+        registry.register_dynamic(CommandDefinition::new("teleport", "teleport", |_, _| Ok(())).aliases(&[atomicow::CowArc::Static("tp")]));
+        registry.register_dynamic(CommandDefinition::new("tp", "tp", |_, _| Ok(())));
+        registry.register_dynamic(CommandDefinition::new("other", "other", |_, _| Ok(())).aliases(&[atomicow::CowArc::Static("teleport")]));
+
+        assert_eq!(registry.commands().count(), 3);
+        assert_eq!(&*registry.get("tp").unwrap().name, "tp");
+        assert_eq!(&*registry.get("teleport").unwrap().name, "teleport");
     }
 
     #[test]
