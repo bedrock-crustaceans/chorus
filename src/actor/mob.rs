@@ -46,6 +46,7 @@ fn spawn_zombie(commands: &mut Commands, context: SpawnContext) -> Entity {
 
 pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1.975, spawn_armor_stand)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .blocks_building()
     .attributes(&[KindAttribute {
         name: "minecraft:health",
         min: 0.0,
@@ -56,6 +57,7 @@ pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1
 
 pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .blocks_building()
     .attributes(&[
         KindAttribute {
             name: "minecraft:health",
@@ -75,6 +77,7 @@ pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
 
 pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn_zombie)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .blocks_building()
     .attributes(&[
         KindAttribute {
             name: "minecraft:health",

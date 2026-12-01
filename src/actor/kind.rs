@@ -1,5 +1,5 @@
 use crate::actor::ai::{Brain, GoalDef, Goals};
-use crate::actor::physics::Physics;
+use crate::actor::physics::{BlocksBuilding, Physics};
 use crate::actor::storage::{ActorIdentifier, LoadActor, SaveActor};
 use crate::actor::viewers::Viewers;
 use crate::entity::components::actor_id::ActorId;
@@ -71,6 +71,7 @@ pub struct ActorKind {
     pub width: f32,
     pub height: f32,
     pub physics: Option<KindPhysics>,
+    pub blocks_building: bool,
     pub summonable: bool,
     pub attributes: &'static [KindAttribute],
     pub goals: &'static [GoalDef],
@@ -87,6 +88,7 @@ impl ActorKind {
             width,
             height,
             physics: None,
+            blocks_building: false,
             summonable: true,
             attributes: &[],
             goals: &[],
@@ -99,6 +101,11 @@ impl ActorKind {
 
     pub const fn physics(mut self, gravity: f32, drag: f32) -> Self {
         self.physics = Some(KindPhysics { gravity, drag });
+        self
+    }
+
+    pub const fn blocks_building(mut self) -> Self {
+        self.blocks_building = true;
         self
     }
 
@@ -142,6 +149,9 @@ impl ActorKind {
         ));
         if let Some(physics) = self.physics {
             entity.insert(Physics::new(self.width, self.height, physics.gravity, physics.drag));
+        }
+        if self.blocks_building {
+            entity.insert(BlocksBuilding);
         }
         if !self.goals.is_empty() {
             entity.insert((Goals(self.goals), Brain::default()));

@@ -4,6 +4,8 @@ use crate::entity::components::actor_id::ActorIndex;
 use crate::entity::components::transform::Transform;
 use crate::interaction::profile::vanilla;
 use crate::interaction::{Aabb, AttackContext, AttackRules, BlockReach, validate_attack};
+use crate::level::DimensionId;
+use crate::movement::Dimensions;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::schedule::GameSet;
@@ -85,6 +87,17 @@ fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>
     Some((transform.position, Aabb::from_feet(transform.position, physics.width / 2.0, physics.height)))
 }
 
+pub(crate) fn body_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>, player: bool) -> Option<Aabb> {
+    if let Some((_, bounds)) = target_bounds(transform, movement, physics) {
+        return Some(bounds);
+    }
+    player.then(|| {
+        let dimensions = Dimensions::default();
+        let feet = transform.position - Vec3::new(0.0, dimensions.eye_height, 0.0);
+        Aabb::from_feet(feet, dimensions.half_width, dimensions.height)
+    })
+}
+
 fn accept_attacks(mut requests: MessageReader<AttackRequestMessage>, mut writer: MessageWriter<PlayerAttackMessage>, index: Res<ActorIndex>) {
     for request in requests.read() {
         match index.by_runtime_id(request.target_runtime_id) {
@@ -101,11 +114,11 @@ fn validate_attacks(
     mut writer: MessageWriter<PlayerAttackMessage>,
     rules: Res<InteractionRules>,
     index: Res<ActorIndex>,
-    attackers: Query<(&Transform, &Gamemode, &AuthoritativeMovement), With<Player>>,
-    targets: Query<(&Transform, Option<&AuthoritativeMovement>, Option<&Physics>)>,
+    attackers: Query<(&Transform, &DimensionId, &Gamemode, &AuthoritativeMovement), With<Player>>,
+    targets: Query<(&Transform, &DimensionId, Option<&AuthoritativeMovement>, Option<&Physics>)>,
 ) {
     for request in requests.read() {
-        let Ok((attacker, gamemode, attacker_movement)) = attackers.get(request.entity) else {
+        let Ok((attacker, attacker_dimension, gamemode, attacker_movement)) = attackers.get(request.entity) else {
             debug!("attack dropped: attacker={:?} is not a player with authoritative movement", request.entity);
             continue;
         };
@@ -121,10 +134,14 @@ fn validate_attacks(
             debug!("attack dropped: attacker={:?} targeted itself", request.entity);
             continue;
         }
-        let Ok((target_transform, target_movement, physics)) = targets.get(target) else {
+        let Ok((target_transform, target_dimension, target_movement, physics)) = targets.get(target) else {
             debug!("attack dropped: attacker={:?} target={:?} has no transform", request.entity, target);
             continue;
         };
+        if target_dimension != attacker_dimension {
+            debug!("attack rejected: attacker={:?} target={:?} is in another dimension", request.entity, target);
+            continue;
+        }
         let Some((target_position, bounds)) = target_bounds(target_transform, target_movement, physics) else {
             debug!("attack dropped: attacker={:?} target={:?} has no bounds", request.entity, target);
             continue;

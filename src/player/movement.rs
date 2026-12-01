@@ -56,7 +56,7 @@ impl MovementState {
     }
 
     fn ticks_since_last(&self, tick: i64) -> i64 {
-        self.last_tick.map_or(MAX_TICKS, |last| (tick - last).clamp(1, MAX_TICKS))
+        self.last_tick.map_or(1, |last| (tick - last).clamp(1, MAX_TICKS))
     }
 
     fn record_violation(&mut self, tick: i64, max_violations: u32) -> MoveVerdict {
@@ -121,7 +121,8 @@ pub fn evaluate_move_with(state: &mut MovementState, limits: &MovementConfig, fr
     let overshoot = (horizontal - base).max(0.0);
     let too_far = overshoot > state.credit;
     let rise_per_tick = VERTICAL_PER_TICK + JUMP_RISE_PER_LEVEL * allowance.jump as f32;
-    let too_high = !flight && delta.y > rise_per_tick * ticks + VERTICAL_SLACK;
+    let rise = if flight { base } else { rise_per_tick * ticks };
+    let too_high = delta.y > rise + VERTICAL_SLACK;
 
     if too_far || too_high {
         return state.record_violation(tick, limits.max_violations);
@@ -293,6 +294,31 @@ mod tests {
             assert_eq!(evaluate_move_with(&mut state, &limits(), position, to, tick, false, slow), MoveVerdict::Accepted);
             position = to;
         }
+    }
+
+    #[test]
+    fn the_first_move_after_a_teleport_gets_one_tick_of_budget() {
+        let limits = MovementConfig { burst_blocks: 0.0, ..limits() };
+        let from = Vec3::new(0.0, 64.0, 0.0);
+        let mut state = MovementState::default();
+        assert_eq!(evaluate_move(&mut state, &limits, from, from + Vec3::new(5.0, 0.0, 0.0), 0, false), MoveVerdict::Rejected);
+        let mut state = MovementState::default();
+        assert_eq!(evaluate_move(&mut state, &limits, from, from + Vec3::new(0.0, 5.0, 0.0), 0, false), MoveVerdict::Rejected);
+        let mut state = MovementState::default();
+        assert_eq!(evaluate_move(&mut state, &limits, from, from + Vec3::new(0.5, 0.4, 0.0), 0, false), MoveVerdict::Accepted);
+    }
+
+    #[test]
+    fn flight_and_gliding_cannot_rise_faster_than_they_can_fly() {
+        let from = Vec3::new(0.0, 64.0, 0.0);
+        let glide = glide_allowance(MoveAllowance::default(), true);
+        let mut state = MovementState::default();
+        evaluate_move_with(&mut state, &limits(), from, from, 0, true, glide);
+        assert_eq!(evaluate_move_with(&mut state, &limits(), from, from + Vec3::new(0.0, 3.0, 0.0), 1, true, glide), MoveVerdict::Accepted);
+        assert_eq!(evaluate_move_with(&mut state, &limits(), from, from + Vec3::new(0.0, 20.0, 0.0), 2, true, glide), MoveVerdict::Rejected);
+        let mut state = MovementState::default();
+        evaluate_move(&mut state, &limits(), from, from, 0, true);
+        assert_eq!(evaluate_move(&mut state, &limits(), from, from + Vec3::new(0.0, 10.0, 0.0), 1, true), MoveVerdict::Rejected);
     }
 
     #[test]

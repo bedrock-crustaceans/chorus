@@ -187,6 +187,18 @@ fn harness_places_stone() {
     assert_eq!(harness.identifier_at(TARGET + IVec3::Y), "minecraft:stone");
 }
 
+#[test]
+fn a_block_placed_against_air_is_rejected() {
+    let mut harness = harness();
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    let floating = TARGET + IVec3::new(0, 3, 0);
+    harness.click(floating, UP);
+    assert_eq!(harness.identifier_at(floating), "minecraft:air");
+    assert_eq!(harness.identifier_at(floating + IVec3::Y), "minecraft:air");
+    assert_eq!(harness.rejections(), vec![(floating, RejectReason::Unsupported)]);
+}
+
 fn assert_family(items: &[(&str, &str)]) {
     for (item, expected) in items {
         for creative in [true, false] {
@@ -399,4 +411,174 @@ fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
             }
         }
     }
+}
+
+const BESIDE_FEET: IVec3 = IVec3::new(8, FLOOR, 6);
+
+fn embodied() -> Harness {
+    let mut harness = harness();
+    harness.world.entity_mut(harness.player).insert(Player);
+    harness
+}
+
+#[test]
+fn a_block_is_not_placed_inside_the_placing_player() {
+    let mut harness = embodied();
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    harness.click(BESIDE_FEET, UP);
+    assert_eq!(harness.identifier_at(BESIDE_FEET + IVec3::Y), "minecraft:air");
+    assert_eq!(harness.rejections(), vec![(BESIDE_FEET + IVec3::Y, RejectReason::Occupied)]);
+}
+
+#[test]
+fn a_block_without_collision_is_placed_inside_the_player() {
+    let mut harness = embodied();
+    let stack = harness.creative_stack("minecraft:torch");
+    harness.hold(stack);
+    harness.click(BESIDE_FEET, UP);
+    assert_eq!(harness.identifier_at(BESIDE_FEET + IVec3::Y), "minecraft:torch");
+    assert!(harness.rejections().is_empty());
+}
+
+#[test]
+fn a_spectator_does_not_obstruct_placement() {
+    let mut harness = embodied();
+    harness.world.spawn((Player, Transform::at(Vec3::new(8.5, 5.6, 6.5)), DimensionId(0), Gamemode::Spectator));
+    harness.world.entity_mut(harness.player).insert(Transform::at(Vec3::new(8.5, 5.6, 12.5)));
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    harness.click(BESIDE_FEET, UP);
+    assert_eq!(harness.identifier_at(BESIDE_FEET + IVec3::Y), "minecraft:stone");
+}
+
+#[test]
+fn a_mob_that_blocks_building_obstructs_placement_but_an_item_does_not() {
+    for (blocks_building, expected) in [(true, "minecraft:air"), (false, "minecraft:stone")] {
+        let mut harness = harness();
+        let mut mob = harness
+            .world
+            .spawn((Transform::at(Vec3::new(8.5, FLOOR as f32 + 1.0, 6.5)), DimensionId(0), Physics::new(0.9, 0.9, 0.08, 0.98)));
+        if blocks_building {
+            mob.insert(BlocksBuilding);
+        }
+        let stack = harness.creative_stack("minecraft:stone");
+        harness.hold(stack);
+        harness.click(BESIDE_FEET, UP);
+        assert_eq!(harness.identifier_at(BESIDE_FEET + IVec3::Y), expected, "blocks_building={blocks_building}");
+    }
+}
+
+#[test]
+fn an_entity_in_another_dimension_does_not_obstruct_placement() {
+    let mut harness = harness();
+    harness.world.spawn((
+        Transform::at(Vec3::new(8.5, FLOOR as f32 + 1.0, 6.5)),
+        DimensionId(1),
+        Physics::new(0.9, 0.9, 0.08, 0.98),
+        BlocksBuilding,
+    ));
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    harness.click(BESIDE_FEET, UP);
+    assert_eq!(harness.identifier_at(BESIDE_FEET + IVec3::Y), "minecraft:stone");
+}
+
+#[test]
+fn one_item_places_one_block_however_many_placements_arrive_in_a_tick() {
+    let mut harness = harness();
+    harness.world.entity_mut(harness.player).insert(Gamemode::Survival);
+    let mut stack = harness.creative_stack("minecraft:stone");
+    stack.count = 1;
+    harness.hold(stack);
+    let cells = [TARGET, TARGET + IVec3::X, TARGET - IVec3::X];
+    for cell in cells {
+        harness.world.resource_mut::<Messages<BlockActionMessage>>().write(BlockActionMessage {
+            entity: harness.player,
+            action: BlockAction::Place,
+            position: cell,
+            face: UP,
+            slot: Some(0),
+        });
+    }
+    harness.world.run_system_once(handle_block_actions).expect("block actions run");
+    harness.world.flush();
+    harness.world.run_system_once(consume_placed_items).expect("items consumed");
+    let placed = cells.iter().filter(|cell| harness.identifier_at(**cell + IVec3::Y) == "minecraft:stone").count();
+    assert_eq!(placed, 1);
+    assert!(harness.world.get::<PlayerInventory>(harness.player).unwrap().held_item().is_empty());
+}
+
+impl Harness {
+    fn act(&mut self, action: BlockAction, position: IVec3) {
+        self.world.resource_mut::<Messages<BlockActionMessage>>().write(BlockActionMessage {
+            entity: self.player,
+            action,
+            position,
+            face: UP,
+            slot: None,
+        });
+        self.world.run_system_once(handle_block_actions).expect("block actions run");
+        self.world.flush();
+    }
+
+    fn tick_breaking(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            self.world.run_system_once(update_block_breaking).expect("breaking ticks");
+        }
+    }
+}
+
+fn surviving_on_dirt() -> Harness {
+    let mut harness = harness();
+    harness.world.entity_mut(harness.player).insert(Gamemode::Survival);
+    harness.set(TARGET, "minecraft:dirt");
+    harness
+}
+
+#[test]
+fn a_survival_break_finished_without_mining_is_rejected() {
+    let mut harness = surviving_on_dirt();
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.identifier_at(TARGET), "minecraft:dirt");
+    assert_eq!(harness.rejections(), vec![(TARGET, RejectReason::TooEarly)]);
+}
+
+#[test]
+fn a_survival_break_finished_too_early_is_rejected() {
+    let mut harness = surviving_on_dirt();
+    harness.act(BlockAction::StartBreak, TARGET);
+    harness.tick_breaking(5);
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.identifier_at(TARGET), "minecraft:dirt");
+}
+
+#[test]
+fn a_survival_break_finished_after_its_break_time_breaks_the_block() {
+    let mut harness = surviving_on_dirt();
+    harness.act(BlockAction::StartBreak, TARGET);
+    harness.tick_breaking(20);
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.identifier_at(TARGET), "minecraft:air");
+}
+
+#[test]
+fn a_creative_break_needs_no_mining_time() {
+    let mut harness = harness();
+    harness.set(TARGET, "minecraft:dirt");
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.identifier_at(TARGET), "minecraft:air");
+}
+
+#[test]
+fn a_block_clicked_out_of_reach_is_neither_used_nor_built_on() {
+    let mut harness = harness();
+    let far = TARGET + IVec3::new(0, 0, 40);
+    harness.set(far, "minecraft:stone");
+    harness.set(far + IVec3::Y, "minecraft:lever");
+    let stack = harness.creative_stack("minecraft:stone");
+    harness.hold(stack);
+    harness.click(far + IVec3::Y, UP);
+    assert!(harness.world.resource::<Messages<BlockUseMessage>>().is_empty());
+    assert_eq!(harness.rejections(), vec![(far + IVec3::Y, RejectReason::OutOfReach)]);
 }

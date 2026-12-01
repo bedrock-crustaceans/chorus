@@ -5,6 +5,7 @@ use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::PlayerFlags;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::movement::elytra_equipped;
 use crate::registry::item_registry::ItemRegistry;
@@ -125,14 +126,14 @@ pub fn movement_attributes_packet(actor: &ActorId, attributes: &MovementAttribut
 pub fn decode_player_input(
     mut reader: MessageReader<PacketReceivedMessage>,
     items: Res<ItemRegistry>,
-    players: Query<(&Session, &PlayerInventory, &AuthoritativeMovement)>,
+    players: Query<(&Session, &PlayerInventory, &AuthoritativeMovement, Option<&PlayerFlags>)>,
     mut writer: MessageWriter<MovementInputMessage>,
 ) {
     for event in reader.read() {
         let BedrockProtocol::PlayerAuthInputPacket(packet) = &event.packet else {
             continue;
         };
-        let Ok((session, inventory, movement)) = players.get(event.entity) else {
+        let Ok((session, inventory, movement, flags)) = players.get(event.entity) else {
             continue;
         };
         if session.get_state() != SessionState::Play {
@@ -141,13 +142,14 @@ pub fn decode_player_input(
         let mut input = decode_input(packet);
         if !elytra_equipped(inventory, &items) {
             input.flags.start_gliding = false;
-            input.flags.stop_gliding |= movement.state.gliding;
+            input.flags.stop_gliding |= movement.state.gliding || flags.is_some_and(|flags| flags.gliding);
         }
         writer.write(MovementInputMessage { entity: event.entity, input });
     }
 }
 
 pub fn decode_client_report(mut reader: MessageReader<PacketReceivedMessage>, mut players: Query<(&mut Session, &ActorId, &Gamemode)>, mut writer: MessageWriter<ClientReportMessage>) {
+    let mut corrected: Vec<Entity> = Vec::new();
     for event in reader.read() {
         let BedrockProtocol::MovementPredictionSyncPacket(packet) = &event.packet else {
             continue;
@@ -158,7 +160,8 @@ pub fn decode_client_report(mut reader: MessageReader<PacketReceivedMessage>, mu
         if session.get_state() != SessionState::Play {
             continue;
         }
-        if (packet.flags ^ gamemode.actor_flag_bits()) & mode_flag_mask() != 0 {
+        if (packet.flags ^ gamemode.actor_flag_bits()) & mode_flag_mask() != 0 && !corrected.contains(&event.entity) {
+            corrected.push(event.entity);
             session.send(gamemode.actor_data_packet(actor));
         }
         writer.write(ClientReportMessage {

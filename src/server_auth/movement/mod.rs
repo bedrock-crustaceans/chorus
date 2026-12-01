@@ -15,7 +15,7 @@ pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSim
 pub use message::{ClientReportMessage, ClientResyncMessage, MovementCorrectionMessage, MovementInputMessage, MovementKickMessage};
 pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
-pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input};
+pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
 
 use crate::Tick;
 use crate::actor::viewers::ActorSet;
@@ -148,7 +148,7 @@ fn ingest_input(mut reader: MessageReader<MovementInputMessage>, config: Res<Ser
             debug!("ignoring invalid movement from {}: {} {}", subject.identity.name(), message.input.eye_position, message.input.rotation);
             continue;
         }
-        strategy.ingest(&mut subject, message.input);
+        strategy.ingest(&mut subject, sanitized_input(message.input));
     }
 }
 

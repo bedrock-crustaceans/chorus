@@ -34,12 +34,14 @@ pub enum AttackReject {
 }
 
 pub fn validate_attack(rules: &AttackRules, context: &AttackContext) -> Result<(), AttackReject> {
-    if context.player_position.distance(context.click_position) > rules.click_range {
+    let click_distance = context.player_position.distance(context.click_position);
+    if !click_distance.is_finite() || click_distance > rules.click_range {
         return Err(AttackReject::ClickTooFar);
     }
 
     let range = if context.creative { rules.creative_range } else { rules.survival_range };
-    if context.target_bounds.distance_to(context.camera) > range {
+    let target_distance = context.target_bounds.distance_to(context.camera);
+    if !target_distance.is_finite() || target_distance > range {
         return Err(AttackReject::OutOfRange);
     }
 
@@ -129,5 +131,12 @@ mod tests {
         let mut offset = context(2.0, &wide);
         offset.view_direction = Vec3::new(0.7, 0.0, 1.0);
         assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &offset), Ok(()));
+    }
+
+    #[test]
+    fn a_non_finite_click_is_rejected() {
+        let mut nan = context(2.0, &[]);
+        nan.click_position = Vec3::splat(f32::NAN);
+        assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &nan), Err(AttackReject::ClickTooFar));
     }
 }

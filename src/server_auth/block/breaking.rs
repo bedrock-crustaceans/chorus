@@ -5,9 +5,11 @@ const FX_INTERVAL_TICKS: u32 = 5;
 const MAX_PLAYER_DISTANCE: f32 = 16.0;
 const HARVEST_DIVISOR: f32 = 30.;
 const NO_HARVEST_DIVISOR: f32 = 100.;
+const FINISH_TOLERANCE_TICKS: f32 = 3.;
 
 pub enum BreakTick {
     Continue { fx: bool },
+    Complete,
     Stop,
 }
 
@@ -61,16 +63,20 @@ impl BlockBreakHandler {
         self.position == position
     }
 
+    pub fn is_complete(&self) -> bool {
+        self.progress + self.speed * FINISH_TOLERANCE_TICKS >= 1.
+    }
+
     pub fn update(&mut self, player_position: Vec3) -> BreakTick {
         let center = self.position.as_vec3() + Vec3::splat(0.5);
         if player_position.distance_squared(center) > MAX_PLAYER_DISTANCE * MAX_PLAYER_DISTANCE {
             return BreakTick::Stop;
         }
 
-        self.progress += self.speed;
         if self.progress >= 1. {
-            return BreakTick::Stop;
+            return BreakTick::Complete;
         }
+        self.progress += self.speed;
 
         let fx = self.fx_ticker.is_multiple_of(FX_INTERVAL_TICKS);
         self.fx_ticker += 1;
@@ -98,6 +104,28 @@ pub fn break_ticks(speed: f32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ticked(speed: f32, ticks: u32) -> BlockBreakHandler {
+        let mut handler = BlockBreakHandler::new(IVec3::ZERO, 1, 1, speed);
+        for _ in 0..ticks {
+            handler.update(Vec3::ZERO);
+        }
+        handler
+    }
+
+    #[test]
+    fn a_break_is_complete_only_near_its_break_time() {
+        let speed = break_speed(0.5, 1., true);
+        assert!(!ticked(speed, 0).is_complete());
+        assert!(!ticked(speed, 10).is_complete());
+        assert!(ticked(speed, 13).is_complete());
+        assert!(ticked(speed, 40).is_complete());
+    }
+
+    #[test]
+    fn an_instant_block_is_complete_without_ticking() {
+        assert!(ticked(break_speed(0., 1., true), 0).is_complete());
+    }
 
     #[test]
     fn hand_break_matches_vanilla_dirt() {

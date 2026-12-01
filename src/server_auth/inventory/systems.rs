@@ -3,6 +3,7 @@ use super::messages::InventoryMessage;
 use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequestMessage, InventoryResultMessage};
 use super::stack_request::{Applied, Container, RequestRules, SlotAddress, StackAction, apply_with_open};
+use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::player::chunk_view::ChunkView;
@@ -11,6 +12,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::server_auth::interaction::InteractionRules;
 use crate::server_auth::inventory::container::EnderChest;
 use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::window::{OpenWindow, WindowBehaviors, commit_window_inventory, note_edit, window_inventory};
@@ -30,6 +32,7 @@ type InventoryActor = (
     &'static mut PlayerInventory,
     &'static Gamemode,
     &'static ChunkView,
+    &'static Transform,
     Has<Dead>,
     Option<&'static OpenWindow>,
     Option<&'static mut EnderChest>,
@@ -43,6 +46,7 @@ pub struct InventoryRequestParams<'w, 's> {
     level: Res<'w, Level>,
     block_entities: ResMut<'w, ActiveBlockEntities>,
     windows: Res<'w, WindowBehaviors>,
+    rules: Res<'w, InteractionRules>,
     players: Query<'w, 's, InventoryActor>,
     messages: MessageWriter<'w, InventoryMessage>,
     results: MessageWriter<'w, InventoryResultMessage>,
@@ -56,14 +60,19 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
         level,
         mut block_entities,
         windows,
+        rules,
         mut players,
         mut messages,
         mut results,
     } = params;
     for message in requests.read() {
         let outcome = match players.get_mut(message.entity) {
-            Ok((mut inventory, gamemode, view, dead, window, ender)) if !dead => match &message.request {
+            Ok((mut inventory, gamemode, view, transform, dead, window, ender)) if !dead => match &message.request {
                 InventoryRequest::SelectSlot { slot } => select_slot(message.entity, &mut inventory, *slot, &mut messages),
+                InventoryRequest::PickBlock { position } if !rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative) => {
+                    debug!("pick block at {} refused: out of reach", position);
+                    InventoryOutcome::Rejected
+                }
                 InventoryRequest::PickBlock { position } => pick_block(&mut inventory, *gamemode, view, &level, &blocks, &items, position.to_array()),
                 InventoryRequest::Stack { actions } => apply_stack(message.entity, &mut inventory, *gamemode, window, ender, &items, &windows, &mut block_entities, actions, &mut messages),
             },
@@ -211,6 +220,7 @@ mod tests {
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
+    use glam::{IVec3, Vec3};
 
     fn world_with_player() -> (World, Entity) {
         let mut world = World::new();
@@ -219,10 +229,13 @@ mod tests {
         world.insert_resource(Level::in_memory("inventory_requests", 0));
         world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<WindowBehaviors>();
+        world.init_resource::<InteractionRules>();
         world.init_resource::<Messages<InventoryRequestMessage>>();
         world.init_resource::<Messages<InventoryResultMessage>>();
         world.init_resource::<Messages<InventoryMessage>>();
-        let player = world.spawn((PlayerInventory::default(), Gamemode::Survival, ChunkView::default())).id();
+        let player = world
+            .spawn((PlayerInventory::default(), Gamemode::Survival, ChunkView::default(), Transform::at(Vec3::new(0.5, 65.6, 0.5))))
+            .id();
         (world, player)
     }
 
@@ -259,6 +272,20 @@ mod tests {
         });
         world.run_system_once(handle_inventory_requests).unwrap();
         world.resource_mut::<Messages<InventoryResultMessage>>().drain().next().expect("a result").outcome
+    }
+
+    #[test]
+    fn a_block_out_of_reach_cannot_be_picked() {
+        let (mut world, player) = world_with_player();
+        *world.get_mut::<Gamemode>(player).unwrap() = Gamemode::Creative;
+        world.write_message(InventoryRequestMessage {
+            entity: player,
+            tag: 1,
+            request: InventoryRequest::PickBlock { position: IVec3::new(0, 64, 100) },
+        });
+        world.run_system_once(handle_inventory_requests).unwrap();
+        let outcome = world.resource_mut::<Messages<InventoryResultMessage>>().drain().next().expect("a result").outcome;
+        assert!(matches!(outcome, InventoryOutcome::Rejected));
     }
 
     #[test]

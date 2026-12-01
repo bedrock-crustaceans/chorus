@@ -19,8 +19,8 @@ impl Expiry {
 pub fn expiry(state: &SessionState, in_state: Duration, since_packet: Duration, login_timeout: Option<Duration>, idle_timeout: Option<Duration>) -> Option<Expiry> {
     let (elapsed, limit, expiry) = match state {
         SessionState::Play => (since_packet, idle_timeout, Expiry::Idle),
-        SessionState::Resource | SessionState::Setup => (since_packet, login_timeout, Expiry::LoginTimeout),
-        SessionState::Negotiating => (in_state, login_timeout, Expiry::LoginTimeout),
+        SessionState::Resource => (since_packet, login_timeout, Expiry::LoginTimeout),
+        SessionState::Negotiating | SessionState::Setup => (in_state, login_timeout, Expiry::LoginTimeout),
     };
     limit.filter(|limit| elapsed > *limit).map(|_| expiry)
 }
@@ -211,21 +211,21 @@ mod tests {
     }
 
     #[test]
-    fn negotiating_expires_on_time_in_state() {
+    fn negotiating_and_setup_expire_on_time_in_state() {
         let limit = Some(secs(60));
 
-        assert_eq!(expiry(&SessionState::Negotiating, secs(61), secs(0), limit, None), Some(Expiry::LoginTimeout));
-        assert_eq!(expiry(&SessionState::Negotiating, secs(60), secs(500), limit, None), None);
+        for state in [SessionState::Negotiating, SessionState::Setup] {
+            assert_eq!(expiry(&state, secs(61), secs(0), limit, None), Some(Expiry::LoginTimeout));
+            assert_eq!(expiry(&state, secs(60), secs(500), limit, None), None);
+        }
     }
 
     #[test]
-    fn resource_and_setup_expire_on_silence_not_time_in_state() {
+    fn resource_expires_on_silence_not_time_in_state() {
         let limit = Some(secs(60));
 
-        for state in [SessionState::Resource, SessionState::Setup] {
-            assert_eq!(expiry(&state, secs(600), secs(1), limit, None), None);
-            assert_eq!(expiry(&state, secs(600), secs(61), limit, None), Some(Expiry::LoginTimeout));
-        }
+        assert_eq!(expiry(&SessionState::Resource, secs(600), secs(1), limit, None), None);
+        assert_eq!(expiry(&SessionState::Resource, secs(600), secs(61), limit, None), Some(Expiry::LoginTimeout));
     }
 
     #[test]

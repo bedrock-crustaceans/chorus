@@ -18,9 +18,17 @@ pub struct LevelCollision<'a> {
     pub air: Option<i32>,
 }
 
+impl LevelCollision<'_> {
+    fn is_unloaded(&self, block: IVec3) -> bool {
+        self.level.dimension(self.dimension).is_none_or(|dimension| dimension.get_chunk(block.x >> 4, block.z >> 4).is_none())
+    }
+}
+
 impl CollisionWorld for LevelCollision<'_> {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)> {
-        let id = self.level.get_block(self.dimension, block.x, block.y, block.z, 0)?;
+        let Some(id) = self.level.get_block(self.dimension, block.x, block.y, block.z, 0) else {
+            return self.is_unloaded(block).then(|| (block.as_vec3(), block.as_vec3() + Vec3::ONE));
+        };
         if Some(id) == self.air {
             return None;
         }
@@ -77,5 +85,27 @@ impl CollisionWorld for LevelCollision<'_> {
             properties.bounciness = bounce.bounciness;
         }
         properties
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unloaded_chunks_collide_but_heights_outside_the_world_do_not() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let level = crate::server_auth::block::tests::flat_level(&blocks);
+        let world = LevelCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: 0,
+            air: blocks.get_block_id("minecraft:air"),
+        };
+
+        assert_eq!(world.collision_box(IVec3::new(40, 70, 4)), Some((Vec3::new(40.0, 70.0, 4.0), Vec3::new(41.0, 71.0, 5.0))));
+        assert_eq!(world.collision_box(IVec3::new(4, 70, 4)), None);
+        assert_eq!(world.collision_box(IVec3::new(4, 1000, 4)), None);
     }
 }

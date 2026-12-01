@@ -72,7 +72,12 @@ pub fn apply_input_flags(flags: &mut Mut<PlayerFlags>, input: &InputFlags) {
 }
 
 pub fn is_valid_input(input: &MovementInput) -> bool {
-    is_valid_movement(input.eye_position, input.rotation)
+    is_valid_movement(input.eye_position, input.rotation) && input.move_vector.is_finite() && input.delta.is_finite()
+}
+
+pub fn sanitized_input(mut input: MovementInput) -> MovementInput {
+    input.move_vector = input.move_vector.clamp(Vec2::NEG_ONE, Vec2::ONE);
+    input
 }
 
 fn is_valid_movement(position: Vec3, rotation: Vec2) -> bool {
@@ -86,6 +91,30 @@ mod tests {
     #[test]
     fn accepts_normal_movement() {
         assert!(is_valid_movement(Vec3::new(10., 64., -300.), Vec2::new(12., 270.)));
+    }
+
+    fn input(move_vector: Vec2, delta: Vec3) -> MovementInput {
+        MovementInput {
+            eye_position: Vec3::new(0., 64., 0.),
+            rotation: Vec2::ZERO,
+            move_vector,
+            delta,
+            tick: 0,
+            flags: InputFlags::default(),
+        }
+    }
+
+    #[test]
+    fn rejects_non_finite_move_vectors_and_deltas() {
+        assert!(is_valid_input(&input(Vec2::new(0., 1.), Vec3::ZERO)));
+        assert!(!is_valid_input(&input(Vec2::new(f32::NAN, 0.), Vec3::ZERO)));
+        assert!(!is_valid_input(&input(Vec2::new(0., f32::INFINITY), Vec3::ZERO)));
+        assert!(!is_valid_input(&input(Vec2::ZERO, Vec3::new(0., f32::NAN, 0.))));
+    }
+
+    #[test]
+    fn oversized_move_vectors_are_clamped() {
+        assert_eq!(sanitized_input(input(Vec2::new(50., -3.), Vec3::ZERO)).move_vector, Vec2::new(1., -1.));
     }
 
     #[test]

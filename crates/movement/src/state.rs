@@ -167,7 +167,7 @@ impl MovementState {
         } else {
             self.flying = false;
         }
-        if flags.start_gliding {
+        if flags.start_gliding && !self.on_ground {
             self.gliding = true;
         }
         if flags.stop_gliding {
@@ -186,5 +186,29 @@ impl MovementState {
             self.crawling = false;
         }
         self.jump_delay = self.jump_delay.saturating_sub(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gliding_only_starts_off_the_ground() {
+        let start = InputFlags {
+            start_gliding: true,
+            ..InputFlags::default()
+        };
+        let mut state = MovementState {
+            on_ground: true,
+            ..MovementState::default()
+        };
+
+        state.apply_flags(&start);
+        assert!(!state.gliding);
+
+        state.on_ground = false;
+        state.apply_flags(&start);
+        assert!(state.gliding);
     }
 }

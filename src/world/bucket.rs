@@ -352,6 +352,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     position,
                     block_id: block,
                     face: 1,
+                    consumed_slot: None,
                 });
             }
         }

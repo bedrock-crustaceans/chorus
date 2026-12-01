@@ -39,6 +39,8 @@ use std::collections::HashMap;
 use tracing::debug;
 
 const PLAYER_WINDOW: ContainerID = ContainerID::FIRST;
+const MAX_STACK_REQUESTS_PER_PACKET: usize = 64;
+const MAX_ACTIONS_PER_STACK_REQUEST: usize = 256;
 
 type InventoryActor = (
     &'static mut Session,
@@ -202,7 +204,24 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                 let open_layout = open_inventory.as_ref().and(behavior);
                 let mut rejected = Vec::new();
 
+                if packet.requests.len() > MAX_STACK_REQUESTS_PER_PACKET {
+                    debug!("item stack packet dropped: player={:?} sent {} requests", ev.entity, packet.requests.len());
+                    resync(&mut session, &inventory);
+                    send_held_item(&mut session, &inventory, actor);
+                    continue;
+                }
+
                 for request in &packet.requests {
+                    if request.actions.len() > MAX_ACTIONS_PER_STACK_REQUEST {
+                        debug!(
+                            "item stack request {} dropped: player={:?} sent {} actions",
+                            request.client_request_id,
+                            ev.entity,
+                            request.actions.len()
+                        );
+                        rejected.push(error_response(request.client_request_id));
+                        continue;
+                    }
                     let Some((actions, layout)) = convert_request(&items, request, open_layout, workbench.is_some()) else {
                         debug!(
                             "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={} workbench={}",

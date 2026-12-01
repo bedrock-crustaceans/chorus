@@ -1,3 +1,4 @@
+use super::MAX_QUEUED_INPUTS;
 use super::message::MovementKickMessage;
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use crate::movement::{InputFlags, MovementInput};
@@ -11,9 +12,14 @@ pub struct ReportedMovement;
 
 impl MovementStrategy for ReportedMovement {
     fn ingest(&self, subject: &mut MovementSubjectItem<'_, '_>, input: MovementInput) {
-        if !subject.dead {
-            subject.movement.reported.push(input);
+        if subject.dead {
+            return;
         }
+        let reported = &mut subject.movement.reported;
+        if reported.len() >= MAX_QUEUED_INPUTS {
+            reported.remove(0);
+        }
+        reported.push(input);
     }
 
     fn advance(&self, subject: &mut MovementSubjectItem<'_, '_>, environment: &StepEnvironment<'_>, outputs: &mut MovementOutputs<'_>) {
@@ -46,7 +52,9 @@ impl MovementStrategy for ReportedMovement {
             }
 
             subject.locomotion.travel(subject.transform.position, position);
-            apply_input_flags(&mut subject.flags, &input.flags);
+            let mut flags = input.flags;
+            flags.start_gliding &= !subject.locomotion.grounded;
+            apply_input_flags(&mut subject.flags, &flags);
             if let Some(message) = activity(subject.entity, &input.flags) {
                 outputs.activity.write(message);
             }
@@ -57,6 +65,9 @@ impl MovementStrategy for ReportedMovement {
 
         if let Some((level, blocks)) = environment.world {
             subject.locomotion.grounded = is_standing(level, blocks, subject.dimension.0, subject.transform.position);
+            if subject.locomotion.grounded && subject.flags.gliding {
+                subject.flags.gliding = false;
+            }
         }
     }
 }

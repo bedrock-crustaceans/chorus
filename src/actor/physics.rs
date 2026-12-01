@@ -19,6 +19,9 @@ pub struct Physics {
     pub on_ground: bool,
 }
 
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct BlocksBuilding;
+
 impl Physics {
     pub const fn new(width: f32, height: f32, gravity: f32, drag: f32) -> Self {
         Self {
@@ -54,6 +57,22 @@ pub fn collision_box_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, posit
         Some(collision) if !collision.enabled => None,
         Some(collision) => Some((origin + collision.origin, origin + collision.origin + collision.size)),
         None => Some((origin, origin + Vec3::ONE)),
+    }
+}
+
+pub fn collision_volumes_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, position: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+    let origin = position.as_vec3();
+    match blocks.get_components(id).and_then(|components| components.get::<CollisionBoxesComponent>()) {
+        Some(volumes) if Some(id) != air => {
+            for volume in volumes.volumes {
+                visit(origin + volume.origin, origin + volume.origin + volume.size);
+            }
+        }
+        _ => {
+            if let Some((min, max)) = collision_box_of(blocks, id, air, position) {
+                visit(min, max);
+            }
+        }
     }
 }
 
