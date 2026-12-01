@@ -154,6 +154,7 @@ mod tests {
         let stand_position = Vec3::new(21.5, 64.0, -4.5);
         let pig = spawn(&mut world, &PIG, 101, pig_position, Vec2::new(10.0, 90.0), Vec3::new(0.0, 0.1, 0.25));
         let stand = spawn(&mut world, &ARMOR_STAND, 102, stand_position, Vec2::new(0.0, 45.0), Vec3::ZERO);
+        world.get_mut::<Health>(pig).unwrap().set_current(4.0);
 
         save_all_actors(&mut world);
         world.despawn(pig);
@@ -178,6 +179,7 @@ mod tests {
                     assert!((transform.position - pig_position).length() < 1e-5);
                     assert_eq!(transform.rotation, Vec2::new(10.0, 90.0));
                     assert!((transform.velocity - Vec3::new(0.0, 0.1, 0.25)).length() < 1e-5);
+                    assert_eq!(loaded.get::<Health>().map(Health::current), Some(4.0));
                 }
                 ARMOR_STAND_IDENTIFIER => {
                     assert_eq!(actor.unique_id, 102);

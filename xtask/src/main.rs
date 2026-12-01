@@ -1,3 +1,4 @@
+mod recipes;
 mod schema;
 
 use chorus_block_schema::{Bundle, BundledSchema};
@@ -17,9 +18,22 @@ const NUKKIT_REPOSITORY: &str = "PowerNukkitX/Gamedata";
 const NUKKIT_REFERENCE: &str = "r/26_u6";
 const NUKKIT_DIRECTORY: &str = "src/main/resources/gamedata/kaooot/";
 const ITEM_RESOURCES: &str = "crates/item/resources";
-const ITEM_FILES: [(&str, bool); 3] = [("item_palette.json", false), ("creative_items.json", false), ("item_components.nbt", true)];
+const ITEM_FILES: [(&str, Format); 5] = [
+    ("item_palette.json", Format::Raw),
+    ("creative_items.json", Format::Raw),
+    ("item_components.nbt", Format::Gzip),
+    ("item_tags.json", Format::Raw),
+    ("recipes.json", Format::Recipes),
+];
 const BLOCK_RESOURCES: &str = "crates/block/resources";
-const BLOCK_FILES: [(&str, bool); 1] = [("block_definitions.nbt", true)];
+const BLOCK_FILES: [(&str, Format); 1] = [("block_definitions.nbt", Format::Gzip)];
+
+#[derive(Clone, Copy)]
+enum Format {
+    Raw,
+    Gzip,
+    Recipes,
+}
 
 #[derive(Deserialize)]
 struct Commit {
@@ -118,14 +132,18 @@ fn gunzip(bytes: &[u8]) -> Vec<u8> {
     decoded
 }
 
-fn fetch_nukkit(arguments: &[String], directory: &str, files: &[(&str, bool)], label: &str) {
+fn fetch_nukkit(arguments: &[String], directory: &str, files: &[(&str, Format)], label: &str) {
     let reference = arguments.first().map_or(NUKKIT_REFERENCE, String::as_str);
     let commit = latest_commit(NUKKIT_REPOSITORY, Some(reference));
     let directory = workspace_root().join(directory);
     fs::create_dir_all(&directory).expect("the resources directory is writable");
-    for (file, compressed) in files {
+    for (file, format) in files {
         let bytes = get_bytes(&format!("https://raw.githubusercontent.com/{NUKKIT_REPOSITORY}/{commit}/{NUKKIT_DIRECTORY}{file}"));
-        let bytes = if *compressed { gunzip(&bytes) } else { bytes };
+        let bytes = match format {
+            Format::Raw => bytes,
+            Format::Gzip => gunzip(&bytes),
+            Format::Recipes => recipes::convert(&bytes),
+        };
         fs::write(directory.join(file), &bytes).unwrap_or_else(|error| panic!("{file}: {error}"));
         println!("wrote {file} ({} bytes)", bytes.len());
     }
@@ -136,7 +154,7 @@ const USAGE: &str = "usage: cargo run -p xtask -- <command>
 
 commands:
   block-upgrade-schemas             bundle the BedrockBlockUpgradeSchema schemas into crates/block/resources
-  item-data [branch]                fetch the item palette, creative items and components from PowerNukkitX/Gamedata
+  item-data [branch]                fetch the item palette, creative items, components, tags and crafting recipes from PowerNukkitX/Gamedata
   block-data [branch]               fetch the block definitions from PowerNukkitX/Gamedata";
 
 fn main() -> Result<(), Box<dyn Error>> {

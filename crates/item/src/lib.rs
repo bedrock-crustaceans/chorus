@@ -1,3 +1,4 @@
+pub mod armor;
 pub mod durability;
 pub mod item_data;
 pub mod item_entity;

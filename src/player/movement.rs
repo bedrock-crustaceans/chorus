@@ -225,7 +225,7 @@ mod tests {
     #[test]
     fn a_teleport_in_flight_is_not_counted() {
         let mut state = MovementState::default();
-        let mut pending = PendingTeleport(Some(Vec3::new(500.0, 70.0, 500.0)));
+        let mut pending = PendingTeleport::to(Vec3::new(500.0, 70.0, 500.0));
         let from = Vec3::new(500.0, 70.0, 500.0);
 
         for tick in 0..50 {

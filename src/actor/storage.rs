@@ -6,7 +6,10 @@ use crate::level::DimensionId;
 use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::Dimension;
-use bevy_ecs::prelude::{Component, Entity, Local, QueryState, Res, Resource, Without, World};
+use crate::player::health::Dead;
+use bevy_ecs::prelude::{Component, Entity, IntoScheduleConfigs, Local, QueryState, Res, Resource, Without, World};
+use bevy_ecs::schedule::ScheduleConfigs;
+use bevy_ecs::system::ScheduleSystem;
 use std::collections::{HashMap, HashSet, VecDeque};
 use tracing::error;
 
@@ -136,6 +139,9 @@ fn save_actors(world: &mut World, scan: &mut ActorScan, only: Option<&HashSet<Ac
 
     let mut chunks: HashMap<ActorChunk, Vec<(i64, nbtx::Value)>> = HashMap::new();
     for &(entity, kind, unique_id, chunk) in &actors {
+        if world.get::<Dead>(entity).is_some() {
+            continue;
+        }
         let save = world.resource::<ActorRegistry>().get(kind).map(|kind| kind.save);
         if let Some(nbt) = save.and_then(|save| save(world, entity)) {
             chunks.entry(chunk).or_default().push((unique_id, nbt));
@@ -192,7 +198,112 @@ pub fn save_unloaded_chunk_actors(world: &mut World, mut scan: Local<Option<Acto
     save_actors(world, scan, Some(&unloaded), true);
 }
 
+pub fn chunk_actor_systems() -> ScheduleConfigs<ScheduleSystem> {
+    (save_unloaded_chunk_actors.run_if(has_unloaded_chunks), load_chunk_actors.run_if(has_available_chunks)).chain()
+}
+
 pub fn save_all_actors(world: &mut World) {
     let mut scan = ActorScan::new(world);
     save_actors(world, &mut scan, None, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actor::kind::SpawnContext;
+    use crate::actor::mob::PIG;
+    use crate::level::generator::r#impl::void::VoidGenerator;
+    use crate::level::storage::LevelStorage;
+    use crate::registry::block_registry::BlockRegistry;
+    use crate::server::ServerState;
+    use bevy_ecs::schedule::Schedule;
+    use bevy_ecs::system::RunSystemOnce;
+    use glam::{Vec2, Vec3};
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn load(dimension: &mut Dimension, x: i32, z: i32) {
+        dimension.request_chunk(x, z);
+        while dimension.get_chunk(x, z).is_none() {
+            dimension.tick();
+            std::thread::yield_now();
+        }
+    }
+
+    fn pig(world: &mut World, id: i64) -> Entity {
+        PIG.spawn_in_world(
+            world,
+            SpawnContext {
+                actor: ActorId { unique_id: id, runtime_id: id as u64 },
+                position: Vec3::new(20.5, 64.0, -3.25),
+                rotation: Vec2::ZERO,
+                velocity: Vec3::ZERO,
+                dimension: 0,
+            },
+        )
+    }
+
+    fn world_with_level(name: &str) -> (World, Arc<LevelStorage>, PathBuf) {
+        bevy_tasks::ComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        bevy_tasks::IoTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        let directory = std::env::temp_dir().join(format!("chorus_actor_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut world = World::new();
+        world.run_system_once(BlockRegistry::init).unwrap();
+        world.insert_resource(ServerState::new());
+        world.insert_resource(ActorRegistry::vanilla());
+        let mut level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let air_id = world.resource::<BlockRegistry>().air();
+        level.insert_dimension(
+            DimensionType::Overworld,
+            VoidGenerator {
+                biome: 1,
+                air_id,
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
+        load(level.overworld_mut(), 1, -1);
+        let storage = level.storage().cloned().expect("storage opens");
+        world.insert_resource(level);
+        (world, storage, directory)
+    }
+
+    #[test]
+    fn dead_actors_are_not_saved() {
+        let (mut world, storage, directory) = world_with_level("dead");
+        pig(&mut world, 7);
+        let dying = pig(&mut world, 8);
+        world.entity_mut(dying).insert(Dead);
+        save_all_actors(&mut world);
+        assert_eq!(storage.load_entities(DimensionType::Overworld, 1, -1).unwrap().len(), 1);
+        drop(world);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_chunk_unloaded_and_loaded_again_in_one_tick_keeps_one_copy_of_its_actors() {
+        let (mut world, storage, directory) = world_with_level("reload");
+        pig(&mut world, 7);
+        save_all_actors(&mut world);
+
+        let mut level = world.resource_mut::<Level>();
+        let dimension = level.overworld_mut();
+        dimension.unload_candidates(&mut HashSet::from([(1, -1)]), |_, _| false, 8);
+        load(dimension, 1, -1);
+        assert!(dimension.has_available() && dimension.has_unloaded());
+
+        let mut schedule = Schedule::default();
+        schedule.add_systems(chunk_actor_systems());
+        schedule.run(&mut world);
+
+        let live = world.query_filtered::<&ActorId, Without<Despawn>>().iter(&world).count();
+        assert_eq!(live, 1);
+        assert_eq!(storage.load_entities(DimensionType::Overworld, 1, -1).unwrap().len(), 1);
+        drop(world);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }

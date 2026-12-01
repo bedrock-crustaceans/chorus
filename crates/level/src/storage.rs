@@ -24,6 +24,7 @@ const CHUNK_VERSION: u8 = 40;
 const SUB_CHUNK_VERSION: u8 = 9;
 const STORAGE_VERSION: i32 = 10;
 const CHORUS_KEY: &str = "chorus";
+pub const UNSET_SPAWN_Y: i32 = i16::MAX as i32;
 const FINALIZED: i32 = 2;
 const PLAINS: i32 = 1;
 const POOL_COMPACTION_SLICE: Duration = Duration::from_millis(50);
@@ -110,7 +111,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
         Some(nbtx::Value::String(name)) => name.to_string(),
         _ => String::new(),
     };
-    let spawn = IVec3::new(int("SpawnX").unwrap_or(0), int("SpawnY").unwrap_or(i16::MAX as i32), int("SpawnZ").unwrap_or(0));
+    let spawn = IVec3::new(int("SpawnX").unwrap_or(0), int("SpawnY").unwrap_or(UNSET_SPAWN_Y), int("SpawnZ").unwrap_or(0));
     let defaults = WorldState::default();
     let chorus = match tag.get(CHORUS_KEY) {
         Some(nbtx::Value::Compound(chorus)) => chorus.clone(),
@@ -280,6 +281,7 @@ pub struct LevelStorage {
     permutations: Arc<chorus_block::block_registry::PermutationTable>,
     default_block_ids: HashMap<String, i32>,
     block_nbt: HashMap<i32, OnceLock<Arc<[u8]>>>,
+    light_table: crate::light::LightTable,
     block_ids: Mutex<HashMap<Vec<u8>, i32>>,
     unresolved: Mutex<UnresolvedBlocks>,
 }
@@ -301,7 +303,6 @@ impl LevelStorage {
                 default_block_ids.entry(permutation.get_identifier().to_owned()).or_insert(id);
             }
         }
-        crate::heightmap::install(registry);
 
         Ok(Self {
             path,
@@ -310,11 +311,12 @@ impl LevelStorage {
             flushing: AtomicBool::new(false),
             compacting: AtomicBool::new(false),
             compaction: Mutex::new(CompactionProgress::default()),
-            air_id: registry.get_block_id("minecraft:air").expect("air is registered"),
+            air_id: registry.air(),
             unknown_id: registry.get_block_id("minecraft:unknown").unwrap_or(-2),
             permutations: registry.permutation_table(),
             default_block_ids,
             block_nbt: registry.permutations().map(|permutation| (permutation.get_hash(), OnceLock::new())).collect(),
+            light_table: crate::light::LightTable::from_registry(registry),
             block_ids: Mutex::new(HashMap::new()),
             unresolved: Mutex::new(UnresolvedBlocks::default()),
         })
@@ -515,18 +517,38 @@ impl LevelStorage {
         if !path.exists() {
             return Ok(None);
         }
-        decode_level_data(&std::fs::read(path)?).map(Some)
+        let current = std::fs::read(&path).map_err(StorageError::from).and_then(|bytes| decode_level_data(&bytes));
+        match current {
+            Ok(data) => Ok(Some(data)),
+            Err(err) => match std::fs::read(self.path.join("level.dat_old")).map(|bytes| decode_level_data(&bytes)) {
+                Ok(Ok(data)) => {
+                    warn!("level.dat could not be read ({err}), using level.dat_old");
+                    Ok(Some(data))
+                }
+                _ => Err(err),
+            },
+        }
     }
 
     pub fn write_level_data(&self, data: &LevelData) -> StorageResult<()> {
         let path = self.path.join("level.dat");
-        let existing = std::fs::read(&path).ok();
-        std::fs::write(path, encode_level_data(existing.as_deref(), data)?)?;
+        let existing = std::fs::read(&path).ok().filter(|bytes| decode_level_data(bytes).is_ok());
+        let encoded = encode_level_data(existing.as_deref(), data)?;
+        let temporary = self.path.join("level.dat.tmp");
+        write_synced(&temporary, &encoded)?;
+        if existing.is_some() {
+            std::fs::copy(&path, self.path.join("level.dat_old"))?;
+        }
+        std::fs::rename(&temporary, &path)?;
         std::fs::write(self.path.join("levelname.txt"), &data.name)?;
         Ok(())
     }
 
     pub fn save_chunk(&self, dimension: DimensionType, chunk: &Chunk, current_tick: i64) -> StorageResult<()> {
+        self.save_chunk_with_ticks(dimension, chunk, chunk.pending_ticks(), current_tick)
+    }
+
+    pub fn save_chunk_with_ticks(&self, dimension: DimensionType, chunk: &Chunk, ticks: &[PendingTick], current_tick: i64) -> StorageResult<()> {
         let id = dimension.id();
         let (x, z) = (chunk.x, chunk.z);
         self.put(key(id, x, z, TAG_VERSION, None), vec![CHUNK_VERSION]);
@@ -542,7 +564,7 @@ impl LevelStorage {
         }
 
         let mut data_3d = Vec::with_capacity(512 + chunk.sub_chunk_count() * 8);
-        for height in chunk.heights() {
+        for height in crate::heightmap::compute(chunk, &self.light_table) {
             data_3d.extend(height.to_le_bytes());
         }
         for sub_chunk in chunk.sub_chunks() {
@@ -562,22 +584,22 @@ impl LevelStorage {
         }
 
         let ticks_key = key(id, x, z, TAG_PENDING_TICKS, None);
-        if chunk.pending_ticks().is_empty() {
+        if ticks.is_empty() {
             self.remove(ticks_key);
         } else {
-            self.put(ticks_key, self.encode_pending_ticks(chunk, current_tick)?);
+            self.put(ticks_key, self.encode_pending_ticks(chunk, ticks, current_tick)?);
         }
 
         self.put(key(id, x, z, TAG_FINALIZED_STATE, None), FINALIZED.to_le_bytes().to_vec());
         Ok(())
     }
 
-    fn encode_pending_ticks(&self, chunk: &Chunk, current_tick: i64) -> StorageResult<Vec<u8>> {
-        let mut list = Vec::with_capacity(chunk.pending_ticks().len());
-        for tick in chunk.pending_ticks() {
+    fn encode_pending_ticks(&self, chunk: &Chunk, ticks: &[PendingTick], current_tick: i64) -> StorageResult<Vec<u8>> {
+        let mut list = Vec::with_capacity(ticks.len());
+        for tick in ticks {
             let local = ((tick.pos.x & 15) as u8, tick.pos.y, (tick.pos.z & 15) as u8);
             let liquid = chunk.get_block(local.0, local.1, local.2, 1).filter(|&id| id != self.air_id);
-            let id = liquid.or_else(|| chunk.get_block(local.0, local.1, local.2, 0)).unwrap_or(self.air_id);
+            let id = tick.block.or(liquid).or_else(|| chunk.get_block(local.0, local.1, local.2, 0)).unwrap_or(self.air_id);
             let permutation = self.permutations.get(&id).or_else(|| self.permutations.get(&self.air_id)).expect("air is registered");
             let mut entry = nbtx::Compound::new();
             entry.insert("blockState".into(), permutation.to_nbt());
@@ -675,7 +697,7 @@ impl LevelStorage {
         }
 
         let pending_ticks = match self.get(&key(id, x, z, TAG_PENDING_TICKS, None))? {
-            Some(data) => decode_pending_ticks(&data),
+            Some(data) => decode_pending_ticks(&data, |tag| self.resolve_block_tag(tag)),
             None => Vec::new(),
         };
 
@@ -790,7 +812,7 @@ impl LevelStorage {
     }
 }
 
-fn decode_pending_ticks(data: &[u8]) -> Vec<PendingTick> {
+fn decode_pending_ticks(data: &[u8], resolve: impl Fn(&nbtx::Compound) -> Option<i32>) -> Vec<PendingTick> {
     let mut reader = data;
     let Ok(nbtx::Value::Compound(root)) = nbtx::from_le_bytes::<nbtx::Value>(&mut reader) else {
         return Vec::new();
@@ -814,6 +836,10 @@ fn decode_pending_ticks(data: &[u8]) -> Vec<PendingTick> {
             Some(PendingTick {
                 pos: glam::IVec3::new(int(tick, "x")?, int(tick, "y")?, int(tick, "z")?),
                 delay: time.saturating_sub(current).max(0) as u64,
+                block: match tick.get("blockState".as_bytes()) {
+                    Some(nbtx::Value::Compound(state)) => resolve(state),
+                    _ => None,
+                },
             })
         })
         .collect()
@@ -877,15 +903,33 @@ impl LevelStorage {
     }
 }
 
+fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    file.sync_all()
+}
+
 fn player_key(uuid: &str) -> Vec<u8> {
     format!("player_server_{uuid}").into_bytes()
+}
+
+fn corrupt_player_key(uuid: &str) -> Vec<u8> {
+    format!("player_server_{uuid}.corrupt").into_bytes()
 }
 
 impl LevelStorage {
     pub fn load_player(&self, uuid: &str) -> StorageResult<Option<PlayerData>> {
         let Some(bytes) = self.get(&player_key(uuid))? else { return Ok(None) };
-        let nbt: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice())?;
-        PlayerData::from_nbt(&nbt).map(Some).ok_or(StorageError::Malformed("player data"))
+        let decoded = nbtx::from_le_bytes::<nbtx::Value>(&mut bytes.as_slice())
+            .map_err(StorageError::from)
+            .and_then(|nbt| PlayerData::from_nbt(&nbt).ok_or(StorageError::Malformed("player data")));
+        if decoded.is_err() {
+            let backup = corrupt_player_key(uuid);
+            if self.get(&backup)?.is_none() {
+                self.put(backup, bytes);
+            }
+        }
+        decoded.map(Some)
     }
 
     pub fn save_player(&self, uuid: &str, data: &PlayerData) -> StorageResult<()> {
@@ -1038,7 +1082,7 @@ mod tests {
     fn a_custom_height_chunk_loads_with_its_definition() {
         let world = TempWorld::new("custom-height");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
         let definition = DimensionDefinition::new(-32, 160);
@@ -1086,7 +1130,7 @@ mod tests {
     fn chunks_survive_a_save_and_load_through_the_database() {
         let world = TempWorld::new("round-trip");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let blocks = pool(&registry, 40);
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
         let mut rng = Lcg::new(99);
@@ -1111,7 +1155,7 @@ mod tests {
     fn pending_fluid_ticks_survive_a_save_and_load_in_the_vanilla_format() {
         let world = TempWorld::new("pending-ticks");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let water = registry.get_block_id("minecraft:water").unwrap();
         let lava = registry.get_block_id("minecraft:lava").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
@@ -1119,7 +1163,7 @@ mod tests {
         let (water_at, lava_at) = (IVec3::new(35, 20, -40), IVec3::new(37, -50, -41));
         chunk.set_block(3, 20, 8, 0, water);
         chunk.set_block(5, -50, 7, 0, lava);
-        chunk.set_pending_ticks(vec![PendingTick { pos: water_at, delay: 5 }, PendingTick { pos: lava_at, delay: 30 }]);
+        chunk.set_pending_ticks(vec![PendingTick { pos: water_at, delay: 5, block: None }, PendingTick { pos: lava_at, delay: 30, block: None }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1147,6 +1191,7 @@ mod tests {
         assert_eq!(ticks.len(), 2);
         assert_eq!((ticks[0].pos, ticks[0].delay), (water_at, 5));
         assert_eq!((ticks[1].pos, ticks[1].delay), (lava_at, 30));
+        assert_eq!((ticks[0].block, ticks[1].block), (Some(water), Some(lava)));
 
         chunk.set_pending_ticks(Vec::new());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
@@ -1158,7 +1203,7 @@ mod tests {
     fn liquid_on_the_second_layer_and_its_pending_tick_survive_a_save_and_load() {
         let world = TempWorld::new("layer-one-liquid");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let water = registry.get_block_id("minecraft:water").unwrap();
         let carpet = registry.get_block_id("minecraft:blue_carpet").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
@@ -1166,7 +1211,7 @@ mod tests {
         let at = IVec3::new(35, 20, -40);
         chunk.set_block(3, 20, 8, 0, carpet);
         chunk.set_block(3, 20, 8, 1, water);
-        chunk.set_pending_ticks(vec![PendingTick { pos: at, delay: 5 }]);
+        chunk.set_pending_ticks(vec![PendingTick { pos: at, delay: 5, block: None }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1196,7 +1241,7 @@ mod tests {
     fn saved_chunks_are_still_there_after_reopening_the_database() {
         let world = TempWorld::new("reopen");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let blocks = pool(&registry, 12);
         let mut rng = Lcg::new(5);
         let original = filled_chunk(&mut rng, air, &blocks, &[1, 4], 7, 8);
@@ -1216,10 +1261,10 @@ mod tests {
     }
 
     #[test]
-    fn heightmaps_round_trip_and_invalid_ones_are_recomputed() {
+    fn saved_heightmaps_are_computed_from_the_blocks() {
         let world = TempWorld::new("heights");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
@@ -1229,15 +1274,15 @@ mod tests {
         storage.flush_blocking().unwrap();
 
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
-        assert_eq!(loaded.height(3, 9), 105);
-        assert_eq!(loaded.heights(), original.heights());
+        let table = crate::light::LightTable::from_registry(&registry);
+        assert_eq!(crate::heightmap::compute(&loaded, &table)[9 * 16 + 3], 105);
     }
 
     #[test]
     fn an_empty_chunk_round_trips_as_air() {
         let world = TempWorld::new("empty");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let original = Chunk::new(0, 0, -4, 24, air, 1);
@@ -1263,7 +1308,7 @@ mod tests {
     fn block_entities_survive_a_save_and_load_and_can_be_removed() {
         let world = TempWorld::new("block-entities");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let mut chunk = Chunk::new(2, -1, -4, 24, air, 1);
@@ -1297,7 +1342,7 @@ mod tests {
     fn dimensions_keep_their_chunks_apart() {
         let world = TempWorld::new("dimensions");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
@@ -1320,7 +1365,7 @@ mod tests {
     fn a_single_block_placed_in_an_empty_chunk_is_saved() {
         let world = TempWorld::new("single-block");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
@@ -1337,7 +1382,7 @@ mod tests {
     fn a_sub_chunk_emptied_after_a_save_is_removed_on_the_next_save() {
         let world = TempWorld::new("emptied");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
@@ -1356,10 +1401,44 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_level_dat_falls_back_to_the_previous_one() {
+        let world = TempWorld::new("level-dat-old");
+        let registry = registry();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        let mut data = LevelData {
+            name: "world".to_owned(),
+            seed: 42,
+            spawn: IVec3::new(1, 70, -3),
+            start_count: 1,
+            chorus: nbtx::Compound::new(),
+            state: WorldState::default(),
+        };
+        storage.write_level_data(&data).unwrap();
+        data.start_count = 2;
+        storage.write_level_data(&data).unwrap();
+        assert!(!world.0.join("level.dat.tmp").exists());
+        std::fs::write(world.0.join("level.dat"), [1, 2, 3]).unwrap();
+        let read = storage.read_level_data().unwrap().expect("the previous level.dat is used");
+        assert_eq!((read.seed, read.start_count), (42, 1));
+    }
+
+    #[test]
+    fn an_unreadable_player_record_is_backed_up_before_it_can_be_overwritten() {
+        let world = TempWorld::new("corrupt-player");
+        let registry = registry();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        storage.put(player_key("someone"), vec![1, 2, 3]);
+        assert!(storage.load_player("someone").is_err());
+        storage.put(player_key("someone"), vec![4]);
+        assert!(storage.load_player("someone").is_err());
+        assert_eq!(storage.get(&corrupt_player_key("someone")).unwrap(), Some(vec![1, 2, 3]));
+    }
+
+    #[test]
     fn ticks_round_trip_by_position_with_the_block_as_state_and_the_remaining_delay() {
         let world = TempWorld::new("pending-block-ticks");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let sand = registry.get_block_id("minecraft:sand").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
@@ -1369,10 +1448,12 @@ mod tests {
             PendingTick {
                 pos: IVec3::new(33, 70, -40),
                 delay: 30,
+                block: Some(sand),
             },
             PendingTick {
                 pos: IVec3::new(34, 5, -41),
                 delay: 0,
+                block: Some(air),
             },
         ];
         chunk.set_pending_ticks(ticks.clone());
@@ -1409,13 +1490,17 @@ mod tests {
     fn bad_pending_ticks_never_cost_the_chunk() {
         let world = TempWorld::new("bad-pending-ticks");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let sand = registry.get_block_id("minecraft:sand").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
         chunk.set_block(1, 10, 1, 0, sand);
-        chunk.set_pending_ticks(vec![PendingTick { pos: IVec3::new(1, 10, 1), delay: 5 }]);
+        chunk.set_pending_ticks(vec![PendingTick {
+            pos: IVec3::new(1, 10, 1),
+            delay: 5,
+            block: Some(sand),
+        }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert_eq!(loaded.pending_ticks().len(), 1);
@@ -1545,7 +1630,7 @@ mod tests {
     fn upgraded_but_unregistered_blocks_fall_back_to_unknown_instead_of_air() {
         let world = TempWorld::new("upgrade-unregistered");
         let registry = registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let id = read_palette_block(&storage, "minecraft:concretePowder", 0x0112_0A01, &[]);

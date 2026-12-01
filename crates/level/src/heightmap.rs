@@ -1,25 +1,35 @@
-use chorus_block::block_registry::BlockRegistry;
-use std::collections::HashSet;
-use std::sync::OnceLock;
+use crate::chunk::Chunk;
+use crate::light::LightTable;
 
 pub const COLUMNS: usize = 256;
 
 pub type Heights = [i16; COLUMNS];
 
-static NON_BLOCKING: OnceLock<HashSet<i32>> = OnceLock::new();
-
-pub fn install(registry: &BlockRegistry) {
-    NON_BLOCKING.get_or_init(|| {
-        registry
-            .permutations()
-            .map(|permutation| permutation.get_hash())
-            .filter(|hash| registry.light_dampening(*hash) == 0)
-            .collect()
-    });
+pub fn column_top(chunk: &Chunk, table: &LightTable, x: u8, z: u8) -> i32 {
+    let min_y = chunk.min_y();
+    let sub_chunks = chunk.sub_chunks();
+    let mut y = min_y + sub_chunks.len() as i32 * 16 - 1;
+    while y >= min_y {
+        let sub = &sub_chunks[((y - min_y) >> 4) as usize];
+        if sub.is_all_air() && table.get(sub.air_id()).dampening == 0 {
+            y = ((y - min_y) & !15) + min_y - 1;
+            continue;
+        }
+        let (primary, extra) = (chunk.get_block(x, y, z, 0), chunk.get_block(x, y, z, 1));
+        if primary.zip(extra).is_none_or(|(primary, extra)| table.combined(primary, extra).dampening > 0) {
+            return y + 1;
+        }
+        y -= 1;
+    }
+    min_y
 }
 
-pub fn blocks_height(block_id: i32, air_id: i32) -> bool {
-    block_id != air_id && !NON_BLOCKING.get().is_some_and(|set| set.contains(&block_id))
+pub fn compute(chunk: &Chunk, table: &LightTable) -> Heights {
+    let mut heights = [0; COLUMNS];
+    for (index, height) in heights.iter_mut().enumerate() {
+        *height = (column_top(chunk, table, (index & 15) as u8, (index >> 4) as u8) - chunk.min_y()) as i16;
+    }
+    heights
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,18 +73,24 @@ mod tests {
         [top_exclusive; COLUMNS]
     }
 
-    fn installed_registry() -> BlockRegistry {
-        let mut registry = BlockRegistry::new();
+    fn registry() -> chorus_block::block_registry::BlockRegistry {
+        let mut registry = chorus_block::block_registry::BlockRegistry::new();
         registry.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
-        install(&registry);
         registry
     }
 
     #[test]
-    fn blocks_height_follows_light_dampening() {
-        let registry = installed_registry();
-        let air = registry.get_block_id("minecraft:air").unwrap();
-        let blocks = |identifier: &str| blocks_height(registry.get_block_id(identifier).unwrap(), air);
+    fn heights_stop_at_the_first_block_that_dampens_light() {
+        let registry = registry();
+        let table = LightTable::from_registry(&registry);
+        let id = |identifier: &str| registry.get_block_id(identifier).unwrap();
+        let air = id("minecraft:air");
+        let height_over_stone = |identifier: &str| {
+            let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
+            chunk.set_block(0, 10, 0, 0, id("minecraft:stone"));
+            chunk.set_block(0, 40, 0, 0, id(identifier));
+            compute(&chunk, &table)[0]
+        };
         for identifier in [
             "minecraft:air",
             "minecraft:glass",
@@ -86,7 +102,7 @@ mod tests {
             "minecraft:light_block_15",
             "minecraft:wooden_door",
         ] {
-            assert!(!blocks(identifier), "{identifier}");
+            assert_eq!(height_over_stone(identifier), 75, "{identifier}");
         }
         for identifier in [
             "minecraft:stone",
@@ -98,8 +114,10 @@ mod tests {
             "minecraft:oak_slab",
             "minecraft:grass_block",
         ] {
-            assert!(blocks(identifier), "{identifier}");
+            assert_eq!(height_over_stone(identifier), 105, "{identifier}");
         }
+        let empty = Chunk::new(0, 0, -4, 24, air, 1);
+        assert!(compute(&empty, &table).iter().all(|height| *height == 0));
     }
 
     #[test]

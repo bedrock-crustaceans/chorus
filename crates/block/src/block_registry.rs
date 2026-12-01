@@ -27,6 +27,7 @@ pub struct BlockRegistry {
     permutations: Arc<PermutationTable>,
     components: FxHashMap<i32, BlockComponents>,
     item_blocks: FxHashMap<&'static str, i32>,
+    air: i32,
 }
 
 impl Default for BlockRegistry {
@@ -46,6 +47,7 @@ impl BlockRegistry {
             permutations: Arc::new(PermutationTable::default()),
             components: FxHashMap::default(),
             item_blocks: FxHashMap::default(),
+            air: 0,
         }
     }
 
@@ -72,6 +74,9 @@ impl BlockRegistry {
         let (default, permutations, components) = definition.generate();
 
         self.default_hash.insert(definition.identifier.clone(), default);
+        if definition.identifier.as_ref() == crate::block_id::AIR {
+            self.air = default;
+        }
         if let Some(placed) = components.get(&default).and_then(|components| components.get::<PlacedByItemComponent>()) {
             self.item_blocks.insert(placed.item, default);
         }
@@ -97,6 +102,10 @@ impl BlockRegistry {
         }
 
         info!("registered {} blocks", self.definitions.len() - before);
+    }
+
+    pub fn air(&self) -> i32 {
+        self.air
     }
 
     pub fn get_block_id(&self, identifier: &str) -> Option<i32> {
@@ -172,6 +181,10 @@ impl BlockRegistry {
 
     pub fn get_permutation(&self, hash: i32) -> Option<&BlockPermutation> {
         self.permutations.get(&hash)
+    }
+
+    pub fn same_block_type(&self, a: i32, b: i32) -> bool {
+        a == b || self.get_permutation(a).zip(self.get_permutation(b)).is_some_and(|(a, b)| a.get_identifier() == b.get_identifier())
     }
 
     pub fn permutation_table(&self) -> Arc<PermutationTable> {

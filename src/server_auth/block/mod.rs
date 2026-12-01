@@ -53,7 +53,7 @@ pub enum BlockEffect {
     Destroyed,
     CrackingStarted,
     CrackingStopped,
-    Cracking,
+    Cracking { face: i32 },
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -87,6 +87,7 @@ pub struct BlockActionMessage {
 #[derive(Message, Clone, Debug)]
 pub struct BlockBreakMessage {
     pub entity: Entity,
+    pub dimension: i32,
     pub position: IVec3,
     pub block_id: i32,
 }
@@ -223,7 +224,7 @@ fn responds_to_use(registry: &BlockRegistry, block: i32, held: Option<&str>) -> 
 }
 
 pub(crate) fn placement_free(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3) -> bool {
-    let air_id = registry.get_block_id("minecraft:air").unwrap_or(0);
+    let air_id = registry.air();
     level
         .get_block(dimension, position.x, position.y, position.z, 0)
         .is_some_and(|existing| existing == air_id || is_replaceable(registry, existing))
@@ -377,9 +378,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
         refuse(rejected, level, reason);
         return;
     }
-    let Some(air_id) = registry.get_block_id("minecraft:air") else {
-        return;
-    };
+    let air_id = registry.air();
     let Some(current) = level.get_block(edit.dimension, position.x, position.y, position.z, 0) else {
         refuse(rejected, level, RejectReason::Stale);
         return;
@@ -425,6 +424,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             updates.notify(edit.dimension, position);
             broken.write(BlockBreakMessage {
                 entity: edit.entity,
+                dimension: edit.dimension,
                 position,
                 block_id: edit.block_id,
             });
@@ -685,7 +685,7 @@ fn place_block(
         return;
     }
 
-    let air_id = registry.get_block_id("minecraft:air").unwrap_or(0);
+    let air_id = registry.air();
     if level
         .get_block(dimension, action.position.x, action.position.y, action.position.z, 0)
         .is_none_or(|clicked| clicked == air_id)
@@ -891,9 +891,7 @@ fn break_block(
         .and_then(|components| components.get::<MineableComponent>())
         .is_none_or(|mineable| mineable.hardness < 0.);
 
-    let Some(air_id) = registry.get_block_id("minecraft:air") else {
-        return;
-    };
+    let air_id = registry.air();
     if unbreakable || block_id == air_id {
         let reason = if unbreakable { RejectReason::Unbreakable } else { RejectReason::Stale };
         trace.reject(rejected, reason);
@@ -979,9 +977,9 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
 
                 event_writer.write(BlockEffectMessage {
                     dimension_id,
-                    effect: BlockEffect::Cracking,
+                    effect: BlockEffect::Cracking { face: handler.face() },
                     position,
-                    data: handler.block_id() | (handler.face() << 24),
+                    data: handler.block_id(),
                 });
 
                 sound_writer.write(LevelSoundMessage {
@@ -1054,7 +1052,7 @@ pub(crate) mod tests {
 
         let mut blocks = BlockRegistry::new();
         blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
-        let air = blocks.get_block_id("minecraft:air").expect("air");
+        let air = blocks.air();
         let stone = blocks.get_block_id("minecraft:stone").expect("stone");
 
         let mut level = Level::in_memory("block_edit_test", 0);

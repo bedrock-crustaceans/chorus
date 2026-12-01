@@ -199,11 +199,12 @@ impl RequestContext<'_> {
         if held.count.checked_add(amount).is_none_or(|total| total > max) {
             return Err(StackError::StackFull);
         }
-        self.check_accepts(destination.address, &moved)?;
+        let placed = ItemStack { count: held.count + amount, ..moved };
+        self.check_accepts(destination.address, &placed)?;
 
         let source_stack = self.stack(source)?;
         self.store(source.address, remaining(source_stack, amount));
-        self.store(destination.address, ItemStack { count: held.count + amount, ..moved });
+        self.store(destination.address, placed);
         Ok(())
     }
 
@@ -869,5 +870,29 @@ mod tests {
         let right_slot = place(0, &inventory);
         apply_with_open(&mut inventory, None, &[right_slot], &rules).unwrap();
         assert_eq!(inventory.armor().get(0), Some(&stack(1, 1)));
+    }
+
+    #[test]
+    fn one_piece_can_be_placed_from_a_larger_stack_into_a_single_item_slot() {
+        let single = |_: usize, item: &ItemStack| item.count == 1;
+        let rules = RequestRules {
+            armor_accepts: Some(&single),
+            ..SURVIVAL
+        };
+        let mut inventory = with_slot(0, stack(1, 2));
+        let place = |amount: u16, inventory: &PlayerInventory| StackAction::Place {
+            amount,
+            source: main(0, inventory),
+            destination: SlotRef {
+                address: SlotAddress::new(Container::Armor, 0),
+                stack_id: inventory.armor().stack_id(0),
+            },
+        };
+        let both = place(2, &inventory);
+        assert_eq!(apply_with_open(&mut inventory, None, &[both], &rules), Err(StackError::NotAllowed));
+        let one = place(1, &inventory);
+        apply_with_open(&mut inventory, None, &[one], &rules).unwrap();
+        assert_eq!(inventory.armor().get(0), Some(&stack(1, 1)));
+        assert_eq!(inventory.main().get(0), Some(&stack(1, 1)));
     }
 }

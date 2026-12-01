@@ -6,6 +6,7 @@ pub mod enchantment {
     pub const FEATHER_FALLING: u16 = 2;
     pub const SHARPNESS: u16 = 9;
     pub const EFFICIENCY: u16 = 15;
+    pub const SILK_TOUCH: u16 = 16;
     pub const UNBREAKING: u16 = 17;
 }
 
@@ -98,8 +99,11 @@ impl ItemData {
             for entry in entries {
                 let id = read_number(entry.get(ENCHANTMENT_ID.as_bytes()));
                 let level = read_number(entry.get(ENCHANTMENT_LEVEL.as_bytes()));
-                if let (Some(id), Some(level)) = (id, level) {
-                    data.enchantments.push((id as u16, level as u16));
+                let valid = |value: Option<i32>| value.and_then(|value| i16::try_from(value).ok()).and_then(|value| u16::try_from(value).ok());
+                if let (Some(id), Some(level)) = (valid(id), valid(level))
+                    && level > 0
+                {
+                    data.enchantments.push((id, level));
                 }
             }
         }
@@ -186,6 +190,28 @@ mod tests {
         let Some(Value::Compound(display)) = tag.get("display".as_bytes()) else { panic!("display") };
         assert_eq!(display.get("Name".as_bytes()), Some(&Value::String("Excalibur".into())));
         assert!(tag.get("Trim".as_bytes()).is_some());
+    }
+
+    #[test]
+    fn out_of_range_enchantments_are_dropped() {
+        let entry = |id: Value, level: Value| {
+            let mut entry = Compound::new();
+            entry.insert("id".into(), id);
+            entry.insert("lvl".into(), level);
+            entry
+        };
+        let mut tag = Compound::new();
+        tag.insert(
+            "ench".into(),
+            Value::List(ValueList::Compound(vec![
+                entry(Value::Short(9), Value::Short(-1)),
+                entry(Value::Short(9), Value::Int(70000)),
+                entry(Value::Short(-3), Value::Short(2)),
+                entry(Value::Short(9), Value::Short(0)),
+                entry(Value::Short(9), Value::Short(5)),
+            ])),
+        );
+        assert_eq!(ItemData::from_tag(&tag).enchantments, vec![(9, 5)]);
     }
 
     #[test]

@@ -15,7 +15,11 @@ impl NetherGenerator {
         let mut updates = Vec::new();
         for source in sources_near(target) {
             let mailed = &around[offset_slot(target, source)][offset_slot(source, target)];
-            updates.extend(mailed.routed_ticks.iter().map(|tick| chorus_level::tick::PendingTick { pos: tick.pos, delay: tick.delay }));
+            updates.extend(mailed.routed_ticks.iter().map(|tick| chorus_level::tick::PendingTick {
+                pos: tick.pos,
+                delay: tick.delay,
+                block: None,
+            }));
         }
         updates
     }

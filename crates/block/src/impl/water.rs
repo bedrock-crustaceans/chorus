@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::bucket_component::BucketComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::fall_damage_component::FallDamageComponent;
 use crate::component::fluid_component::FluidComponent;
@@ -23,6 +24,13 @@ pub static WATER: BlockDefinition = const_block! {
         FallDamageComponent { multiplier: 0.0 },
         TickComponent::new(5, &WATER_FLOW),
         FluidComponent { liquid_type: liquid::WATER },
+        BucketComponent {
+            empty_item: "minecraft:bucket",
+            full_item: "minecraft:water_bucket",
+            fill_sound: "bucket.fill_water",
+            empty_sound: "bucket.empty_water",
+            evaporates: true,
+        },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.5 },

@@ -186,7 +186,7 @@ impl BlockCollision<'_> {
 
 pub fn apply_physics(mut entities: Query<(&mut Transform, &mut Physics, &DimensionId)>, level: Option<Res<Level>>, blocks: Res<BlockRegistry>) {
     let Some(level) = level else { return };
-    let air = blocks.get_block_id("minecraft:air");
+    let air = Some(blocks.air());
     for (mut transform, mut physics, dimension) in &mut entities {
         let collision = BlockCollision {
             level: &level,
@@ -251,7 +251,7 @@ mod tests {
             level: &level,
             blocks: &blocks,
             dimension: 0,
-            air: blocks.get_block_id("minecraft:air"),
+            air: Some(blocks.air()),
         };
         let (mut position, mut velocity, mut on_ground) = (start, velocity, false);
         let mut ticks = 0;
@@ -295,7 +295,7 @@ mod tests {
             level: &level,
             blocks: &blocks,
             dimension: 0,
-            air: blocks.get_block_id("minecraft:air"),
+            air: Some(blocks.air()),
         };
         let mut physics = Physics::new(0.6, 1.8, 0.08, 0.98);
         physics.on_ground = true;

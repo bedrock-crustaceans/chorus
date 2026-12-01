@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::bucket_component::BucketComponent;
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::fluid_component::FluidComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
@@ -23,6 +24,13 @@ pub static LAVA: BlockDefinition = const_block! {
     components: [
         TickComponent::new(30, &LAVA_FLOW),
         FluidComponent { liquid_type: liquid::LAVA },
+        BucketComponent {
+            empty_item: "minecraft:bucket",
+            full_item: "minecraft:lava_bucket",
+            fill_sound: "bucket.fill_lava",
+            empty_sound: "bucket.empty_lava",
+            evaporates: false,
+        },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },

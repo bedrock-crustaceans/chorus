@@ -20,7 +20,7 @@ use crate::server_auth::inventory::{EnderChest, Inventory, MAIN_SIZE, PlayerInve
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Has, Query, Res, World};
 use glam::{Vec2, Vec3};
-use tracing::error;
+use tracing::{error, warn};
 
 pub struct JoinState {
     pub position: Vec3,
@@ -38,14 +38,16 @@ pub struct JoinState {
 
 impl JoinState {
     pub fn for_player(identity: &PlayerIdentity, level: &Level, items: &ItemRegistry, default_gamemode: Gamemode) -> Self {
-        stored_data(level, identity)
-            .filter(|data| level.has_dimension(data.dimension))
-            .map_or_else(|| Self::fresh(level, default_gamemode), |data| Self::restore(&data, items, level))
+        stored_data(level, identity).map_or_else(|| Self::fresh(level, default_gamemode), |data| Self::restore(&data, items, level))
+    }
+
+    fn world_spawn(level: &Level) -> Vec3 {
+        level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5)
     }
 
     fn fresh(level: &Level, default_gamemode: Gamemode) -> Self {
         Self {
-            position: level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5),
+            position: Self::world_spawn(level),
             rotation: Vec2::ZERO,
             dimension: 0,
             gamemode: default_gamemode,
@@ -67,10 +69,14 @@ impl JoinState {
         inventory.set_held_slot(data.selected_slot);
         let mut ender_chest = EnderChest::new();
         restore_slots(&data.ender_chest, &mut ender_chest.0, items, level);
+        let (position, dimension) = match data.position {
+            Some(position) if level.has_dimension(data.dimension) => (position, data.dimension),
+            _ => (Self::world_spawn(level), 0),
+        };
         Self {
-            position: data.position,
+            position,
             rotation: data.rotation,
-            dimension: data.dimension,
+            dimension,
             gamemode: Gamemode::from_id(data.gamemode).unwrap_or_default(),
             inventory,
             ender_chest,
@@ -102,11 +108,21 @@ pub(crate) fn restore_slots(slots: &[StoredSlot], inventory: &mut Inventory, ite
 }
 
 pub fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<ItemStack> {
-    let block_runtime_id = item.block.as_ref().and_then(|block| level.resolve_block_tag(block)).unwrap_or(0);
+    let Some(id) = items.get(&item.name) else {
+        warn!("dropping {} x {}: the item is not registered", item.count, item.name);
+        return None;
+    };
+    let block_runtime_id = match item.block.as_ref() {
+        Some(block) => level.resolve_block_tag(block).unwrap_or_else(|| {
+            warn!("the block state of a stored {} could not be resolved, using air", item.name);
+            0
+        }),
+        None => 0,
+    };
     let data = item.tag.as_ref().map(ItemData::from_tag);
     Some(
         ItemStack {
-            id: items.get(&item.name)?,
+            id,
             count: item.count as u16,
             meta: item.damage.max(0) as u32,
             block_runtime_id,
@@ -225,6 +241,8 @@ struct Context<'a> {
 
 fn snapshot(dead: bool, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, context: &Context) -> PlayerData {
     let Context { items, blocks, level } = *context;
+    let respawned = Hunger::default();
+    let hunger = if dead { &respawned } else { hunger };
     let (position, dimension) = if dead {
         let target = respawn_target(spawn, level, blocks);
         (target.feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), target.dimension)
@@ -232,7 +250,7 @@ fn snapshot(dead: bool, (transform, dimension, gamemode, inventory, ender_chest,
         (transform.position, dimension.0)
     };
     PlayerData {
-        position,
+        position: Some(position),
         rotation: transform.rotation,
         dimension,
         gamemode: gamemode.id(),
@@ -353,7 +371,7 @@ mod tests {
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
         let mut level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let air_id = world.resource::<BlockRegistry>().get_block_id("minecraft:air").unwrap();
+        let air_id = world.resource::<BlockRegistry>().air();
         level.insert_dimension(
             DimensionType::Overworld,
             VoidGenerator {
@@ -468,6 +486,25 @@ mod tests {
         assert!(fresh.inventory.main().slots().iter().all(ItemStack::is_empty));
         assert!(fresh.effects.is_empty());
         assert_eq!(fresh.experience, Experience::default());
+
+        let player = world.query_filtered::<bevy_ecs::entity::Entity, bevy_ecs::query::With<Player>>().single(&world).unwrap();
+        world.entity_mut(player).insert(crate::player::health::Dead);
+        save_players(&mut world);
+        storage.flush_blocking().unwrap();
+        let level = world.resource::<Level>();
+        let respawning = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        assert_eq!(respawning.health.current(), respawning.health.max());
+        assert_eq!((respawning.hunger.food, respawning.hunger.saturation, respawning.hunger.exhaustion), (20.0, 5.0, 0.0));
+
+        let uuid = identity.uuid().to_string();
+        let mut stored = storage.load_player(&uuid).unwrap().unwrap();
+        stored.dimension = 1;
+        storage.save_player(&uuid, &stored).unwrap();
+        let displaced = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        assert_eq!(displaced.dimension, 0);
+        assert_eq!(displaced.position, level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5));
+        assert_eq!(displaced.inventory.main().get(2), Some(&stone_stack));
+        assert_eq!(displaced.gamemode, Gamemode::Creative);
 
         drop(world);
         drop(storage);
@@ -594,8 +631,8 @@ mod tests {
         let alive = snapshot(false, components, &context);
         let dead = snapshot(true, components, &context);
 
-        assert_eq!(alive.position, transform.position);
-        assert!(dead.position.y > 0.0);
+        assert_eq!(alive.position, Some(transform.position));
+        assert!(dead.position.is_some_and(|position| position.y > 0.0));
         assert_eq!(dead.vitals.health, Some(Health::default().max()));
     }
 }

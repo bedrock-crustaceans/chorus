@@ -9,8 +9,9 @@ use crate::dimension_type::DimensionType;
 use crate::generator::engine::{Engine, Immediate, LocateJob, Located};
 use crate::generator::error::PhaseFailure;
 use crate::generator::phase::Phase;
+use crate::light::{Light, LightEngine, LightTable};
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
-use crate::tick::{TickArea, TickScheduler};
+use crate::tick::{PendingTick, TickArea, TickScheduler};
 use crate::tick_probe::TickProbe;
 use crate::tick_world::{ChunkWorld, Gate, TickChange, chunk_is_tickable};
 use chorus_block::block_registry::BlockRegistry;
@@ -113,13 +114,15 @@ pub struct Dimension {
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
     loads: (Sender<LoadResult>, Receiver<LoadResult>),
-    cold: HashMap<(i32, i32), Arc<Chunk>>,
+    cold: HashMap<(i32, i32), (Arc<Chunk>, Vec<PendingTick>)>,
     cold_order: VecDeque<(i32, i32)>,
     cold_capacity: usize,
     chunk_cache: f64,
     events: Vec<ChunkEvent>,
     events_base: u64,
     failed_saves: HashSet<(i32, i32)>,
+    light: Option<LightEngine>,
+    sky_darken: u8,
 }
 
 type LoadResult = (i32, i32, StorageResult<Option<Chunk>>);
@@ -160,6 +163,72 @@ impl Dimension {
             events: Vec::new(),
             events_base: 0,
             failed_saves: HashSet::new(),
+            light: None,
+            sky_darken: 0,
+        }
+    }
+
+    pub fn set_sky_darken(&mut self, sky_darken: u8) {
+        self.sky_darken = sky_darken;
+    }
+
+    pub fn raw_brightness(&self, pos: glam::IVec3) -> Option<u8> {
+        self.raw_brightness_with_darken(pos, self.sky_darken)
+    }
+
+    pub fn raw_brightness_with_darken(&self, pos: glam::IVec3, sky_darken: u8) -> Option<u8> {
+        self.light.as_ref()?.raw_brightness(&self.chunks, pos, sky_darken)
+    }
+
+    pub fn set_light_table(&mut self, table: Arc<LightTable>) {
+        let definition = self.definition;
+        let mut engine = LightEngine::new(table, definition.sky_light, definition.min_y, definition.height);
+        for &position in self.chunks.keys() {
+            engine.queue_chunk(position);
+        }
+        self.light = Some(engine);
+    }
+
+    pub fn light_table(&self) -> Option<&Arc<LightTable>> {
+        self.light.as_ref().map(LightEngine::table)
+    }
+
+    pub fn light(&self, pos: glam::IVec3) -> Option<Light> {
+        self.light.as_ref()?.light(pos)
+    }
+
+    pub fn has_light_work(&self) -> bool {
+        self.light.as_ref().is_some_and(LightEngine::has_work)
+    }
+
+    pub fn apply_light_changes(&mut self) {
+        if let Some(light) = &mut self.light {
+            light.apply_changes(&self.chunks);
+        }
+    }
+
+    pub fn update_light(&mut self, deadline: Option<std::time::Instant>) -> usize {
+        match &mut self.light {
+            Some(light) => light.light_pending(&self.chunks, deadline),
+            None => 0,
+        }
+    }
+
+    pub fn light_memory(&self) -> usize {
+        self.light.as_ref().map_or(0, LightEngine::allocated_bytes)
+    }
+
+    fn queue_light(&mut self, position: (i32, i32)) {
+        if let Some(light) = &mut self.light {
+            light.queue_chunk(position);
+        }
+    }
+
+    fn record_light_changes(&mut self) {
+        if let Some(light) = &mut self.light {
+            for change in &self.tick_changes {
+                light.block_changed(change.pos);
+            }
         }
     }
 
@@ -233,8 +302,8 @@ impl Dimension {
         self.cold.len()
     }
 
-    fn keep_cold(&mut self, position: (i32, i32), chunk: Arc<Chunk>) {
-        if self.cold.insert(position, chunk).is_none() {
+    fn keep_cold(&mut self, position: (i32, i32), chunk: Arc<Chunk>, ticks: Vec<PendingTick>) {
+        if self.cold.insert(position, (chunk, ticks)).is_none() {
             self.cold_order.push_back(position);
         }
         self.trim_cold();
@@ -294,23 +363,20 @@ impl Dimension {
         saved
     }
 
-    fn snapshot_ticks(&mut self, position: (i32, i32)) {
-        let Some(chunk) = self.chunks.get_mut(&position) else { return };
+    fn save_chunk(&mut self, position: (i32, i32)) -> bool {
         let ticks = self.ticks.snapshot_chunk(position);
-        if ticks.is_empty() && chunk.pending_ticks().is_empty() {
-            return;
-        }
-        Arc::make_mut(chunk).set_pending_ticks(ticks);
+        self.save_chunk_with_ticks(position, &ticks)
     }
 
-    fn save_chunk(&mut self, position: (i32, i32)) -> bool {
-        self.snapshot_ticks(position);
+    fn save_chunk_with_ticks(&mut self, position: (i32, i32), ticks: &[PendingTick]) -> bool {
         let (Some(storage), Some(chunk)) = (&self.storage, self.chunks.get_mut(&position)) else {
             return false;
         };
-        match storage.save_chunk(self.dimension_type, chunk, self.current_tick) {
+        match storage.save_chunk_with_ticks(self.dimension_type, chunk, ticks, self.current_tick) {
             Ok(()) => {
-                Arc::make_mut(chunk).mark_saved();
+                let chunk = Arc::make_mut(chunk);
+                chunk.mark_saved();
+                chunk.mark_stored();
                 self.failed_saves.remove(&position);
                 true
             }
@@ -343,10 +409,12 @@ impl Dimension {
         if self.chunks.contains_key(&(x, z)) {
             return;
         }
-        if let Some(chunk) = self.cold.remove(&(x, z)) {
+        if let Some((chunk, ticks)) = self.cold.remove(&(x, z)) {
             self.cold_order.retain(|&position| position != (x, z));
             if self.loading.insert((x, z)) {
-                let _ = self.loads.0.send((x, z, Ok(Some(Arc::unwrap_or_clone(chunk)))));
+                let mut chunk = Arc::unwrap_or_clone(chunk);
+                chunk.set_pending_ticks(ticks);
+                let _ = self.loads.0.send((x, z, Ok(Some(chunk))));
             }
             return;
         }
@@ -396,8 +464,10 @@ impl Dimension {
                 Ok(Some(mut chunk)) => {
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
                         self.ticks.attach(chunk.take_pending_ticks());
+                        chunk.mark_stored();
                         entry.insert(Arc::new(chunk));
                         self.record(ChunkEvent::Loaded(x, z));
+                        self.queue_light((x, z));
                     }
                     self.persist.remove(&(x, z));
                     generated.push((x, z));
@@ -425,6 +495,7 @@ impl Dimension {
                     }
                     self.chunks.insert((x, z), Arc::new(chunk));
                     self.record(ChunkEvent::Loaded(x, z));
+                    self.queue_light((x, z));
                     generated.push((x, z));
                 }
                 Err(failure) => error!("failed to generate chunk ({x}, {z}) in {}: {failure}", self.name()),
@@ -455,23 +526,26 @@ impl Dimension {
                 candidates.remove(&position);
                 continue;
             }
-            self.snapshot_ticks(position);
+            if chunk.is_dirty() && report.saved >= max_saves {
+                report.remaining += 1;
+                continue;
+            }
+            let ticks = self.ticks.snapshot_chunk(position);
             if self.chunks[&position].is_dirty() {
-                if report.saved >= max_saves {
-                    report.remaining += 1;
-                    continue;
-                }
                 report.saved += 1;
-                if !self.save_chunk(position) {
+                if !self.save_chunk_with_ticks(position, &ticks) {
                     candidates.remove(&position);
                     continue;
                 }
             }
             candidates.remove(&position);
             if let Some(chunk) = self.chunks.remove(&position) {
-                self.keep_cold(position, chunk);
+                self.keep_cold(position, chunk, ticks);
             }
             self.ticks.drop_chunk(position);
+            if let Some(light) = &mut self.light {
+                light.drop_chunk(position);
+            }
             self.failed_saves.remove(&position);
             self.unloaded.push(position);
             self.record(ChunkEvent::Unloaded(position.0, position.1));
@@ -536,11 +610,38 @@ impl Dimension {
             area,
             ticks,
             info,
+            light,
+            sky_darken,
             ..
         } = self;
         ticks.advance(&Gate { chunks, area });
-        ChunkWorld::new(chunks, ticks, registry, info, tick_changes).run_due(random);
+        ChunkWorld::new(chunks, ticks, registry, info, tick_changes).with_light(light.as_ref(), *sky_darken).run_due(random);
+        self.persist_tick_changes();
+        self.record_light_changes();
         &self.tick_changes
+    }
+
+    fn persist_scheduled(&mut self, pos: glam::IVec3) {
+        self.persist_tick_changes();
+        if self.storage.is_some()
+            && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4))
+            && !chunk.is_dirty()
+        {
+            Arc::make_mut(chunk).mark_dirty();
+        }
+    }
+
+    fn persist_tick_changes(&mut self) {
+        let persistent = self.storage.is_some();
+        for position in self.ticks.take_changed() {
+            if let Some(chunk) = self.chunks.get_mut(&position)
+                && persistent
+                && chunk.is_stored()
+                && !chunk.is_dirty()
+            {
+                Arc::make_mut(chunk).mark_dirty();
+            }
+        }
     }
 
     pub fn random_ticks(&mut self, registry: &BlockRegistry, speed: i32, budget: usize, random: &mut u64) -> &[TickChange] {
@@ -572,12 +673,16 @@ impl Dimension {
             ticks,
             info,
             random_positions,
+            light,
+            sky_darken,
             ..
         } = self;
-        let mut world = ChunkWorld::new(chunks, ticks, registry, info, tick_changes);
+        let mut world = ChunkWorld::new(chunks, ticks, registry, info, tick_changes).with_light(light.as_ref(), *sky_darken);
         for &pos in random_positions.iter() {
             world.random_tick(pos, random);
         }
+        self.persist_tick_changes();
+        self.record_light_changes();
         &self.tick_changes
     }
 
@@ -596,23 +701,31 @@ impl Dimension {
     }
 
     pub fn schedule_tick(&mut self, pos: glam::IVec3, delay: u64) -> bool {
-        self.ticks.schedule(pos, delay)
+        let scheduled = self.ticks.schedule(pos, delay);
+        self.persist_tick_changes();
+        scheduled
     }
 
     pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, delay: Option<u64>) -> bool {
-        let Some(block) = self.get_block(pos.x, pos.y, pos.z, 0) else { return false };
-        let Some(component) = registry.component::<TickComponent>(block) else { return false };
-        let scheduled = self.ticks.schedule_with_priority(pos, delay.unwrap_or(component.delay), component.priority);
-        if scheduled && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) {
-            Arc::make_mut(chunk).mark_dirty();
+        let Some((block, component)) = (0..2).find_map(|layer| {
+            let block = self.get_block(pos.x, pos.y, pos.z, layer)?;
+            registry.component::<TickComponent>(block).map(|component| (block, component))
+        }) else {
+            return false;
+        };
+        let scheduled = self.ticks.schedule_block(pos, delay.unwrap_or(component.delay), component.priority, Some(block), |scheduled| {
+            crate::tick_world::supersedes(registry, scheduled, Some(block))
+        });
+        if scheduled {
+            self.persist_scheduled(pos);
         }
         scheduled
     }
 
     pub fn schedule_tick_with_priority(&mut self, pos: glam::IVec3, delay: u64, priority: i8) -> bool {
         let scheduled = self.ticks.schedule_with_priority(pos, delay, priority);
-        if scheduled && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) {
-            Arc::make_mut(chunk).mark_dirty();
+        if scheduled {
+            self.persist_scheduled(pos);
         }
         scheduled
     }
@@ -660,6 +773,11 @@ impl Dimension {
         self.cancelled.remove(&(x, z));
         if self.chunks.insert((x, z), chunk).is_none() {
             self.available.push((x, z));
+            self.record(ChunkEvent::Loaded(x, z));
+        }
+        if let Some(light) = &mut self.light {
+            light.drop_chunk((x, z));
+            light.queue_chunk((x, z));
         }
     }
 
@@ -681,7 +799,11 @@ impl Dimension {
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, layer: usize, block_id: i32) -> bool {
         let position = (x >> 4, z >> 4);
         let Some(chunk) = self.chunks.get_mut(&position) else { return false };
-        Arc::make_mut(chunk).set_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer, block_id)
+        let changed = Arc::make_mut(chunk).set_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer, block_id);
+        if changed && let Some(light) = &mut self.light {
+            light.block_changed(glam::IVec3::new(x, y, z));
+        }
+        changed
     }
 }
 
@@ -744,6 +866,24 @@ mod tests {
         assert_eq!(GENERATED.load(Ordering::Relaxed), generated, "it came from the cache");
         assert_eq!(dimension.cached_count(), 0);
         assert_eq!(dimension.take_available(), vec![(WATCHED, 0)], "actors are loaded for it again");
+    }
+
+    #[test]
+    fn a_cached_chunk_keeps_its_scheduled_ticks() {
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
+        let mut dimension = Dimension::new(DimensionType::Overworld, Toy);
+        dimension.set_chunk_cache(1.0);
+        dimension.set_focus(&[(2000, 0)], 4);
+        load(&mut dimension, 2000, 0);
+        let at = glam::IVec3::new(2000 * 16 + 3, 10, 5);
+        assert!(dimension.schedule_tick(at, 7));
+
+        assert_eq!(dimension.unload_chunks(|_, _| false), 1);
+        assert!(dimension.ticks.snapshot_chunk((2000, 0)).is_empty());
+
+        load(&mut dimension, 2000, 0);
+        let ticks = dimension.ticks.snapshot_chunk((2000, 0));
+        assert_eq!(ticks.iter().map(|tick| (tick.pos, tick.delay)).collect::<Vec<_>>(), vec![(at, 7)]);
     }
 
     #[test]

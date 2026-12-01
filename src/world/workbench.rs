@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::block::component::crafting_table_component::CraftingTableComponent;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
@@ -41,9 +42,7 @@ pub struct OpenWorkbenchRequest {
 }
 
 pub fn is_workbench(blocks: &BlockRegistry, block_id: i32) -> bool {
-    blocks
-        .get_permutation(block_id)
-        .is_some_and(|permutation| permutation.get_identifier() == crate::block::block_id::CRAFTING_TABLE)
+    blocks.component::<CraftingTableComponent>(block_id).is_some()
 }
 
 fn workbench_at(level: &Level, blocks: &BlockRegistry, dimension: i32, position: IVec3) -> bool {

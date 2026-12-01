@@ -19,25 +19,59 @@ pub(crate) struct RecipeFile {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum IngredientEntry {
+    Item(String),
+    Aux { item: String, aux: u32 },
+    Tag { tag: String },
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum RecipeEntry {
     Shaped {
         pattern: Vec<String>,
-        key: HashMap<String, String>,
-        output: String,
-        count: u16,
+        key: HashMap<String, IngredientEntry>,
+        #[serde(flatten)]
+        result: ResultEntry,
     },
     Shapeless {
-        ingredients: Vec<String>,
-        output: String,
-        count: u16,
+        ingredients: Vec<IngredientEntry>,
+        #[serde(flatten)]
+        result: ResultEntry,
     },
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ResultEntry {
+    output: String,
+    count: u16,
+    #[serde(default)]
+    aux: u32,
+    #[serde(default)]
+    priority: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ingredient {
+    Item { id: i16, aux: Option<u32> },
+    Tag { name: String, items: Box<[i16]> },
+}
+
+impl Ingredient {
+    pub fn accepts(&self, stack: &ItemStack) -> bool {
+        !stack.is_empty()
+            && match self {
+                Ingredient::Item { id, aux } => stack.id == *id && aux.is_none_or(|aux| stack.meta == aux),
+                Ingredient::Tag { items, .. } => items.binary_search(&stack.id).is_ok(),
+            }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RecipeShape {
-    Shaped { width: usize, height: usize, cells: Vec<Option<i16>> },
-    Shapeless { ingredients: Vec<i16> },
+    Shaped { width: usize, height: usize, cells: Vec<Option<Ingredient>> },
+    Shapeless { ingredients: Vec<Ingredient> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,11 +79,12 @@ pub struct Recipe {
     pub network_id: u32,
     pub shape: RecipeShape,
     pub output: ItemStack,
+    pub priority: i32,
 }
 
 impl Recipe {
     /// Whether the grid holds exactly this recipe. The grid is `GRID_WIDTH` wide, a shaped recipe
-    /// may sit anywhere in it and may be mirrored, items are compared by kind only.
+    /// may sit anywhere in it and may be mirrored.
     pub fn matches(&self, grid: &[ItemStack]) -> bool {
         match &self.shape {
             RecipeShape::Shaped { width, height, cells } => matches_shaped(grid, *width, *height, cells),
@@ -65,7 +100,7 @@ impl Recipe {
     }
 }
 
-fn matches_shaped(grid: &[ItemStack], width: usize, height: usize, cells: &[Option<i16>]) -> bool {
+fn matches_shaped(grid: &[ItemStack], width: usize, height: usize, cells: &[Option<Ingredient>]) -> bool {
     let filled: Vec<usize> = (0..grid.len().min(GRID_SIZE)).filter(|slot| !grid[*slot].is_empty()).collect();
     let Some(first) = filled.first() else {
         return false;
@@ -83,14 +118,13 @@ fn matches_shaped(grid: &[ItemStack], width: usize, height: usize, cells: &[Opti
         return false;
     }
 
-    let cell_at = |row: usize, col: usize| grid[(min_row + row) * GRID_WIDTH + min_col + col].id;
     let same = |mirrored: bool| {
         (0..height).all(|row| {
             (0..width).all(|col| {
-                let expected = cells[row * width + if mirrored { width - 1 - col } else { col }];
-                match expected {
-                    Some(id) => cell_at(row, col) == id && !grid[(min_row + row) * GRID_WIDTH + min_col + col].is_empty(),
-                    None => grid[(min_row + row) * GRID_WIDTH + min_col + col].is_empty(),
+                let stack = &grid[(min_row + row) * GRID_WIDTH + min_col + col];
+                match &cells[row * width + if mirrored { width - 1 - col } else { col }] {
+                    Some(ingredient) => ingredient.accepts(stack),
+                    None => stack.is_empty(),
                 }
             })
         })
@@ -99,18 +133,27 @@ fn matches_shaped(grid: &[ItemStack], width: usize, height: usize, cells: &[Opti
     same(false) || same(true)
 }
 
-fn matches_shapeless(grid: &[ItemStack], ingredients: &[i16]) -> bool {
-    let mut remaining: Vec<i16> = ingredients.to_vec();
-    for stack in grid.iter().take(GRID_SIZE).filter(|stack| !stack.is_empty()) {
-        match remaining.iter().position(|id| *id == stack.id) {
-            Some(position) => {
-                remaining.swap_remove(position);
-            }
-            None => return false,
+fn matches_shapeless(grid: &[ItemStack], ingredients: &[Ingredient]) -> bool {
+    let stacks: Vec<&ItemStack> = grid.iter().take(GRID_SIZE).filter(|stack| !stack.is_empty()).collect();
+    if stacks.len() != ingredients.len() {
+        return false;
+    }
+    let mut owner = vec![None; ingredients.len()];
+    (0..stacks.len()).all(|stack| assign(stack, &stacks, ingredients, &mut owner, &mut vec![false; ingredients.len()]))
+}
+
+fn assign(stack: usize, stacks: &[&ItemStack], ingredients: &[Ingredient], owner: &mut [Option<usize>], visited: &mut [bool]) -> bool {
+    for ingredient in 0..ingredients.len() {
+        if visited[ingredient] || !ingredients[ingredient].accepts(stacks[stack]) {
+            continue;
+        }
+        visited[ingredient] = true;
+        if owner[ingredient].is_none_or(|other| assign(other, stacks, ingredients, owner, visited)) {
+            owner[ingredient] = Some(stack);
+            return true;
         }
     }
-
-    remaining.is_empty()
+    false
 }
 
 /// Maps the client's slot number inside a crafting grid onto the shared 3x3 grid. The 2x2 grid of
@@ -136,22 +179,49 @@ pub fn client_slot(grid_slot: usize, workbench: bool) -> usize {
     28 + grid_slot / GRID_WIDTH * SMALL_GRID_WIDTH + grid_slot % GRID_WIDTH
 }
 
-pub(crate) fn parse_recipes(source: &str, resolve: &dyn Fn(&str) -> Option<i16>, output: &dyn Fn(i16, u16) -> ItemStack) -> Result<(Vec<Recipe>, usize), serde_json::Error> {
+pub(crate) struct RecipeContext<'a> {
+    pub item: &'a dyn Fn(&str) -> Option<i16>,
+    pub tag: &'a dyn Fn(&str) -> Option<Box<[i16]>>,
+    pub output: &'a dyn Fn(i16, u16, u32) -> ItemStack,
+}
+
+impl RecipeContext<'_> {
+    fn ingredient(&self, entry: &IngredientEntry) -> Option<Ingredient> {
+        match entry {
+            IngredientEntry::Item(name) => Some(Ingredient::Item { id: (self.item)(name)?, aux: None }),
+            IngredientEntry::Aux { item, aux } => Some(Ingredient::Item {
+                id: (self.item)(item)?,
+                aux: Some(*aux),
+            }),
+            IngredientEntry::Tag { tag } => Some(Ingredient::Tag {
+                name: tag.clone(),
+                items: (self.tag)(tag)?,
+            }),
+        }
+    }
+
+    fn result(&self, result: &ResultEntry) -> Option<ItemStack> {
+        Some((self.output)((self.item)(&result.output)?, result.count, result.aux))
+    }
+}
+
+pub(crate) fn parse_recipes(source: &str, context: &RecipeContext) -> Result<(Vec<Recipe>, usize), serde_json::Error> {
     let file: RecipeFile = serde_json::from_str(source)?;
     let mut recipes = Vec::with_capacity(file.recipes.len());
     let mut skipped = 0;
 
     for entry in file.recipes {
-        let built = match entry {
-            RecipeEntry::Shaped { pattern, key, output: result, count } => shaped(&pattern, &key, &result, count, resolve, output),
-            RecipeEntry::Shapeless { ingredients, output: result, count } => shapeless(&ingredients, &result, count, resolve, output),
+        let (shape, result) = match &entry {
+            RecipeEntry::Shaped { pattern, key, result } => (shaped(pattern, key, context), result),
+            RecipeEntry::Shapeless { ingredients, result } => (shapeless(ingredients, context), result),
         };
 
-        match built {
+        match shape.zip(context.result(result)) {
             Some((shape, output)) => recipes.push(Recipe {
                 network_id: recipes.len() as u32 + 1,
                 shape,
                 output,
+                priority: result.priority,
             }),
             None => skipped += 1,
         }
@@ -160,14 +230,7 @@ pub(crate) fn parse_recipes(source: &str, resolve: &dyn Fn(&str) -> Option<i16>,
     Ok((recipes, skipped))
 }
 
-fn shaped(
-    pattern: &[String],
-    key: &HashMap<String, String>,
-    result: &str,
-    count: u16,
-    resolve: &dyn Fn(&str) -> Option<i16>,
-    output: &dyn Fn(i16, u16) -> ItemStack,
-) -> Option<(RecipeShape, ItemStack)> {
+fn shaped(pattern: &[String], key: &HashMap<String, IngredientEntry>, context: &RecipeContext) -> Option<RecipeShape> {
     let height = pattern.len();
     let width = pattern.first()?.chars().count();
     if height == 0 || width == 0 || height > GRID_WIDTH || width > GRID_WIDTH || pattern.iter().any(|row| row.chars().count() != width) {
@@ -178,20 +241,20 @@ fn shaped(
     for symbol in pattern.iter().flat_map(|row| row.chars()) {
         cells.push(match symbol {
             ' ' => None,
-            symbol => Some(resolve(key.get(&symbol.to_string())?)?),
+            symbol => Some(context.ingredient(key.get(&symbol.to_string())?)?),
         });
     }
 
-    Some((RecipeShape::Shaped { width, height, cells }, output(resolve(result)?, count)))
+    Some(RecipeShape::Shaped { width, height, cells })
 }
 
-fn shapeless(ingredients: &[String], result: &str, count: u16, resolve: &dyn Fn(&str) -> Option<i16>, output: &dyn Fn(i16, u16) -> ItemStack) -> Option<(RecipeShape, ItemStack)> {
+fn shapeless(ingredients: &[IngredientEntry], context: &RecipeContext) -> Option<RecipeShape> {
     if ingredients.is_empty() || ingredients.len() > GRID_SIZE {
         return None;
     }
 
-    let ids = ingredients.iter().map(|name| resolve(name)).collect::<Option<Vec<_>>>()?;
-    Some((RecipeShape::Shapeless { ingredients: ids }, output(resolve(result)?, count)))
+    let ingredients = ingredients.iter().map(|entry| context.ingredient(entry)).collect::<Option<Vec<_>>>()?;
+    Some(RecipeShape::Shapeless { ingredients })
 }
 
 pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Option<String>) -> bedrock::protocol::v2168::packets::CraftingDataPacket<BedrockProtocol> {
@@ -199,12 +262,19 @@ pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Optio
     let mut shapeless_recipes = Vec::new();
 
     for recipe in recipes {
-        let ingredient = |id: Option<i16>| CraftingRecipeIngredient {
-            descriptor: match id.and_then(name_of) {
-                Some(item_id) => CraftingItemDescriptor::Name { item_id, aux_value: ANY_AUX },
-                None => CraftingItemDescriptor::Empty,
-            },
-            stack_size: i32::from(id.is_some()),
+        let ingredient = |ingredient: Option<&Ingredient>| {
+            let descriptor = match ingredient {
+                Some(Ingredient::Item { id, aux }) => name_of(*id).map(|item_id| CraftingItemDescriptor::Name {
+                    item_id,
+                    aux_value: aux.map_or(ANY_AUX, |aux| aux as i32),
+                }),
+                Some(Ingredient::Tag { name, .. }) => Some(CraftingItemDescriptor::ItemTag { item_tag: name.clone() }),
+                None => None,
+            };
+            CraftingRecipeIngredient {
+                stack_size: i32::from(descriptor.is_some()),
+                descriptor: descriptor.unwrap_or(CraftingItemDescriptor::Empty),
+            }
         };
         let production = NetworkItemInstanceDescriptor {
             id: i32::from(recipe.output.id),
@@ -224,22 +294,22 @@ pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Optio
                 recipe_unique_id: uuid.to_string(),
                 width: *width as i32,
                 height: *height as i32,
-                ingredients: cells.iter().copied().map(ingredient).collect(),
+                ingredients: cells.iter().map(Option::as_ref).map(ingredient).collect(),
                 production_list: vec![production],
                 recipe_id: uuid,
                 recipe_tag: CRAFTING_TAG.to_string(),
-                priority: 0,
+                priority: recipe.priority,
                 assume_symmetry: true,
                 unlocking_requirement: unlocking,
                 network_id: recipe.network_id,
             }),
             RecipeShape::Shapeless { ingredients } => shapeless_recipes.push(ShapelessRecipe {
                 recipe_unique_id: uuid.to_string(),
-                ingredient_list: ingredients.iter().copied().map(Some).map(ingredient).collect(),
+                ingredient_list: ingredients.iter().map(Some).map(ingredient).collect(),
                 production_list: vec![production],
                 recipe_id: uuid,
                 recipe_tag: CRAFTING_TAG.to_string(),
-                priority: 0,
+                priority: recipe.priority,
                 unlocking_requirement: unlocking,
                 network_id: recipe.network_id,
             }),
@@ -270,6 +340,17 @@ mod tests {
         ItemStack { id, count: 1, ..ItemStack::default() }
     }
 
+    fn item(id: i16) -> Ingredient {
+        Ingredient::Item { id, aux: None }
+    }
+
+    fn tag(items: &[i16]) -> Ingredient {
+        Ingredient::Tag {
+            name: "test:tag".into(),
+            items: items.into(),
+        }
+    }
+
     fn grid(cells: &[(usize, i16)]) -> Vec<ItemStack> {
         let mut grid = vec![ItemStack::air(); GRID_SIZE];
         for (slot, id) in cells {
@@ -284,9 +365,10 @@ mod tests {
             shape: RecipeShape::Shaped {
                 width: 3,
                 height: 3,
-                cells: vec![Some(1), Some(1), Some(1), None, Some(2), None, None, Some(2), None],
+                cells: vec![Some(item(1)), Some(item(1)), Some(item(1)), None, Some(item(2)), None, None, Some(item(2)), None],
             },
             output: stack(9),
+            priority: 0,
         }
     }
 
@@ -296,9 +378,10 @@ mod tests {
             shape: RecipeShape::Shaped {
                 width: 3,
                 height: 3,
-                cells: vec![Some(1), None, None, Some(1), Some(1), None, Some(1), Some(1), Some(1)],
+                cells: vec![Some(item(1)), None, None, Some(item(1)), Some(item(1)), None, Some(item(1)), Some(item(1)), Some(item(1))],
             },
             output: stack(8),
+            priority: 0,
         }
     }
 
@@ -323,9 +406,10 @@ mod tests {
             shape: RecipeShape::Shaped {
                 width: 2,
                 height: 2,
-                cells: vec![Some(1), Some(1), Some(2), None],
+                cells: vec![Some(item(1)), Some(item(1)), Some(item(2)), None],
             },
             output: stack(7),
+            priority: 0,
         };
 
         assert!(two_by_two.matches(&grid(&[(0, 1), (1, 1), (3, 2)])));
@@ -341,14 +425,56 @@ mod tests {
     fn a_shapeless_recipe_ignores_positions_but_not_counts() {
         let recipe = Recipe {
             network_id: 4,
-            shape: RecipeShape::Shapeless { ingredients: vec![1, 1, 2] },
+            shape: RecipeShape::Shapeless {
+                ingredients: vec![item(1), item(1), item(2)],
+            },
             output: stack(6),
+            priority: 0,
         };
 
         assert!(recipe.matches(&grid(&[(0, 1), (5, 2), (8, 1)])));
         assert!(!recipe.matches(&grid(&[(0, 1), (5, 2)])));
         assert!(!recipe.matches(&grid(&[(0, 1), (5, 2), (8, 2)])));
         assert!(!recipe.matches(&grid(&[(0, 1), (5, 2), (8, 1), (1, 3)])));
+    }
+
+    #[test]
+    fn a_tag_accepts_any_of_its_items_and_mixes_with_exact_items() {
+        let recipe = Recipe {
+            network_id: 5,
+            shape: RecipeShape::Shapeless {
+                ingredients: vec![tag(&[1, 2, 3]), item(1)],
+            },
+            output: stack(6),
+            priority: 0,
+        };
+
+        assert!(recipe.matches(&grid(&[(0, 1), (1, 2)])));
+        assert!(recipe.matches(&grid(&[(0, 2), (1, 1)])));
+        assert!(!recipe.matches(&grid(&[(0, 2), (1, 3)])));
+
+        let sticks = Recipe {
+            network_id: 6,
+            shape: RecipeShape::Shaped {
+                width: 1,
+                height: 2,
+                cells: vec![Some(tag(&[1, 2])), Some(tag(&[1, 2]))],
+            },
+            output: stack(7),
+            priority: 0,
+        };
+        assert!(sticks.matches(&grid(&[(0, 1), (3, 2)])));
+        assert!(!sticks.matches(&grid(&[(0, 1), (3, 3)])));
+    }
+
+    #[test]
+    fn an_ingredient_with_an_aux_value_needs_that_meta() {
+        let white = Ingredient::Item { id: 4, aux: Some(0) };
+        let mut stack = stack(4);
+        assert!(white.accepts(&stack));
+        stack.meta = 3;
+        assert!(!white.accepts(&stack));
+        assert!(item(4).accepts(&stack));
     }
 
     #[test]

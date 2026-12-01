@@ -1,4 +1,5 @@
-use crate::durability::max_durability;
+use crate::armor::{Armor, parse_armor};
+use crate::durability::parse_durability;
 use crate::item_stack::ItemStack;
 use crate::recipe::{self, Recipe};
 use crate::smelting::SmeltingTable;
@@ -22,8 +23,11 @@ const ITEM_PALETTE: &str = include_str!("../resources/item_palette.json");
 const CREATIVE_ITEMS: &str = include_str!("../resources/creative_items.json");
 const ITEM_COMPONENTS: &[u8] = include_bytes!("../resources/item_components.nbt");
 const RECIPES: &str = include_str!("../resources/recipes.json");
+const ITEM_TAGS: &str = include_str!("../resources/item_tags.json");
 const SMELTING: &str = include_str!("../resources/smelting.json");
 const RECORDS: &str = include_str!("../resources/records.json");
+const ARMOR: &str = include_str!("../resources/armor.json");
+const DURABILITY: &str = include_str!("../resources/durability.json");
 
 #[derive(Deserialize)]
 struct ItemPalette {
@@ -124,6 +128,7 @@ fn food_effect(effect: &nbtx::Compound) -> Option<FoodEffect> {
 pub struct ItemRegistry {
     items: Vec<ItemDefinition>,
     index: HashMap<String, i16>,
+    positions: HashMap<i16, usize>,
     max_stacks: HashMap<i16, u16>,
     components: HashMap<String, nbtx::Value>,
 
@@ -131,10 +136,13 @@ pub struct ItemRegistry {
 
     creative: CreativeContent,
     creative_keys: HashSet<(i16, u32, i32)>,
+    block_runtime_ids: HashMap<i16, i32>,
 
+    tags: HashMap<String, Box<[i16]>>,
     recipes: Vec<Recipe>,
     smelting: SmeltingTable,
     records: HashMap<String, u8>,
+    armor: HashMap<i16, Armor>,
 }
 
 #[derive(Default)]
@@ -149,10 +157,7 @@ impl ItemRegistry {
     }
 
     pub fn identifier(&self, runtime_id: i16) -> Option<&str> {
-        self.items
-            .iter()
-            .find(|definition| definition.runtime_id == runtime_id)
-            .map(|definition| definition.identifier.as_str())
+        self.positions.get(&runtime_id).map(|&position| self.items[position].identifier.as_str())
     }
 
     pub fn max_stack_size(&self, runtime_id: i16) -> u16 {
@@ -166,9 +171,12 @@ impl ItemRegistry {
         registry.load_items();
         registry.load_components();
         registry.load_creative();
+        registry.load_tags();
         registry.load_recipes();
         registry.load_smelting();
         registry.load_records();
+        registry.load_armor();
+        registry.load_durability();
 
         info!(
             "registered {} items, {} creative entries, {} recipes",
@@ -192,9 +200,7 @@ impl ItemRegistry {
         for item in palette {
             self.index.insert(item.name.clone(), item.id);
             self.max_stacks.insert(item.id, crate::stack_size::max_stack_size(&item.name));
-            if let Some(durability) = max_durability(&item.name) {
-                self.durability.insert(item.id, durability);
-            }
+            self.positions.insert(item.id, self.items.len());
             self.items.push(ItemDefinition {
                 identifier: item.name,
                 runtime_id: item.id,
@@ -262,10 +268,9 @@ impl ItemRegistry {
             .iter()
             .map(|content| (content.item_instance.id as i16, content.item_instance.aux_value, content.item_instance.block_runtime_id))
             .collect();
-    }
 
-    fn block_runtime_ids(&self) -> HashMap<i16, i32> {
-        self.creative
+        self.block_runtime_ids = self
+            .creative
             .contents
             .iter()
             .filter(|content| content.item_instance.aux_value == 0 && content.item_instance.block_runtime_id != 0)
@@ -282,7 +287,7 @@ impl ItemRegistry {
     }
 
     fn load_smelting(&mut self) {
-        let block_runtime_ids = self.block_runtime_ids();
+        let block_runtime_ids = self.block_runtime_ids.clone();
         let resolve = |name: &str| self.index.get(name).copied();
         let output = |id: i16, count: u16| ItemStack {
             id,
@@ -303,19 +308,82 @@ impl ItemRegistry {
         }
     }
 
-    fn load_recipes(&mut self) {
-        let block_runtime_ids = self.block_runtime_ids();
+    fn load_durability(&mut self) {
+        match parse_durability(DURABILITY, &|name| self.get(name)) {
+            Ok(durability) => self.durability = durability,
+            Err(err) => warn!("failed to read the durability table: {}", err),
+        }
+        let from_components: Vec<(i16, i32)> = self
+            .components
+            .iter()
+            .filter_map(|(name, components)| {
+                let nbtx::Value::Compound(components) = components else { return None };
+                let nbtx::Value::Compound(durability) = components.get("minecraft:durability".as_bytes())? else {
+                    return None;
+                };
+                Some((self.get(name)?, nbt_number(durability, "max_durability")? as i32))
+            })
+            .collect();
+        self.durability.extend(from_components);
+    }
 
-        let resolve = |name: &str| self.index.get(name).copied();
-        let output = |id: i16, count: u16| ItemStack {
+    fn load_armor(&mut self) {
+        match parse_armor(ARMOR, &|name| self.get(name)) {
+            Ok(armor) => self.armor = armor,
+            Err(err) => warn!("failed to read the armor table: {}", err),
+        }
+    }
+
+    pub fn armor(&self, runtime_id: i16) -> Option<&Armor> {
+        self.armor.get(&runtime_id)
+    }
+
+    fn load_tags(&mut self) {
+        let tags: HashMap<String, Vec<String>> = match serde_json::from_str(ITEM_TAGS) {
+            Ok(tags) => tags,
+            Err(err) => {
+                warn!("failed to read the item tags: {err}");
+                return;
+            }
+        };
+        self.tags = tags
+            .into_iter()
+            .map(|(tag, items)| {
+                let mut ids: Vec<i16> = items.iter().filter_map(|item| self.index.get(item).copied()).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                (tag, ids.into_boxed_slice())
+            })
+            .collect();
+    }
+
+    pub fn tag_items(&self, tag: &str) -> Option<&[i16]> {
+        self.tags.get(tag).map(|items| &**items)
+    }
+
+    pub fn has_tag(&self, id: i16, tag: &str) -> bool {
+        self.tag_items(tag).is_some_and(|items| items.binary_search(&id).is_ok())
+    }
+
+    fn load_recipes(&mut self) {
+        let block_runtime_ids = self.block_runtime_ids.clone();
+
+        let item = |name: &str| self.index.get(name).copied();
+        let tag = |name: &str| self.tag_items(name).map(Box::from);
+        let output = |id: i16, count: u16, meta: u32| ItemStack {
             id,
             count,
-            meta: 0,
-            block_runtime_id: block_runtime_ids.get(&id).copied().unwrap_or(0),
+            meta,
+            block_runtime_id: if meta == 0 { block_runtime_ids.get(&id).copied().unwrap_or(0) } else { 0 },
             data: None,
         };
+        let context = recipe::RecipeContext {
+            item: &item,
+            tag: &tag,
+            output: &output,
+        };
 
-        match recipe::parse_recipes(RECIPES, &resolve, &output) {
+        match recipe::parse_recipes(RECIPES, &context) {
             Ok((recipes, skipped)) => {
                 if skipped > 0 {
                     warn!("skipped {} recipes that use unknown items", skipped);
@@ -361,6 +429,10 @@ impl ItemRegistry {
 
     pub fn max_durability(&self, id: i16) -> Option<i32> {
         self.durability.get(&id).copied()
+    }
+
+    pub fn block_runtime_id(&self, id: i16) -> Option<i32> {
+        self.block_runtime_ids.get(&id).copied()
     }
 
     pub fn is_creative_item(&self, id: i16, meta: u32, block_runtime_id: i32) -> bool {
@@ -485,9 +557,12 @@ mod tests {
         registry.load_items();
         registry.load_components();
         registry.load_creative();
+        registry.load_tags();
         registry.load_recipes();
         registry.load_smelting();
         registry.load_records();
+        registry.load_armor();
+        registry.load_durability();
         registry
     }
 
@@ -613,6 +688,13 @@ mod tests {
         assert_eq!(registry.max_stack_size(id("minecraft:snowball")), 16);
         assert_eq!(registry.max_stack_size(id("minecraft:crossbow")), 1);
         assert_eq!(registry.max_durability(id("minecraft:diamond_pickaxe")), Some(1561));
+        assert_eq!(registry.max_durability(id("minecraft:golden_shovel")), Some(32));
+        assert_eq!(registry.max_durability(id("minecraft:leather_helmet")), Some(55));
+        assert_eq!(registry.max_durability(id("minecraft:netherite_boots")), Some(481));
+        assert_eq!(registry.max_durability(id("minecraft:copper_pickaxe")), Some(190));
+        assert_eq!(registry.max_durability(id("minecraft:flint_and_steel")), Some(64));
+        assert_eq!(registry.max_durability(id("minecraft:iron_spear")), Some(250));
+        assert_eq!(registry.max_durability(id("minecraft:stick")), None);
     }
 
     #[test]
@@ -656,6 +738,31 @@ mod tests {
     }
 
     #[test]
+    fn mixed_planks_craft_sticks_through_the_planks_tag() {
+        let registry = registry();
+        let id = |name: &str| registry.get(name).unwrap();
+        assert!(registry.has_tag(id("minecraft:spruce_planks"), "minecraft:planks"));
+        assert!(!registry.has_tag(id("minecraft:stone"), "minecraft:planks"));
+
+        let plank = |name: &str| ItemStack {
+            id: id(name),
+            count: 1,
+            ..ItemStack::default()
+        };
+        let mut grid = vec![ItemStack::air(); recipe::GRID_SIZE];
+        grid[1] = plank("minecraft:oak_planks");
+        grid[4] = plank("minecraft:spruce_planks");
+        let stick = id("minecraft:stick");
+        assert!(registry.recipes().iter().any(|recipe| recipe.output.id == stick && recipe.output.count == 4 && recipe.matches(&grid)));
+        grid[4] = ItemStack {
+            id: id("minecraft:stone"),
+            count: 1,
+            ..ItemStack::default()
+        };
+        assert!(!registry.recipes().iter().any(|recipe| recipe.output.id == stick && recipe.matches(&grid)));
+    }
+
+    #[test]
     fn creative_items_resolve_by_network_id() {
         let registry = registry();
         let first = &registry.creative.contents[0];
@@ -680,6 +787,9 @@ mod tests {
         assert_eq!(glass.output.id, id("minecraft:glass"));
         assert_ne!(glass.output.block_runtime_id, 0);
         assert_eq!(registry.smelting().fuel(id("minecraft:coal")).map(|fuel| fuel.ticks), Some(1600));
+        assert_eq!(registry.smelting().experience(id("minecraft:iron_ingot")), 0.7);
+        assert_eq!(registry.armor.len(), ARMOR.lines().filter(|line| line.contains("\"slot\"")).count());
+        assert_eq!(registry.smelting().experience(id("minecraft:glass")), 0.1);
         assert_eq!(
             registry.smelting().fuel(id("minecraft:lava_bucket")).and_then(|fuel| fuel.remainder.as_ref()).map(|stack| stack.id),
             Some(id("minecraft:bucket"))

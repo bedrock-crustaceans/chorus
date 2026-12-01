@@ -1,24 +1,45 @@
-use super::component::Component;
-use super::inventory::ContainerChangedMessage;
-use super::table::RedstoneBlocks;
+use crate::Tick;
 use crate::actor::item::spawn_item;
+use crate::block::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::item_stack::ItemStack;
+use crate::level::BlockUpdatedMessage;
 use crate::level::LevelSoundMessage;
 use crate::level::level::Level;
 use crate::player::gamemode::Gamemode;
+use crate::redstone::inventory::ContainerChangedMessage;
+use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
+use crate::world::block_entity::BlockEntitySystems;
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Query, Res, ResMut};
+use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{IVec3, Vec3};
 use nbtx::{Compound, Value};
 
 pub const RECORD_KEY: &str = "RecordItem";
+
+const SOUND_RECORD: &str = "record.play";
+
+pub struct JukeboxPlugin;
+
+impl Plugin for JukeboxPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<BlockUseMessage>()
+            .add_message::<LevelSoundMessage>()
+            .add_message::<ContainerChangedMessage>()
+            .add_message::<BlockEntityChangedMessage>()
+            .add_message::<BlockUpdatedMessage>()
+            .add_systems(Tick, use_jukebox.in_set(GameSet::Actors).after(BlockEntitySystems));
+    }
+}
 
 pub fn record_in(tag: &Compound) -> Option<&str> {
     match tag.get(RECORD_KEY.as_bytes()) {
@@ -57,7 +78,7 @@ fn stored_record(level: &Level, dimension: i32, position: IVec3) -> Option<Strin
 #[allow(clippy::too_many_arguments)]
 pub fn use_jukebox(
     mut uses: MessageReader<BlockUseMessage>,
-    blocks: Res<RedstoneBlocks>,
+    blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     mut level: ResMut<Level>,
     mut players: Query<(&mut PlayerInventory, &Gamemode)>,
@@ -71,7 +92,7 @@ pub fn use_jukebox(
         let (dimension, position) = (message.dimension, message.position);
         let is_jukebox = level
             .get_block(dimension, position.x, position.y, position.z, 0)
-            .is_some_and(|block| matches!(blocks.component(block), Some(Component::Jukebox)));
+            .is_some_and(|block| blocks.component::<RedstoneComponent>(block).is_some_and(|component| component.device == RedstoneDevice::Jukebox));
         if !is_jukebox {
             continue;
         }
@@ -89,7 +110,7 @@ pub fn use_jukebox(
                 spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), center + Vec3::Y * 0.5, dimension);
             }
         } else if let Ok((mut inventory, gamemode)) = players.get_mut(message.entity) {
-            let Some(name) = items.identifier(inventory.held_item().id).filter(|name| blocks.record_signal(name).is_some()).map(str::to_owned) else {
+            let Some(name) = items.identifier(inventory.held_item().id).filter(|name| items.record_signal(name).is_some()).map(str::to_owned) else {
                 continue;
             };
             level.set_block_entity(dimension, position.x, position.y, position.z, jukebox_tag(position, Some(&name)));
@@ -98,7 +119,7 @@ pub fn use_jukebox(
             }
             sounds.write(LevelSoundMessage {
                 dimension_id: dimension,
-                name: super::sound::RECORD,
+                name: SOUND_RECORD,
                 position: center,
                 data: 0,
             });

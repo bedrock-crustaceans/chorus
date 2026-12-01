@@ -13,11 +13,15 @@ pub struct DimensionDefinition {
     pub height: i32,
     #[serde(default)]
     pub ultrawarm: bool,
-    #[serde(default = "respawns_via_bed")]
+    #[serde(default = "enabled")]
     pub bed_respawn: bool,
+    #[serde(default = "enabled")]
+    pub sky_light: bool,
+    #[serde(default = "enabled")]
+    pub day_night: bool,
 }
 
-const fn respawns_via_bed() -> bool {
+const fn enabled() -> bool {
     true
 }
 
@@ -34,16 +38,28 @@ impl std::error::Error for DefinitionError {}
 
 impl DimensionDefinition {
     pub const OVERWORLD: Self = Self::new(-64, 384);
-    pub const NETHER: Self = Self::new(0, 128).ultrawarm().no_bed_respawn();
-    pub const END: Self = Self::new(0, 256).no_bed_respawn();
+    pub const NETHER: Self = Self::new(0, 128).ultrawarm().no_bed_respawn().no_sky_light();
+    pub const END: Self = Self::new(0, 256).no_bed_respawn().always_noon();
 
     pub const fn new(min_y: i32, height: i32) -> Self {
         Self {
             min_y,
             height,
             ultrawarm: false,
-            bed_respawn: respawns_via_bed(),
+            bed_respawn: enabled(),
+            sky_light: enabled(),
+            day_night: enabled(),
         }
+    }
+
+    pub const fn always_noon(mut self) -> Self {
+        self.day_night = false;
+        self
+    }
+
+    pub const fn no_sky_light(mut self) -> Self {
+        self.sky_light = false;
+        self
     }
 
     pub const fn no_bed_respawn(mut self) -> Self {

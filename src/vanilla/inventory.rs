@@ -87,13 +87,13 @@ enum PendingReply {
 #[derive(Resource, Default)]
 pub struct InventoryReplies {
     next_tag: RequestTag,
-    pending: HashMap<RequestTag, PendingReply>,
+    pending: HashMap<RequestTag, (Entity, PendingReply)>,
 }
 
 impl InventoryReplies {
-    fn register(&mut self, reply: PendingReply) -> RequestTag {
+    fn register(&mut self, entity: Entity, reply: PendingReply) -> RequestTag {
         self.next_tag += 1;
-        self.pending.insert(self.next_tag, reply);
+        self.pending.insert(self.next_tag, (entity, reply));
         self.next_tag
     }
 }
@@ -181,7 +181,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                     packet.item.block_runtime_id as i32,
                     &packet.item.user_data_buffer,
                 );
-                let tag = replies.register(PendingReply::SelectSlot { claimed });
+                let tag = replies.register(ev.entity, PendingReply::SelectSlot { claimed });
                 requests.write(InventoryRequestMessage {
                     entity: ev.entity,
                     tag,
@@ -189,7 +189,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                 });
             }
             BedrockProtocol::BlockPickRequestPacket(packet) => {
-                let tag = replies.register(PendingReply::PickBlock);
+                let tag = replies.register(ev.entity, PendingReply::PickBlock);
                 requests.write(InventoryRequestMessage {
                     entity: ev.entity,
                     tag,
@@ -235,10 +235,13 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                         rejected.push(error_response(request.client_request_id));
                         continue;
                     };
-                    let tag = replies.register(PendingReply::Stack {
-                        client_request_id: request.client_request_id,
-                        layout,
-                    });
+                    let tag = replies.register(
+                        ev.entity,
+                        PendingReply::Stack {
+                            client_request_id: request.client_request_id,
+                            layout,
+                        },
+                    );
                     requests.write(InventoryRequestMessage {
                         entity: ev.entity,
                         tag,
@@ -276,7 +279,7 @@ pub fn send_inventory_results(
 ) {
     let mut batches: Vec<(Entity, Vec<ItemStackResponseInfo<BedrockProtocol>>, bool)> = Vec::new();
     for result in reader.read() {
-        let Some(reply) = replies.pending.remove(&result.tag) else {
+        let Some((_, reply)) = replies.pending.remove(&result.tag) else {
             continue;
         };
         let Ok((mut session, inventory, actor, _workbench, window, ender)) = players.get_mut(result.entity) else {
@@ -349,6 +352,9 @@ pub fn send_inventory_results(
                 session.send(packet);
             }
         }
+    }
+    if !replies.pending.is_empty() {
+        replies.pending.retain(|_, (entity, _)| players.contains(*entity));
     }
 }
 

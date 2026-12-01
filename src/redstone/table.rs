@@ -3,6 +3,7 @@ use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
+use crate::block::component::furnace_component::FurnaceComponent;
 use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::inventory_component::InventoryComponent;
 use crate::block::component::moveable_component::{MoveableComponent, Movement};
@@ -54,6 +55,9 @@ pub struct RedstoneBlocks {
     permutations: Arc<PermutationTable>,
     smeltables: FxHashSet<String>,
     fuels: FxHashSet<String>,
+    experience: FxHashMap<String, f32>,
+    durability: FxHashMap<String, i32>,
+    banks_experience: FxHashSet<i32>,
     air: i32,
 }
 
@@ -156,6 +160,9 @@ impl RedstoneBlocks {
             if let Some(moveable) = registry.component::<MoveableComponent>(block_id) {
                 table.mobilities.insert(block_id, *moveable);
             }
+            if registry.component::<FurnaceComponent>(block_id).is_some() {
+                table.banks_experience.insert(block_id);
+            }
         }
         table
     }
@@ -179,6 +186,13 @@ impl RedstoneBlocks {
             }
             if table.fuel(definition.runtime_id).is_some() {
                 self.fuels.insert(definition.identifier.clone());
+            }
+            let experience = table.experience(definition.runtime_id);
+            if experience > 0.0 {
+                self.experience.insert(definition.identifier.clone(), experience);
+            }
+            if let Some(durability) = items.max_durability(definition.runtime_id) {
+                self.durability.insert(definition.identifier.clone(), durability);
             }
         }
     }
@@ -223,6 +237,18 @@ impl RedstoneBlocks {
 
     pub fn is_fuel(&self, name: &str) -> bool {
         self.fuels.contains(name)
+    }
+
+    pub fn max_durability(&self, name: &str) -> Option<i32> {
+        self.durability.get(name).copied()
+    }
+
+    pub fn smelting_experience(&self, name: &str) -> f32 {
+        self.experience.get(name).copied().unwrap_or(0.0)
+    }
+
+    pub fn banks_experience(&self, block_id: i32) -> bool {
+        self.banks_experience.contains(&block_id)
     }
 
     pub fn instrument(&self, block_id: i32) -> i32 {

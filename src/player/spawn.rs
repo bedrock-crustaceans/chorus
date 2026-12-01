@@ -65,6 +65,11 @@ pub fn respawn_target(spawn: Option<&SpawnPoint>, level: &Level, registry: &Bloc
             feet: spawn.feet(),
             bed_missing: false,
         },
+        Some(spawn) if level.has_dimension(spawn.dimension) && level.get_block(spawn.dimension, spawn.position.x, spawn.position.y, spawn.position.z, 0).is_none() => RespawnTarget {
+            dimension: spawn.dimension,
+            feet: spawn.feet() + Vec3::Y,
+            bed_missing: false,
+        },
         Some(spawn) if level.has_dimension(spawn.dimension) => match bed_spawn_feet(level, registry, spawn.dimension, spawn.position) {
             Some(feet) => RespawnTarget {
                 dimension: spawn.dimension,
@@ -74,5 +79,35 @@ pub fn respawn_target(spawn: Option<&SpawnPoint>, level: &Level, registry: &Bloc
             None => world(true),
         },
         _ => world(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::level::dimension_type::DimensionType;
+    use crate::level::generator::r#impl::void::VoidGenerator;
+
+    #[test]
+    fn a_bed_in_an_unloaded_chunk_is_kept_as_the_spawn() {
+        let registry = BlockRegistry::new();
+        let mut level = Level::in_memory("bed", 0);
+        level.insert_dimension(
+            DimensionType::Overworld,
+            VoidGenerator {
+                biome: 1,
+                air_id: 0,
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
+        let spawn = SpawnPoint {
+            dimension: 0,
+            position: IVec3::new(5000, 64, 5000),
+            forced: false,
+        };
+        let target = respawn_target(Some(&spawn), &level, &registry);
+        assert!(!target.bed_missing);
+        assert_eq!(target.feet, spawn.feet() + Vec3::Y);
     }
 }

@@ -26,6 +26,8 @@ struct Segment {
     offset: usize,
     size: usize,
     entity: Option<BlockEntityComponent>,
+    banks_experience: bool,
+    banked: f32,
 }
 
 pub struct Contents {
@@ -33,6 +35,9 @@ pub struct Contents {
     access: &'static [SlotAccess],
     slots: Vec<Option<StoredItem>>,
 }
+
+const STORED_EXPERIENCE: &str = "StoredXPInt";
+const EXPERIENCE_HUNDREDTHS: f32 = 100.0;
 
 fn same_kind(first: &StoredItem, second: &StoredItem) -> bool {
     first.name == second.name && first.damage == second.damage && first.block == second.block && first.tag == second.tag
@@ -65,6 +70,8 @@ fn segment_at(level: &Level, blocks: &RedstoneBlocks, dimension: i32, position: 
         offset: 0,
         size: inventory.slots as usize,
         entity: blocks.block_entity(block),
+        banks_experience: blocks.banks_experience(block),
+        banked: 0.0,
     };
     Some((segment, inventory))
 }
@@ -127,6 +134,13 @@ impl Contents {
                 })
                 .collect();
             tag.insert("Items".into(), slots_to_nbt(&stored));
+            if segment.banked > 0.0 {
+                let held = match tag.get(STORED_EXPERIENCE.as_bytes()) {
+                    Some(Value::Int(value)) => *value,
+                    _ => 0,
+                };
+                tag.insert(STORED_EXPERIENCE.into(), Value::Int((held as f32 + segment.banked) as i32));
+            }
             level.set_block_entity(dimension, position.x, position.y, position.z, Value::Compound(tag));
         }
     }
@@ -164,6 +178,14 @@ impl Contents {
         item.damage += 1;
         if item.damage >= durability {
             self.slots[slot] = None;
+        }
+    }
+
+    fn bank_experience(&mut self, slot: usize, hundredths: f32) {
+        if let Some(segment) = self.segments.iter_mut().find(|segment| (segment.offset..segment.offset + segment.size).contains(&slot))
+            && segment.banks_experience
+        {
+            segment.banked += hundredths;
         }
     }
 
@@ -242,7 +264,9 @@ pub fn move_one(level: &mut Level, blocks: &RedstoneBlocks, dimension: i32, from
     let slot = slots
         .into_iter()
         .find(|&slot| source.slots[slot].as_ref().is_some_and(|candidate| target.insert_one(blocks, candidate, entering)))?;
-    source.take_one(slot);
+    if let Some(taken) = source.take_one(slot) {
+        source.bank_experience(slot, blocks.smelting_experience(&taken.name) * EXPERIENCE_HUNDREDTHS);
+    }
     source.write(level, dimension);
     target.write(level, dimension);
     Some(source.positions().chain(target.positions()).collect())
@@ -264,8 +288,11 @@ pub fn sync_active_containers(level: &Level, blocks: &RedstoneBlocks, items: &It
         else {
             continue;
         };
-        if let Some(inventory) = active.inventory_mut(&key) {
+        if let Some(state) = active.state_of_mut(&key)
+            && let Some(inventory) = state.inventory_mut()
+        {
             *inventory = container_from_nbt(nbt, size, items, level);
+            state.sync_from_nbt(nbt);
             active.mark_edited(key, Entity::PLACEHOLDER);
         }
     }
@@ -295,6 +322,8 @@ mod tests {
                 offset: 0,
                 size: slots,
                 entity: None,
+                banks_experience: false,
+                banked: 0.0,
             }],
             access: &[],
             slots: vec![None; slots],

@@ -8,6 +8,7 @@ pub enum InventoryMessage {
     Closed { entity: Entity, container_id: u32 },
     HeldItemChanged { entity: Entity, slot: u8 },
     Dropped { entity: Entity, stack: ItemStack, randomly: bool },
+    ExperienceEarned { entity: Entity, amount: i32 },
 }
 
 #[derive(Message, Clone, Copy, Debug)]

@@ -12,7 +12,6 @@ use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::level::{BlockUpdatedMessage, DimensionId};
 use crate::network::BedrockProtocol;
-use crate::player::chunk_view::ChunkView;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -443,7 +442,6 @@ impl WindowBehavior for TypedWindow {
 #[derive(SystemParam)]
 pub struct UnpairBrokenChestsParams<'w, 's> {
     reader: MessageReader<'w, 's, BlockBreakMessage>,
-    views: Query<'w, 's, &'static ChunkView>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     store: ResMut<'w, ActiveBlockEntities>,
@@ -456,7 +454,6 @@ pub struct UnpairBrokenChestsParams<'w, 's> {
 pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
     let UnpairBrokenChestsParams {
         mut reader,
-        views,
         blocks,
         items,
         mut store,
@@ -469,8 +466,7 @@ pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
         let Some(kind) = ContainerKind::of(&blocks, message.block_id).filter(|kind| kind.pairs()) else {
             continue;
         };
-        let Ok(view) = views.get(message.entity) else { continue };
-        let (dimension, position) = (view.dimension, message.position);
+        let (dimension, position) = (message.dimension, message.position);
         let Some(pair) = broken_pair(&level, &blocks, dimension, kind, position) else { continue };
 
         let broken = BlockEntityKey::new(dimension, position);
@@ -502,13 +498,23 @@ pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
     }
 }
 
+#[cfg(test)]
 fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, placed_block: i32, position: IVec3, facing: &str) -> Option<IVec3> {
-    let neighbour = pair_sides(facing).into_iter().map(|side| position + side).find(|&candidate| {
+    let neighbour = pair_partner(level, blocks, dimension, kind, position, facing)?;
+    pair_with(level, blocks, dimension, placed_block, position, neighbour)?;
+    Some(neighbour)
+}
+
+fn pair_partner(level: &Level, blocks: &BlockRegistry, dimension: i32, kind: ContainerKind, position: IVec3, facing: &str) -> Option<IVec3> {
+    pair_sides(facing).into_iter().map(|side| position + side).find(|&candidate| {
         let same_facing = level
             .get_block(dimension, candidate.x, candidate.y, candidate.z, 0)
             .is_some_and(|block| ContainerKind::of(blocks, block) == Some(kind) && facing_of(blocks, block).as_deref() == Some(facing));
-        same_facing && pair_at(level, dimension, candidate).is_none()
-    })?;
+        same_facing && pair_at(level, dimension, candidate).is_none_or(|own| !valid_partner(level, blocks, dimension, kind, candidate, own))
+    })
+}
+
+fn pair_with(level: &mut Level, blocks: &BlockRegistry, dimension: i32, placed_block: i32, position: IVec3, neighbour: IVec3) -> Option<()> {
     let neighbour_block = level.get_block(dimension, neighbour.x, neighbour.y, neighbour.z, 0)?;
 
     let mut lead_tag = match level.get_block_entity(dimension, neighbour.x, neighbour.y, neighbour.z) {
@@ -520,7 +526,7 @@ fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: i32, kind: Con
     insert_pair(&mut follower_tag, ChestPair { lead: false, partner: neighbour });
     level.set_block_entity(dimension, neighbour.x, neighbour.y, neighbour.z, nbtx::Value::Compound(lead_tag));
     level.set_block_entity(dimension, position.x, position.y, position.z, nbtx::Value::Compound(follower_tag));
-    Some(neighbour)
+    Some(())
 }
 
 pub fn orient_placed_containers(
@@ -547,6 +553,7 @@ pub fn pair_placed_containers(
     players: Query<(&Transform, &DimensionId)>,
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
     mut store: ResMut<ActiveBlockEntities>,
     mut changed: MessageWriter<BlockEntityChangedMessage>,
 ) {
@@ -556,9 +563,24 @@ pub fn pair_placed_containers(
         };
         let Ok((transform, dimension)) = players.get(message.entity) else { continue };
         let (dimension, position) = (dimension.0, message.position);
-        let Some(neighbour) = try_pair(&mut level, &blocks, dimension, kind, message.block_id, position, chest_facing(transform.rotation.y)) else {
+        let Some(placed) = level
+            .get_block(dimension, position.x, position.y, position.z, 0)
+            .filter(|&block| ContainerKind::of(&blocks, block) == Some(kind))
+        else {
             continue;
         };
+        let Some(neighbour) = pair_partner(&level, &blocks, dimension, kind, position, chest_facing(transform.rotation.y)) else {
+            continue;
+        };
+        let neighbour_key = BlockEntityKey::new(dimension, neighbour);
+        if let Some(neighbour_block) = level.get_block(dimension, neighbour.x, neighbour.y, neighbour.z, 0)
+            && let Some(nbt) = store.take_as_nbt(&level, &blocks, &items, neighbour_key, neighbour_block)
+        {
+            level.set_block_entity(dimension, neighbour.x, neighbour.y, neighbour.z, nbt);
+        }
+        if pair_with(&mut level, &blocks, dimension, placed, position, neighbour).is_none() {
+            continue;
+        }
         for position in [neighbour, position] {
             store.take(&BlockEntityKey::new(dimension, position));
             changed.write(BlockEntityChangedMessage { dimension_id: dimension, position });
@@ -830,6 +852,22 @@ mod tests {
             level.set_block_entity(0, position.x, position.y, position.z, nbtx::Value::Compound(tag));
         }
         level
+    }
+
+    #[test]
+    fn a_chest_left_with_a_stale_pair_pairs_again() {
+        let (_, blocks) = registries();
+        let mut level = paired_level(&blocks);
+        let chest = level.get_block(0, FOLLOWER.x, FOLLOWER.y, FOLLOWER.z, 0).unwrap();
+        let air = blocks.get_block_id(crate::block::block_id::AIR).unwrap();
+        assert!(level.dimension_mut(0).unwrap().set_block(FOLLOWER.x, FOLLOWER.y, FOLLOWER.z, 0, air));
+        level.remove_block_entity(0, FOLLOWER.x, FOLLOWER.y, FOLLOWER.z);
+        assert!(level.dimension_mut(0).unwrap().set_block(FOLLOWER.x, FOLLOWER.y, FOLLOWER.z, 0, chest));
+
+        let kind = ContainerKind::of(&blocks, chest).unwrap();
+        let facing = facing_of(&blocks, chest).unwrap();
+        assert_eq!(try_pair(&mut level, &blocks, 0, kind, chest, FOLLOWER, &facing), Some(LEAD));
+        assert_eq!(valid_pair(&level, &blocks, 0, kind, FOLLOWER).map(|pair| pair.partner), Some(LEAD));
     }
 
     #[test]

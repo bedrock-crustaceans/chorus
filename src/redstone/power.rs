@@ -112,7 +112,7 @@ impl<'a> Grid<'a> {
     pub fn inventory_signal(&self, position: IVec3) -> Option<u8> {
         if matches!(self.component(position), Some(Component::Jukebox)) {
             let record = match self.level.get_block_entity(self.dimension, position.x, position.y, position.z) {
-                Some(nbtx::Value::Compound(tag)) => super::jukebox::record_in(tag),
+                Some(nbtx::Value::Compound(tag)) => crate::world::jukebox::record_in(tag),
                 _ => None,
             };
             return Some(record.and_then(|name| self.blocks.record_signal(name)).unwrap_or(0));

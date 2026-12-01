@@ -26,7 +26,7 @@ pub struct Sim {
     pub ejections: Vec<super::engine::Ejection>,
     pub shoves: Vec<super::engine::Shove>,
     pub collections: Vec<super::engine::Collection>,
-    pub ignitions: Vec<super::engine::Ignition>,
+    pub ignitions: Vec<crate::world::tnt::Ignition>,
 }
 
 fn load_surroundings(dimension: &mut crate::level::generator::dimension::Dimension) {
@@ -1171,7 +1171,7 @@ fn powered_tnt_is_removed_and_ignited_once() {
 fn an_explosion_digs_a_crater_bounded_by_its_radius() {
     let sim = Sim::new();
     let center = glam::Vec3::new(8.5, 4.5, 8.5);
-    let reached = super::tnt::reached_blocks(&sim.level, &sim.registry, sim.blocks.air(), 0, center, 4.0);
+    let reached = crate::world::tnt::reached_blocks(&sim.level, &sim.registry, sim.blocks.air(), 0, center, 4.0);
     assert!(reached.contains(&IVec3::new(8, 3, 8)));
     assert!(reached.iter().all(|cell| (cell.as_vec3() + glam::Vec3::splat(0.5)).distance(center) < 4.0 * 1.3 + 1.0));
 }
@@ -1352,6 +1352,13 @@ fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     sim.run(40);
     assert!(sim.count(bucket, "minecraft:iron_ingot") > 0);
     assert_eq!(sim.stored(furnace).iter().filter(|slot| slot.slot < 2).map(|slot| slot.item.count as u32).sum::<u32>(), 128);
+
+    let left = sim.stored(furnace).iter().filter(|slot| slot.slot == 2).map(|slot| slot.item.count as i32).sum::<i32>();
+    let banked = match sim.level.get_block_entity(DIMENSION, furnace.x, furnace.y, furnace.z) {
+        Some(nbtx::Value::Compound(tag)) => tag.get("StoredXPInt".as_bytes()).cloned(),
+        _ => None,
+    };
+    assert_eq!(banked, Some(nbtx::Value::Int((64 - left) * 70)));
 }
 
 #[test]
@@ -1428,7 +1435,7 @@ fn an_extended_arm_collides_with_the_plate_on_the_head_side_and_a_thin_rod_towar
                 level: &sim.level,
                 blocks: &sim.registry,
                 dimension: DIMENSION,
-                air: sim.registry.get_block_id(block_id::AIR),
+                air: Some(sim.registry.air()),
             };
             let mut boxes = Vec::new();
             collision.collision_boxes(origin, &mut |min, max| boxes.push((min - origin.as_vec3(), max - origin.as_vec3())));

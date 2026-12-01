@@ -9,6 +9,7 @@ use crate::network::handler::play::PlayerConnectionMessage;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
+use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -473,7 +474,7 @@ pub fn open_windows(params: OpenWindowsParams) {
     }
 }
 
-type WindowViewer = (Entity, &'static Transform, &'static ChunkView, Has<Dead>, &'static OpenWindow);
+type WindowViewer = (Entity, &'static Transform, &'static ChunkView, Has<Dead>, Option<&'static Gamemode>, &'static OpenWindow);
 
 pub fn close_unreachable_windows(
     players: Query<WindowViewer>,
@@ -485,8 +486,9 @@ pub fn close_unreachable_windows(
     mut forced: MessageWriter<WindowForceClosedMessage>,
     mut inventory_writer: MessageWriter<InventoryMessage>,
 ) {
-    for (entity, transform, view, dead, open) in &players {
-        if is_reachable(&level, &blocks, &windows, transform, view.dimension, dead, entity, open) {
+    for (entity, transform, view, dead, gamemode, open) in &players {
+        let interacts = gamemode.is_none_or(Gamemode::allows_interaction);
+        if interacts && is_reachable(&level, &blocks, &windows, transform, view.dimension, dead, entity, open) {
             continue;
         }
         forced.write(WindowForceClosedMessage {
@@ -882,7 +884,7 @@ mod tests {
         assert!(!reachable(&fixture, &near(), 0, true));
         assert!(!reachable(&fixture, &near(), 1, false));
 
-        let air = fixture.blocks.get_block_id("minecraft:air").unwrap();
+        let air = fixture.blocks.air();
         assert!(fixture.level.dimension_mut(0).unwrap().set_block(SPOT.x, SPOT.y, SPOT.z, 0, air));
         assert!(!reachable(&fixture, &near(), 0, false));
     }

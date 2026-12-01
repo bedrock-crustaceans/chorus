@@ -16,7 +16,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
-use crate::world::tick_area::simulated_chunks;
+use crate::world::tick_area::{SimulatedChunks, simulated_chunks};
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
@@ -49,6 +49,8 @@ pub const BURN_INTERVAL: i64 = 20;
 pub const BURN_SECONDS: u32 = 8;
 pub const BURN_DAMAGE: f32 = 1.0;
 pub const SKY_SCAN_HEIGHT: i32 = 128;
+pub const SPAWN_DARKNESS: u8 = 8;
+pub const THUNDER_SKY_DARKEN: u8 = 10;
 const FLOOR_SEARCH_DEPTH: i32 = 32;
 const VERTICAL_RANGE: (i64, i64) = (-16, 16);
 const EDGE_MARGIN: f32 = 8.0;
@@ -112,10 +114,13 @@ pub fn sky_open(probe: Probe, from: IVec3, height: i32) -> bool {
     true
 }
 
-pub fn hostile_site(probe: Probe, x: i32, z: i32, start_y: i32, night: bool) -> Option<IVec3> {
-    let feet = find_feet(probe, x, z, start_y, FLOOR_SEARCH_DEPTH)?;
-    let dark = night || !sky_open(probe, IVec3::new(x, feet + 2, z), SKY_SCAN_HEIGHT);
-    dark.then_some(IVec3::new(x, feet, z))
+pub fn hostile_site(probe: Probe, brightness: &dyn Fn(IVec3) -> Option<u8>, x: i32, z: i32, start_y: i32, night: bool) -> Option<IVec3> {
+    let feet = IVec3::new(x, find_feet(probe, x, z, start_y, FLOOR_SEARCH_DEPTH)?, z);
+    let dark = match brightness(feet) {
+        Some(brightness) => brightness < SPAWN_DARKNESS,
+        None => night || !sky_open(probe, feet + IVec3::new(0, 2, 0), SKY_SCAN_HEIGHT),
+    };
+    dark.then_some(feet)
 }
 
 pub fn passive_site(probe: Probe, x: i32, z: i32, start_y: i32, depth: i32) -> Option<IVec3> {
@@ -303,8 +308,17 @@ pub fn spawn_hostiles(
         .map(|(transform, ..)| transform.position)
         .collect();
     let range = config.tick_distance.min(config.view_distance).max(0) as f32 * 16.0;
-    let terrain = Terrain::new(&level, &blocks, OVERWORLD, blocks.get_block_id("minecraft:air"));
+    let terrain = Terrain::new(&level, &blocks, OVERWORLD, Some(blocks.air()));
     let probe = |position: IVec3| terrain.cell(position);
+    let thundering = world_state.weather.is_thundering();
+    let brightness = |position: IVec3| {
+        let dimension = level.dimension(OVERWORLD)?;
+        if thundering {
+            dimension.raw_brightness_with_darken(position, THUNDER_SKY_DARKEN)
+        } else {
+            dimension.raw_brightness(position)
+        }
+    };
     let mut spawned: Vec<Vec3> = Vec::new();
 
     for &(dimension, feet, _) in &players {
@@ -321,7 +335,7 @@ pub fn spawn_hostiles(
             let (dx, dz) = ring_offset(&mut rng.0, MIN_PLAYER_DISTANCE, radius);
             let (x, z) = ((feet.x + dx).floor() as i32, (feet.z + dz).floor() as i32);
             let start_y = feet.y as i32 + rng.0.between_ticks(VERTICAL_RANGE) as i32;
-            let Some(site) = hostile_site(&probe, x, z, start_y, night) else {
+            let Some(site) = hostile_site(&probe, &brightness, x, z, start_y, night) else {
                 continue;
             };
             let center = Vec3::new(site.x as f32 + 0.5, site.y as f32, site.z as f32 + 0.5);
@@ -374,7 +388,7 @@ pub fn spawn_passives(
     let players = observers(&views);
     let chunks = simulated_chunks(players.iter().map(|(dimension, _, center)| (*dimension, *center)), distance);
     let day = !is_night(world_state.time);
-    let terrain = Terrain::new(&level, &blocks, OVERWORLD, blocks.get_block_id("minecraft:air"));
+    let terrain = Terrain::new(&level, &blocks, OVERWORLD, Some(blocks.air()));
     let probe = |position: IVec3| terrain.cell(position);
     let mut examined = 0;
     let mut populated: Vec<(i32, i32)> = passives
@@ -394,8 +408,11 @@ pub fn spawn_passives(
             continue;
         };
         examined += 1;
+        if !day || !passive_room(&populated, (chunk_x, chunk_z)) {
+            continue;
+        }
         spawned.0.insert((dimension, (chunk_x, chunk_z)));
-        if !day || !passive_room(&populated, (chunk_x, chunk_z)) || !rng.0.chance(PASSIVE_CHUNK_CHANCE) {
+        if !rng.0.chance(PASSIVE_CHUNK_CHANCE) {
             continue;
         }
         let top = (i32::from(chunk.highest_non_air_sub_chunk_y_relative()) + 1) * 16 + 1;
@@ -426,11 +443,18 @@ pub fn spawn_passives(
 pub fn despawn_distant_hostiles(
     mut clock: Local<i64>,
     mut rng: ResMut<SpawnRng>,
+    world_state: Res<WorldState>,
     views: Query<Observer, ObserverFilter>,
     hostiles: Query<(Entity, &Transform, &DimensionId), Removable>,
     mut commands: Commands,
 ) {
     if !advance(&mut clock, DESPAWN_INTERVAL) {
+        return;
+    }
+    if world_state.difficulty == Difficulty::Peaceful {
+        for (entity, ..) in &hostiles {
+            commands.entity(entity).insert(Despawn);
+        }
         return;
     }
     let players = observers(&views);
@@ -462,6 +486,7 @@ pub fn burn_in_daylight(
     mut requests: MessageWriter<DamageRequest>,
     mut burning_changes: MessageWriter<ActorBurningMessage>,
     burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>)>,
+    simulated: Res<SimulatedChunks>,
     mut commands: Commands,
 ) {
     if !advance(&mut clock, BURN_INTERVAL) {
@@ -469,11 +494,18 @@ pub fn burn_in_daylight(
     }
     let Some(level) = level else { return };
     let daytime = !is_night(world_state.time) && !world_state.weather.is_raining();
-    let air = blocks.get_block_id("minecraft:air");
+    let air = Some(blocks.air());
+    let mut terrains: HashMap<i32, Terrain> = HashMap::new();
     for (entity, transform, dimension, burning) in &burners {
-        let terrain = Terrain::new(&level, &blocks, dimension.0, air);
-        let probe = |position: IVec3| terrain.cell(position);
         let feet = transform.position.floor().as_ivec3();
+        if !simulated.contains(dimension.0, (feet.x >> 4, feet.z >> 4)) {
+            continue;
+        }
+        let terrain = terrains.entry(dimension.0).or_insert_with(|| Terrain::new(&level, &blocks, dimension.0, air));
+        let probe = |position: IVec3| terrain.cell(position);
+        if probe(feet) == Cell::Unloaded {
+            continue;
+        }
         let sunlit = daytime && dimension.0 == OVERWORLD && sky_open(&probe, feet + IVec3::new(0, 2, 0), SKY_SCAN_HEIGHT);
         let in_water = probe(feet) == Cell::Water;
         let step = burn_step(burning.map(|burning| burning.0), sunlit, in_water);
@@ -561,6 +593,20 @@ mod tests {
         assert!((0..1000).all(|_| !should_despawn(DESPAWN_IDLE_DISTANCE - 1.0, &mut rng)));
         let idle = (0..4000).filter(|_| should_despawn(60.0, &mut rng)).count();
         assert!((40..220).contains(&idle), "{idle}");
+    }
+
+    #[test]
+    fn peaceful_removes_every_hostile() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(SpawnRng(AiRng::new(1)));
+        world.insert_resource(WorldState {
+            difficulty: Difficulty::Peaceful,
+            ..WorldState::default()
+        });
+        let zombie = world.spawn((Hostile, Transform::at(Vec3::ZERO), DimensionId(0))).id();
+        world.run_system_once(despawn_distant_hostiles).unwrap();
+        assert!(world.get::<Despawn>(zombie).is_some());
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub fn armor_wear(incoming: f32) -> i32 {
 }
 
 pub fn wears_armor(source: DamageSource) -> bool {
-    matches!(source, DamageSource::Generic | DamageSource::Player(_))
+    matches!(source, DamageSource::Generic | DamageSource::Player(_) | DamageSource::Mob(_))
 }
 
 pub fn held_wear(entity: Entity, inventory: &PlayerInventory, items: &ItemRegistry, amount_for: impl Fn(ToolKind) -> i32) -> Option<ItemWearMessage> {
@@ -88,7 +88,7 @@ pub fn wear_armor(mut dealt: MessageReader<DamageDealtMessage>, players: Query<&
         }
         let Ok(inventory) = players.get(message.entity) else { continue };
         for (slot, stack) in inventory.armor().slots().iter().enumerate() {
-            let protective = items.identifier(stack.id).is_some_and(|identifier| armor_stats(identifier).0 > 0);
+            let protective = armor_stats(&items, stack).0 > 0;
             if !stack.is_empty() && protective && items.max_durability(stack.id).is_some() {
                 writer.write(ItemWearMessage {
                     entity: message.entity,
@@ -169,6 +169,7 @@ mod tests {
     #[test]
     fn only_combat_style_damage_wears_armor() {
         assert!(wears_armor(DamageSource::Generic));
+        assert!(wears_armor(DamageSource::Mob(Entity::PLACEHOLDER)));
         assert!(!wears_armor(DamageSource::Void));
         assert!(!wears_armor(DamageSource::Fall));
         assert!(!wears_armor(DamageSource::Starvation));

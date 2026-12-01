@@ -1,6 +1,6 @@
 use crate::Tick;
 use crate::block::block_id;
-use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::block::component::bed_component::BedComponent;
 use crate::block::state::block_state::BlockState;
 use crate::chat::PlayerTranslatedMessage;
 use crate::entity::components::transform::Transform;
@@ -14,12 +14,12 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead};
 use crate::player::spawn::{SpawnPoint, SpawnPointChangedMessage};
 use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
-use crate::redstone::tnt::ExplosionMessage;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::server_auth::block::{BlockPlaceMessage, placement_free, resync_block};
-use crate::world::behavior::{BlockBehavior, BlockContext, BlockUpdates};
+use crate::world::behavior::{BlockBehaviors, BlockUpdates, NeighborContext};
+use crate::world::tnt::ExplosionMessage;
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -54,9 +54,7 @@ pub struct BedState {
 impl BedState {
     pub fn read(registry: &BlockRegistry, block_id: i32) -> Option<Self> {
         let permutation = registry.get_permutation(block_id)?;
-        if !registry.component::<BlockMechanicComponent>(block_id).is_some_and(|component| component.mechanic == BlockMechanic::Bed) {
-            return None;
-        }
+        registry.component::<BedComponent>(block_id)?;
         let BlockState::Int(direction) = permutation.get_state_value("direction")? else {
             return None;
         };
@@ -190,9 +188,9 @@ pub fn bed_spawn_feet(level: &Level, registry: &BlockRegistry, dimension: i32, p
     Some(cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
 }
 
-fn bed_neighbor_change(context: &mut BlockContext) {
-    let registry = context.registry();
-    let Some(state) = BedState::read(registry, context.block_id) else {
+fn break_without_partner(context: &mut NeighborContext) {
+    let registry = context.registry;
+    let Some(state) = BedState::read(registry, context.block) else {
         return;
     };
     let (foot, head) = state.halves(context.position);
@@ -202,13 +200,16 @@ fn bed_neighbor_change(context: &mut BlockContext) {
         .and_then(|block| BedState::read(registry, block))
         .is_some_and(|other| other.head != state.head && other.direction == state.direction);
     if !intact {
-        let air = context.air_id();
-        context.set_block(context.position, air);
+        context.break_block();
     }
 }
 
-pub fn bed_behavior() -> BlockBehavior {
-    BlockBehavior::default().on_neighbor_change(bed_neighbor_change)
+fn install_hooks(mut behaviors: ResMut<BlockBehaviors>) {
+    install(&mut behaviors);
+}
+
+pub fn install(behaviors: &mut BlockBehaviors) {
+    behaviors.on_neighbor_update(break_without_partner);
 }
 
 pub fn complete_bed_placement(
@@ -233,7 +234,7 @@ pub fn complete_bed_placement(
             occupied: false,
         };
         let head_state = BedState { head: true, ..state };
-        let (Some(foot_id), Some(head_id), Some(air)) = (state.block_id(&registry), head_state.block_id(&registry), registry.get_block_id(block_id::AIR)) else {
+        let (Some(foot_id), Some(head_id), air) = (state.block_id(&registry), head_state.block_id(&registry), registry.air()) else {
             continue;
         };
 
@@ -393,7 +394,7 @@ fn rejection(entity: Entity, error: SleepError) -> PlayerTranslatedMessage {
 }
 
 fn explode_bed(level: &mut Level, registry: &BlockRegistry, dimension: i32, foot: IVec3, head: IVec3, block_writer: &mut MessageWriter<BlockUpdatedMessage>) -> ExplosionMessage {
-    let air = registry.get_block_id(block_id::AIR).unwrap_or_default();
+    let air = registry.air();
     for half in [foot, head] {
         level.set_block(dimension, half.x, half.y, half.z, 0, air, block_writer);
     }
@@ -480,7 +481,9 @@ pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<SleepRequest>()
+        app.init_resource::<BlockBehaviors>()
+            .add_systems(bevy_app::Startup, install_hooks)
+            .add_message::<SleepRequest>()
             .add_message::<SleepStateChangedMessage>()
             .add_message::<ExplosionMessage>()
             .configure_sets(Tick, (BedSet::Update, BedSet::Notify).chain().in_set(GameSet::Actors))
@@ -575,7 +578,7 @@ mod tests {
 
         assert_eq!(explosion.center, Vec3::new(2.5, 4.5, 3.0));
         assert_eq!(explosion.radius, BED_EXPLOSION_POWER);
-        let air = world.resource::<BlockRegistry>().get_block_id(block_id::AIR).unwrap();
+        let air = world.resource::<BlockRegistry>().air();
         for half in [foot, head] {
             assert_eq!(world.resource::<Level>().get_block(0, half.x, half.y, half.z, 0), Some(air));
         }

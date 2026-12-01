@@ -1,7 +1,7 @@
 use crate::core::config::NetworkConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::level::heightmap::{self, SubChunkHeights};
+use crate::level::heightmap::{self, Heights, SubChunkHeights};
 use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
@@ -24,7 +24,7 @@ use bevy_ecs::system::In;
 use chorus_core::schedule::{Budget, Wake};
 use chorus_level::chunk::Chunk;
 use std::any::Any;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use tracing::debug;
 
@@ -254,8 +254,11 @@ pub fn transmit_pending_chunks(
 
 const MAX_SUB_CHUNKS_PER_REQUEST: usize = 256;
 
-fn sub_chunk_height_map(chunk: &Chunk, sub_y: i8) -> (HeightMapDataType, Option<HeightMapData>) {
-    match heightmap::for_sub_chunk(chunk.heights(), chunk.min_y(), sub_y) {
+fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> (HeightMapDataType, Option<HeightMapData>) {
+    let Some(heights) = heights else {
+        return (HeightMapDataType::NoData, None);
+    };
+    match heightmap::for_sub_chunk(heights, min_y, sub_y) {
         SubChunkHeights::TooHigh => (HeightMapDataType::AllTooHigh, None),
         SubChunkHeights::TooLow => (HeightMapDataType::AllTooLow, None),
         SubChunkHeights::Data(values) => {
@@ -305,6 +308,7 @@ pub fn handle_sub_chunk_request(
         };
 
         let mut entries = Vec::with_capacity(packet.sub_chunk_pos_offsets.len().min(MAX_SUB_CHUNKS_PER_REQUEST));
+        let mut column_heights: HashMap<(i32, i32), Option<Heights>> = HashMap::new();
 
         for offset in packet.sub_chunk_pos_offsets.iter().take(MAX_SUB_CHUNKS_PER_REQUEST) {
             let mut height_map = (HeightMapDataType::NoData, None);
@@ -313,7 +317,8 @@ pub fn handle_sub_chunk_request(
                 Some((cx, cy, cz)) => match dim.get_chunk(cx, cz) {
                     None => (SubChunkRequestResult::LevelChunkDoesntExist, None),
                     Some(chunk) => {
-                        height_map = sub_chunk_height_map(chunk, cy);
+                        let heights = column_heights.entry((cx, cz)).or_insert_with(|| dim.light_table().map(|table| heightmap::compute(chunk, table)));
+                        height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), cy);
                         match chunk.get_sub_chunk(cy) {
                             None => (SubChunkRequestResult::IndexOutOfBounds, None),
                             Some(sc) if sc.is_all_air() => (SubChunkRequestResult::SuccessAllAir, None),
@@ -407,6 +412,77 @@ mod tests {
         let payload = shared.as_any().downcast_ref::<VanillaChunkPayload>().expect("a vanilla payload");
         assert_eq!(shared.byte_len(), payload.len());
         assert!(shared.byte_len() > 0);
+    }
+
+    struct Column {
+        blocks: crate::block::block_registry::BlockRegistry,
+        table: crate::level::light::LightTable,
+        chunk: Chunk,
+    }
+
+    impl Column {
+        fn with_ground(top: i32) -> Self {
+            let mut blocks = crate::block::block_registry::BlockRegistry::new();
+            blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+            let table = crate::level::light::LightTable::from_registry(&blocks);
+            let air = blocks.air();
+            let stone = blocks.get_block_id("minecraft:stone").unwrap();
+            let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in -64..top {
+                        chunk.set_block(x, y, z, 0, stone);
+                    }
+                }
+            }
+            Self { blocks, table, chunk }
+        }
+
+        fn set(&mut self, x: u8, y: i32, z: u8, identifier: &str) {
+            let id = self.blocks.get_block_id(identifier).unwrap();
+            self.chunk.set_block(x, y, z, 0, id);
+        }
+
+        fn sub_chunk(&self, sub_y: i8) -> (HeightMapDataType, Option<HeightMapData>) {
+            sub_chunk_height_map(Some(&heightmap::compute(&self.chunk, &self.table)), self.chunk.min_y(), sub_y)
+        }
+    }
+
+    #[test]
+    fn sub_chunk_heightmaps_mark_the_ground_and_the_sub_chunks_above_and_below_it() {
+        let column = Column::with_ground(4);
+        let (kind, data) = column.sub_chunk(0);
+        assert_eq!(kind, HeightMapDataType::HasData);
+        assert!(data.unwrap().runs.iter().flatten().all(|value| *value == 3));
+
+        let (above, data) = column.sub_chunk(1);
+        assert_eq!(above, HeightMapDataType::AllTooLow);
+        assert!(data.is_none());
+
+        let (below, data) = column.sub_chunk(-1);
+        assert_eq!(below, HeightMapDataType::AllTooHigh);
+        assert!(data.is_none());
+
+        let (missing, data) = sub_chunk_height_map(None, -64, 0);
+        assert_eq!(missing, HeightMapDataType::NoData);
+        assert!(data.is_none());
+    }
+
+    #[test]
+    fn sub_chunk_heightmaps_follow_block_edits() {
+        let mut column = Column::with_ground(4);
+        column.set(3, 20, 5, "minecraft:stone");
+        let (kind, data) = column.sub_chunk(1);
+        assert_eq!(kind, HeightMapDataType::HasData);
+        let runs = data.unwrap().runs;
+        assert_eq!(runs[5][3], 4);
+        assert_eq!(runs[5][4], -1);
+        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 15);
+
+        column.set(3, 20, 5, "minecraft:air");
+        column.set(3, 3, 5, "minecraft:air");
+        assert_eq!(column.sub_chunk(1).0, HeightMapDataType::AllTooLow);
+        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 2);
     }
 
     #[test]

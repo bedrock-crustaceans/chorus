@@ -28,7 +28,7 @@ impl MovementStrategy for PredictedMovement {
         let Some((level, blocks)) = environment.world else {
             return;
         };
-        let air = blocks.get_block_id("minecraft:air");
+        let air = Some(blocks.air());
         let config = environment.config;
         let threshold = config.correction_threshold;
         let min_delay = config.min_correction_delay_ticks;

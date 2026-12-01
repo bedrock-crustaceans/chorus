@@ -1,6 +1,5 @@
 use super::vanilla::VANILLA_DEPTHS;
 use super::{DimensionInfo, TickBehavior, TickComponent, TickContext, TickWorld};
-use crate::block_id::AIR;
 use crate::block_registry::BlockRegistry;
 use crate::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch, LiquidType};
 use crate::component::solid_component::SolidComponent;
@@ -248,7 +247,7 @@ impl<'a> Fluids<'a> {
     }
 
     fn air(&self) -> i32 {
-        self.world.registry().get_block_id(AIR).unwrap_or(0)
+        self.world.registry().air()
     }
 
     fn read(&self, pos: IVec3) -> i32 {

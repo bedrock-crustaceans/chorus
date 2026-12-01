@@ -215,17 +215,17 @@ pub fn broadcast_block_updates(mut reader: MessageReader<BlockUpdatedMessage>, m
 
 pub fn translate_block_effects(mut reader: MessageReader<BlockEffectMessage>, mut writer: MessageWriter<LevelEventMessage>) {
     for message in reader.read() {
-        let event = match message.effect {
-            BlockEffect::Destroyed => LevelEvent::ParticlesDestroyBlock,
-            BlockEffect::CrackingStarted => LevelEvent::StartBlockCracking,
-            BlockEffect::CrackingStopped => LevelEvent::StopBlockCracking,
-            BlockEffect::Cracking => LevelEvent::ParticlesCrackBlock,
+        let (event, data) = match message.effect {
+            BlockEffect::Destroyed => (LevelEvent::ParticlesDestroyBlock, message.data),
+            BlockEffect::CrackingStarted => (LevelEvent::StartBlockCracking, message.data),
+            BlockEffect::CrackingStopped => (LevelEvent::StopBlockCracking, message.data),
+            BlockEffect::Cracking { face } => (LevelEvent::ParticlesCrackBlock, message.data | (face << 24)),
         };
         writer.write(LevelEventMessage {
             dimension_id: message.dimension_id,
             event_id: event as i32,
             position: message.position,
-            data: message.data,
+            data,
         });
     }
 }
@@ -275,7 +275,7 @@ mod tests {
         let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8)));
         let blocks = authoritative_blocks(&level, 0, &cells);
         let stone = registry.get_block_id("minecraft:stone").unwrap();
-        let air = registry.get_block_id("minecraft:air").unwrap();
+        let air = registry.air();
         let at = |position: IVec3, layer: usize| {
             blocks
                 .iter()

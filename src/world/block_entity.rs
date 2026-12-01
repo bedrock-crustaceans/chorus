@@ -1,5 +1,6 @@
 use crate::Tick;
 use crate::actor::item::spawn_item;
+use crate::actor::orb::spawn_orbs;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
@@ -7,7 +8,6 @@ use crate::level::BlockUpdatedMessage;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
-use crate::player::chunk_view::ChunkView;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
@@ -16,7 +16,7 @@ use crate::server_auth::block::BlockBreakMessage;
 use crate::server_auth::inventory::Inventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Query, Res, ResMut, Resource, SystemSet};
+use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Res, ResMut, Resource, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::any::Any;
@@ -79,7 +79,7 @@ pub trait BlockEntityBehavior: Send + Sync {
 
     fn create(&self, nbt: Option<&nbtx::Value>, ctx: &BlockEntityContext) -> Box<dyn BlockEntityState>;
 
-    fn nbt_is_active(&self, _nbt: &nbtx::Value) -> bool {
+    fn nbt_is_active(&self, _nbt: &nbtx::Value, _ctx: &BlockEntityContext) -> bool {
         false
     }
 }
@@ -92,6 +92,16 @@ pub trait BlockEntityState: Any + Send + Sync {
     fn to_nbt(&self, ctx: &BlockEntityContext) -> nbtx::Value;
 
     fn drops(&self) -> Vec<ItemStack>;
+
+    fn experience_on_take(&mut self, _items: &ItemRegistry, _slot: usize, _taken: &ItemStack) -> i32 {
+        0
+    }
+
+    fn experience_on_break(&mut self, _items: &ItemRegistry) -> i32 {
+        0
+    }
+
+    fn sync_from_nbt(&mut self, _nbt: &nbtx::Value) {}
 
     fn inventory(&self) -> Option<&Inventory> {
         None
@@ -149,7 +159,7 @@ impl<'a> BlockEntityEnv<'a> {
             let behavior = env.behaviors.get(env.blocks.component::<BlockEntityComponent>(block)?.id)?;
             let wanted = match behavior.activation() {
                 Activation::Always => true,
-                Activation::WhileActive => behavior.nbt_is_active(&entity.data),
+                Activation::WhileActive => behavior.nbt_is_active(&entity.data, &context(env.blocks, env.items, env.level, key, block)),
             };
             wanted.then_some(key)
         })
@@ -214,6 +224,10 @@ impl ActiveBlockEntities {
 
     pub fn state_of(&self, key: &BlockEntityKey) -> Option<&dyn BlockEntityState> {
         self.entries.get(key).map(|entry| &*entry.state)
+    }
+
+    pub fn state_of_mut(&mut self, key: &BlockEntityKey) -> Option<&mut dyn BlockEntityState> {
+        self.entries.get_mut(key).map(|entry| &mut *entry.state)
     }
 
     pub fn inventory(&self, key: &BlockEntityKey) -> Option<&Inventory> {
@@ -326,6 +340,25 @@ pub fn track_chunks(store: &mut ActiveBlockEntities, env: BlockEntityEnv) {
     }
 }
 
+pub fn persist_leaving(store: &ActiveBlockEntities, level: &mut Level, blocks: &BlockRegistry, items: &ItemRegistry, dimension: i32, leaving: impl Fn(i32, i32) -> bool) {
+    let mut written = Vec::new();
+    for (key, entry) in &store.entries {
+        let (chunk_x, chunk_z) = (key.position.x >> 4, key.position.z >> 4);
+        if key.dimension != dimension || !leaving(chunk_x, chunk_z) {
+            continue;
+        }
+        let block_id = level
+            .get_block(key.dimension, key.position.x, key.position.y, key.position.z, 0)
+            .filter(|block| blocks.component::<BlockEntityComponent>(*block).is_some_and(|component| component.id == entry.id));
+        if let Some(block_id) = block_id {
+            written.push((*key, entry.state.to_nbt(&context(blocks, items, level, *key, block_id))));
+        }
+    }
+    for (key, nbt) in written {
+        level.set_block_entity(key.dimension, key.position.x, key.position.y, key.position.z, nbt);
+    }
+}
+
 pub fn tick_entries(
     store: &mut ActiveBlockEntities,
     level: &mut Level,
@@ -426,7 +459,6 @@ pub fn tick_block_entities(
 #[derive(SystemParam)]
 pub struct DropBrokenBlockEntitiesParams<'w, 's> {
     reader: MessageReader<'w, 's, BlockBreakMessage>,
-    views: Query<'w, 's, &'static ChunkView>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     behaviors: Res<'w, BlockEntityBehaviors>,
@@ -439,7 +471,6 @@ pub struct DropBrokenBlockEntitiesParams<'w, 's> {
 pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
     let DropBrokenBlockEntitiesParams {
         mut reader,
-        views,
         blocks,
         items,
         behaviors,
@@ -455,10 +486,9 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
         if behaviors.get(id).is_none() {
             continue;
         }
-        let Ok(view) = views.get(message.entity) else { continue };
-        let key = BlockEntityKey::new(view.dimension, message.position);
+        let key = BlockEntityKey::new(message.dimension, message.position);
 
-        let state = match store.entries.remove(&key) {
+        let mut state = match store.entries.remove(&key) {
             Some(entry) => Some(entry.state),
             None => {
                 let env = BlockEntityEnv {
@@ -474,9 +504,11 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
         store.edited.retain(|(edited, _)| *edited != key);
         level.remove_block_entity(key.dimension, key.position.x, key.position.y, key.position.z);
 
+        let experience = state.as_mut().map_or(0, |state| state.experience_on_break(&items));
         for stack in state.iter().flat_map(|state| state.drops()) {
             spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), key.position.as_vec3() + Vec3::splat(0.5), key.dimension);
         }
+        spawn_orbs(&mut commands, &mut server_state, experience, key.position.as_vec3(), key.dimension);
     }
 }
 
@@ -542,7 +574,7 @@ mod tests {
             })
         }
 
-        fn nbt_is_active(&self, nbt: &nbtx::Value) -> bool {
+        fn nbt_is_active(&self, nbt: &nbtx::Value, _ctx: &BlockEntityContext) -> bool {
             matches!(nbt, nbtx::Value::Compound(tag) if int_of(tag, MARKER).is_some_and(|ticks| (ticks as u32) < self.lifetime))
         }
     }
@@ -735,6 +767,28 @@ mod tests {
     }
 
     #[test]
+    fn active_state_is_written_for_chunks_that_are_about_to_unload() {
+        let mut fixture = Fixture::new(Activation::Always, 100, None);
+        let position = IVec3::new(4, 10, 4);
+        fixture.place(position, 0);
+        fixture.track();
+        for _ in 0..3 {
+            fixture.tick();
+        }
+        let furnace = fixture.blocks.get_block_id("minecraft:furnace").unwrap();
+        let stale = fixture.blocks.component::<BlockEntityComponent>(furnace).unwrap().base_tag(position.x, position.y, position.z);
+        fixture
+            .level
+            .dimension_mut(0)
+            .unwrap()
+            .set_block_entity(position.x, position.y, position.z, nbtx::Value::Compound(stale));
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, 0, |x, z| (x, z) == (1, 1));
+        assert_eq!(fixture.stored_ticks(position), None);
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, 0, |x, z| (x, z) == (0, 0));
+        assert_eq!(fixture.stored_ticks(position), Some(3));
+    }
+
+    #[test]
     fn edits_mark_the_entity_dirty_and_are_reported_once() {
         let mut fixture = Fixture::new(Activation::Always, 100, None);
         let position = IVec3::new(4, 10, 4);
@@ -768,7 +822,7 @@ mod tests {
         let position = IVec3::new(4, 10, 4);
         fixture.place(position, 0);
         fixture.track();
-        let air = fixture.blocks.get_block_id("minecraft:air").unwrap();
+        let air = fixture.blocks.air();
         fixture.level.dimension_mut(0).unwrap().set_block(position.x, position.y, position.z, 0, air);
         fixture.tick();
         assert!(fixture.store.is_empty());

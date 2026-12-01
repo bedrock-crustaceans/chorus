@@ -1,7 +1,7 @@
 use crate::Tick;
-use crate::block::block_id;
-use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
-use crate::block::tick::vanilla::liquid as vanilla_liquid;
+use crate::block::component::bucket_component::BucketComponent;
+use crate::block::component::fluid_component::FluidComponent;
+use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -15,13 +15,13 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
 use crate::server_auth::block::is_replaceable;
-use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockBreakMessage, BlockPlaceMessage, placement_free, resync_block};
+use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockPlaceMessage, placement_free, resync_block};
 use crate::server_auth::interaction::InteractionRules;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut};
+use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec2, Vec3};
@@ -30,22 +30,63 @@ use std::collections::HashSet;
 pub const BUCKET_REACH: f32 = 5.0;
 const RAY_STEP: f32 = 0.05;
 
-const EMPTY_BUCKET: &str = "minecraft:bucket";
-const WATER_BUCKET: &str = "minecraft:water_bucket";
-const LAVA_BUCKET: &str = "minecraft:lava_bucket";
+const EVAPORATE_SOUND: &str = "fizz";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FluidKind {
-    Water,
-    Lava,
+#[derive(Clone, Copy, Debug)]
+pub struct BucketFluid {
+    pub liquid: LiquidType,
+    pub source: i32,
+    pub empty_item: i16,
+    pub full_item: i16,
+    pub rules: BucketComponent,
 }
 
-impl FluidKind {
-    const fn source_identifier(self) -> &'static str {
-        match self {
-            Self::Water => block_id::WATER,
-            Self::Lava => block_id::LAVA,
+#[derive(Resource, Default)]
+pub struct Buckets {
+    fluids: Vec<BucketFluid>,
+}
+
+impl Buckets {
+    pub fn from_registries(blocks: &BlockRegistry, items: &ItemRegistry) -> Self {
+        let mut fluids: Vec<BucketFluid> = Vec::new();
+        for permutation in blocks.permutations() {
+            let Some(source) = blocks.get_block_id(permutation.get_identifier()) else { continue };
+            if fluids.iter().any(|fluid| fluid.source == source) {
+                continue;
+            }
+            let (Some(rules), Some(fluid)) = (blocks.component::<BucketComponent>(source), blocks.component::<FluidComponent>(source)) else {
+                continue;
+            };
+            let (Some(empty_item), Some(full_item)) = (items.get(rules.empty_item), items.get(rules.full_item)) else {
+                continue;
+            };
+            fluids.push(BucketFluid {
+                liquid: fluid.liquid_type,
+                source,
+                empty_item,
+                full_item,
+                rules: *rules,
+            });
         }
+        Self { fluids }
+    }
+
+    pub fn init(blocks: Res<BlockRegistry>, items: Res<ItemRegistry>, mut commands: Commands) {
+        commands.insert_resource(Self::from_registries(&blocks, &items));
+    }
+
+    pub fn fluid(&self, liquid: LiquidType) -> Option<&BucketFluid> {
+        self.fluids.iter().find(|fluid| fluid.liquid == liquid)
+    }
+
+    pub fn held_action(&self, stack: &ItemStack) -> Option<BucketAction> {
+        if stack.is_empty() {
+            return None;
+        }
+        if let Some(fluid) = self.fluids.iter().find(|fluid| fluid.full_item == stack.id) {
+            return Some(BucketAction::Empty(fluid.liquid));
+        }
+        self.fluids.iter().any(|fluid| fluid.empty_item == stack.id).then_some(BucketAction::Fill(None))
     }
 }
 
@@ -53,24 +94,13 @@ impl FluidKind {
 enum Cell {
     Open,
     Solid,
-    Liquid { kind: FluidKind, depth: u8 },
+    Liquid { kind: LiquidType, depth: u8 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BucketAction {
-    Fill(FluidKind),
-    Empty(FluidKind),
-}
-
-impl BucketAction {
-    fn sound(self) -> &'static str {
-        match self {
-            Self::Fill(FluidKind::Water) => "bucket.fill_water",
-            Self::Fill(FluidKind::Lava) => "bucket.fill_lava",
-            Self::Empty(FluidKind::Water) => "bucket.empty_water",
-            Self::Empty(FluidKind::Lava) => "bucket.empty_lava",
-        }
-    }
+    Fill(Option<LiquidType>),
+    Empty(LiquidType),
 }
 
 #[derive(Message, Clone, Debug)]
@@ -79,25 +109,6 @@ pub struct BucketRequest {
     pub dimension: i32,
     pub position: IVec3,
     pub action: BucketAction,
-}
-
-fn full_bucket(kind: FluidKind) -> &'static str {
-    match kind {
-        FluidKind::Water => WATER_BUCKET,
-        FluidKind::Lava => LAVA_BUCKET,
-    }
-}
-
-pub fn held_bucket_action(items: &ItemRegistry, stack: &ItemStack) -> Option<BucketAction> {
-    if stack.is_empty() {
-        return None;
-    }
-    match items.identifier(stack.id)? {
-        EMPTY_BUCKET => Some(BucketAction::Fill(FluidKind::Water)),
-        WATER_BUCKET => Some(BucketAction::Empty(FluidKind::Water)),
-        LAVA_BUCKET => Some(BucketAction::Empty(FluidKind::Lava)),
-        _ => None,
-    }
 }
 
 pub fn look_direction(rotation: Vec2) -> Vec3 {
@@ -124,23 +135,20 @@ fn cell_at(level: &Level, registry: &BlockRegistry, dimension: i32, position: IV
         return Cell::Solid;
     };
     if let Some(liquid) = level.dimension(dimension).and_then(|dimension| crate::world::fluid::liquid_at(dimension, registry, position)) {
-        let kind = match liquid.flow.liquid {
-            vanilla_liquid::WATER => Some(FluidKind::Water),
-            vanilla_liquid::LAVA => Some(FluidKind::Lava),
-            _ => None,
+        return Cell::Liquid {
+            kind: liquid.flow.liquid,
+            depth: liquid.depth,
         };
-        if let Some(kind) = kind {
-            return Cell::Liquid { kind, depth: liquid.depth };
-        }
     }
-    let is_plant = registry
-        .component::<BlockMechanicComponent>(block)
-        .is_some_and(|component| component.mechanic == BlockMechanic::SupportedPlant);
-    let is_air = registry.get_permutation(block).is_some_and(|permutation| permutation.get_identifier() == block_id::AIR);
-    if is_air || is_plant || is_replaceable(registry, block) { Cell::Open } else { Cell::Solid }
+    let washed_away = registry.component::<LiquidDetectionComponent>(block).is_some_and(LiquidDetectionComponent::broken_by_any);
+    if block == registry.air() || washed_away || is_replaceable(registry, block) {
+        Cell::Open
+    } else {
+        Cell::Solid
+    }
 }
 
-fn is_source_of(cell: Cell, kind: Option<FluidKind>) -> bool {
+fn is_source_of(cell: Cell, kind: Option<LiquidType>) -> bool {
     matches!(cell, Cell::Liquid { kind: held, depth: 0 } if kind.is_none_or(|kind| held == kind))
 }
 
@@ -168,7 +176,7 @@ pub fn ray_free_cell(level: &Level, registry: &BlockRegistry, dimension: i32, ce
     None
 }
 
-fn can_hold(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3, kind: FluidKind) -> bool {
+fn can_hold(level: &Level, registry: &BlockRegistry, dimension: i32, position: IVec3, kind: LiquidType) -> bool {
     placement_free(level, registry, dimension, position) && !matches!(cell_at(level, registry, dimension, position), Cell::Liquid { kind: held, .. } if held != kind)
 }
 
@@ -180,7 +188,7 @@ pub fn request_bucket_use(
     players: Query<BucketUser>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
+    buckets: Res<Buckets>,
     rules: Res<InteractionRules>,
     mut requests: MessageWriter<BucketRequest>,
 ) {
@@ -205,7 +213,7 @@ pub fn request_bucket_use(
         if dead || !gamemode.allows_editing() {
             continue;
         }
-        let Some(action) = held_bucket_action(&items, inventory.held_item()) else {
+        let Some(action) = buckets.held_action(inventory.held_item()) else {
             continue;
         };
         let dimension = view.dimension;
@@ -226,7 +234,7 @@ pub fn request_bucket_use(
             continue;
         };
         let action = match (action, cell_at(&level, &registry, dimension, position)) {
-            (BucketAction::Fill(_), Cell::Liquid { kind, depth: 0 }) => BucketAction::Fill(kind),
+            (BucketAction::Fill(_), Cell::Liquid { kind, depth: 0 }) if buckets.fluid(kind).is_some() => BucketAction::Fill(Some(kind)),
             (BucketAction::Fill(_), _) => continue,
             (empty, _) => empty,
         };
@@ -234,12 +242,8 @@ pub fn request_bucket_use(
     }
 }
 
-fn stack_of(items: &ItemRegistry, identifier: &str) -> Option<ItemStack> {
-    Some(ItemStack {
-        id: items.get(identifier)?,
-        count: 1,
-        ..ItemStack::default()
-    })
+fn stack_of(id: i16) -> ItemStack {
+    ItemStack { id, count: 1, ..ItemStack::default() }
 }
 
 fn exchange_held(inventory: &mut PlayerInventory, replacement: ItemStack, items: &ItemRegistry) -> bool {
@@ -265,9 +269,9 @@ pub struct ApplyBucketRequestsParams<'w, 's> {
     level: ResMut<'w, Level>,
     registry: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    buckets: Res<'w, Buckets>,
     block_writer: MessageWriter<'w, BlockUpdatedMessage>,
     sound_writer: MessageWriter<'w, LevelSoundMessage>,
-    break_writer: MessageWriter<'w, BlockBreakMessage>,
     place_writer: MessageWriter<'w, BlockPlaceMessage>,
     updates: ResMut<'w, BlockUpdates>,
 }
@@ -279,9 +283,9 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
         mut level,
         registry,
         items,
+        buckets,
         mut block_writer,
         mut sound_writer,
-        mut break_writer,
         mut place_writer,
         mut updates,
     } = params;
@@ -293,22 +297,20 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
         };
         let survival = *gamemode == Gamemode::Survival;
         let current = level.get_block(dimension, position.x, position.y, position.z, 0);
-        let valid = gamemode.allows_editing() && held_bucket_action(&items, inventory.held_item()).is_some_and(|held| same_family(held, request.action));
+        let valid = gamemode.allows_editing() && buckets.held_action(inventory.held_item()).is_some_and(|held| same_family(held, request.action));
         if !valid {
             resync_block(&level, dimension, position, &mut block_writer);
             continue;
         }
 
         match request.action {
-            BucketAction::Fill(kind) => {
+            BucketAction::Fill(None) => resync_block(&level, dimension, position, &mut block_writer),
+            BucketAction::Fill(Some(kind)) => {
                 let is_source = is_source_of(cell_at(&level, &registry, dimension, position), Some(kind));
-                let Some(air) = registry.get_block_id("minecraft:air") else {
+                let (air, Some(fluid)) = (registry.air(), buckets.fluid(kind)) else {
                     continue;
                 };
-                let Some(filled) = stack_of(&items, full_bucket(kind)) else {
-                    continue;
-                };
-                if !is_source || (survival && !exchange_held(&mut inventory, filled, &items)) {
+                if !is_source || (survival && !exchange_held(&mut inventory, stack_of(fluid.full_item), &items)) {
                     resync_block(&level, dimension, position, &mut block_writer);
                     continue;
                 }
@@ -317,25 +319,28 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                 }
                 sound_writer.write(LevelSoundMessage {
                     dimension_id: dimension,
-                    name: request.action.sound(),
+                    name: fluid.rules.fill_sound,
                     position: position.as_vec3() + Vec3::splat(0.5),
                     data: -1,
                 });
-                break_writer.write(BlockBreakMessage {
-                    entity: request.entity,
-                    position,
-                    block_id: current.unwrap_or_default(),
-                });
             }
             BucketAction::Empty(kind) => {
-                let Some(block) = registry.get_block_id(kind.source_identifier()) else {
+                let Some(fluid) = buckets.fluid(kind) else {
                     continue;
                 };
-                let Some(emptied) = stack_of(&items, EMPTY_BUCKET) else {
-                    continue;
-                };
-                if current == Some(block) || !can_hold(&level, &registry, dimension, position, kind) || (survival && !exchange_held(&mut inventory, emptied, &items)) {
+                let block = fluid.source;
+                if current == Some(block) || !can_hold(&level, &registry, dimension, position, kind) || (survival && !exchange_held(&mut inventory, stack_of(fluid.empty_item), &items)) {
                     resync_block(&level, dimension, position, &mut block_writer);
+                    continue;
+                }
+                if fluid.rules.evaporates && level.dimension(dimension).is_some_and(|dimension| dimension.definition().ultrawarm) {
+                    resync_block(&level, dimension, position, &mut block_writer);
+                    sound_writer.write(LevelSoundMessage {
+                        dimension_id: dimension,
+                        name: EVAPORATE_SOUND,
+                        position: position.as_vec3() + Vec3::splat(0.5),
+                        data: -1,
+                    });
                     continue;
                 }
                 if level.set_block(dimension, position.x, position.y, position.z, 0, block, &mut block_writer) {
@@ -343,7 +348,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                 }
                 sound_writer.write(LevelSoundMessage {
                     dimension_id: dimension,
-                    name: request.action.sound(),
+                    name: fluid.rules.empty_sound,
                     position: position.as_vec3() + Vec3::splat(0.5),
                     data: -1,
                 });
@@ -370,13 +375,17 @@ pub struct BucketPlugin;
 
 impl Plugin for BucketPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<BucketRequest>().add_message::<ItemUseMessage>().add_systems(
-            Tick,
-            (request_bucket_use, apply_bucket_requests)
-                .chain()
-                .in_set(GameSet::World)
-                .after(crate::server_auth::block::consume_placed_items),
-        );
+        app.init_resource::<Buckets>()
+            .add_message::<BucketRequest>()
+            .add_message::<ItemUseMessage>()
+            .add_systems(bevy_app::Startup, Buckets::init.after(BlockRegistry::init).after(ItemRegistry::init))
+            .add_systems(
+                Tick,
+                (request_bucket_use, apply_bucket_requests)
+                    .chain()
+                    .in_set(GameSet::World)
+                    .after(crate::server_auth::block::consume_placed_items),
+            );
     }
 }
 
@@ -392,6 +401,30 @@ mod tests {
         assert!((east - Vec3::X).length() < 1e-5);
         let down = look_direction(Vec2::new(90.0, 0.0));
         assert!((down - Vec3::NEG_Y).length() < 1e-5);
+    }
+
+    #[test]
+    fn buckets_come_from_the_fluid_blocks() {
+        use crate::block::tick::vanilla::liquid;
+        use bevy_ecs::prelude::World;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+        let buckets = Buckets::from_registries(&blocks, &items);
+        let id = |name: &str| items.get(name).unwrap();
+        let held = |name: &str| buckets.held_action(&stack_of(id(name)));
+
+        assert_eq!(held("minecraft:bucket"), Some(BucketAction::Fill(None)));
+        assert_eq!(held("minecraft:water_bucket"), Some(BucketAction::Empty(liquid::WATER)));
+        assert_eq!(held("minecraft:lava_bucket"), Some(BucketAction::Empty(liquid::LAVA)));
+        assert_eq!(held("minecraft:stone"), None);
+        let water = buckets.fluid(liquid::WATER).unwrap();
+        assert_eq!(water.source, blocks.get_block_id("minecraft:water").unwrap());
+        assert!(water.rules.evaporates && !buckets.fluid(liquid::LAVA).unwrap().rules.evaporates);
     }
 
     #[test]

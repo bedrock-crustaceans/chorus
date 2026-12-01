@@ -35,7 +35,12 @@ impl MovementStrategy for ReportedMovement {
                     .review
                     .review(&mut subject.pending, limits, subject.transform.position, position, environment.tick, flight, allowance);
                 match review {
-                    MoveReview::AwaitingTeleport => continue,
+                    MoveReview::AwaitingTeleport => {
+                        if subject.pending.take_resend() {
+                            outputs.teleports.write(resync(subject.entity, &subject.transform, &mut subject.pending));
+                        }
+                        continue;
+                    }
                     MoveReview::Verdict(MoveVerdict::Accepted) => {}
                     MoveReview::Verdict(verdict) => {
                         debug!("rejecting movement from {}: {} to {}", subject.identity.name(), subject.transform.position, position);
@@ -48,6 +53,9 @@ impl MovementStrategy for ReportedMovement {
                     }
                 }
             } else if !subject.pending.accepts(position) {
+                if subject.pending.take_resend() {
+                    outputs.teleports.write(resync(subject.entity, &subject.transform, &mut subject.pending));
+                }
                 continue;
             }
 

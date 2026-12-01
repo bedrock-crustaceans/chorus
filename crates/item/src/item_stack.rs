@@ -3,8 +3,6 @@ use bedrock::protocol::ProtoVersionTypes;
 use bedrock::protocol::v2168::types::{NetworkItemStackDescriptor, NetworkItemStackDescriptorV2};
 use chorus_core::protocol::BedrockProtocol;
 
-/// Item user data with nothing in it: no NBT (an i16 of 0), then empty can place on and can
-/// destroy lists (two i32 counts). An empty buffer is not valid, clients run off its end.
 const EMPTY_USER_DATA: [u8; 10] = [0; 10];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -12,7 +10,6 @@ pub struct ItemStack {
     pub id: i16,
     pub count: u16,
     pub meta: u32,
-    /// Only set for items that place a block, 0 means the item is not a block.
     pub block_runtime_id: i32,
     pub data: Option<Box<ItemData>>,
 }
@@ -45,19 +42,16 @@ impl ItemStack {
         self.data.as_ref().map_or(0, |data| data.enchantment_level(id))
     }
 
-    /// Edits the user data and drops it again when nothing is left in it.
     pub fn edit_data(&mut self, edit: impl FnOnce(&mut ItemData)) {
         let mut data = self.data.take().map(|data| *data).unwrap_or_default();
         edit(&mut data);
         self.data = (!data.is_empty()).then(|| Box::new(data));
     }
 
-    /// Compares the item type only, ignoring user data and how many are stacked.
     pub fn is_same_kind(&self, other: &Self) -> bool {
         self.id == other.id && self.meta == other.meta && self.block_runtime_id == other.block_runtime_id
     }
 
-    /// Compares the item type and its user data, so stacks of different sizes still match.
     pub fn is_same(&self, other: &Self) -> bool {
         self.is_same_kind(other) && self.data == other.data
     }
@@ -77,7 +71,6 @@ impl ItemStack {
         self.data.as_ref().map_or_else(|| EMPTY_USER_DATA.to_vec(), |data| data.to_user_data())
     }
 
-    /// `net_id` identifies the stack across item stack requests. Empty slots must never carry one.
     pub fn to_descriptor(&self, net_id: Option<i32>) -> <BedrockProtocol as ProtoVersionTypes>::NetworkItemStackDescriptorV2 {
         if self.is_empty() {
             return NetworkItemStackDescriptorV2 {

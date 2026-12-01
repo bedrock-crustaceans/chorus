@@ -5,6 +5,8 @@ use crate::actor::viewers::Viewers;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
+use crate::level::player_data::{HEALTH_ATTRIBUTE, attribute_to_nbt, read_attribute};
+use crate::player::health::Health;
 use crate::registry::command_registry::CommandRegistry;
 use crate::server::ServerState;
 use bevy_ecs::change_detection::DetectChanges;
@@ -256,7 +258,7 @@ fn floats(values: &[f32]) -> nbtx::Value {
 
 fn read_floats<const N: usize>(tag: &nbtx::Compound, key: &str) -> Option<[f32; N]> {
     match tag.get(key.as_bytes()) {
-        Some(nbtx::Value::List(nbtx::ValueList::Float(values))) if values.len() >= N => Some(std::array::from_fn(|index| values[index])),
+        Some(nbtx::Value::List(nbtx::ValueList::Float(values))) if values.len() >= N && values[..N].iter().all(|value| value.is_finite()) => Some(std::array::from_fn(|index| values[index])),
         _ => None,
     }
 }
@@ -298,7 +300,12 @@ pub fn save_actor(world: &World, entity: Entity) -> Option<nbtx::Value> {
     let entity = world.get_entity(entity).ok()?;
     let (identifier, actor, transform) = (entity.get::<ActorIdentifier>()?, entity.get::<ActorId>()?, entity.get::<Transform>()?);
     let on_ground = entity.get::<Physics>().is_some_and(|physics| physics.on_ground);
-    Some(nbtx::Value::Compound(base_tag(identifier.0, actor, transform, on_ground, 0.0)))
+    let mut tag = base_tag(identifier.0, actor, transform, on_ground, 0.0);
+    if let Some(health) = entity.get::<Health>() {
+        let attributes = vec![attribute_to_nbt(HEALTH_ATTRIBUTE, health.current(), health.max())];
+        tag.insert("Attributes".into(), nbtx::Value::List(nbtx::ValueList::Compound(attributes)));
+    }
+    Some(nbtx::Value::Compound(tag))
 }
 
 pub fn load_actor(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option<Entity> {
@@ -306,7 +313,13 @@ pub fn load_actor(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Optio
     let Some(nbtx::Value::String(identifier)) = tag.get("identifier".as_bytes()) else { return None };
     let kind = *world.resource::<ActorRegistry>().get(&identifier.to_string())?;
     let context = read_spawn_context(world, tag, dimension, 0.0)?;
-    Some(kind.spawn_in_world(world, context))
+    let entity = kind.spawn_in_world(world, context);
+    if let Some(current) = read_attribute(tag, HEALTH_ATTRIBUTE)
+        && let Some(mut health) = world.get_mut::<Health>(entity)
+    {
+        health.set_current(current);
+    }
+    Some(entity)
 }
 
 #[cfg(test)]
@@ -329,6 +342,17 @@ mod tests {
         assert_eq!(previous.width, 1.0);
         assert_eq!(kinds.len(), 1);
         assert_eq!(kinds.get("test:thing").map(|kind| kind.width), Some(3.0));
+    }
+
+    #[test]
+    fn non_finite_floats_are_not_read() {
+        let mut tag = nbtx::Compound::new();
+        tag.insert("Pos".into(), floats(&[1.0, f32::NAN, 3.0]));
+        tag.insert("Motion".into(), floats(&[0.0, f32::INFINITY, 0.0]));
+        tag.insert("Rotation".into(), floats(&[90.0, 10.0]));
+        assert_eq!(read_floats::<3>(&tag, "Pos"), None);
+        assert_eq!(read_floats::<3>(&tag, "Motion"), None);
+        assert_eq!(read_floats::<2>(&tag, "Rotation"), Some([90.0, 10.0]));
     }
 
     #[test]

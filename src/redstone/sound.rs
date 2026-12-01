@@ -17,4 +17,3 @@ pub const BULB_OFF: &str = "copper_bulb.turn_off";
 pub const DISPENSER_LAUNCH: &str = "dispenser.launch";
 pub const DISPENSER_FAIL: &str = "dispenser.fail";
 pub const BELL: &str = "bell.hit";
-pub const RECORD: &str = "record.play";

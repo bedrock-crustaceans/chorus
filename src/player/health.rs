@@ -175,6 +175,12 @@ impl Health {
         health
     }
 
+    pub fn set_current(&mut self, current: f32) {
+        if current.is_finite() && current > 0.0 {
+            self.current = current.min(self.max);
+        }
+    }
+
     pub fn current(&self) -> f32 {
         self.current
     }

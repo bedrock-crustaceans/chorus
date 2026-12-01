@@ -13,9 +13,10 @@ use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server_auth::interaction::InteractionRules;
+use crate::server_auth::inventory::Inventory;
 use crate::server_auth::inventory::container::EnderChest;
 use crate::world::block_entity::ActiveBlockEntities;
-use crate::world::window::{OpenWindow, WindowBehaviors, commit_window_inventory, note_edit, window_inventory};
+use crate::world::window::{OpenWindow, WindowBehaviors, WindowSource, commit_window_inventory, note_edit, window_inventory};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Has, Mut, Query, Res, ResMut, SystemSet};
 use bevy_ecs::system::SystemParam;
@@ -125,7 +126,7 @@ fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, view: &ChunkV
         debug!("pick block at {:?} refused: chunk not loaded", position);
         return InventoryOutcome::Rejected;
     };
-    if Some(block_id) == blocks.get_block_id("minecraft:air") {
+    if block_id == blocks.air() {
         debug!("pick block at {:?} refused: air", position);
         return InventoryOutcome::Rejected;
     }
@@ -160,7 +161,7 @@ fn apply_stack(
 ) -> InventoryOutcome {
     let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
     let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, slot, stack));
-    let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && items.identifier(stack.id).is_some_and(|identifier| armor_slot(identifier) == Some(slot));
+    let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
     let rules = RequestRules {
         creative: gamemode == Gamemode::Creative,
         can_drop: gamemode.allows_interaction(),
@@ -169,6 +170,7 @@ fn apply_stack(
         armor_accepts: Some(&armor_accepts),
     };
     let mut open_inventory = window.and_then(|window| window_inventory(&window.source, block_entities, ender.as_deref().map(|chest| &chest.0)));
+    let before = open_inventory.clone();
 
     let applied = match apply_with_open(inventory, open_inventory.as_mut(), actions, &rules) {
         Ok(applied) => applied,
@@ -195,10 +197,35 @@ fn apply_stack(
     if applied.touched.iter().any(|address| address.container == Container::Open)
         && let (Some(window), Some(edited)) = (window, open_inventory.take())
     {
+        let experience = match (&window.source, &before) {
+            (WindowSource::Block(key), Some(before)) => taken_from(before, &edited, &applied.touched)
+                .filter_map(|(slot, taken)| Some(block_entities.state_of_mut(key)?.experience_on_take(items, slot, &taken)))
+                .sum(),
+            _ => 0,
+        };
         commit_window_inventory(&window.source, block_entities, ender.as_deref_mut().map(|chest| &mut chest.0), edited);
         note_edit(block_entities, &window.source, entity);
+        if experience > 0 {
+            messages.write(InventoryMessage::ExperienceEarned { entity, amount: experience });
+        }
     }
     InventoryOutcome::Applied(applied)
+}
+
+fn taken_from<'a>(before: &'a Inventory, after: &'a Inventory, touched: &'a [SlotAddress]) -> impl Iterator<Item = (usize, ItemStack)> + 'a {
+    touched.iter().filter(|address| address.container == Container::Open).filter_map(|address| {
+        let held = before.get(address.slot).filter(|stack| !stack.is_empty())?;
+        let left = after.get(address.slot).filter(|stack| stack.id == held.id).map_or(0, |stack| stack.count);
+        (left < held.count).then(|| {
+            (
+                address.slot,
+                ItemStack {
+                    count: held.count - left,
+                    ..held.clone()
+                },
+            )
+        })
+    })
 }
 
 #[cfg(test)]

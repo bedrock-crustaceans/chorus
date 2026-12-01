@@ -1,5 +1,6 @@
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
+use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
 use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::loot_component::LootComponent;
 use crate::entity::components::actor_id::ActorId;
@@ -25,7 +26,7 @@ use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, BlockDestroyedMessage, held_tool};
 use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage, PlayerInventory, picked_item};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, With, Without, World};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Mut, Query, Res, ResMut, With, Without, World};
 use glam::{Vec2, Vec3};
 use std::collections::HashSet;
 use std::f32::consts::TAU;
@@ -101,13 +102,14 @@ pub fn load_item(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option
     let nbtx::Value::Compound(tag) = nbt else { return None };
     let nbtx::Value::Compound(item_tag) = tag.get("Item".as_bytes())? else { return None };
     let nbtx::Value::String(name) = item_tag.get("Name".as_bytes())? else { return None };
-    let id = world.resource::<ItemRegistry>().get(&name.to_string())?;
+    let items = world.resource::<ItemRegistry>();
+    let id = items.get(&name.to_string())?;
     let count = match item_tag.get("Count".as_bytes()) {
-        Some(nbtx::Value::Byte(count)) => (*count).max(1) as u16,
+        Some(nbtx::Value::Byte(count)) => ((*count).max(1) as u16).min(items.max_stack_size(id)),
         _ => 1,
     };
     let meta = match item_tag.get("Damage".as_bytes()) {
-        Some(nbtx::Value::Short(damage)) => *damage as u32,
+        Some(nbtx::Value::Short(damage)) => (*damage).max(0) as u32,
         _ => 0,
     };
     let block_runtime_id = match item_tag.get("Block".as_bytes()) {
@@ -141,14 +143,14 @@ pub struct NoBlockDrops;
 
 pub fn spawn_block_drops(
     mut reader: MessageReader<BlockBreakMessage>,
-    players: Query<(&Gamemode, &ChunkView, Has<NoBlockDrops>, &PlayerInventory)>,
+    players: Query<(&Gamemode, Has<NoBlockDrops>, &PlayerInventory)>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Ok((gamemode, view, no_drops, inventory)) = players.get(msg.entity) else { continue };
+        let Ok((gamemode, no_drops, inventory)) = players.get(msg.entity) else { continue };
         if *gamemode == Gamemode::Creative || no_drops {
             continue;
         }
@@ -157,7 +159,7 @@ pub fn spawn_block_drops(
             continue;
         }
         if let Some(stack) = block_drop(&blocks, &items, msg.block_id) {
-            spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), msg.position.as_vec3() + Vec3::splat(0.5), view.dimension);
+            spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), msg.position.as_vec3() + Vec3::splat(0.5), msg.dimension);
         }
     }
 }
@@ -313,6 +315,7 @@ pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), Without<De
 }
 
 type MergeItem<'a> = (Entity, &'a mut ItemEntity, &'a ActorId, &'a Transform, &'a DimensionId);
+type MergingItem<'a> = (Entity, Mut<'a, ItemEntity>, &'a ActorId, &'a Transform, &'a DimensionId);
 
 pub fn merge_item_entities(
     mut items: Query<MergeItem, Without<Despawn>>,
@@ -327,44 +330,51 @@ pub fn merge_item_entities(
     }
     *ticks = 0;
 
-    let (size, reach) = (Physics::item().height, Physics::item().width + MERGE_REACH);
+    let located: Vec<(Entity, Bucket)> = items.iter().map(|(entity, _, _, transform, dimension)| (entity, bucket(dimension.0, transform.position))).collect();
     let mut removed = HashSet::new();
-    let mut pairs = items.iter_combinations_mut();
-    while let Some([first, second]) = pairs.fetch_next() {
-        let ((first_entity, mut first_item, first_actor, first_transform, first_dimension), (second_entity, mut second_item, second_actor, second_transform, second_dimension)) = (first, second);
-        if first_dimension.0 != second_dimension.0 || removed.contains(&first_entity) || removed.contains(&second_entity) {
-            continue;
+    for_each_nearby_pair(&located, |first, second| {
+        if removed.contains(&first) || removed.contains(&second) {
+            return;
         }
-        let (a, b) = (first_transform.position, second_transform.position);
-        if (a.x - b.x).abs() > reach || (a.z - b.z).abs() > reach || (a.y - b.y).abs() >= size || !first_item.stack().is_same(&second_item.stack()) {
-            continue;
+        let Ok([first_item, second_item]) = items.get_many_mut([first, second]) else { return };
+        if let Some(emptied) = merge_pair(first_item, second_item, &registry, &mut changed) {
+            removed.insert(emptied);
+            commands.entity(emptied).insert(Despawn);
         }
+    });
+}
 
-        let first_is_target = first_item.stack().count >= second_item.stack().count;
-        let (target, source, target_entity, target_actor, source_actor, source_entity) = if first_is_target {
-            (&mut *first_item, &mut *second_item, first_entity, first_actor, second_actor, second_entity)
-        } else {
-            (&mut *second_item, &mut *first_item, second_entity, second_actor, first_actor, first_entity)
-        };
-        if target.absorb(source, registry.max_stack_size(target.stack().id)) == 0 {
-            continue;
-        }
-        changed.write(ItemStackChangedMessage {
-            item_entity: target_entity,
-            runtime_id: target_actor.runtime_id,
-            count: target.stack().count,
-        });
-        if source.stack().count == 0 {
-            removed.insert(source_entity);
-            commands.entity(source_entity).insert(Despawn);
-        } else {
-            changed.write(ItemStackChangedMessage {
-                item_entity: source_entity,
-                runtime_id: source_actor.runtime_id,
-                count: source.stack().count,
-            });
-        }
+fn merge_pair(first: MergingItem, second: MergingItem, registry: &ItemRegistry, changed: &mut MessageWriter<ItemStackChangedMessage>) -> Option<Entity> {
+    let ((first_entity, mut first_item, first_actor, first_transform, _), (second_entity, mut second_item, second_actor, second_transform, _)) = (first, second);
+    let (size, reach) = (Physics::item().height, Physics::item().width + MERGE_REACH);
+    let (a, b) = (first_transform.position, second_transform.position);
+    if (a.x - b.x).abs() > reach || (a.z - b.z).abs() > reach || (a.y - b.y).abs() >= size || !first_item.stack().is_same(&second_item.stack()) {
+        return None;
     }
+
+    let first_is_target = first_item.stack().count >= second_item.stack().count;
+    let (target, source, target_entity, target_actor, source_actor, source_entity) = if first_is_target {
+        (&mut *first_item, &mut *second_item, first_entity, first_actor, second_actor, second_entity)
+    } else {
+        (&mut *second_item, &mut *first_item, second_entity, second_actor, first_actor, first_entity)
+    };
+    if target.absorb(source, registry.max_stack_size(target.stack().id)) == 0 {
+        return None;
+    }
+    changed.write(ItemStackChangedMessage {
+        item_entity: target_entity,
+        runtime_id: target_actor.runtime_id,
+        count: target.stack().count,
+    });
+    if source.stack().count == 0 {
+        return Some(source_entity);
+    }
+    changed.write(ItemStackChangedMessage {
+        item_entity: source_entity,
+        runtime_id: source_actor.runtime_id,
+        count: source.stack().count,
+    });
+    None
 }
 
 type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
@@ -379,6 +389,10 @@ pub fn handle_item_pickup(
     mut inventory_changed: MessageWriter<InventoryChangedMessage>,
     mut commands: Commands,
 ) {
+    if items.is_empty() {
+        return;
+    }
+    let nearby = buckets(items.iter().map(|(entity, _, _, transform, dimension)| (entity, bucket(dimension.0, transform.position))));
     let mut claimed = HashSet::new();
 
     for (player, mut inventory, player_actor, player_transform, view, gamemode) in &mut players {
@@ -389,8 +403,9 @@ pub fn handle_item_pickup(
         let feet = player_transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
         let mut changed = false;
 
-        for (entity, item, item_actor, item_transform, dimension) in &items {
-            if claimed.contains(&entity) || dimension.0 != view.dimension || !item.can_be_picked_up() || !within_pickup_reach(item_transform.position, feet) {
+        for &entity in around(bucket(view.dimension, feet)).filter_map(|cell| nearby.get(&cell)).flatten() {
+            let Ok((entity, item, item_actor, item_transform, dimension)) = items.get(entity) else { continue };
+            if claimed.contains(&entity) || !item.can_be_picked_up() || !within_pickup_reach(item_transform.position, feet) {
                 continue;
             }
             if !inventory.main_mut().add(item.stack(), registry.max_stack_size(item.stack().id)) {
@@ -488,5 +503,35 @@ mod tests {
         drop(world);
         drop(storage);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    fn dropped(world: &mut World, id: i16, count: u16, position: Vec3, dimension: i32) -> Entity {
+        let stack = ItemStack { id, count, ..ItemStack::default() };
+        world
+            .spawn((ItemEntity::new(stack), ActorId { unique_id: 0, runtime_id: 0 }, Transform::at(position), DimensionId(dimension)))
+            .id()
+    }
+
+    #[test]
+    fn items_merge_across_bucket_edges_but_not_across_dimensions_or_far_away() {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.init_resource::<bevy_ecs::message::Messages<ItemStackChangedMessage>>();
+        let stick = world.resource::<ItemRegistry>().get("minecraft:stick").unwrap();
+        let target = dropped(&mut world, stick, 3, Vec3::new(1.9, 64.0, 0.5), 0);
+        let source = dropped(&mut world, stick, 2, Vec3::new(2.1, 64.0, 0.5), 0);
+        let nether = dropped(&mut world, stick, 1, Vec3::new(2.0, 64.0, 0.5), 1);
+        let far = dropped(&mut world, stick, 1, Vec3::new(10.0, 64.0, 0.5), 0);
+
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(merge_item_entities);
+        for _ in 0..MERGE_INTERVAL_TICKS {
+            schedule.run(&mut world);
+        }
+
+        assert_eq!(world.get::<ItemEntity>(target).unwrap().stack().count, 5);
+        assert!(world.get::<Despawn>(source).is_some());
+        assert!(world.get::<Despawn>(nether).is_none());
+        assert!(world.get::<Despawn>(far).is_none());
     }
 }

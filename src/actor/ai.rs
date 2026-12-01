@@ -1,7 +1,7 @@
 use crate::actor::hostile::{AttackDamage, MobAttackMessage, Target, TargetCandidate};
 use crate::actor::physics::{BlockCollision, Physics};
+use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
-use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::{Difficulty, WorldState};
 use crate::level::{DimensionId, Level};
@@ -13,12 +13,12 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
-use crate::world::tick_area::simulated_chunks;
+use crate::world::tick_area::SimulatedChunks;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec2, Vec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 pub const MAX_GOALS: usize = 5;
@@ -34,6 +34,7 @@ pub const LOOK_CHANCE: f32 = 0.02;
 pub const LOOK_DURATION: (i64, i64) = (40, 100);
 pub const KNOCKBACK_THRESHOLD: f32 = 0.02;
 pub const MAX_TURN_PER_TICK: f32 = 30.0;
+pub const MAX_STEP_DOWN: i32 = 3;
 const WANDER_ATTEMPTS: usize = 4;
 const EYE_HEIGHT: f32 = 1.62;
 
@@ -291,10 +292,14 @@ impl Brain {
     pub fn update(&mut self, goals: &[GoalDef], input: &BrainInput, rng: &mut AiRng) -> Steer {
         self.updates += 1;
         let goals = &goals[..goals.len().min(MAX_GOALS)];
-        let mut order: Vec<usize> = (0..goals.len()).collect();
+        let mut order = [0usize; MAX_GOALS];
+        for (index, slot) in order.iter_mut().enumerate() {
+            *slot = index;
+        }
+        let order = &mut order[..goals.len()];
         order.sort_by_key(|&index| goals[index].priority);
 
-        for index in order {
+        for &index in order.iter() {
             if self.active.is_some_and(|active| goals[index].priority >= goals[active].priority) {
                 break;
             }
@@ -365,7 +370,7 @@ type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
 #[derive(SystemParam)]
 pub struct BrainEnvironment<'w> {
-    config: Res<'w, LevelConfig>,
+    simulated: Res<'w, SimulatedChunks>,
     budget: Res<'w, BrainBudget>,
     level: Option<Res<'w, Level>>,
     blocks: Res<'w, BlockRegistry>,
@@ -377,7 +382,7 @@ pub struct BrainEnvironment<'w> {
 
 pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, Without<Dead>>, mut cursor: Local<usize>) {
     let BrainEnvironment {
-        config,
+        simulated,
         budget,
         level,
         blocks,
@@ -387,12 +392,21 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         mut attacks,
     } = environment;
     let Some(level) = level else { return };
-    let distance = config.tick_distance.min(config.view_distance).max(0);
-    let simulated: HashSet<(i32, (i32, i32))> = simulated_chunks(views.iter().filter_map(|(view, ..)| Some((view.dimension, view.center?))), distance)
-        .into_iter()
+    if simulated.is_empty() {
+        return;
+    }
+    let eligible: Vec<Entity> = mobs
+        .iter()
+        .filter(|(_, _, _, transform, _, dimension, ..)| {
+            let block = transform.position.floor().as_ivec3();
+            level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some()
+                && simulated.contains(dimension.0, (block.x >> 4, block.z >> 4))
+                && transform.velocity.with_y(0.0).length() <= KNOCKBACK_THRESHOLD
+        })
+        .map(|(entity, ..)| entity)
         .collect();
-    let total = mobs.iter().count();
-    if simulated.is_empty() || total == 0 {
+    let total = eligible.len();
+    if total == 0 {
         return;
     }
     let players: Vec<(i32, Vec3)> = views
@@ -409,22 +423,16 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             });
         }
     }
-    let air = blocks.get_block_id("minecraft:air");
+    let air = Some(blocks.air());
     let tick = server.tick();
     let start = *cursor % total;
     *cursor = cursor.wrapping_add(budget.0);
 
-    for (index, (entity, mut brain, goals, mut transform, physics, dimension, mut target, damage)) in mobs.iter_mut().enumerate() {
-        if (index + total - start) % total >= budget.0 {
+    for index in 0..budget.0.min(total) {
+        let Ok((entity, mut brain, goals, mut transform, physics, dimension, mut target, damage)) = mobs.get_mut(eligible[(start + index) % total]) else {
             continue;
-        }
+        };
         let position = transform.position;
-        let block = position.floor().as_ivec3();
-        let chunk = (block.x >> 4, block.z >> 4);
-        let loaded = level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some();
-        if !loaded || !simulated.contains(&(dimension.0, chunk)) || transform.velocity.with_y(0.0).length() > KNOCKBACK_THRESHOLD {
-            continue;
-        }
 
         let collision = BlockCollision {
             level: &level,
@@ -464,7 +472,10 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             let length = offset.length();
             if length > 1e-4 {
                 let direction = offset / length;
-                new_position = collision.walk(physics, position, direction * length.min(steer.walk_speed.unwrap_or(WALK_SPEED)));
+                let stepped = collision.walk(physics, position, direction * length.min(steer.walk_speed.unwrap_or(WALK_SPEED)));
+                if safe_step(&collision, position, stepped) {
+                    new_position = stepped;
+                }
                 brain.moved = (new_position - position).with_y(0.0).length();
                 new_rotation.y = turn_toward(new_rotation.y, yaw_toward(direction));
             }
@@ -481,6 +492,26 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             transform.rotation = new_rotation;
         }
     }
+}
+
+fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
+    let (current, next) = (from.floor().as_ivec3(), to.floor().as_ivec3());
+    if current.x == next.x && current.z == next.z {
+        return true;
+    }
+    let fluid = |cell: IVec3| {
+        collision
+            .level
+            .get_block(collision.dimension, cell.x, cell.y, cell.z, 0)
+            .is_some_and(|id| collision.blocks.component::<FluidComponent>(id).is_some())
+    };
+    if fluid(next) && !fluid(current) {
+        return false;
+    }
+    (1..=MAX_STEP_DOWN + 1).any(|depth| {
+        let below = next - IVec3::Y * depth;
+        collision.collision_box(below).is_some() || fluid(below)
+    })
 }
 
 #[cfg(test)]
@@ -600,5 +631,93 @@ mod tests {
         assert!(yaw_toward(Vec3::Z).abs() < 1e-4);
         assert!((yaw_toward(Vec3::NEG_X) - 90.0).abs() < 1e-4);
         assert!((angle_difference(350.0, 10.0) - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn mobs_do_not_step_off_deep_drops_or_into_liquids() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
+        let air = blocks.air();
+        let water = blocks.get_block_id("minecraft:water").unwrap();
+        let dimension = level.dimension_mut(0).unwrap();
+        for y in 0..=3 {
+            dimension.set_block(9, y, 8, 0, air);
+        }
+        dimension.set_block(8, 4, 9, 0, water);
+        let collision = BlockCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: 0,
+            air: Some(air),
+        };
+        let feet = Vec3::new(8.5, 4.0, 8.5);
+        assert!(safe_step(&collision, feet, Vec3::new(7.5, 4.0, 8.5)));
+        assert!(safe_step(&collision, feet, Vec3::new(8.9, 4.0, 8.5)));
+        assert!(!safe_step(&collision, feet, Vec3::new(9.5, 4.0, 8.5)));
+        assert!(!safe_step(&collision, feet, Vec3::new(8.5, 4.0, 9.5)));
+    }
+
+    #[test]
+    fn mobs_outside_simulated_chunks_do_not_use_the_brain_budget() {
+        use crate::core::config::NetworkLimitsConfig;
+        use crate::network::session::login::LoginConfig;
+        use crate::network::transport::SessionId;
+        use bedrock::network::login::{LoginOptions, NetworkSettings};
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::prelude::World;
+        use bevy_ecs::system::RunSystemOnce;
+        use std::sync::Arc;
+
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let level = crate::server_auth::block::tests::flat_level(&blocks);
+        let mut world = World::new();
+        world.insert_resource(blocks);
+        world.insert_resource(level);
+        world.insert_resource(crate::core::config::LevelConfig::default());
+        world.insert_resource(BrainBudget(1));
+        world.init_resource::<SimulatedChunks>();
+        world.insert_resource(ServerState::new());
+        world.insert_resource(WorldState::default());
+        world.insert_resource(AiRng::new(1));
+        world.init_resource::<Messages<MobAttackMessage>>();
+        let session = Session::new(
+            Entity::PLACEHOLDER,
+            SessionId {
+                transport: "test",
+                key: Arc::from("player"),
+                encryption: false,
+            },
+            LoginConfig {
+                options: LoginOptions::default(),
+                settings: NetworkSettings::default(),
+                encryption: false,
+            },
+            &NetworkLimitsConfig::default(),
+        );
+        world.spawn((
+            session,
+            Player,
+            ChunkView {
+                center: Some((0, 0)),
+                ..ChunkView::default()
+            },
+            Transform::at(Vec3::new(8.5, 6.0, 8.5)),
+            DimensionId(0),
+            Gamemode::Survival,
+        ));
+        let mob = |world: &mut World, position: Vec3| {
+            world
+                .spawn((Brain::default(), Goals(&[]), Transform::at(position), Physics::new(0.9, 0.9, 0.08, 0.98), DimensionId(0)))
+                .id()
+        };
+        world.run_system_once(crate::world::tick_area::update_simulated_chunks).expect("simulated chunks update");
+        mob(&mut world, Vec3::new(4000.5, 4.0, 4.5));
+        let near = mob(&mut world, Vec3::new(4.5, 4.0, 4.5));
+        for _ in 0..4 {
+            world.run_system_once(run_brains).expect("brains run");
+        }
+        assert_eq!(world.get::<Brain>(near).expect("near mob").updates, 4);
     }
 }

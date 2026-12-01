@@ -8,13 +8,12 @@ use super::sound;
 use super::table::RedstoneBlocks;
 use super::tripwire;
 use super::wire;
-use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::item::durability::max_durability;
 use crate::level::level::Level;
 use crate::level::player_data::StoredItem;
 use crate::level::{BlockUpdatedMessage, LevelSoundMessage};
 use crate::world::interaction::BlockUseMessage;
+use crate::world::tnt::Ignition;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::Resource;
 use glam::{IVec3, Vec3};
@@ -42,13 +41,6 @@ pub struct Destroyed {
     pub dimension: i32,
     pub position: IVec3,
     pub block_id: i32,
-}
-
-#[derive(Message, Clone, Copy, Debug, PartialEq)]
-pub struct Ignition {
-    pub dimension: i32,
-    pub position: IVec3,
-    pub explosive: ExplosiveComponent,
 }
 
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -601,7 +593,7 @@ impl<'a> Engine<'a> {
         if !ahead.is_some_and(|block| self.blocks.ignites(block, &name)) {
             return false;
         }
-        match max_durability(&name) {
+        match self.blocks.max_durability(&name) {
             Some(durability) => contents.wear_one(slot, durability as i16),
             None => {
                 contents.take_one(slot);

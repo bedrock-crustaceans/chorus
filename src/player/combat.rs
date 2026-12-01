@@ -44,49 +44,6 @@ const REDUCTION_PER_ENCHANT_PROTECTION: f32 = 0.04;
 const TRIDENT_BONUS: f32 = 8.0;
 const SHARPNESS_PER_LEVEL: f32 = 1.25;
 
-struct ArmorSet {
-    prefix: &'static str,
-    points: [u32; 4],
-    toughness: f32,
-}
-
-const ARMOR_PIECES: [&str; 4] = ["helmet", "chestplate", "leggings", "boots"];
-
-const ARMOR_SETS: [ArmorSet; 6] = [
-    ArmorSet {
-        prefix: "leather_",
-        points: [1, 3, 2, 1],
-        toughness: 0.0,
-    },
-    ArmorSet {
-        prefix: "golden_",
-        points: [2, 5, 3, 1],
-        toughness: 0.0,
-    },
-    ArmorSet {
-        prefix: "chainmail_",
-        points: [2, 5, 4, 1],
-        toughness: 0.0,
-    },
-    ArmorSet {
-        prefix: "iron_",
-        points: [2, 6, 5, 2],
-        toughness: 0.0,
-    },
-    ArmorSet {
-        prefix: "diamond_",
-        points: [3, 8, 6, 3],
-        toughness: 2.0,
-    },
-    ArmorSet {
-        prefix: "netherite_",
-        points: [3, 8, 6, 3],
-        toughness: 3.0,
-    },
-];
-
-const TURTLE_HELMET_POINTS: u32 = 2;
-
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct AttackCooldown(Option<i64>);
 
@@ -139,20 +96,8 @@ pub fn critical_damage(damage: f32, falling: bool) -> f32 {
     if falling { damage * CRITICAL_MULTIPLIER } else { damage }
 }
 
-pub fn armor_stats(identifier: &str) -> (u32, f32) {
-    let Some(name) = identifier.strip_prefix("minecraft:") else {
-        return (0, 0.0);
-    };
-    if name == "turtle_helmet" {
-        return (TURTLE_HELMET_POINTS, 0.0);
-    }
-    for set in &ARMOR_SETS {
-        let Some(piece) = name.strip_prefix(set.prefix) else { continue };
-        if let Some(index) = ARMOR_PIECES.iter().position(|candidate| *candidate == piece) {
-            return (set.points[index], set.toughness);
-        }
-    }
-    (0, 0.0)
+pub fn armor_stats(items: &ItemRegistry, stack: &ItemStack) -> (u32, f32) {
+    items.armor(stack.id).filter(|_| !stack.is_empty()).map_or((0, 0.0), |armor| (armor.points, armor.toughness))
 }
 
 pub fn reduce_for_armor(damage: f32, points: f32, toughness: f32) -> f32 {
@@ -202,18 +147,8 @@ type Attacker = (
 type Knocked = (&'static Transform, Option<&'static mut AuthoritativeMovement>);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static AuthoritativeMovement>, Has<Player>);
 
-pub fn armor_slot(identifier: &str) -> Option<usize> {
-    let name = identifier.strip_prefix("minecraft:")?;
-    if name == "turtle_helmet" {
-        return Some(0);
-    }
-    if name == "elytra" {
-        return Some(1);
-    }
-    ARMOR_SETS
-        .iter()
-        .filter_map(|set| name.strip_prefix(set.prefix))
-        .find_map(|piece| ARMOR_PIECES.iter().position(|candidate| *candidate == piece))
+pub fn armor_slot(items: &ItemRegistry, stack: &ItemStack) -> Option<usize> {
+    items.armor(stack.id).filter(|_| !stack.is_empty()).map(|armor| armor.slot)
 }
 
 pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
@@ -222,9 +157,8 @@ pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32)
         .slots()
         .iter()
         .enumerate()
-        .filter(|(_, stack)| !stack.is_empty())
-        .filter_map(|(slot, stack)| items.identifier(stack.id).filter(|identifier| armor_slot(identifier) == Some(slot)))
-        .map(armor_stats)
+        .filter(|(slot, stack)| armor_slot(items, stack) == Some(*slot))
+        .map(|(_, stack)| armor_stats(items, stack))
         .fold((0.0, 0.0), |(points, toughness), (piece_points, piece_toughness)| {
             (points + piece_points as f32, toughness + piece_toughness)
         })
@@ -419,12 +353,31 @@ mod tests {
         assert_eq!(critical_damage(6.0, false), 6.0);
     }
 
+    fn registry() -> ItemRegistry {
+        use bevy_ecs::prelude::World;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        world.remove_resource::<ItemRegistry>().expect("item registry inserted")
+    }
+
+    fn piece(items: &ItemRegistry, identifier: &str) -> ItemStack {
+        ItemStack {
+            id: items.get(identifier).unwrap_or(0),
+            count: 1,
+            ..ItemStack::default()
+        }
+    }
+
     #[test]
     fn armor_pieces_add_up_to_vanilla_points() {
+        let items = registry();
+        let stats = |identifier: &str| armor_stats(&items, &piece(&items, identifier));
         let set = |prefix: &str| {
-            ARMOR_PIECES
+            ["helmet", "chestplate", "leggings", "boots"]
                 .iter()
-                .map(|piece| armor_stats(&format!("minecraft:{prefix}_{piece}")))
+                .map(|name| stats(&format!("minecraft:{prefix}_{name}")))
                 .fold((0, 0.0), |(points, toughness), (p, t)| (points + p, toughness + t))
         };
         assert_eq!(set("leather"), (7, 0.0));
@@ -433,9 +386,9 @@ mod tests {
         assert_eq!(set("iron"), (15, 0.0));
         assert_eq!(set("diamond"), (20, 8.0));
         assert_eq!(set("netherite"), (20, 12.0));
-        assert_eq!(armor_stats("minecraft:turtle_helmet"), (2, 0.0));
-        assert_eq!(armor_stats("minecraft:iron_sword"), (0, 0.0));
-        assert_eq!(armor_stats("minecraft:elytra"), (0, 0.0));
+        assert_eq!(stats("minecraft:turtle_helmet"), (2, 0.0));
+        assert_eq!(stats("minecraft:iron_sword"), (0, 0.0));
+        assert_eq!(stats("minecraft:elytra"), (0, 0.0));
     }
 
     #[test]
@@ -497,11 +450,15 @@ mod tests {
 
     #[test]
     fn armor_pieces_only_count_in_their_own_slot() {
-        assert_eq!(armor_slot("minecraft:iron_helmet"), Some(0));
-        assert_eq!(armor_slot("minecraft:netherite_chestplate"), Some(1));
-        assert_eq!(armor_slot("minecraft:diamond_leggings"), Some(2));
-        assert_eq!(armor_slot("minecraft:leather_boots"), Some(3));
-        assert_eq!(armor_slot("minecraft:turtle_helmet"), Some(0));
-        assert_eq!(armor_slot("minecraft:stone"), None);
+        let items = registry();
+        let slot = |identifier: &str| armor_slot(&items, &piece(&items, identifier));
+        assert_eq!(slot("minecraft:iron_helmet"), Some(0));
+        assert_eq!(slot("minecraft:netherite_chestplate"), Some(1));
+        assert_eq!(slot("minecraft:diamond_leggings"), Some(2));
+        assert_eq!(slot("minecraft:leather_boots"), Some(3));
+        assert_eq!(slot("minecraft:turtle_helmet"), Some(0));
+        assert_eq!(slot("minecraft:carved_pumpkin"), Some(0));
+        assert_eq!(slot("minecraft:elytra"), Some(1));
+        assert_eq!(slot("minecraft:stone"), None);
     }
 }

@@ -33,6 +33,7 @@ struct TestWorld {
     writes: Vec<IVec3>,
     scheduled: Vec<(IVec3, u64)>,
     dimension: DimensionInfo,
+    brightness: Option<u8>,
 }
 
 impl Default for TestWorld {
@@ -43,6 +44,7 @@ impl Default for TestWorld {
             writes: Vec::new(),
             scheduled: Vec::new(),
             dimension: OVERWORLD,
+            brightness: None,
         }
     }
 }
@@ -94,6 +96,10 @@ impl TickWorld for TestWorld {
     fn schedule(&mut self, pos: IVec3, delay: u64) -> bool {
         self.scheduled.push((pos, delay));
         true
+    }
+
+    fn raw_brightness(&self, _pos: IVec3) -> Option<u8> {
+        self.brightness
     }
 }
 
@@ -274,6 +280,64 @@ fn grass_dies_under_solid_blocks_and_spreads_to_open_dirt() {
     let spread = (0..2000u64).filter(|&seed| {
         let mut world = TestWorld {
             blocks: spreading.blocks.clone(),
+            ..TestWorld::default()
+        };
+        let mut random = seed;
+        behavior.random_tick(&mut TickContext::new(&mut world, &OVERWORLD, SOURCE, grass, &mut random));
+        world.at(SOURCE + IVec3::X) == grass
+    });
+    assert!(spread.count() > 0);
+}
+
+#[test]
+fn grass_survives_dark_water_and_needs_light_to_spread() {
+    let grass = id(block_id::GRASS_BLOCK);
+    let behavior = registry().component::<RandomTickComponent>(grass).unwrap().behavior.clone();
+    let mut world = TestWorld {
+        brightness: Some(3),
+        ..TestWorld::default()
+    };
+    world.blocks.insert(SOURCE, grass);
+    world.blocks.insert(SOURCE + IVec3::Y, water(0));
+    let mut random = 7;
+    behavior.random_tick(&mut TickContext::new(&mut world, &OVERWORLD, SOURCE, grass, &mut random));
+    assert_eq!(world.at(SOURCE), grass);
+
+    let spreads = |brightness: u8| {
+        (0..2000u64).any(|seed| {
+            let mut world = TestWorld {
+                brightness: Some(brightness),
+                ..TestWorld::default()
+            };
+            world.blocks.insert(SOURCE, grass);
+            world.blocks.insert(SOURCE + IVec3::X, id(block_id::DIRT));
+            let mut random = seed;
+            behavior.random_tick(&mut TickContext::new(&mut world, &OVERWORLD, SOURCE, grass, &mut random));
+            world.at(SOURCE + IVec3::X) == grass
+        })
+    };
+    assert!(!spreads(8));
+    assert!(spreads(9));
+}
+
+#[test]
+fn grass_dies_under_liquid_and_spreads_under_plants() {
+    let grass = id(block_id::GRASS_BLOCK);
+    let behavior = registry().component::<RandomTickComponent>(grass).unwrap().behavior.clone();
+    let mut world = TestWorld::default();
+    world.blocks.insert(SOURCE, grass);
+    world.blocks.insert(SOURCE + IVec3::Y, water(0));
+    let mut random = 7;
+    behavior.random_tick(&mut TickContext::new(&mut world, &OVERWORLD, SOURCE, grass, &mut random));
+    assert_eq!(world.at(SOURCE), id(block_id::DIRT));
+
+    let mut covered = TestWorld::default();
+    covered.blocks.insert(SOURCE, grass);
+    covered.blocks.insert(SOURCE + IVec3::X, id(block_id::DIRT));
+    covered.blocks.insert(SOURCE + IVec3::X + IVec3::Y, id(block_id::SHORT_GRASS));
+    let spread = (0..2000u64).filter(|&seed| {
+        let mut world = TestWorld {
+            blocks: covered.blocks.clone(),
             ..TestWorld::default()
         };
         let mut random = seed;

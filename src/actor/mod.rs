@@ -15,6 +15,7 @@ pub mod orb;
 pub mod physics;
 pub mod player;
 pub mod properties;
+pub mod spatial;
 pub mod spawning;
 pub mod storage;
 pub mod viewers;
@@ -61,9 +62,10 @@ impl Plugin for ActorPlugin {
             .add_systems(
                 Tick,
                 (
-                    storage::load_chunk_actors.run_if(storage::has_available_chunks),
-                    storage::save_unloaded_chunk_actors.run_if(storage::has_unloaded_chunks),
+                    storage::chunk_actor_systems(),
                     player::track_joined_players,
+                    item::drop_inventory_on_death,
+                    orb::lose_experience_on_death,
                     crate::player::persistence::save_quitting_players,
                 )
                     .chain()
@@ -76,9 +78,8 @@ impl Plugin for ActorPlugin {
                         item::spawn_block_drops,
                         item::spawn_destroyed_block_drops,
                         item::spawn_player_drops,
-                        item::drop_inventory_on_death,
                         orb::spawn_block_experience,
-                        orb::lose_experience_on_death,
+                        orb::spawn_earned_experience,
                     )
                         .chain(),
                     item::tick_item_entities,

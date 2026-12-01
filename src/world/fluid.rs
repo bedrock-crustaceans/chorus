@@ -5,7 +5,7 @@ use crate::level::generator::dimension::Dimension;
 use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
-use crate::world::behavior::{self, BlockBehaviors, NEIGHBOR_OFFSETS};
+use crate::world::behavior::{self, BlockBehaviors, NEIGHBOR_OFFSETS, NeighborContext};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Res, ResMut};
@@ -16,7 +16,8 @@ pub struct FluidPlugin;
 
 impl Plugin for FluidPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(bevy_app::Startup, install_hooks.after(behavior::init_behaviors))
+        app.init_resource::<BlockBehaviors>()
+            .add_systems(bevy_app::Startup, install_hooks)
             .add_systems(Tick, wake_drained_fluids.in_set(GameSet::Ticks).after(behavior::run_scheduled_ticks));
     }
 }
@@ -26,7 +27,7 @@ fn install_hooks(mut behaviors: ResMut<BlockBehaviors>) {
 }
 
 pub fn install(behaviors: &mut BlockBehaviors) {
-    behaviors.on_neighbor_update(wake_fluid);
+    behaviors.on_neighbor_update(wake_on_neighbor_change);
 }
 
 pub fn liquid_at(dimension: &Dimension, registry: &BlockRegistry, pos: IVec3) -> Option<Liquid> {
@@ -34,10 +35,16 @@ pub fn liquid_at(dimension: &Dimension, registry: &BlockRegistry, pos: IVec3) ->
     liquid_of(registry, block)
 }
 
+fn wake_on_neighbor_change(context: &mut NeighborContext) {
+    let Some(liquid) = liquid_of(context.registry, context.block) else { return };
+    let delay = liquid.flow.speed_in(context.dimension.info()).delay;
+    context.schedule(context.position, delay);
+}
+
 pub fn wake_fluid(dimension: &mut Dimension, registry: &BlockRegistry, pos: IVec3) {
     let Some(liquid) = liquid_at(dimension, registry, pos) else { return };
     let delay = liquid.flow.speed_in(dimension.info()).delay;
-    dimension.schedule_tick(pos, delay);
+    dimension.schedule_block_tick(registry, pos, Some(delay));
 }
 
 pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdatedMessage>, mut level: ResMut<Level>, registry: Res<BlockRegistry>) {

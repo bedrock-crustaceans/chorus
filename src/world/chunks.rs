@@ -4,10 +4,14 @@ use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
 use crate::level::level::Level;
 use crate::player::chunk_view::ChunkView;
+use crate::registry::block_registry::BlockRegistry;
+use crate::registry::item_registry::ItemRegistry;
 use crate::server_auth::block::BlockBreaking;
+use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageWriter};
 use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet};
+use bevy_ecs::system::{Res, SystemParam};
 use bevy_tasks::ComputeTaskPool;
 use chorus_core::schedule::Scheduler;
 use std::any::Any;
@@ -287,11 +291,19 @@ fn inside_regions(regions: &[((i32, i32), i32)], x: i32, z: i32) -> bool {
     regions.iter().any(|&((center_x, center_z), radius)| (x - center_x).pow(2) + (z - center_z).pow(2) <= radius * radius)
 }
 
-pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, mut state: Local<UnloadState>) {
+#[derive(SystemParam)]
+pub struct LeavingBlockEntities<'w> {
+    store: Option<Res<'w, ActiveBlockEntities>>,
+    blocks: Option<Res<'w, BlockRegistry>>,
+    items: Option<Res<'w, ItemRegistry>>,
+}
+
+pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, block_entities: LeavingBlockEntities, mut state: Local<UnloadState>) {
     state.ticks = state.ticks.wrapping_add(1);
     let ticks = state.ticks;
-    for dimension in level.dimensions_mut() {
-        let id = dimension.id();
+    let ids: Vec<i32> = level.dimensions().map(Dimension::id).collect();
+    for id in ids {
+        let Some(dimension) = level.dimension_mut(id) else { continue };
         let tracked = state.dimensions.entry(id).or_default();
 
         let end = dimension.chunk_event_cursor();
@@ -313,11 +325,16 @@ pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>,
             .filter_map(|view| Some((view.center?, view.radius + UNLOAD_MARGIN)))
             .collect();
         if regions != tracked.regions {
-            for &((center_x, center_z), radius) in &tracked.regions {
+            for &((center_x, center_z), radius) in tracked.regions.iter().filter(|region| !regions.contains(region)) {
+                let overlapping: Vec<((i32, i32), i32)> = regions
+                    .iter()
+                    .copied()
+                    .filter(|&((x, z), other)| (x - center_x).abs() <= radius + other && (z - center_z).abs() <= radius + other)
+                    .collect();
                 for dx in -radius..=radius {
                     for dz in -radius..=radius {
                         let position = (center_x + dx, center_z + dz);
-                        if dx * dx + dz * dz <= radius * radius && dimension.get_chunk(position.0, position.1).is_some() && !inside_regions(&regions, position.0, position.1) {
+                        if dx * dx + dz * dz <= radius * radius && !inside_regions(&overlapping, position.0, position.1) && dimension.get_chunk(position.0, position.1).is_some() {
                             tracked.candidates.insert(position);
                         }
                     }
@@ -331,6 +348,19 @@ pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>,
             continue;
         }
         let regions = std::mem::take(&mut tracked.regions);
+        if let LeavingBlockEntities {
+            store: Some(store),
+            blocks: Some(blocks),
+            items: Some(items),
+        } = &block_entities
+        {
+            let candidates = &tracked.candidates;
+            persist_leaving(store, &mut level, blocks, items, id, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
+        }
+        let Some(dimension) = level.dimension_mut(id) else {
+            tracked.regions = regions;
+            continue;
+        };
         let report = dimension.unload_candidates(&mut tracked.candidates, |x, z| inside_regions(&regions, x, z), MAX_SAVES_PER_UNLOAD);
         tracked.regions = regions;
         tracked.backlog = report.remaining > 0;
@@ -566,6 +596,64 @@ mod tests {
         assert_eq!(view.pending.iter().copied().collect::<Vec<_>>(), vec![(2, 0), (3, 0), (4, 0)]);
         assert_eq!(view.requested, HashSet::from([(2, 0)]));
         assert_eq!(view.sent, HashSet::from([(0, 0), (1, 0)]));
+    }
+
+    #[test]
+    fn chunks_unload_once_no_view_keeps_them() {
+        use crate::level::dimension_type::DimensionType;
+        use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
+        use bevy_ecs::world::World;
+
+        let mut level = Level::in_memory("unload_test", 0);
+        let dimension = level.insert_dimension(
+            DimensionType::Overworld,
+            FlatGenerator {
+                layers: vec![FlatLayer { block_id: 1, height: 4 }],
+                biome: 1,
+                air_id: 0,
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
+        let dimension_id = dimension.id();
+        for x in 0..12 {
+            dimension.insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
+        }
+        let mut world = World::new();
+        world.insert_resource(level);
+        let view = world
+            .spawn(ChunkView {
+                dimension: dimension_id,
+                radius: 1,
+                center: Some((0, 0)),
+                ..Default::default()
+            })
+            .id();
+        let system = world.register_system(unload_distant_chunks);
+        let loaded = |world: &World| -> Vec<i32> {
+            let mut loaded: Vec<i32> = world.resource::<Level>().dimension(dimension_id).unwrap().loaded_chunks().map(|((x, _), _)| x).collect();
+            loaded.sort_unstable();
+            loaded
+        };
+        let run_interval = |world: &mut World| {
+            for _ in 0..UNLOAD_INTERVAL_TICKS {
+                world.run_system(system).unwrap();
+            }
+        };
+
+        run_interval(&mut world);
+        assert_eq!(loaded(&world), vec![0, 1, 2, 3]);
+
+        for x in 0..12 {
+            world
+                .resource_mut::<Level>()
+                .dimension_mut(dimension_id)
+                .unwrap()
+                .insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
+        }
+        world.get_mut::<ChunkView>(view).unwrap().center = Some((8, 0));
+        run_interval(&mut world);
+        assert_eq!(loaded(&world), (5..=11).collect::<Vec<_>>());
     }
 
     #[test]

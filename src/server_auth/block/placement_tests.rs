@@ -59,7 +59,7 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<crate::redstone::engine::Ejection>>();
     world.init_resource::<Messages<crate::redstone::engine::Collection>>();
     world.init_resource::<Messages<crate::redstone::engine::Shove>>();
-    world.init_resource::<Messages<crate::redstone::engine::Ignition>>();
+    world.init_resource::<Messages<crate::world::tnt::Ignition>>();
     world.init_resource::<Messages<LevelSoundMessage>>();
     world.init_resource::<Messages<crate::network::session::state::SessionStateChangedMessage>>();
     world.init_resource::<Messages<crate::network::handler::PacketReceivedMessage>>();
@@ -398,6 +398,7 @@ fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
                 *harness.world.get_mut::<Gamemode>(harness.player).unwrap() = gamemode;
                 harness.world.resource_mut::<Messages<BlockBreakMessage>>().write(BlockBreakMessage {
                     entity: harness.player,
+                    dimension: 0,
                     position: arm_cell,
                     block_id: arm_id,
                 });

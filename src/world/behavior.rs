@@ -1,6 +1,7 @@
 use crate::Tick;
-use crate::block::block_id;
-use crate::block::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::block::component::gravity_component::GravityComponent;
+use crate::block::component::placement_filter_component::PlacementFilterComponent;
+use crate::block::tick::TickComponent;
 use crate::level::BlockUpdatedMessage;
 use crate::level::generator::dimension::Dimension;
 use crate::level::level::Level;
@@ -10,11 +11,11 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Commands, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Res, ResMut, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::IVec3;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use tracing::debug;
 
 pub const MAX_NEIGHBOR_UPDATES_PER_TICK: usize = 1024;
@@ -23,16 +24,6 @@ pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
 pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 
 pub(crate) const NEIGHBOR_OFFSETS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
-
-pub struct BlockContext<'a> {
-    pub dimension: i32,
-    pub position: IVec3,
-    pub block_id: i32,
-    level: &'a Level,
-    registry: &'a BlockRegistry,
-    edits: Vec<(IVec3, i32)>,
-    schedules: Vec<(IVec3, Option<u64>)>,
-}
 
 #[derive(Resource, Clone, Debug)]
 pub struct RandomTickRng {
@@ -55,46 +46,18 @@ impl Default for RandomTickRng {
     }
 }
 
-impl<'a> BlockContext<'a> {
-    pub fn new(level: &'a Level, registry: &'a BlockRegistry, dimension: i32, position: IVec3, block_id: i32) -> Self {
-        Self {
-            dimension,
-            position,
-            block_id,
-            level,
-            registry,
-            edits: Vec::new(),
-            schedules: Vec::new(),
-        }
-    }
+pub struct NeighborContext<'a> {
+    pub dimension: &'a Dimension,
+    pub registry: &'a BlockRegistry,
+    pub position: IVec3,
+    pub block: i32,
+    edits: Vec<(IVec3, i32)>,
+    schedules: Vec<(IVec3, u64)>,
+}
 
-    pub fn registry(&self) -> &'a BlockRegistry {
-        self.registry
-    }
-
-    pub fn mechanic_at(&self, position: IVec3) -> Option<BlockMechanic> {
-        let block = self.block_at(position)?;
-        self.registry.component::<BlockMechanicComponent>(block).map(|component| component.mechanic)
-    }
-
-    pub fn block_id_of(&self, identifier: &str) -> Option<i32> {
-        self.registry.get_block_id(identifier)
-    }
-
-    pub fn identifier_at(&self, position: IVec3) -> Option<&'a str> {
-        self.registry.get_permutation(self.block_at(position)?).map(|permutation| permutation.get_identifier())
-    }
-
-    pub fn identifier(&self) -> Option<&'a str> {
-        self.registry.get_permutation(self.block_id).map(|permutation| permutation.get_identifier())
-    }
-
-    pub fn air_id(&self) -> i32 {
-        self.registry.get_block_id(block_id::AIR).unwrap_or(0)
-    }
-
+impl NeighborContext<'_> {
     pub fn block_at(&self, position: IVec3) -> Option<i32> {
-        self.level.get_block(self.dimension, position.x, position.y, position.z, 0)
+        self.dimension.get_block(position.x, position.y, position.z, 0)
     }
 
     pub fn light_dampening_at(&self, position: IVec3) -> Option<i32> {
@@ -102,48 +65,41 @@ impl<'a> BlockContext<'a> {
     }
 
     pub fn is_air_at(&self, position: IVec3) -> bool {
-        self.block_at(position) == Some(self.air_id())
+        self.block_at(position) == Some(self.registry.air())
     }
 
-    pub fn set_block(&mut self, position: IVec3, block_id: i32) {
-        self.edits.push((position, block_id));
+    pub fn set_block(&mut self, position: IVec3, block: i32) {
+        self.edits.push((position, block));
     }
 
-    pub fn schedule(&mut self) {
-        self.schedules.push((self.position, None));
+    pub fn break_block(&mut self) {
+        self.set_block(self.position, self.registry.air());
     }
 
-    pub fn schedule_after(&mut self, delay: u64) {
-        self.schedules.push((self.position, Some(delay)));
+    pub fn schedule(&mut self, position: IVec3, delay: u64) {
+        self.schedules.push((position, delay));
     }
 
-    pub fn schedule_at(&mut self, position: IVec3, delay: u64) {
-        self.schedules.push((position, Some(delay)));
-    }
-}
-
-pub type BlockHandler = fn(&mut BlockContext);
-
-pub type NeighborHook = fn(&mut Dimension, &BlockRegistry, IVec3);
-
-#[derive(Clone, Copy, Default)]
-pub struct BlockBehavior {
-    pub on_neighbor_change: Option<BlockHandler>,
-}
-
-impl BlockBehavior {
-    pub fn on_neighbor_change(mut self, handler: BlockHandler) -> Self {
-        self.on_neighbor_change = Some(handler);
-        self
+    pub fn schedule_tick(&mut self) {
+        if let Some(tick) = self.registry.component::<TickComponent>(self.block) {
+            self.schedule(self.position, tick.delay);
+        }
     }
 }
 
-#[derive(Resource, Default)]
+pub type NeighborHook = fn(&mut NeighborContext);
+
+#[derive(Resource)]
 pub struct BlockBehaviors {
-    by_block: HashMap<i32, BlockBehavior>,
-    exact: HashMap<String, BlockBehavior>,
-    suffixes: Vec<(String, BlockBehavior)>,
     neighbor_hooks: Vec<NeighborHook>,
+}
+
+impl Default for BlockBehaviors {
+    fn default() -> Self {
+        Self {
+            neighbor_hooks: vec![fall_when_unsupported, break_when_unsupported],
+        }
+    }
 }
 
 impl BlockBehaviors {
@@ -151,44 +107,27 @@ impl BlockBehaviors {
         Self::default()
     }
 
-    pub fn vanilla(registry: &BlockRegistry) -> Self {
-        let mut behaviors = Self::new();
-        for permutation in registry.permutations() {
-            let block = permutation.get_hash();
-            if let Some(component) = registry.component::<BlockMechanicComponent>(block) {
-                behaviors.by_block.insert(block, mechanic_behavior(component.mechanic));
-            }
-        }
-        behaviors
-    }
-
     pub fn on_neighbor_update(&mut self, hook: NeighborHook) {
         self.neighbor_hooks.push(hook);
     }
+}
 
-    pub fn register(&mut self, identifier: impl Into<String>, behavior: BlockBehavior) {
-        self.exact.insert(identifier.into(), behavior);
+fn fall_when_unsupported(context: &mut NeighborContext) {
+    if context.registry.component::<GravityComponent>(context.block).is_some() && context.is_air_at(context.position + IVec3::NEG_Y) {
+        context.schedule_tick();
     }
+}
 
-    pub fn register_suffix(&mut self, suffix: impl Into<String>, behavior: BlockBehavior) {
-        self.suffixes.push((suffix.into(), behavior));
-    }
-
-    pub fn resolve(&self, identifier: &str) -> Option<BlockBehavior> {
-        self.exact
-            .get(identifier)
-            .or_else(|| self.suffixes.iter().find(|(suffix, _)| identifier.ends_with(suffix.as_str())).map(|(_, behavior)| behavior))
-            .copied()
-    }
-
-    pub fn for_block(&self, registry: &BlockRegistry, block_id: i32) -> Option<BlockBehavior> {
-        if let Some(behavior) = self.by_block.get(&block_id) {
-            return Some(*behavior);
-        }
-        if self.exact.is_empty() && self.suffixes.is_empty() {
-            return None;
-        }
-        self.resolve(registry.get_permutation(block_id)?.get_identifier())
+fn break_when_unsupported(context: &mut NeighborContext) {
+    let Some(filter) = context.registry.component::<PlacementFilterComponent>(context.block).filter(|filter| filter.rechecked) else {
+        return;
+    };
+    let supported = filter.supported(|face| {
+        let support = context.block_at(context.position - face.normal())?;
+        context.registry.get_permutation(support).map(|permutation| permutation.get_identifier())
+    });
+    if !supported {
+        context.break_block();
     }
 }
 
@@ -256,30 +195,32 @@ impl Runner<'_> {
     }
 
     fn dispatch(&mut self, dimension: i32, position: IVec3, depth: u32) {
-        let Some(block_id) = self.level.get_block(dimension, position.x, position.y, position.z, 0) else {
+        let Some(dim) = self.level.dimension(dimension) else {
             return;
         };
-        if let Some(dim) = self.level.dimension_mut(dimension) {
-            for hook in &self.behaviors.neighbor_hooks {
-                hook(dim, self.registry, position);
-            }
+        let Some(block) = dim.get_block(position.x, position.y, position.z, 0) else {
+            return;
+        };
+        let mut context = NeighborContext {
+            dimension: dim,
+            registry: self.registry,
+            position,
+            block,
+            edits: Vec::new(),
+            schedules: Vec::new(),
+        };
+        for hook in &self.behaviors.neighbor_hooks {
+            hook(&mut context);
         }
-        let handler = self.behaviors.for_block(self.registry, block_id).and_then(|behavior| behavior.on_neighbor_change);
-        let Some(handler) = handler else {
+        let NeighborContext { edits, schedules, .. } = context;
+        let Some(dim) = self.level.dimension_mut(dimension) else {
             return;
         };
-
-        let mut context = BlockContext::new(self.level, self.registry, dimension, position, block_id);
-        handler(&mut context);
-        let BlockContext { edits, schedules, .. } = context;
-        if let Some(dim) = self.level.dimension_mut(dimension) {
-            for (target, delay) in schedules {
-                dim.schedule_block_tick(self.registry, target, delay);
-            }
+        for (target, delay) in schedules {
+            dim.schedule_block_tick(self.registry, target, Some(delay));
         }
         for (target, block_id) in edits {
-            let changed = self.level.dimension_mut(dimension).is_some_and(|dim| dim.set_block(target.x, target.y, target.z, 0, block_id));
-            if changed {
+            if dim.set_block(target.x, target.y, target.z, 0, block_id) {
                 self.changes.push(BlockUpdatedMessage {
                     dimension_id: dimension,
                     x: target.x,
@@ -322,7 +263,7 @@ pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, beha
 }
 
 #[derive(SystemParam)]
-pub struct BlockMechanics<'w> {
+pub struct BlockUpdateParams<'w> {
     registry: Res<'w, BlockRegistry>,
     behaviors: Res<'w, BlockBehaviors>,
     updates: ResMut<'w, BlockUpdates>,
@@ -355,51 +296,23 @@ pub fn run_random_ticks(
     }
 }
 
-pub fn run_block_behaviors(mut level: ResMut<Level>, mechanics: BlockMechanics, mut writer: MessageWriter<BlockUpdatedMessage>) {
-    let BlockMechanics { registry, behaviors, mut updates } = mechanics;
+pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdatedMessage>) {
+    let BlockUpdateParams { registry, behaviors, mut updates } = params;
     let changes = process_block_behaviors(&mut level, &registry, &behaviors, &mut updates);
     writer.write_batch(changes);
-}
-
-fn gravity_neighbor_change(context: &mut BlockContext) {
-    if context.is_air_at(context.position + IVec3::NEG_Y) {
-        context.schedule();
-    }
-}
-
-fn mechanic_behavior(mechanic: BlockMechanic) -> BlockBehavior {
-    match mechanic {
-        BlockMechanic::Falling => BlockBehavior::default().on_neighbor_change(gravity_neighbor_change),
-        BlockMechanic::SupportedPlant => BlockBehavior::default().on_neighbor_change(plant_neighbor_change),
-        BlockMechanic::GrassSpread { .. } => BlockBehavior::default(),
-        BlockMechanic::Bed => crate::world::bed::bed_behavior(),
-    }
-}
-
-fn plant_neighbor_change(context: &mut BlockContext) {
-    if context.is_air_at(context.position + IVec3::NEG_Y) {
-        context.set_block(context.position, context.air_id());
-    }
-}
-
-pub(crate) fn init_behaviors(registry: Res<BlockRegistry>, mut commands: Commands) {
-    commands.insert_resource(BlockBehaviors::vanilla(&registry));
 }
 
 pub struct BlockBehaviorPlugin;
 
 impl Plugin for BlockBehaviorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockUpdates>()
-            .init_resource::<RandomTickRng>()
-            .add_systems(bevy_app::Startup, init_behaviors.after(BlockRegistry::init))
-            .add_systems(
-                Tick,
-                (run_random_ticks, run_block_behaviors)
-                    .chain()
-                    .in_set(GameSet::World)
-                    .after(crate::server_auth::block::handle_block_actions),
-            );
+        app.init_resource::<BlockUpdates>().init_resource::<RandomTickRng>().init_resource::<BlockBehaviors>().add_systems(
+            Tick,
+            (run_random_ticks, run_block_behaviors)
+                .chain()
+                .in_set(GameSet::World)
+                .after(crate::server_auth::block::handle_block_actions),
+        );
     }
 }
 
@@ -407,6 +320,7 @@ impl Plugin for BlockBehaviorPlugin {
 mod tests {
     use super::*;
     use crate::block::component::liquid_detection_component::LiquidType;
+    use crate::block::state::block_state::BlockState;
     use crate::block::tick::vanilla::liquid as vanilla_liquid;
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::dimension::ChunkEvent;
@@ -440,8 +354,9 @@ mod tests {
             blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
             let mut level = flat_level(&blocks);
             load_surroundings(level.dimension_mut(0).unwrap());
-            let mut behaviors = BlockBehaviors::vanilla(&blocks);
+            let mut behaviors = BlockBehaviors::new();
             crate::world::fluid::install(&mut behaviors);
+            crate::world::bed::install(&mut behaviors);
             Self {
                 level,
                 blocks,
@@ -501,8 +416,14 @@ mod tests {
         }
     }
 
-    fn tower_handler(context: &mut BlockContext) {
-        context.set_block(context.position + IVec3::Y, context.block_id);
+    fn tower(context: &mut NeighborContext) {
+        if context
+            .registry
+            .get_permutation(context.block)
+            .is_some_and(|permutation| permutation.get_identifier() == "minecraft:glass")
+        {
+            context.set_block(context.position + IVec3::Y, context.block);
+        }
     }
 
     #[test]
@@ -557,11 +478,47 @@ mod tests {
         let mut fixture = Fixture::new();
         let poppy = fixture.id("minecraft:poppy");
         let air = fixture.id("minecraft:air");
+        fixture.put(IVec3::new(0, 3, 0), "minecraft:grass_block");
         fixture.place(IVec3::new(0, 4, 0), "minecraft:poppy");
         fixture.step();
         assert_eq!(fixture.at(0, 4, 0), Some(poppy), "supported flower stays");
 
         fixture.place(IVec3::new(0, 3, 0), "minecraft:air");
+        fixture.step();
+        assert_eq!(fixture.at(0, 4, 0), Some(air));
+    }
+
+    #[test]
+    fn flower_on_a_block_its_filter_rejects_breaks() {
+        let mut fixture = Fixture::new();
+        let air = fixture.id("minecraft:air");
+        fixture.place(IVec3::new(0, 4, 0), "minecraft:poppy");
+        fixture.step();
+        assert_eq!(fixture.at(0, 4, 0), Some(air));
+    }
+
+    #[test]
+    fn a_bed_half_breaks_when_its_partner_is_gone() {
+        let mut fixture = Fixture::new();
+        let air = fixture.id("minecraft:air");
+        let half = |head: bool| {
+            fixture
+                .blocks
+                .get_block_id_with_states(
+                    "minecraft:bed",
+                    &[("direction", BlockState::Int(0)), ("head_piece_bit", BlockState::Bool(head)), ("occupied_bit", BlockState::Bool(false))],
+                )
+                .unwrap()
+        };
+        let (foot, head) = (half(false), half(true));
+        let dimension = fixture.level.dimension_mut(0).unwrap();
+        assert!(dimension.set_block(0, 4, 0, 0, foot));
+        assert!(dimension.set_block(0, 4, 1, 0, head));
+        fixture.updates.notify(0, IVec3::new(0, 4, 0));
+        fixture.step();
+        assert_eq!(fixture.at(0, 4, 0), Some(foot), "an intact bed stays");
+
+        fixture.place(IVec3::new(0, 4, 1), "minecraft:air");
         fixture.step();
         assert_eq!(fixture.at(0, 4, 0), Some(air));
     }
@@ -591,6 +548,35 @@ mod tests {
     }
 
     #[test]
+    fn a_tick_scheduled_for_another_block_type_is_dropped() {
+        let mut fixture = Fixture::new();
+        let gravel = fixture.id("minecraft:gravel");
+        let position = IVec3::new(1, 10, 1);
+        fixture.put(position, "minecraft:sand");
+        assert!(fixture.schedule(position, 1));
+        fixture.put(position, "minecraft:gravel");
+        fixture.step();
+        fixture.step();
+        assert_eq!(fixture.at(1, 10, 1), Some(gravel));
+        assert_eq!(fixture.pending(), 0);
+    }
+
+    #[test]
+    fn another_block_type_replaces_the_pending_tick() {
+        let mut fixture = Fixture::new();
+        let air = fixture.id("minecraft:air");
+        let position = IVec3::new(1, 10, 1);
+        fixture.put(position, "minecraft:sand");
+        assert!(fixture.schedule(position, 50));
+        fixture.put(position, "minecraft:gravel");
+        assert!(fixture.schedule(position, 1));
+        assert_eq!(fixture.pending(), 1);
+        fixture.step();
+        fixture.step();
+        assert_eq!(fixture.at(1, 10, 1), Some(air));
+    }
+
+    #[test]
     fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
         let mut fixture = Fixture::new();
         let air = fixture.id("minecraft:air");
@@ -615,7 +601,7 @@ mod tests {
         let mut fixture = Fixture::new();
         let glass = fixture.id("minecraft:glass");
         let air = fixture.id("minecraft:air");
-        fixture.behaviors.register("minecraft:glass", BlockBehavior::default().on_neighbor_change(tower_handler));
+        fixture.behaviors.on_neighbor_update(tower);
         let origin = IVec3::new(0, 4, 0);
         fixture.place(origin, "minecraft:glass");
 
@@ -644,7 +630,7 @@ mod tests {
                 height: 4,
             }],
             biome: 1,
-            air_id: blocks.get_block_id("minecraft:air").unwrap(),
+            air_id: blocks.air(),
             min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
             sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
         }
@@ -733,7 +719,7 @@ mod tests {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
         let sand = blocks.get_block_id("minecraft:sand").unwrap();
-        let air = blocks.get_block_id("minecraft:air").unwrap();
+        let air = blocks.air();
         let position = IVec3::new(4, 9, 5);
         let mut random = 1;
 

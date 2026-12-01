@@ -1,6 +1,5 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
@@ -18,7 +17,6 @@ pub static DANDELION: BlockDefinition = const_block! {
     identifier: block_id::DANDELION,
     states: [],
     components: [
-        BlockMechanicComponent::new(BlockMechanic::SupportedPlant),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
@@ -28,7 +26,7 @@ pub static DANDELION: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        PlacementFilterComponent::new(placement::VEGETATION),
+        PlacementFilterComponent::new(placement::VEGETATION).rechecked(),
     ],
     permutations: [],
 };

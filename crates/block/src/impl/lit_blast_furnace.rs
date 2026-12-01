@@ -6,6 +6,7 @@ use crate::component::inventory_component::InventoryComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::pick_item_component::PickItemComponent;
 use crate::component::support_component::SupportComponent;
 use crate::component::window_component::{WindowComponent, WindowKind};
 use crate::const_block;
@@ -15,6 +16,7 @@ pub static LIT_BLAST_FURNACE: BlockDefinition = const_block! {
     identifier: block_id::LIT_BLAST_FURNACE,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        PickItemComponent { item: block_id::BLAST_FURNACE },
         BlockEntityComponent::movable("BlastFurnace"),
         InventoryComponent::furnace(),
         WindowComponent { window: WindowKind::BlastFurnace, opening: None },

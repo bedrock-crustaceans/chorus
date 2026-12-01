@@ -1,13 +1,11 @@
 use super::collect::collect_dropped_items;
 use super::component::{Comparator, Component, Hook, Hopper, Launcher, Lever, LeverOrientation, Observer, Piston, Repeater};
 use super::devices::{Contacts, Environment};
-use super::engine::{Cell, Collection, Ejection, Engine, Ignition, Inbox, Limits, RedstoneState, Shove};
+use super::engine::{Cell, Collection, Ejection, Engine, Inbox, Limits, RedstoneState, Shove};
 use super::inventory::{ContainerChangedMessage, sync_active_containers};
-use super::jukebox::use_jukebox;
 use super::pistons;
 use super::power::Grid;
 use super::table::RedstoneBlocks;
-use super::tnt::{ExplosionMessage, burn_fuses, explode, light_ignitions, light_with_items};
 use crate::Tick;
 use crate::actor::item::spawn_item_at;
 use crate::actor::physics::Physics;
@@ -20,7 +18,7 @@ use crate::level::level::Level;
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageSet, Health};
+use crate::player::health::Health;
 use crate::player::persistence::item_stack;
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
@@ -31,6 +29,7 @@ use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey, BlockEntitySystems};
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
+use crate::world::tnt::{Ignition, TntSystems};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
@@ -63,7 +62,6 @@ impl Plugin for RedstonePlugin {
             .add_message::<Collection>()
             .add_message::<Shove>()
             .add_message::<Ignition>()
-            .add_message::<ExplosionMessage>()
             .add_message::<LevelSoundMessage>()
             .add_observer(veto_unsupported_placement)
             .add_systems(
@@ -75,24 +73,13 @@ impl Plugin for RedstonePlugin {
             )
             .add_systems(
                 Tick,
-                (
-                    sense_contacts,
-                    break_piston_base,
-                    run_redstone,
-                    collect_dropped_items,
-                    spawn_ejections,
-                    shove_entities,
-                    use_jukebox,
-                    light_with_items,
-                    light_ignitions,
-                    burn_fuses,
-                )
+                (sense_contacts, break_piston_base, run_redstone, collect_dropped_items, spawn_ejections, shove_entities)
                     .chain()
                     .run_if(redstone_enabled)
                     .in_set(GameSet::Actors)
-                    .after(BlockEntitySystems),
-            )
-            .add_systems(Tick, explode.in_set(DamageSet::Request).after(burn_fuses));
+                    .after(BlockEntitySystems)
+                    .before(TntSystems),
+            );
     }
 }
 
@@ -400,7 +387,7 @@ pub(crate) fn run_redstone(
 
 pub(crate) fn break_piston_base(
     mut broken: MessageReader<BlockBreakMessage>,
-    players: Query<(&Gamemode, &DimensionId)>,
+    players: Query<&Gamemode>,
     blocks: Res<RedstoneBlocks>,
     mut level: ResMut<Level>,
     mut changes: MessageWriter<BlockUpdatedMessage>,
@@ -410,19 +397,16 @@ pub(crate) fn break_piston_base(
         let Some(Component::PistonArm(arm)) = blocks.component(message.block_id) else {
             continue;
         };
-        let Ok((gamemode, dimension)) = players.get(message.entity) else {
-            continue;
-        };
-        if *gamemode != Gamemode::Creative {
+        if !players.get(message.entity).is_ok_and(|gamemode| *gamemode == Gamemode::Creative) {
             continue;
         }
-        let Some(base) = super::pistons::base_of_arm(&Grid::new(&level, &blocks, dimension.0), message.position, arm) else {
+        let Some(base) = super::pistons::base_of_arm(&Grid::new(&level, &blocks, message.dimension), message.position, arm) else {
             continue;
         };
         let air = blocks.air();
-        if level.set_block(dimension.0, base.x, base.y, base.z, 0, air, &mut changes) {
-            level.remove_block_entity(dimension.0, base.x, base.y, base.z);
-            storage.updates.notify(dimension.0, base);
+        if level.set_block(message.dimension, base.x, base.y, base.z, 0, air, &mut changes) {
+            level.remove_block_entity(message.dimension, base.x, base.y, base.z);
+            storage.updates.notify(message.dimension, base);
         }
     }
 }

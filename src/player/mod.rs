@@ -165,27 +165,54 @@ impl SyncedEquipment {
     }
 }
 
+const TELEPORT_RESEND_INPUTS: u32 = 40;
+
 #[derive(Component, Default)]
-pub struct PendingTeleport(Option<Vec3>);
+pub struct PendingTeleport {
+    destination: Option<Vec3>,
+    waited: u32,
+}
 
 impl PendingTeleport {
+    pub fn to(destination: Vec3) -> Self {
+        Self {
+            destination: Some(destination),
+            waited: 0,
+        }
+    }
+
+    fn set(&mut self, destination: Vec3) {
+        *self = Self::to(destination);
+    }
+
     pub fn is_pending(&self) -> bool {
-        self.0.is_some()
+        self.destination.is_some()
     }
 
     pub fn destination(&self) -> Option<Vec3> {
-        self.0
+        self.destination
     }
 
     pub(crate) fn accepts(&mut self, reported: Vec3) -> bool {
-        match self.0 {
-            Some(destination) if reported.distance_squared(destination) > TELEPORT_ARRIVAL_DISTANCE * TELEPORT_ARRIVAL_DISTANCE => false,
+        match self.destination {
+            Some(destination) if reported.distance_squared(destination) > TELEPORT_ARRIVAL_DISTANCE * TELEPORT_ARRIVAL_DISTANCE => {
+                self.waited += 1;
+                false
+            }
             Some(_) => {
-                self.0 = None;
+                *self = Self::default();
                 true
             }
             None => true,
         }
+    }
+
+    pub(crate) fn take_resend(&mut self) -> bool {
+        if self.destination.is_none() || self.waited < TELEPORT_RESEND_INPUTS {
+            return false;
+        }
+        self.waited = 0;
+        true
     }
 }
 
@@ -214,12 +241,12 @@ pub fn teleport(transform: &mut Transform, pending: &mut PendingTeleport, feet: 
     if let Some(rotation) = options.rotation {
         transform.rotation = rotation;
     }
-    pending.0 = Some(eye);
+    pending.set(eye);
     (eye, options.rotation.unwrap_or_default())
 }
 
 pub fn resync(entity: Entity, transform: &Transform, pending: &mut PendingTeleport) -> PlayerTeleportMessage {
-    pending.0 = Some(transform.position);
+    pending.set(transform.position);
     PlayerTeleportMessage {
         entity,
         eye: transform.position,
@@ -230,6 +257,21 @@ pub fn resync(entity: Entity, transform: &Transform, pending: &mut PendingTelepo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unacknowledged_teleport_is_sent_again() {
+        let destination = Vec3::new(0.0, 80.0, 0.0);
+        let mut pending = PendingTeleport::to(destination);
+        for _ in 0..TELEPORT_RESEND_INPUTS - 1 {
+            assert!(!pending.accepts(Vec3::ZERO));
+        }
+        assert!(!pending.take_resend());
+        assert!(!pending.accepts(Vec3::ZERO));
+        assert!(pending.take_resend());
+        assert!(!pending.take_resend());
+        assert!(pending.accepts(destination));
+        assert!(!pending.is_pending());
+    }
 
     #[test]
     fn input_flags_start_and_stop_states_and_stop_wins() {

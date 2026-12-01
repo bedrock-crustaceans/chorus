@@ -6,6 +6,8 @@ use std::collections::HashMap;
 struct SmeltingFile {
     recipes: Vec<RecipeEntry>,
     fuels: Vec<FuelEntry>,
+    #[serde(default)]
+    experience: HashMap<String, f32>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +48,7 @@ pub struct Fuel {
 pub struct SmeltingTable {
     recipes: HashMap<i16, SmeltingRecipe>,
     fuels: HashMap<i16, Fuel>,
+    experience: HashMap<i16, f32>,
 }
 
 impl SmeltingTable {
@@ -63,6 +66,10 @@ impl SmeltingTable {
 
     pub fn fuel(&self, item: i16) -> Option<&Fuel> {
         self.fuels.get(&item)
+    }
+
+    pub fn experience(&self, output: i16) -> f32 {
+        self.experience.get(&output).copied().unwrap_or(0.0)
     }
 
     pub fn recipe_count(&self) -> usize {
@@ -106,6 +113,8 @@ impl SmeltingTable {
             }
         }
 
+        table.experience = file.experience.iter().filter_map(|(name, multiplier)| Some((resolve(name)?, *multiplier))).collect();
+
         Ok((table, skipped))
     }
 }
@@ -140,7 +149,8 @@ mod tests {
                 {"item": "b", "ticks": 50},
                 {"item": "missing", "ticks": 50},
                 {"item": "a", "ticks": 50, "remainder": "missing"}
-            ]
+            ],
+            "experience": {"b": 0.7, "missing": 1.0}
         }"#;
 
         let (table, skipped) = SmeltingTable::parse(source, &resolve, &output).unwrap();
@@ -151,5 +161,7 @@ mod tests {
         assert_eq!(table.fuel(2).map(|fuel| fuel.ticks), Some(50));
         assert_eq!(table.recipe_count(), 1);
         assert_eq!(table.fuel_count(), 2);
+        assert_eq!(table.experience(2), 0.7);
+        assert_eq!(table.experience(1), 0.0);
     }
 }

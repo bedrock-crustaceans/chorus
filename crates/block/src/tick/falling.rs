@@ -1,5 +1,4 @@
 use super::{TickBehavior, TickContext};
-use crate::block_id::AIR;
 use glam::IVec3;
 
 #[derive(Debug)]
@@ -7,7 +6,7 @@ pub struct FallingTick;
 
 impl TickBehavior for FallingTick {
     fn tick(&self, context: &mut TickContext) {
-        let air = context.world.registry().get_block_id(AIR).unwrap_or(0);
+        let air = context.world.registry().air();
         let is_air = |context: &TickContext, pos: IVec3| context.world.get_block(pos, 0) == Some(air);
         let mut landing = context.pos + IVec3::NEG_Y;
         if !is_air(context, landing) {

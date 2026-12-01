@@ -1,6 +1,7 @@
 use crate::BlockUpdatedMessage;
 use crate::dimension_type::DimensionType;
 use crate::generator::dimension::{Dimension, Generator};
+use crate::light::{Light, LightTable, sky_darken, time_of_day};
 use crate::storage::{LevelData, LevelStorage};
 use crate::world_state::WorldState;
 use chorus_block::block_registry::BlockRegistry;
@@ -13,7 +14,7 @@ use bevy_ecs::system::{In, ResMut};
 
 use chorus_core::schedule::{Budget, Scheduler, Wake};
 use glam::IVec3;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +26,8 @@ pub struct PollGenerationTask;
 
 pub struct ReleaseGenerationTask;
 
+pub struct LightTask;
+
 #[derive(Resource)]
 pub struct Level {
     pub name: String,
@@ -33,13 +36,14 @@ pub struct Level {
     pub start_count: i64,
     pub chorus: nbtx::Compound,
     world_state: WorldState,
-    dimensions: HashMap<i32, Dimension>,
+    dimensions: BTreeMap<i32, Dimension>,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
     retention_budget: f64,
     lookahead: i32,
     chunk_cache: f64,
     is_new: bool,
+    light_table: Option<Arc<LightTable>>,
 }
 
 impl Level {
@@ -75,6 +79,7 @@ impl Level {
         }
         level.start_count += 1;
         level.storage = Some(storage);
+        level.light_table = Some(Arc::new(LightTable::from_registry(registry)));
         level
     }
 
@@ -86,13 +91,43 @@ impl Level {
             start_count: 0,
             chorus: nbtx::Compound::new(),
             world_state: WorldState::default(),
-            dimensions: HashMap::new(),
+            dimensions: BTreeMap::new(),
             storage: None,
             chunk_saving: ChunkSaving::default(),
             retention_budget: 8.0,
             lookahead: 0,
             chunk_cache: 0.0,
             is_new: true,
+            light_table: None,
+        }
+    }
+
+    pub fn set_light_table(&mut self, table: Arc<LightTable>) {
+        for dimension in self.dimensions.values_mut() {
+            dimension.set_light_table(table.clone());
+        }
+        self.light_table = Some(table);
+    }
+
+    pub fn light(&self, dim: i32, pos: IVec3) -> Option<Light> {
+        self.dimensions.get(&dim)?.light(pos)
+    }
+
+    pub fn update_sky_darken(&mut self, state: &WorldState) {
+        let time_of_day = time_of_day(state.time);
+        for dimension in self.dimensions.values_mut() {
+            let darken = if dimension.definition().day_night {
+                sky_darken(time_of_day, state.weather.rain_level, state.weather.lightning_level)
+            } else {
+                0
+            };
+            dimension.set_sky_darken(darken);
+        }
+    }
+
+    pub fn apply_light_changes(&mut self) {
+        for dimension in self.dimensions.values_mut() {
+            dimension.apply_light_changes();
         }
     }
 
@@ -172,6 +207,9 @@ impl Level {
         dimension.set_lookahead(self.lookahead);
         dimension.set_chunk_cache(self.chunk_cache);
         dimension.set_current_tick(self.world_state.world_ticks);
+        if let Some(table) = &self.light_table {
+            dimension.set_light_table(table.clone());
+        }
         let id = dimension.id();
         self.remove_dimension(id);
         self.dimensions.entry(id).or_insert(dimension)
@@ -183,6 +221,9 @@ impl Level {
         dimension.set_retention_budget(self.retention_budget);
         dimension.set_lookahead(self.lookahead);
         dimension.set_current_tick(self.world_state.world_ticks);
+        if let Some(table) = &self.light_table {
+            dimension.set_light_table(table.clone());
+        }
         self.remove_dimension(world_id);
         self.dimensions.entry(world_id).or_insert(dimension)
     }
@@ -238,8 +279,19 @@ impl Level {
         if more { Wake::Now } else { Wake::Done }
     }
 
+    pub fn light_chunks(budget: In<Budget>, mut level: ResMut<Level>) -> Wake {
+        let deadline = budget.deadline();
+        let mut pending = false;
+        for dimension in level.dimensions.values_mut() {
+            dimension.update_light(Some(deadline));
+            pending |= dimension.has_light_work();
+        }
+        if pending { Wake::Now } else { Wake::Done }
+    }
+
     pub fn poll_generation(_budget: In<Budget>, mut level: ResMut<Level>, mut scheduler: ResMut<Scheduler>) -> Wake {
         scheduler.wake::<ReleaseGenerationTask>();
+        scheduler.wake::<LightTask>();
         let mut progressed = false;
         let mut pending = false;
         for dimension in level.dimensions.values_mut() {

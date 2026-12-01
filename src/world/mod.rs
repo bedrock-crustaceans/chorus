@@ -14,8 +14,10 @@ pub mod container;
 pub mod fluid;
 pub mod furnace;
 pub mod interaction;
+pub mod jukebox;
 pub mod tick_area;
 pub mod time;
+pub mod tnt;
 pub mod weather;
 pub mod window;
 pub mod workbench;
@@ -34,6 +36,8 @@ impl Plugin for WorldPlugin {
             workbench::WorkbenchPlugin,
             window::WindowPlugin,
             furnace::FurnacePlugin,
+            tnt::TntPlugin,
+            jukebox::JukeboxPlugin,
         ))
         .add_message::<block::BlockActionMessage>()
         .add_message::<block::BlockEffectMessage>()
@@ -55,7 +59,18 @@ impl Plugin for WorldPlugin {
                 .chain()
                 .in_set(GameSet::Chunks),
         )
-        .add_systems(Tick, (tick_area::update_tick_areas, behavior::run_scheduled_ticks).chain().in_set(GameSet::Ticks))
+        .init_resource::<tick_area::SimulatedChunks>()
+        .add_systems(
+            Tick,
+            (
+                tick_area::update_tick_areas,
+                tick_area::update_simulated_chunks,
+                tick_area::apply_light_changes,
+                behavior::run_scheduled_ticks,
+            )
+                .chain()
+                .in_set(GameSet::Ticks),
+        )
         .add_systems(
             Tick,
             (

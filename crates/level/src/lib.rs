@@ -7,6 +7,7 @@ pub mod dimension_type;
 pub mod generator;
 pub mod heightmap;
 pub mod level;
+pub mod light;
 pub mod palette;
 pub mod player_data;
 pub mod section_store;

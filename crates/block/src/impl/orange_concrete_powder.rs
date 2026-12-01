@@ -1,6 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::block_mechanic_component::{BlockMechanic, BlockMechanicComponent};
+use crate::component::gravity_component::GravityComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::support_component::SupportComponent;
@@ -11,7 +11,7 @@ pub static ORANGE_CONCRETE_POWDER: BlockDefinition = const_block! {
     identifier: block_id::ORANGE_CONCRETE_POWDER,
     states: [],
     components: [
-        BlockMechanicComponent::new(BlockMechanic::Falling),
+        GravityComponent,
         TickComponent::new(2, &FallingTick),
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         MineableComponent::hardness(0.5),

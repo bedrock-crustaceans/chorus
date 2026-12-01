@@ -38,6 +38,10 @@ pub trait TickWorld {
     fn set_block(&mut self, pos: IVec3, layer: usize, block: i32) -> bool;
 
     fn schedule(&mut self, pos: IVec3, delay: u64) -> bool;
+
+    fn raw_brightness(&self, _pos: IVec3) -> Option<u8> {
+        None
+    }
 }
 
 pub struct TickContext<'a> {

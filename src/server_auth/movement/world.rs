@@ -101,7 +101,7 @@ mod tests {
             level: &level,
             blocks: &blocks,
             dimension: 0,
-            air: blocks.get_block_id("minecraft:air"),
+            air: Some(blocks.air()),
         };
 
         assert_eq!(world.collision_box(IVec3::new(40, 70, 4)), Some((Vec3::new(40.0, 70.0, 4.0), Vec3::new(41.0, 71.0, 5.0))));

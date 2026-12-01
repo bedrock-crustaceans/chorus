@@ -129,6 +129,7 @@ pub struct FurnaceState {
     pub burn_time: i16,
     pub burn_duration: i16,
     pub cook_time: i16,
+    pub stored_experience: i32,
     cook_item: i16,
 }
 
@@ -145,8 +146,17 @@ impl FurnaceState {
             burn_time: 0,
             burn_duration: 0,
             cook_time: 0,
+            stored_experience: 0,
             cook_item: 0,
         }
+    }
+
+    fn smelted_experience(items: &ItemRegistry, stack: &ItemStack) -> i32 {
+        round_experience(items.smelting().experience(stack.id) * f32::from(stack.count), rand::random())
+    }
+
+    fn withdraw_stored_experience(&mut self) -> i32 {
+        round_experience(std::mem::take(&mut self.stored_experience) as f32 / STORED_EXPERIENCE_SCALE, rand::random())
     }
 
     pub fn is_lit(&self) -> bool {
@@ -204,6 +214,16 @@ impl FurnaceState {
         self.slots.set(OUTPUT_SLOT, produced);
     }
 
+    pub fn can_ignite(&self, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> bool {
+        let input = self.stack(INPUT_SLOT);
+        let fuel = self.stack(FUEL_SLOT);
+        let smeltable = (!input.is_empty())
+            .then(|| table.recipe(input.id))
+            .flatten()
+            .is_some_and(|recipe| kind.smelts(recipe.group) && self.has_room_for(&recipe.output, max_stack));
+        smeltable && !fuel.is_empty() && table.fuel(fuel.id).is_some()
+    }
+
     pub fn advance(&mut self, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> BlockEntityChanges {
         let before = (self.burn_time, self.burn_duration, self.cook_time);
         let mut items = false;
@@ -246,10 +266,21 @@ impl FurnaceState {
     }
 }
 
+const STORED_EXPERIENCE_SCALE: f32 = 100.0;
+
+pub fn round_experience(amount: f32, roll: f32) -> i32 {
+    if !amount.is_finite() || amount <= 0.0 {
+        return 0;
+    }
+    let ceil = amount.ceil();
+    amount as i32 + i32::from(amount != ceil && ceil - amount <= roll)
+}
+
 pub fn furnace_to_nbt(mut tag: nbtx::Compound, state: &FurnaceState, items: &ItemRegistry, blocks: &BlockRegistry) -> nbtx::Value {
     tag.insert("BurnTime".into(), nbtx::Value::Short(state.burn_time));
     tag.insert("BurnDuration".into(), nbtx::Value::Short(state.burn_duration));
     tag.insert("CookTime".into(), nbtx::Value::Short(state.cook_time));
+    tag.insert("StoredXPInt".into(), nbtx::Value::Int(state.stored_experience));
     tag.insert("Items".into(), slots_to_nbt(&stored_slots(&state.slots, items, blocks)));
     nbtx::Value::Compound(tag)
 }
@@ -261,6 +292,13 @@ fn short_of(tag: &nbtx::Compound, key: &str) -> i16 {
     }
 }
 
+fn stored_experience_of(tag: &nbtx::Compound) -> i32 {
+    match tag.get(b"StoredXPInt".as_slice()) {
+        Some(nbtx::Value::Int(value)) => (*value).max(0),
+        _ => i32::from(short_of(tag, "StoredXP")),
+    }
+}
+
 pub fn furnace_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> FurnaceState {
     let mut state = FurnaceState::new();
     if let nbtx::Value::Compound(tag) = nbt {
@@ -268,6 +306,7 @@ pub fn furnace_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) 
         state.burn_time = short_of(tag, "BurnTime");
         state.burn_duration = short_of(tag, "BurnDuration").max(state.burn_time);
         state.cook_time = short_of(tag, "CookTime");
+        state.stored_experience = stored_experience_of(tag);
         state.cook_item = state.slots.get(INPUT_SLOT).map_or(0, |stack| stack.id);
     }
     state
@@ -303,6 +342,25 @@ impl BlockEntityState for FurnaceState {
         self.slots.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect()
     }
 
+    fn experience_on_take(&mut self, items: &ItemRegistry, slot: usize, taken: &ItemStack) -> i32 {
+        if slot != OUTPUT_SLOT {
+            return 0;
+        }
+        Self::smelted_experience(items, taken) + self.withdraw_stored_experience()
+    }
+
+    fn sync_from_nbt(&mut self, nbt: &nbtx::Value) {
+        if let nbtx::Value::Compound(tag) = nbt {
+            self.stored_experience = stored_experience_of(tag);
+        }
+    }
+
+    fn experience_on_break(&mut self, items: &ItemRegistry) -> i32 {
+        let output = self.stack(OUTPUT_SLOT);
+        let smelted = if output.is_empty() { 0 } else { Self::smelted_experience(items, &output) };
+        smelted + self.withdraw_stored_experience()
+    }
+
     fn inventory(&self) -> Option<&Inventory> {
         Some(&self.slots)
     }
@@ -331,8 +389,12 @@ impl BlockEntityBehavior for FurnaceBehavior {
         Box::new(nbt.map_or_else(FurnaceState::new, |nbt| furnace_from_nbt(nbt, ctx.items, ctx.level)))
     }
 
-    fn nbt_is_active(&self, nbt: &nbtx::Value) -> bool {
-        matches!(nbt, nbtx::Value::Compound(tag) if short_of(tag, "BurnTime") > 0)
+    fn nbt_is_active(&self, nbt: &nbtx::Value, ctx: &BlockEntityContext) -> bool {
+        let nbtx::Value::Compound(tag) = nbt else { return false };
+        if short_of(tag, "BurnTime") > 0 {
+            return true;
+        }
+        furnace_block(ctx.blocks, ctx.block_id).is_some_and(|(kind, _)| furnace_from_nbt(nbt, ctx.items, ctx.level).can_ignite(kind, ctx.items.smelting(), &|id| ctx.items.max_stack_size(id)))
     }
 }
 
@@ -476,6 +538,21 @@ mod tests {
 
     fn count(state: &FurnaceState, slot: usize) -> u16 {
         state.stack(slot).count
+    }
+
+    #[test]
+    fn an_unlit_furnace_can_ignite_only_with_matching_input_fuel_and_room() {
+        let table = table();
+        let can_ignite = |state: &FurnaceState, kind| state.can_ignite(kind, &table, &|_| 64);
+
+        assert!(can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), FurnaceKind::Furnace));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), FurnaceKind::Smoker));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), ItemStack::default()), FurnaceKind::Furnace));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(IRON_ORE, 1)), FurnaceKind::Furnace));
+
+        let mut full = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
+        full.slots.set(OUTPUT_SLOT, stack(GLASS, 1));
+        assert!(!can_ignite(&full, FurnaceKind::Furnace));
     }
 
     #[test]
@@ -672,6 +749,7 @@ mod tests {
         state.burn_time = 900;
         state.burn_duration = 1600;
         state.cook_time = 42;
+        state.stored_experience = 350;
 
         let nbt = furnace_to_nbt(BlockEntityComponent::movable("Smoker").base_tag(4, 70, -2), &state, &items, &blocks);
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
@@ -680,9 +758,44 @@ mod tests {
 
         assert_eq!(restored.slots.slots(), state.slots.slots());
         assert_eq!((restored.burn_time, restored.burn_duration, restored.cook_time), (900, 1600, 42));
+        assert_eq!(restored.stored_experience, 350);
         let nbtx::Value::Compound(tag) = &decoded else { panic!("compound") };
         assert_eq!(tag.get("id".as_bytes()), Some(&nbtx::Value::String("Smoker".into())));
         assert_eq!(tag.get("y".as_bytes()), Some(&nbtx::Value::Int(70)));
+    }
+
+    #[test]
+    fn experience_rounds_down_and_up_by_the_fraction() {
+        assert_eq!(round_experience(0.0, 0.0), 0);
+        assert_eq!(round_experience(3.0, 0.0), 3);
+        assert_eq!(round_experience(2.1, 0.95), 3);
+        assert_eq!(round_experience(2.1, 0.85), 2);
+        assert_eq!(round_experience(f32::NAN, 0.5), 0);
+    }
+
+    #[test]
+    fn taking_the_output_pays_its_experience_and_the_stored_experience() {
+        let (items, _) = registries();
+        let diamond = items.get("minecraft:diamond").unwrap();
+        let mut state = FurnaceState::new();
+        state.stored_experience = 300;
+
+        assert_eq!(state.experience_on_take(&items, INPUT_SLOT, &stack(diamond, 4)), 0);
+        assert_eq!(state.stored_experience, 300);
+        assert_eq!(state.experience_on_take(&items, OUTPUT_SLOT, &stack(diamond, 4)), 7);
+        assert_eq!(state.stored_experience, 0);
+
+        state.slots.set(OUTPUT_SLOT, stack(diamond, 2));
+        state.stored_experience = 100;
+        assert_eq!(state.experience_on_break(&items), 3);
+    }
+
+    #[test]
+    fn legacy_stored_experience_loads_unscaled() {
+        let (items, _) = registries();
+        let mut tag = nbtx::Compound::new();
+        tag.insert("StoredXP".into(), nbtx::Value::Short(12));
+        assert_eq!(furnace_from_nbt(&nbtx::Value::Compound(tag), &items, &Level::in_memory("test", 0)).stored_experience, 12);
     }
 
     #[test]

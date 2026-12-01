@@ -1,11 +1,11 @@
-use super::engine::Ignition;
-use super::table::RedstoneBlocks;
+use crate::Tick;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::Physics;
 use crate::actor::viewers::Despawn;
 use crate::block::component::explosive_component::ExplosiveComponent;
+use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::solid_component::SolidComponent;
 use crate::block::tick::liquid_of;
@@ -18,17 +18,22 @@ use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
 use crate::player::PlayerImpulseMessage;
 use crate::player::gamemode::Gamemode;
+use crate::player::health::DamageSet;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
 use crate::player::wear::{ItemWearMessage, WearTarget};
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
+use crate::world::block_entity::BlockEntitySystems;
 use crate::world::interaction::BlockUseMessage;
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, Has, Query, Res, ResMut, World};
+use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
@@ -41,6 +46,46 @@ const LIQUID_RESISTANCE: f32 = 100.0;
 const HEIGHT_OFFSET: f32 = 0.5;
 const PLAYER_HEIGHT: f32 = 1.8;
 const SOUND_EXPLODE: &str = "explode";
+
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct Ignition {
+    pub dimension: i32,
+    pub position: IVec3,
+    pub explosive: ExplosiveComponent,
+}
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TntSystems;
+
+pub struct TntPlugin;
+
+impl Plugin for TntPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<Ignition>()
+            .add_message::<ExplosionMessage>()
+            .add_message::<BlockUseMessage>()
+            .add_message::<BlockUpdatedMessage>()
+            .add_message::<LevelSoundMessage>()
+            .add_message::<ItemWearMessage>()
+            .add_systems(
+                Tick,
+                (light_with_items, light_ignitions, burn_fuses)
+                    .chain()
+                    .in_set(TntSystems)
+                    .in_set(GameSet::Actors)
+                    .after(BlockEntitySystems),
+            )
+            .add_systems(Tick, explode.in_set(DamageSet::Request).after(burn_fuses));
+    }
+}
+
+fn explosive(blocks: &BlockRegistry, block: i32) -> Option<ExplosiveComponent> {
+    blocks.component::<ExplosiveComponent>(block).copied()
+}
+
+fn ignites(blocks: &BlockRegistry, block: i32, item: &str) -> bool {
+    blocks.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.items.contains(&item))
+}
 
 #[derive(EcsComponent, Clone, Copy, Debug)]
 pub struct PrimedTnt {
@@ -249,7 +294,6 @@ pub fn explode(
     mut explosions: MessageReader<ExplosionMessage>,
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
-    table: Res<RedstoneBlocks>,
     items: Res<ItemRegistry>,
     mut updates: ResMut<BlockUpdates>,
     mut changes: MessageWriter<BlockUpdatedMessage>,
@@ -273,19 +317,19 @@ pub fn explode(
         let cells = if underwater {
             Vec::new()
         } else {
-            reached_blocks(&level, &blocks, table.air(), dimension, center, radius)
+            reached_blocks(&level, &blocks, blocks.air(), dimension, center, radius)
         };
         for cell in cells {
             let Some(block) = level.get_block(dimension, cell.x, cell.y, cell.z, 0) else {
                 continue;
             };
-            let air = table.air();
+            let air = blocks.air();
             if !level.set_block(dimension, cell.x, cell.y, cell.z, 0, air, &mut changes) {
                 continue;
             }
             level.remove_block_entity(dimension, cell.x, cell.y, cell.z);
             updates.notify(dimension, cell);
-            if let Some(explosive) = table.explosive(block) {
+            if let Some(explosive) = explosive(&blocks, block) {
                 ignite(&mut commands, &mut server_state, dimension, cell, explosive, chain_fuse(explosive));
             } else if rand::random::<f32>() < 1.0 / radius
                 && let Some(stack) = block_drop(&blocks, &items, block)
@@ -339,7 +383,7 @@ pub fn explode(
 #[derive(SystemParam)]
 pub struct LightWithItemsParams<'w, 's> {
     uses: MessageReader<'w, 's, BlockUseMessage>,
-    table: Res<'w, RedstoneBlocks>,
+    blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     level: ResMut<'w, Level>,
     players: Query<'w, 's, (&'static mut PlayerInventory, &'static Gamemode)>,
@@ -352,7 +396,7 @@ pub struct LightWithItemsParams<'w, 's> {
 pub fn light_with_items(params: LightWithItemsParams) {
     let LightWithItemsParams {
         mut uses,
-        table,
+        blocks,
         items,
         mut level,
         mut players,
@@ -370,11 +414,11 @@ pub fn light_with_items(params: LightWithItemsParams) {
         let Some(block) = level.get_block(dimension, position.x, position.y, position.z, 0) else {
             continue;
         };
-        let lights = items.identifier(held.id).is_some_and(|name| table.ignites(block, name));
-        let Some(explosive) = table.explosive(block).filter(|_| lights) else {
+        let lights = items.identifier(held.id).is_some_and(|name| ignites(&blocks, block, name));
+        let Some(explosive) = explosive(&blocks, block).filter(|_| lights) else {
             continue;
         };
-        level.set_block(dimension, position.x, position.y, position.z, 0, table.air(), &mut changes);
+        level.set_block(dimension, position.x, position.y, position.z, 0, blocks.air(), &mut changes);
         ignite(&mut commands, &mut server_state, dimension, position, explosive, explosive.fuse);
         if *gamemode != Gamemode::Survival {
             continue;

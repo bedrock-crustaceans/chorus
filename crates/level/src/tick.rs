@@ -15,6 +15,7 @@ pub trait TickGate {
 pub struct PendingTick {
     pub pos: IVec3,
     pub delay: u64,
+    pub block: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,8 @@ pub struct ScheduledTick {
     pub pos: IVec3,
     pub due: u64,
     pub priority: i8,
+    pub block: Option<i32>,
+    sequence: u64,
 }
 
 pub fn chunk_of(pos: IVec3) -> ChunkPos {
@@ -31,11 +34,20 @@ pub fn chunk_of(pos: IVec3) -> ChunkPos {
 #[derive(Default)]
 pub struct TickArea {
     chunks: Option<FxHashSet<ChunkPos>>,
+    centres: Vec<ChunkPos>,
+    distance: i32,
 }
 
 impl TickArea {
     pub fn set(&mut self, centres: &[ChunkPos], distance: i32) {
         let distance = distance.max(0);
+        let mut sorted = centres.to_vec();
+        sorted.sort_unstable();
+        if self.chunks.is_some() && self.distance == distance && self.centres == sorted {
+            return;
+        }
+        self.centres = sorted;
+        self.distance = distance;
         let mut chunks = FxHashSet::default();
         if distance > 0 {
             chunks.reserve(centres.len() * ((2 * distance + 1) * (2 * distance + 1)) as usize);
@@ -63,6 +75,7 @@ impl TickArea {
 struct Slot {
     sequence: u64,
     due: u64,
+    block: Option<i32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -73,6 +86,7 @@ struct Entry {
     y: i32,
     z: i32,
     sequence: u64,
+    block: Option<i32>,
 }
 
 impl Entry {
@@ -85,6 +99,8 @@ impl Entry {
             pos: self.pos(),
             due: self.due,
             priority: self.priority,
+            block: self.block,
+            sequence: self.sequence,
         }
     }
 }
@@ -102,6 +118,7 @@ pub struct TickScheduler {
     count: usize,
     parked: FxHashMap<ChunkPos, Vec<ScheduledTick>>,
     due: Vec<ScheduledTick>,
+    changed: FxHashSet<ChunkPos>,
 }
 
 impl TickScheduler {
@@ -127,6 +144,7 @@ impl TickScheduler {
         self.count = 0;
         self.parked.clear();
         self.due.clear();
+        self.changed.clear();
     }
 
     pub fn is_scheduled(&self, pos: IVec3) -> bool {
@@ -138,14 +156,27 @@ impl TickScheduler {
     }
 
     pub fn schedule_with_priority(&mut self, pos: IVec3, delay: u64, priority: i8) -> bool {
+        self.schedule_block(pos, delay, priority, None, |_| false)
+    }
+
+    pub fn schedule_block(&mut self, pos: IVec3, delay: u64, priority: i8, block: Option<i32>, supersedes: impl FnOnce(Option<i32>) -> bool) -> bool {
+        let scheduled = self.insert(pos, delay, priority, block, supersedes);
+        if scheduled {
+            self.changed.insert(chunk_of(pos));
+        }
+        scheduled
+    }
+
+    fn insert(&mut self, pos: IVec3, delay: u64, priority: i8, block: Option<i32>, supersedes: impl FnOnce(Option<i32>) -> bool) -> bool {
         let slots = self.scheduled.entry(chunk_of(pos)).or_default();
-        if slots.contains_key(&pos) {
-            return false;
+        match slots.get(&pos) {
+            Some(slot) if !supersedes(slot.block) => return false,
+            Some(_) => {}
+            None => self.count += 1,
         }
         self.sequence += 1;
         let due = self.now.saturating_add(delay);
-        slots.insert(pos, Slot { sequence: self.sequence, due });
-        self.count += 1;
+        slots.insert(pos, Slot { sequence: self.sequence, due, block });
         self.queue.push(Reverse(Entry {
             due,
             priority,
@@ -153,13 +184,18 @@ impl TickScheduler {
             y: pos.y,
             z: pos.z,
             sequence: self.sequence,
+            block,
         }));
         true
     }
 
+    pub fn scheduled_block(&self, pos: IVec3) -> Option<Option<i32>> {
+        self.scheduled.get(&chunk_of(pos))?.get(&pos).map(|slot| slot.block)
+    }
+
     pub fn attach(&mut self, ticks: impl IntoIterator<Item = PendingTick>) {
         for tick in ticks {
-            self.schedule(tick.pos, tick.delay);
+            self.insert(tick.pos, tick.delay, 0, tick.block, |_| false);
         }
     }
 
@@ -167,7 +203,11 @@ impl TickScheduler {
         let remaining = |due: u64| due.saturating_sub(self.now);
         let mut ticks: Vec<PendingTick> = Vec::new();
         if let Some(slots) = self.scheduled.get(&chunk) {
-            ticks.extend(slots.iter().map(|(&pos, slot)| PendingTick { pos, delay: remaining(slot.due) }));
+            ticks.extend(slots.iter().map(|(&pos, slot)| PendingTick {
+                pos,
+                delay: remaining(slot.due),
+                block: slot.block,
+            }));
         }
         ticks.sort_unstable_by_key(|tick| (tick.pos.x, tick.pos.y, tick.pos.z, tick.delay));
         ticks
@@ -177,6 +217,9 @@ impl TickScheduler {
         let Some(slots) = self.scheduled.get_mut(&chunk) else { return };
         let before = slots.len();
         slots.retain(|&pos, _| keep(pos));
+        if slots.len() != before {
+            self.changed.insert(chunk);
+        }
         self.count -= before - slots.len();
         if slots.is_empty() {
             self.scheduled.remove(&chunk);
@@ -191,6 +234,7 @@ impl TickScheduler {
             self.count -= slots.len();
         }
         self.parked.remove(&chunk);
+        self.changed.remove(&chunk);
         if self.queue.len() > self.count * 2 + 1024 {
             self.compact();
         }
@@ -211,6 +255,7 @@ impl TickScheduler {
         if let Some(slots) = self.scheduled.get_mut(&chunk) {
             if slots.remove(&pos).is_some() {
                 self.count -= 1;
+                self.changed.insert(chunk);
             }
             if slots.is_empty() {
                 self.scheduled.remove(&chunk);
@@ -254,21 +299,30 @@ impl TickScheduler {
         if self.parked.is_empty() {
             return;
         }
-        let Self { parked, scheduled, count, due, .. } = self;
+        let Self {
+            parked,
+            scheduled,
+            count,
+            due,
+            changed,
+            ..
+        } = self;
         parked.retain(|chunk, ticks| {
             let Some(first) = ticks.first() else { return false };
             if grid.can_tick(first.pos) {
                 if let Some(slots) = scheduled.get_mut(chunk) {
                     for tick in ticks.iter() {
-                        if slots.remove(&tick.pos).is_some() {
+                        if slots.get(&tick.pos).is_some_and(|slot| slot.sequence == tick.sequence) {
+                            slots.remove(&tick.pos);
                             *count -= 1;
+                            changed.insert(*chunk);
+                            due.push(*tick);
                         }
                     }
                     if slots.is_empty() {
                         scheduled.remove(chunk);
                     }
                 }
-                due.append(ticks);
                 return false;
             }
             if grid.is_loaded(first.pos) {
@@ -279,6 +333,10 @@ impl TickScheduler {
             }
             false
         });
+    }
+
+    pub fn take_changed(&mut self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.changed.drain()
     }
 
     pub fn due_len(&self) -> usize {
@@ -324,6 +382,24 @@ mod tests {
 
     fn due_positions(ticks: &TickScheduler) -> Vec<IVec3> {
         (0..ticks.due_len()).filter_map(|index| ticks.due_at(index)).map(|tick| tick.pos).collect()
+    }
+
+    #[test]
+    fn scheduling_and_running_change_a_chunk_but_attaching_loaded_ticks_does_not() {
+        let grid = Loaded::with(&[(0, 0)]);
+        let mut ticks = TickScheduler::new();
+        let changed = |ticks: &mut TickScheduler| ticks.take_changed().collect::<Vec<_>>();
+
+        ticks.attach([PendingTick { pos: HERE, delay: 1, block: None }]);
+        assert!(changed(&mut ticks).is_empty());
+
+        ticks.advance(&grid);
+        assert_eq!(changed(&mut ticks), [(0, 0)]);
+
+        ticks.schedule(IVec3::new(20, 10, 5), 1);
+        assert_eq!(changed(&mut ticks), [(1, 0)]);
+        assert!(!ticks.schedule(IVec3::new(20, 10, 5), 1));
+        assert!(changed(&mut ticks).is_empty());
     }
 
     #[test]
@@ -423,11 +499,28 @@ mod tests {
         ticks.schedule(other, 2);
         ticks.drop_chunk((0, 0));
         assert_eq!(ticks.len(), 1);
-        ticks.attach([PendingTick { pos: HERE, delay: 1 }]);
+        ticks.attach([PendingTick { pos: HERE, delay: 1, block: None }]);
         ticks.advance(&grid);
         assert_eq!(due_positions(&ticks), vec![HERE]);
         ticks.advance(&grid);
         assert_eq!(due_positions(&ticks), vec![other]);
+    }
+
+    #[test]
+    fn a_superseded_tick_parked_in_a_waiting_chunk_does_not_fire() {
+        let mut grid = Loaded::with(&[(0, 0)]);
+        grid.ticking.clear();
+        let mut ticks = TickScheduler::new();
+        ticks.schedule_block(HERE, 1, 0, Some(1), |_| false);
+        ticks.advance(&grid);
+        assert!(ticks.schedule_block(HERE, 1, 0, Some(2), |old| old == Some(1)));
+        assert_eq!(ticks.len(), 1);
+        ticks.advance(&grid);
+        grid.ticking.insert((0, 0));
+        ticks.advance(&grid);
+        let blocks: Vec<Option<i32>> = (0..ticks.due_len()).filter_map(|index| ticks.due_at(index)).map(|tick| tick.block).collect();
+        assert_eq!(blocks, vec![Some(2)]);
+        assert!(ticks.is_empty());
     }
 
     #[test]
@@ -440,7 +533,10 @@ mod tests {
         ticks.schedule(IVec3::new(40, 0, 0), 3);
         ticks.advance(&grid);
         ticks.advance(&grid);
-        assert_eq!(ticks.snapshot_chunk((0, 0)), vec![PendingTick { pos: HERE, delay: 8 }, PendingTick { pos: other, delay: 28 }]);
+        assert_eq!(
+            ticks.snapshot_chunk((0, 0)),
+            vec![PendingTick { pos: HERE, delay: 8, block: None }, PendingTick { pos: other, delay: 28, block: None }]
+        );
         assert!(ticks.snapshot_chunk((5, 5)).is_empty());
     }
 

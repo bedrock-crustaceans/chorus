@@ -89,7 +89,7 @@ pub fn is_standing(level: &Level, blocks: &BlockRegistry, dimension: i32, eye: V
         level,
         blocks,
         dimension,
-        air: blocks.get_block_id("minecraft:air"),
+        air: Some(blocks.air()),
     };
     is_supported(&collision, eye - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0))
 }
@@ -180,7 +180,7 @@ type Falling = (
 );
 
 pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Query<Falling, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
-    let air = blocks.get_block_id("minecraft:air");
+    let air = Some(blocks.air());
     for (entity, transform, dimension, gamemode, pending, mut tracker, effects, locomotion, flags) in &mut players {
         if pending.is_pending() || gamemode.invulnerable() || flags.is_some_and(|flags| flags.gliding) {
             tracker.reset();

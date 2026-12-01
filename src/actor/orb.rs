@@ -1,9 +1,12 @@
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
+use crate::actor::spatial::{Bucket, bucket, for_each_nearby_pair};
 use crate::actor::viewers::Despawn;
+use crate::block::component::experience_drop_component::ExperienceDropComponent;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::ItemTakenMessage;
+use crate::item::item_data::enchantment;
 use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
 use crate::network::session::Session;
@@ -18,9 +21,9 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, held_tool};
-use crate::server_auth::inventory::PlayerInventory;
+use crate::server_auth::inventory::{InventoryMessage, PlayerInventory};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, With, Without, World};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, With, Without, World};
 use glam::Vec3;
 use std::collections::HashSet;
 
@@ -47,12 +50,12 @@ pub const ORB_PICKUP_RADIUS: f32 = 1.0;
 pub const ORB_ATTRACTION_RANGE: f32 = 7.25;
 pub const ORB_MERGE_REACH: f32 = 0.5;
 pub const MAX_ORB_VALUE: i32 = 2477;
+const PLAYER_KILL_CREDIT_TICKS: i64 = 100;
 pub const MAX_DEATH_EXPERIENCE: i32 = 100;
 pub const DEATH_EXPERIENCE_PER_LEVEL: i32 = 7;
 
 const ATTRACTION_STRENGTH: f32 = 0.1;
 const MERGE_INTERVAL_TICKS: u32 = 10;
-const MAX_MERGE_CHECKS_PER_RUN: usize = 2048;
 const BODY_CENTER_BELOW_EYES: f32 = PLAYER_EYE_HEIGHT - 0.9;
 const DEATH_DROP_BELOW_EYES: f32 = 0.3;
 
@@ -132,17 +135,8 @@ fn random_between(min: i32, max: i32) -> i32 {
     (min + (rand::random::<f32>() * (max - min + 1) as f32) as i32).min(max)
 }
 
-pub fn block_experience(identifier: &str) -> Option<ExperienceReward> {
-    let name = identifier.strip_prefix("minecraft:")?;
-    let range = match name.strip_prefix("deepslate_").unwrap_or(name) {
-        "coal_ore" => (0, 2),
-        "diamond_ore" | "emerald_ore" => (3, 7),
-        "lapis_ore" | "quartz_ore" => (2, 5),
-        "redstone_ore" | "lit_redstone_ore" => (1, 5),
-        "nether_gold_ore" => (0, 1),
-        _ => return None,
-    };
-    Some(ExperienceReward::new(range.0, range.1))
+pub fn block_experience(blocks: &BlockRegistry, block_id: i32) -> Option<ExperienceReward> {
+    blocks.component::<ExperienceDropComponent>(block_id).map(|drop| ExperienceReward::new(drop.min, drop.max))
 }
 
 pub fn death_experience(level: i32) -> i32 {
@@ -242,28 +236,24 @@ pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut changes: Mess
     *ticks = 0;
 
     let reach = ORB_SIZE + ORB_MERGE_REACH;
+    let located: Vec<(Entity, Bucket)> = orbs.iter().map(|(entity, _, transform, dimension)| (entity, bucket(dimension.0, transform.position))).collect();
     let mut removed = HashSet::new();
-    let mut checks = 0;
-    let mut pairs = orbs.iter_combinations_mut();
-    while let Some([first, second]) = pairs.fetch_next() {
-        checks += 1;
-        if checks > MAX_MERGE_CHECKS_PER_RUN {
-            break;
+    for_each_nearby_pair(&located, |first, second| {
+        if removed.contains(&first) || removed.contains(&second) {
+            return;
         }
-        let ((first_entity, mut first_orb, first_transform, first_dimension), (second_entity, mut second_orb, second_transform, second_dimension)) = (first, second);
-        if first_dimension.0 != second_dimension.0 || removed.contains(&first_entity) || removed.contains(&second_entity) {
-            continue;
-        }
+        let Ok([(_, mut first_orb, first_transform, _), (_, mut second_orb, second_transform, _)]) = orbs.get_many_mut([first, second]) else {
+            return;
+        };
         let (a, b) = (first_transform.position, second_transform.position);
         if (a.x - b.x).abs() > reach || (a.z - b.z).abs() > reach || (a.y - b.y).abs() > reach || !first_orb.can_absorb(&second_orb) {
-            continue;
+            return;
         }
 
-        let first_is_target = first_orb.value >= second_orb.value;
-        let (target, source, target_entity, source_entity) = if first_is_target {
-            (&mut *first_orb, &mut *second_orb, first_entity, second_entity)
+        let (target, source, target_entity, source_entity) = if first_orb.value >= second_orb.value {
+            (&mut *first_orb, &mut *second_orb, first, second)
         } else {
-            (&mut *second_orb, &mut *first_orb, second_entity, first_entity)
+            (&mut *second_orb, &mut *first_orb, second, first)
         };
         target.absorb(source);
         removed.insert(source_entity);
@@ -272,7 +262,7 @@ pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut changes: Mess
             orb: target_entity,
             value: target.value,
         });
-    }
+    });
 }
 
 type Collectable<'a> = (Entity, &'a ExperienceOrb, &'a ActorId, &'a Transform, &'a DimensionId);
@@ -319,36 +309,53 @@ pub fn handle_orb_pickup(
 
 pub fn spawn_block_experience(
     mut reader: MessageReader<BlockBreakMessage>,
-    players: Query<(&Gamemode, &ChunkView, &PlayerInventory)>,
+    players: Query<(&Gamemode, &PlayerInventory)>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Ok((gamemode, view, inventory)) = players.get(msg.entity) else { continue };
+        let Ok((gamemode, inventory)) = players.get(msg.entity) else { continue };
         if *gamemode == Gamemode::Creative {
             continue;
         }
         let identifier = blocks.get_permutation(msg.block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
-        let Some(reward) = block_experience(identifier) else { continue };
-        if !mining(identifier, held_tool(inventory, &items)).can_harvest {
+        let Some(reward) = block_experience(&blocks, msg.block_id) else { continue };
+        if inventory.held_item().enchantment_level(enchantment::SILK_TOUCH) > 0 || !mining(identifier, held_tool(inventory, &items)).can_harvest {
             continue;
         }
-        spawn_orbs(&mut commands, &mut server_state, reward.roll(), msg.position.as_vec3() + Vec3::splat(0.5), view.dimension);
+        spawn_orbs(&mut commands, &mut server_state, reward.roll(), msg.position.as_vec3() + Vec3::splat(0.5), msg.dimension);
     }
 }
 
-type Slain = (&'static Transform, &'static DimensionId, &'static ExperienceReward);
-type SlainMob = (With<Dead>, Without<Player>, Without<Despawn>);
+pub fn spawn_earned_experience(mut reader: MessageReader<InventoryMessage>, players: Query<(&Transform, &ChunkView)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    for message in reader.read() {
+        let InventoryMessage::ExperienceEarned { entity, amount } = message else { continue };
+        let Ok((transform, view)) = players.get(*entity) else { continue };
+        spawn_orbs(&mut commands, &mut server_state, *amount, transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), view.dimension);
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct LastPlayerHit(i64);
+
+type Slain = (&'static Transform, &'static DimensionId, &'static ExperienceReward, Option<&'static LastPlayerHit>, Has<Dead>);
+type SlainMob = (Without<Player>, Without<Despawn>);
 
 pub fn spawn_mob_experience(mut reader: MessageReader<DamageDealtMessage>, mobs: Query<Slain, SlainMob>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    let tick = server_state.tick();
+    let mut rewarded = HashSet::new();
     for dealt in reader.read() {
-        if !matches!(dealt.source, DamageSource::Player(_)) {
-            continue;
+        let Ok((transform, dimension, reward, last_hit, dead)) = mobs.get(dealt.entity) else { continue };
+        let by_player = matches!(dealt.source, DamageSource::Player(_));
+        if by_player && !dead {
+            commands.entity(dealt.entity).insert(LastPlayerHit(tick));
         }
-        let Ok((transform, dimension, reward)) = mobs.get(dealt.entity) else { continue };
-        spawn_orbs(&mut commands, &mut server_state, reward.roll(), transform.position + Vec3::new(0.0, ORB_SIZE, 0.0), dimension.0);
+        let recently_hit = last_hit.is_some_and(|LastPlayerHit(hit)| tick - hit <= PLAYER_KILL_CREDIT_TICKS);
+        if dead && (by_player || recently_hit) && rewarded.insert(dealt.entity) {
+            spawn_orbs(&mut commands, &mut server_state, reward.roll(), transform.position + Vec3::new(0.0, ORB_SIZE, 0.0), dimension.0);
+        }
     }
 }
 
@@ -378,14 +385,15 @@ mod tests {
 
     #[test]
     fn ore_rewards_follow_the_vanilla_ranges() {
-        let range = |name: &str| block_experience(name).map(|reward| (reward.min, reward.max));
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let range = |name: &str| blocks.get_block_id(name).and_then(|id| block_experience(&blocks, id)).map(|reward| (reward.min, reward.max));
         assert_eq!(range("minecraft:coal_ore"), Some((0, 2)));
         assert_eq!(range("minecraft:deepslate_diamond_ore"), Some((3, 7)));
         assert_eq!(range("minecraft:lapis_ore"), Some((2, 5)));
         assert_eq!(range("minecraft:lit_redstone_ore"), Some((1, 5)));
         assert_eq!(range("minecraft:quartz_ore"), Some((2, 5)));
         assert_eq!(range("minecraft:stone"), None);
-        assert_eq!(range("coal_ore"), None);
     }
 
     #[test]
@@ -418,6 +426,58 @@ mod tests {
         let mut old = ExperienceOrb::restore(5, ORB_DESPAWN_TICKS - 2);
         assert!(!old.tick());
         assert!(old.tick());
+    }
+
+    #[test]
+    fn orbs_merge_wherever_they_are_in_iteration_order() {
+        let mut world = World::new();
+        world.init_resource::<bevy_ecs::message::Messages<ExperienceOrbChangedMessage>>();
+        for index in 0..200 {
+            world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(index as f32 * 4.0, 64.0, 0.0)), DimensionId(0)));
+        }
+        let first = world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.0, 64.0, 0.0)), DimensionId(0))).id();
+        let second = world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.2, 64.0, 0.0)), DimensionId(0))).id();
+
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(merge_orbs);
+        for _ in 0..MERGE_INTERVAL_TICKS {
+            schedule.run(&mut world);
+        }
+
+        assert!(world.get::<Despawn>(first).is_some() != world.get::<Despawn>(second).is_some());
+    }
+
+    #[test]
+    fn a_mob_a_player_hit_recently_gives_experience_whatever_kills_it() {
+        let mut world = World::new();
+        world.insert_resource(ServerState::new());
+        world.init_resource::<bevy_ecs::message::Messages<DamageDealtMessage>>();
+        let player = world.spawn_empty().id();
+        let mob = |world: &mut World| world.spawn((Transform::at(Vec3::new(0.0, 64.0, 0.0)), DimensionId(0), ExperienceReward::new(5, 5))).id();
+        let hit = mob(&mut world);
+        let untouched = mob(&mut world);
+        let deal = |world: &mut World, entity: Entity, source: DamageSource| {
+            world.write_message(DamageDealtMessage {
+                entity,
+                incoming: 1.0,
+                amount: 1.0,
+                source,
+            });
+        };
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(spawn_mob_experience);
+        let orbs = |world: &mut World| world.query::<&ExperienceOrb>().iter(world).map(|orb| orb.value()).sum::<i32>();
+
+        deal(&mut world, hit, DamageSource::Player(player));
+        schedule.run(&mut world);
+        assert_eq!(orbs(&mut world), 0);
+
+        world.entity_mut(hit).insert(Dead);
+        world.entity_mut(untouched).insert(Dead);
+        deal(&mut world, hit, DamageSource::Fall);
+        deal(&mut world, untouched, DamageSource::Fall);
+        schedule.run(&mut world);
+        assert_eq!(orbs(&mut world), 5);
     }
 
     #[test]

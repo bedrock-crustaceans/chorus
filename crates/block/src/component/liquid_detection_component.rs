@@ -67,6 +67,10 @@ impl LiquidDetectionComponent {
     pub fn touches(&self, liquid_type: LiquidType) -> LiquidTouch {
         self.rule(liquid_type).map_or(self.unlisted, |rule| rule.on_liquid_touches)
     }
+
+    pub fn broken_by_any(&self) -> bool {
+        self.unlisted == LiquidTouch::Broken || self.rules.iter().any(|rule| rule.on_liquid_touches == LiquidTouch::Broken)
+    }
 }
 
 #[cfg(test)]

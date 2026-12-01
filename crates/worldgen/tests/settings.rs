@@ -75,7 +75,7 @@ fn fingerprint(dimension: &Dimension, region: &[(i32, i32)]) -> Vec<u8> {
 #[test]
 fn every_preset_generates_and_changes_the_world() {
     let registry = common::registry();
-    let air = registry.get_block_id("minecraft:air").unwrap();
+    let air = registry.air();
     let vanilla_world = generate(SEED, &REGION, &Preset::Default.settings(), &registry);
     let vanilla = fingerprint(&vanilla_world, &REGION);
     let vanilla_top = highest_solid(&vanilla_world, &REGION, air);
@@ -144,7 +144,7 @@ fn structures_aquifers_and_ore_veins_can_be_switched_off() {
 #[test]
 fn the_overworld_follows_a_custom_height() {
     let registry = common::registry();
-    let air = registry.get_block_id("minecraft:air").unwrap();
+    let air = registry.air();
     let bedrock = registry.get_block_id("minecraft:bedrock").unwrap();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 256), (-128, 512)] {
@@ -177,7 +177,7 @@ fn settle<G: chorus_level::generator::dimension::Generator>(dimension_type: Dime
 fn the_nether_follows_a_custom_height() {
     let registry = common::registry();
     let bedrock = registry.get_block_id("minecraft:bedrock").unwrap();
-    let air = registry.get_block_id("minecraft:air").unwrap();
+    let air = registry.air();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 256), (-32, 192)] {
         let definition = DimensionDefinition::new(min_y, height);
@@ -200,7 +200,7 @@ fn the_nether_follows_a_custom_height() {
 #[test]
 fn the_end_follows_a_custom_height() {
     let registry = common::registry();
-    let air = registry.get_block_id("minecraft:air").unwrap();
+    let air = registry.air();
     let end_stone = registry.get_block_id("minecraft:end_stone").unwrap();
     let region = square((0, 0), 1);
     for (min_y, height) in [(0, 384), (-64, 320)] {

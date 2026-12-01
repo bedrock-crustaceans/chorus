@@ -189,8 +189,9 @@ const PICKAXE_PARTS: [&str; 33] = [
 const IRON_ORES: [&str; 4] = ["diamond_ore", "emerald_ore", "gold_ore", "redstone_ore"];
 const IRON_BLOCKS: [&str; 4] = ["diamond_block", "emerald_block", "gold_block", "raw_gold_block"];
 const DIAMOND_BLOCKS: [&str; 5] = ["obsidian", "crying_obsidian", "respawn_anchor", "ancient_debris", "netherite_block"];
-const STONE_BLOCKS: [&str; 4] = ["iron_block", "lapis_block", "raw_iron_block", "raw_copper_block"];
+const STONE_BLOCKS: [&str; 5] = ["iron_block", "lapis_block", "raw_iron_block", "raw_copper_block", "lightning_rod"];
 const WOOD_PICKAXE_BLOCKS: [&str; 1] = ["redstone_block"];
+const COPPER_ANY_TIER: [&str; 6] = ["copper_door", "copper_lantern", "copper_golem_statue", "copper_bars", "copper_chain", "copper_torch"];
 const NOT_PICKAXE_BLOCKS: [&str; 7] = [
     "redstone_torch",
     "unlit_redstone_torch",
@@ -218,13 +219,17 @@ fn is_wooden(name: &str) -> bool {
         || AXE_BLOCKS.contains(&name)
 }
 
+fn is_stone_tier_copper(name: &str) -> bool {
+    name.contains("copper") && !COPPER_ANY_TIER.iter().any(|base| name.ends_with(base))
+}
+
 fn pickaxe_requirement(name: &str) -> Option<ToolTier> {
     let stripped = name.strip_prefix("deepslate_").unwrap_or(name);
     if DIAMOND_BLOCKS.contains(&name) {
         Some(ToolTier::Diamond)
     } else if IRON_ORES.contains(&stripped) || IRON_BLOCKS.contains(&name) {
         Some(ToolTier::Iron)
-    } else if matches!(stripped, "iron_ore" | "lapis_ore" | "copper_ore") || STONE_BLOCKS.contains(&name) {
+    } else if matches!(stripped, "iron_ore" | "lapis_ore" | "copper_ore") || STONE_BLOCKS.contains(&name) || is_stone_tier_copper(name) {
         Some(ToolTier::Stone)
     } else if name == "ice" || name == "packed_ice" || name == "blue_ice" || name.contains("leaves") || name.contains("glass") {
         None
@@ -424,6 +429,16 @@ mod tests {
         assert!(!mining("minecraft:ancient_debris", None).can_harvest);
         assert!(!mining("minecraft:redstone_block", None).can_harvest);
         assert!(mining("minecraft:redstone_block", tool("minecraft:wooden_pickaxe")).can_harvest);
+    }
+
+    #[test]
+    fn copper_blocks_need_a_stone_tier_pickaxe() {
+        for block in ["minecraft:copper_block", "minecraft:waxed_oxidized_cut_copper_slab", "minecraft:copper_bulb", "minecraft:lightning_rod"] {
+            assert!(!mining(block, tool("minecraft:wooden_pickaxe")).can_harvest, "{block}");
+            assert!(mining(block, tool("minecraft:stone_pickaxe")).can_harvest, "{block}");
+            assert!(mining(block, tool("minecraft:copper_pickaxe")).can_harvest, "{block}");
+        }
+        assert!(mining("minecraft:copper_chain", tool("minecraft:wooden_pickaxe")).can_harvest);
     }
 
     #[test]

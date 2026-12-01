@@ -1,4 +1,3 @@
-use crate::heightmap::{self, Heights};
 use crate::sub_chunk::SubChunk;
 use crate::tick::PendingTick;
 
@@ -10,18 +9,14 @@ pub struct Chunk {
     min_sub_chunk_y: i8,
     block_entities: Vec<BlockEntity>,
     pending_ticks: Vec<PendingTick>,
-    heights: Heights,
     dirty: bool,
+    stored: bool,
 }
 
 #[derive(Clone)]
 pub struct BlockEntity {
     pub y: i32,
     pub data: nbtx::Value,
-}
-
-fn column(x: u8, z: u8) -> usize {
-    ((z as usize) << 4) | x as usize
 }
 
 fn entity_column(data: &nbtx::Value) -> Option<(i32, i32)> {
@@ -42,75 +37,26 @@ impl Chunk {
             min_sub_chunk_y,
             block_entities: Vec::new(),
             pending_ticks: Vec::new(),
-            heights: [0; heightmap::COLUMNS],
             dirty: false,
+            stored: false,
         }
     }
 
     pub fn from_sub_chunks(x: i32, z: i32, min_sub_chunk_y: i8, sub_chunks: Vec<SubChunk>, block_entities: Vec<BlockEntity>) -> Self {
-        let mut chunk = Self {
+        Self {
             x,
             z,
             sub_chunks,
             min_sub_chunk_y,
             block_entities,
             pending_ticks: Vec::new(),
-            heights: [0; heightmap::COLUMNS],
             dirty: false,
-        };
-        chunk.recompute_heights();
-        chunk
-    }
-
-    pub fn heights(&self) -> &Heights {
-        &self.heights
-    }
-
-    pub fn height(&self, x: u8, z: u8) -> i16 {
-        self.heights[column(x, z)]
+            stored: false,
+        }
     }
 
     pub fn min_y(&self) -> i32 {
         i32::from(self.min_sub_chunk_y) * 16
-    }
-
-    pub fn recompute_heights(&mut self) {
-        for z in 0..16u8 {
-            for x in 0..16u8 {
-                self.heights[column(x, z)] = self.scan_column(x, z, self.sub_chunks.len() as i32 * 16);
-            }
-        }
-    }
-
-    fn scan_column(&self, x: u8, z: u8, from: i32) -> i16 {
-        let mut offset = from;
-        while offset > 0 {
-            let index = ((offset - 1) >> 4) as usize;
-            let sub_chunk = &self.sub_chunks[index];
-            if sub_chunk.is_all_air() {
-                offset = (offset - 1) & !0xF;
-                continue;
-            }
-            if heightmap::blocks_height(sub_chunk.get(x, ((offset - 1) & 0xF) as u8, z, 0), sub_chunk.air_id()) {
-                return offset as i16;
-            }
-            offset -= 1;
-        }
-        0
-    }
-
-    fn update_height(&mut self, x: u8, y: i32, z: u8, block_id: i32) {
-        let Some(air_id) = self.sub_chunks.first().map(SubChunk::air_id) else { return };
-        let top = y - self.min_y() + 1;
-        let slot = column(x, z);
-        let current = i32::from(self.heights[slot]);
-        if heightmap::blocks_height(block_id, air_id) {
-            if top > current {
-                self.heights[slot] = top as i16;
-            }
-        } else if top == current {
-            self.heights[slot] = self.scan_column(x, z, top - 1);
-        }
     }
 
     pub fn pending_ticks(&self) -> &[PendingTick] {
@@ -135,6 +81,14 @@ impl Chunk {
 
     pub fn mark_saved(&mut self) {
         self.dirty = false;
+    }
+
+    pub fn is_stored(&self) -> bool {
+        self.stored
+    }
+
+    pub fn mark_stored(&mut self) {
+        self.stored = true;
     }
 
     pub fn serialize_block_entities(&self, sub_y: Option<i8>) -> Vec<u8> {
@@ -195,9 +149,6 @@ impl Chunk {
             return false;
         };
         let changed = self.sub_chunks.get_mut(index).is_some_and(|sub_chunk| sub_chunk.set(x, (y & 0xF) as u8, z, layer, block_id));
-        if changed && layer == 0 {
-            self.update_height(x, y, z, block_id);
-        }
         self.dirty |= changed;
         if changed && layer == 0 {
             self.remove_block_entity(self.x * 16 + i32::from(x), y, self.z * 16 + i32::from(z));
@@ -458,47 +409,6 @@ mod tests {
         assert_eq!(chunk.get_block(0, 0, 0, 0), Some(0));
         assert_eq!(chunk.get_biome(0, 4096, 0), None);
         assert!(!chunk.set_biome(0, 4096, 0, 3));
-    }
-
-    #[test]
-    fn heights_start_at_zero_and_follow_sets() {
-        let mut chunk = overworld();
-        assert_eq!(chunk.height(2, 3), 0);
-        chunk.set_block(2, -64, 3, 0, 5);
-        assert_eq!(chunk.height(2, 3), 1);
-        chunk.set_block(2, 100, 3, 0, 5);
-        assert_eq!(chunk.height(2, 3), 165);
-        assert_eq!(chunk.height(3, 2), 0);
-    }
-
-    #[test]
-    fn removing_top_block_rescans_below() {
-        let mut chunk = overworld();
-        chunk.set_block(0, 10, 0, 0, 5);
-        chunk.set_block(0, 70, 0, 0, 5);
-        chunk.set_block(0, 70, 0, 0, AIR);
-        assert_eq!(chunk.height(0, 0), 75);
-        chunk.set_block(0, 10, 0, 0, AIR);
-        assert_eq!(chunk.height(0, 0), 0);
-    }
-
-    #[test]
-    fn removing_lower_block_keeps_height() {
-        let mut chunk = overworld();
-        chunk.set_block(0, 10, 0, 0, 5);
-        chunk.set_block(0, 70, 0, 0, 5);
-        chunk.set_block(0, 10, 0, 0, AIR);
-        assert_eq!(chunk.height(0, 0), 135);
-    }
-
-    #[test]
-    fn from_sub_chunks_scans_columns() {
-        let mut blocks = [AIR; 4096];
-        blocks[SubChunk::index(4, 9, 6)] = 5;
-        let sub_chunks = vec![SubChunk::new(AIR, PLAINS), SubChunk::from_blocks(&blocks, AIR, PLAINS), SubChunk::new(AIR, PLAINS)];
-        let chunk = Chunk::from_sub_chunks(0, 0, 0, sub_chunks, Vec::new());
-        assert_eq!(chunk.height(4, 6), 26);
-        assert_eq!(chunk.height(0, 0), 0);
     }
 }
 

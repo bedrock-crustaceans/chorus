@@ -121,14 +121,14 @@ fn effects_from_nbt(tag: &nbtx::Compound) -> Vec<StoredEffect> {
     entries.iter().filter_map(StoredEffect::from_nbt).collect()
 }
 
-const HEALTH_ATTRIBUTE: &str = "minecraft:health";
+pub const HEALTH_ATTRIBUTE: &str = "minecraft:health";
 const HUNGER_ATTRIBUTE: &str = "minecraft:player.hunger";
 const SATURATION_ATTRIBUTE: &str = "minecraft:player.saturation";
 const EXHAUSTION_ATTRIBUTE: &str = "minecraft:player.exhaustion";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerData {
-    pub position: Vec3,
+    pub position: Option<Vec3>,
     /// Pitch and yaw, in the order of the transform. The tag holds yaw then pitch like vanilla does.
     pub rotation: Vec2,
     pub dimension: i32,
@@ -162,7 +162,7 @@ fn read_int(tag: &nbtx::Compound, key: &str) -> Option<i32> {
     }
 }
 
-fn attribute_to_nbt(name: &str, current: f32, max: f32) -> nbtx::Compound {
+pub fn attribute_to_nbt(name: &str, current: f32, max: f32) -> nbtx::Compound {
     let mut tag = nbtx::Compound::new();
     tag.insert("Name".into(), nbtx::Value::String(name.into()));
     tag.insert("Base".into(), nbtx::Value::Float(current));
@@ -189,15 +189,7 @@ impl StoredVitals {
     }
 
     fn from_nbt(tag: &nbtx::Compound) -> Self {
-        let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = tag.get("Attributes".as_bytes()) else {
-            return Self::default();
-        };
-        let current = |name: &str| {
-            entries.iter().find_map(|entry| match (entry.get("Name".as_bytes()), entry.get("Current".as_bytes())) {
-                (Some(nbtx::Value::String(found)), Some(nbtx::Value::Float(value))) if found.as_slice() == name.as_bytes() && value.is_finite() => Some(*value),
-                _ => None,
-            })
-        };
+        let current = |name: &str| read_attribute(tag, name);
         Self {
             health: current(HEALTH_ATTRIBUTE),
             food: current(HUNGER_ATTRIBUTE),
@@ -205,6 +197,16 @@ impl StoredVitals {
             exhaustion: current(EXHAUSTION_ATTRIBUTE),
         }
     }
+}
+
+pub fn read_attribute(tag: &nbtx::Compound, name: &str) -> Option<f32> {
+    let Some(nbtx::Value::List(nbtx::ValueList::Compound(entries))) = tag.get("Attributes".as_bytes()) else {
+        return None;
+    };
+    entries.iter().find_map(|entry| match (entry.get("Name".as_bytes()), entry.get("Current".as_bytes())) {
+        (Some(nbtx::Value::String(found)), Some(nbtx::Value::Float(value))) if found.as_slice() == name.as_bytes() && value.is_finite() => Some(*value),
+        _ => None,
+    })
 }
 
 pub fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
@@ -270,7 +272,9 @@ pub fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
 impl PlayerData {
     pub fn to_nbt(&self) -> nbtx::Value {
         let mut tag = nbtx::Compound::new();
-        tag.insert("Pos".into(), floats(&self.position.to_array()));
+        if let Some(position) = self.position {
+            tag.insert("Pos".into(), floats(&position.to_array()));
+        }
         tag.insert("Rotation".into(), floats(&[self.rotation.y, self.rotation.x]));
         tag.insert("DimensionId".into(), nbtx::Value::Int(self.dimension));
         tag.insert("PlayerGameMode".into(), nbtx::Value::Int(self.gamemode));
@@ -292,10 +296,7 @@ impl PlayerData {
 
     pub fn from_nbt(nbt: &nbtx::Value) -> Option<Self> {
         let nbtx::Value::Compound(tag) = nbt else { return None };
-        let position = Vec3::from_array(read_floats::<3>(tag, "Pos")?);
-        if !position.is_finite() {
-            return None;
-        }
+        let position = read_floats::<3>(tag, "Pos").map(Vec3::from_array).filter(|position| position.is_finite());
         let rotation = read_floats::<2>(tag, "Rotation").map_or(Vec2::ZERO, |[yaw, pitch]| Vec2::new(pitch, yaw));
         Some(Self {
             position,
@@ -336,7 +337,7 @@ mod tests {
         let mut user_data = nbtx::Compound::new();
         user_data.insert("Damage".into(), nbtx::Value::Int(30));
         PlayerData {
-            position: Vec3::new(12.5, 70.62, -3.25),
+            position: Some(Vec3::new(12.5, 70.62, -3.25)),
             rotation: Vec2::new(15.0, 270.0),
             dimension: 1,
             gamemode: 6,
@@ -433,10 +434,12 @@ mod tests {
     }
 
     #[test]
-    fn data_without_a_position_is_rejected() {
+    fn data_without_a_usable_position_keeps_everything_else() {
         let nbtx::Value::Compound(mut tag) = sample().to_nbt() else { panic!("compound expected") };
         tag.shift_remove("Pos".as_bytes());
-        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag)), None);
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag.clone())), Some(PlayerData { position: None, ..sample() }));
+        tag.insert("Pos".into(), floats(&[f32::NAN, 0.0, 0.0]));
+        assert_eq!(PlayerData::from_nbt(&nbtx::Value::Compound(tag)), Some(PlayerData { position: None, ..sample() }));
         assert_eq!(PlayerData::from_nbt(&nbtx::Value::Int(1)), None);
     }
 

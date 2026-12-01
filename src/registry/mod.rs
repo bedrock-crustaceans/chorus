@@ -2,7 +2,7 @@ use crate::core::config::LevelConfig;
 use crate::core::config::{AppConfigExt, Interval};
 use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
-use crate::level::level::{PollGenerationTask, ReleaseGenerationTask};
+use crate::level::level::{LightTask, PollGenerationTask, ReleaseGenerationTask};
 use crate::level::world_state::WorldState;
 use crate::registry::block_registry::BlockRegistry;
 use crate::resource::ResourcePacks;
@@ -11,16 +11,19 @@ use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Res, ResMut, SystemSet, World};
 use chorus_core::schedule::{Priority, Scheduler, Tick, TickSet};
 use chorus_level::generator::dimension::Dimension;
+use chorus_level::storage::UNSET_SPAWN_Y;
 use chorus_worldgen::OverworldSettings;
 use command_registry::CommandRegistry;
 use glam::IVec3;
 use item_registry::ItemRegistry;
 use std::path::Path;
 use std::process::exit;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use stored::{Outcome, choose, report};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use worldgen::{WorldgenConfig, store_settings, stored_settings};
+
+const SPAWN_SEARCH_LIMIT: Duration = Duration::from_secs(120);
 
 pub mod command_registry;
 pub mod stored;
@@ -46,6 +49,7 @@ impl Plugin for Registry {
         app.init_config::<WorldgenConfig>();
         Scheduler::register::<PollGenerationTask, _>(app.world_mut(), Priority::Background, Level::poll_generation);
         Scheduler::register::<ReleaseGenerationTask, _>(app.world_mut(), Priority::Background, Level::release_generation);
+        Scheduler::register::<LightTask, _>(app.world_mut(), Priority::Background, Level::light_chunks);
 
         app.add_systems(
             Startup,
@@ -107,6 +111,7 @@ pub fn open_level(mut commands: Commands, registry: Res<BlockRegistry>, settings
     level.set_lookahead(settings.lookahead);
     level.set_chunk_cache(settings.chunk_cache);
     commands.insert_resource(*level.world_state());
+    commands.insert_resource(crate::world::behavior::RandomTickRng::new(level.seed as u64));
     commands.insert_resource(level);
 }
 
@@ -128,9 +133,9 @@ pub fn add_default_dimensions(mut level: ResMut<Level>, registry: Res<BlockRegis
             error!("cannot build the overworld: {err}");
             exit(1);
         });
-        let is_new = level.is_new();
+        let unresolved = level.is_new() || level.spawn.y == UNSET_SPAWN_Y;
         let dimension = level.insert_dimension(DimensionType::Overworld, generator);
-        let spawn = is_new.then(|| find_spawn(dimension)).flatten();
+        let spawn = unresolved.then(|| find_spawn(dimension)).flatten();
         if let Some(spawn) = spawn {
             level.spawn = spawn;
         }
@@ -150,12 +155,15 @@ pub fn add_default_dimensions(mut level: ResMut<Level>, registry: Res<BlockRegis
 
 fn find_spawn(dimension: &mut Dimension) -> Option<IVec3> {
     let job = dimension.start_locate("spawn", (0, 0), 0)?;
-    loop {
+    let started = Instant::now();
+    while started.elapsed() < SPAWN_SEARCH_LIMIT {
         dimension.tick();
         if let Some((_, located)) = dimension.take_located().into_iter().find(|(id, _)| *id == job) {
             let located = located?;
-            return Some(IVec3::new(located.x, located.y.unwrap_or(0), located.z));
+            return located.y.map(|y| IVec3::new(located.x, y, located.z));
         }
         std::thread::yield_now();
     }
+    warn!("the spawn search did not finish within {} seconds", SPAWN_SEARCH_LIMIT.as_secs());
+    None
 }
