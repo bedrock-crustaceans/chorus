@@ -7,7 +7,6 @@ const CONSECUTIVE_WINDOW_TICKS: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepAction {
-    Resynced,
     Corrected,
     Nudged,
     AcceptedClient,

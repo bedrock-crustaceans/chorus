@@ -14,7 +14,6 @@ use bevy_ecs::entity::Entity;
 use glam::Vec3;
 use tracing::{Level, debug};
 
-const RESYNC_DISTANCE_SQ: f32 = 16.0;
 const SOUL_SPEED_WEAR_CHANCE: f32 = 0.04;
 
 pub struct PredictedMovement;
@@ -35,7 +34,6 @@ impl MovementStrategy for PredictedMovement {
         let air = Some(blocks.air());
         let config = environment.config;
         let policy = config.correction_policy();
-        let resync_distance_sq = RESYNC_DISTANCE_SQ.max(policy.threshold_sq);
         let entity = subject.entity;
         let movement = &mut *subject.movement;
         let transform = &mut *subject.transform;
@@ -99,17 +97,12 @@ impl MovementStrategy for PredictedMovement {
             let reported = movement.state.feet_from_eye(input.eye_position);
             let error = output.position - reported;
             let distance_sq = error.length_squared();
-            let verdict = if distance_sq > resync_distance_sq {
-                None
-            } else {
-                Some(policy.judge(&mut movement.correction, input.tick, output.position, reported))
-            };
+            let verdict = policy.judge(&mut movement.correction, input.tick, output.position, reported);
             let action = match verdict {
-                None => StepAction::Resynced,
-                Some(Verdict::Send) => StepAction::Corrected,
-                Some(Verdict::Nudge(_)) => StepAction::Nudged,
-                Some(Verdict::Accept(_)) => StepAction::AcceptedClient,
-                Some(Verdict::Hold) => StepAction::KeptServer,
+                Verdict::Send => StepAction::Corrected,
+                Verdict::Nudge(_) => StepAction::Nudged,
+                Verdict::Accept(_) => StepAction::AcceptedClient,
+                Verdict::Hold => StepAction::KeptServer,
             };
 
             let (tick_step, client_displacement) = movement.trace.observe(input.tick, reported);
@@ -129,7 +122,7 @@ impl MovementStrategy for PredictedMovement {
             });
 
             let suppressed = action == StepAction::KeptServer && distance_sq > policy.threshold_sq;
-            if matches!(action, StepAction::Resynced | StepAction::Corrected) || suppressed {
+            if action == StepAction::Corrected || suppressed {
                 if action != StepAction::KeptServer {
                     movement.trace.note_correction();
                 }
@@ -139,7 +132,6 @@ impl MovementStrategy for PredictedMovement {
                     let cell_at = |position: Vec3| world.properties(position.floor().as_ivec3());
                     let report = CorrectionReport {
                         label: match action {
-                            StepAction::Resynced => "resync",
                             StepAction::Corrected => "correction",
                             _ => "correction held by the policy",
                         },
@@ -172,13 +164,6 @@ impl MovementStrategy for PredictedMovement {
             }
 
             match action {
-                StepAction::Resynced => {
-                    movement.state.position = reported;
-                    movement.state.velocity = Vec3::ZERO;
-                    movement.state.on_ground = false;
-                    environment.simulator.resynced(&mut movement.state);
-                    transform.position = input.eye_position;
-                }
                 StepAction::Corrected => {
                     transform.position = movement.state.eye_position();
                     outputs.corrections.write(MovementCorrectionMessage {
@@ -190,7 +175,7 @@ impl MovementStrategy for PredictedMovement {
                     });
                 }
                 StepAction::Nudged | StepAction::AcceptedClient | StepAction::KeptServer => {
-                    if let Some(target) = verdict.and_then(Verdict::target) {
+                    if let Some(target) = verdict.target() {
                         movement.state.velocity += target - movement.state.position;
                     }
                     transform.position = movement.state.eye_position();
