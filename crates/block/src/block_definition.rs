@@ -1,7 +1,6 @@
 use crate::block_permutation::BlockPermutation;
 use crate::component::block_component::BlockComponent;
 use crate::component::block_components::BlockComponents;
-use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use atomicow::CowArc;
 use chorus_core::utils::identifier::Identifier;
@@ -118,7 +117,7 @@ impl BlockDefinition {
                     })
                     .clone();
 
-                (permutation.get_hash(), CollisionShapeComponent::resolve(components, permutation.get_states()))
+                (permutation.get_hash(), components)
             })
             .collect();
 
