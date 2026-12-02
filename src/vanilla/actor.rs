@@ -1,7 +1,6 @@
 use crate::actor::item::ItemStackChangedMessage;
 use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry};
 use crate::actor::orb::{ExperienceCollectedMessage, ExperienceOrb, ExperienceOrbChangedMessage};
-use crate::actor::physics::Physics;
 use crate::actor::properties::ActorProperties;
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::{ActorBurningMessage, ActorHidden, ActorRemoved, ActorShown, ActorSwingMessage, NetworkOffset, Viewers};
@@ -27,8 +26,8 @@ use bedrock::protocol::ProtoVersionPackets;
 use bedrock::protocol::codec::ProtoCodec;
 use bedrock::protocol::v662::enums::ActorFlags;
 use bedrock::protocol::v662::enums::{BuildPlatform, ContainerID};
-use bedrock::protocol::v662::packets::{AddItemActorPacket, AttributeEntry, LevelEventPacket, MoveActorAbsolutePacket, RemoveActorPacket, SetActorDataPacket, TakeItemActorPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, BlockPos, DataItem, MoveActorAbsoluteData, PropertySyncData};
+use bedrock::protocol::v662::packets::{AddItemActorPacket, AttributeEntry, LevelEventPacket, RemoveActorPacket, SetActorDataPacket, TakeItemActorPacket};
+use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, BlockPos, DataItem, PropertySyncData};
 use bedrock::protocol::v671::packets::UpdatePlayerGameTypePacket;
 use bedrock::protocol::v766::enums::LevelEvent;
 use bedrock::protocol::v776::types::{SerializedAbilitiesData, SerializedAbilitiesLayer, SerializedLayer};
@@ -63,7 +62,7 @@ fn remove_packet(unique_id: i64) -> BedrockProtocol {
     )
 }
 
-fn angle(degrees: f32) -> i8 {
+pub(crate) fn angle(degrees: f32) -> i8 {
     (degrees.rem_euclid(360.0) / 360.0 * 256.0) as i32 as i8
 }
 
@@ -83,29 +82,6 @@ pub fn send_actor_removed(mut reader: MessageReader<ActorRemoved>, mut sessions:
                 session.send(packet.clone());
             }
         }
-    }
-}
-
-pub fn broadcast_movement(moved: Query<(&ActorId, &Transform, &Viewers, Option<&NetworkOffset>, Option<&Physics>), Changed<Transform>>, mut sessions: Query<&mut Session>) {
-    for (actor, transform, viewers, offset, physics) in &moved {
-        if viewers.0.is_empty() {
-            continue;
-        }
-        let position = transform.position;
-        let packet = BedrockProtocol::MoveActorAbsolutePacket(
-            MoveActorAbsolutePacket {
-                move_data: MoveActorAbsoluteData {
-                    actor_runtime_id: ActorRuntimeID(actor.runtime_id),
-                    header: physics.is_some_and(|physics| physics.on_ground) as i8,
-                    position: (position.x, position.y + offset.map_or(0.0, |offset| offset.0), position.z),
-                    rotation_x: angle(transform.rotation.x),
-                    rotation_y: angle(transform.rotation.y),
-                    rotation_y_head: angle(transform.rotation.y),
-                },
-            }
-            .into(),
-        );
-        send_to_viewers(viewers, &mut sessions, &packet);
     }
 }
 

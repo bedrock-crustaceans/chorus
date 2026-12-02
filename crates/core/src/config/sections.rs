@@ -135,6 +135,7 @@ pub struct NetworkConfig {
     pub snappy: SnappyConfig,
     pub chunks: NetworkChunksConfig,
     pub limits: NetworkLimitsConfig,
+    pub movement_deltas: bool,
 }
 
 impl Default for NetworkConfig {
@@ -148,6 +149,7 @@ impl Default for NetworkConfig {
             snappy: SnappyConfig::default(),
             chunks: NetworkChunksConfig::default(),
             limits: NetworkLimitsConfig::default(),
+            movement_deltas: false,
         }
     }
 }

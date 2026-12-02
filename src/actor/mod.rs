@@ -7,14 +7,17 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub mod ai;
+pub mod crowding;
 pub mod hostile;
 pub mod item;
 pub mod kind;
+pub mod locomotion;
 pub mod mob;
 pub mod orb;
 pub mod physics;
 pub mod player;
 pub mod properties;
+pub mod riding;
 pub mod spatial;
 pub mod spawning;
 pub mod storage;
@@ -29,6 +32,7 @@ impl Plugin for ActorPlugin {
             .init_resource::<properties::ActorPropertyRegistry>()
             .init_resource::<ai::AiRng>()
             .init_resource::<ai::BrainBudget>()
+            .init_resource::<locomotion::MobSimulator>()
             .init_resource::<spawning::SpawnRng>()
             .init_resource::<spawning::PassiveSpawned>()
             .init_resource::<storage::ActorLoadQueue>()
@@ -39,6 +43,10 @@ impl Plugin for ActorPlugin {
             .add_message::<viewers::ActorRemoved>()
             .add_message::<item::ItemStackChangedMessage>()
             .add_message::<hostile::MobAttackMessage>()
+            .add_message::<riding::MountRequest>()
+            .add_message::<riding::DismountRequest>()
+            .add_message::<riding::RideLinkMessage>()
+            .add_message::<crate::player::PlayerTeleportMessage>()
             .add_message::<viewers::ActorSwingMessage>()
             .add_message::<viewers::ActorBurningMessage>()
             .add_message::<orb::ExperienceOrbChangedMessage>()
@@ -84,7 +92,9 @@ impl Plugin for ActorPlugin {
                         .chain(),
                     item::tick_item_entities,
                     (orb::tick_orbs, orb::attract_orbs).chain(),
-                    ai::run_brains.before(DamageSet::Request),
+                    (crowding::push_crowds, locomotion::move_mobs, ai::run_brains, locomotion::control_mobs)
+                        .chain()
+                        .before(DamageSet::Request),
                     physics::apply_physics,
                     item::merge_item_entities,
                     item::handle_item_pickup,

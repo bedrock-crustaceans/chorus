@@ -1,4 +1,5 @@
 use crate::core::config::MovementConfig;
+use crate::movement::Landing;
 use crate::player::PendingTeleport;
 use crate::player::effect::{JUMP_RISE_PER_LEVEL, MoveAllowance};
 use crate::registry::item_registry::ItemRegistry;
@@ -25,10 +26,20 @@ pub struct MovementState {
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq)]
 pub struct Locomotion {
     pub grounded: bool,
+    pub simulated: bool,
     travelled: f32,
+    landing: Option<Landing>,
 }
 
 impl Locomotion {
+    pub fn land(&mut self, landing: Landing) {
+        self.landing = Some(landing);
+    }
+
+    pub fn take_landing(&mut self) -> Option<Landing> {
+        self.landing.take()
+    }
+
     pub fn travel(&mut self, from: Vec3, to: Vec3) {
         self.travelled += (to - from).with_y(0.0).length();
     }
@@ -83,6 +94,7 @@ impl MovementState {
 }
 
 const CHEST_ARMOR_SLOT: usize = 1;
+pub const FEET_ARMOR_SLOT: usize = 3;
 const ELYTRA: &str = "minecraft:elytra";
 
 pub fn elytra_equipped(inventory: &PlayerInventory, items: &ItemRegistry) -> bool {

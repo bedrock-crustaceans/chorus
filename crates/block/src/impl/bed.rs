@@ -21,7 +21,7 @@ pub static BED: BlockDefinition = const_block! {
         FallDamageComponent { multiplier: 0.5 },
         PlacedByItemComponent { item: "minecraft:bed" },
         BedComponent,
-        BounceComponent { bounciness: 0.66 },
+        BounceComponent { bounciness: 0.75 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),

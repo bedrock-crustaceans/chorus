@@ -128,6 +128,7 @@ fn flying_player_under_constant_corrections() {
             eye_position: client + Vec3::new(0.0, crate::player::PLAYER_EYE_HEIGHT, 0.0),
             rotation: Vec2::ZERO,
             move_vector: Vec2::new(0.0, 1.0),
+            analog_move_vector: Vec2::new(0.0, 1.0),
             delta: Vec3::new(0.0, 0.0, FLY_STEP * CLIENT_SPEED_FACTOR),
             tick,
             flags,

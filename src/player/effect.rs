@@ -1,5 +1,6 @@
 use crate::Tick;
 use crate::level::player_data::StoredEffect;
+use crate::movement::MovementEffects;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
 use crate::player::hunger::Hunger;
@@ -29,7 +30,6 @@ pub const SLOWNESS_PER_LEVEL: f32 = 0.15;
 pub const HASTE_PER_LEVEL: f32 = 0.2;
 pub const MINING_FATIGUE_FACTOR: f32 = 0.3;
 pub const JUMP_RISE_PER_LEVEL: f32 = 0.1;
-pub const BASE_MOVEMENT_SPEED: f32 = 0.1;
 pub const TICKS_PER_SECOND: i32 = 20;
 
 const MAX_SHIFT: u32 = 30;
@@ -498,6 +498,20 @@ impl Effects {
         }
     }
 
+    pub fn apply_to_movement(&self, movement: &mut MovementEffects) {
+        let amplifier = |kind| self.get(kind).map(|effect| effect.amplifier);
+        movement.speed = amplifier(EffectKind::Speed);
+        movement.slowness = amplifier(EffectKind::Slowness);
+        movement.jump_boost = amplifier(EffectKind::JumpBoost);
+        movement.levitation = amplifier(EffectKind::Levitation);
+        movement.slow_falling = self.get(EffectKind::SlowFalling).is_some();
+        movement.weaving = self.get(EffectKind::Weaving).is_some();
+    }
+
+    pub fn jump_boost_level(&self) -> f32 {
+        self.level(EffectKind::JumpBoost) as f32
+    }
+
     pub fn fall_forgiveness(&self) -> f32 {
         if self.get(EffectKind::SlowFalling).is_some() {
             f32::INFINITY
@@ -820,6 +834,20 @@ mod tests {
         let due = effects.due();
         assert!(due.contains(&EffectTick::Exhaust(0.01)));
         assert!(due.contains(&EffectTick::Feed(3.0)));
+    }
+
+    #[test]
+    fn active_effects_reach_the_movement_simulation_and_leave_equipment_alone() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Speed, ActiveEffect::new(1, 100));
+        effects.set(EffectKind::SlowFalling, ActiveEffect::new(0, 100));
+        let mut movement = MovementEffects {
+            depth_strider: 3,
+            slowness: Some(2),
+            ..MovementEffects::default()
+        };
+        effects.apply_to_movement(&mut movement);
+        assert_eq!((movement.speed, movement.slowness, movement.slow_falling, movement.depth_strider), (Some(1), None, true, 3));
     }
 
     #[test]

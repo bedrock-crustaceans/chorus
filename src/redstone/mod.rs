@@ -11,6 +11,7 @@ pub mod notes;
 pub mod pistons;
 pub mod plugin;
 pub mod power;
+pub mod push;
 pub mod rails;
 pub mod sound;
 pub mod table;

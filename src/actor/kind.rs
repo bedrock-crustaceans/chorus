@@ -1,4 +1,5 @@
 use crate::actor::ai::{Brain, GoalDef, Goals};
+use crate::actor::locomotion::{KNOCKBACK_RESISTANCE_ATTRIBUTE, MOVEMENT_ATTRIBUTE, MobMovement};
 use crate::actor::physics::{BlocksBuilding, Physics};
 use crate::actor::storage::{ActorIdentifier, LoadActor, SaveActor};
 use crate::actor::viewers::Viewers;
@@ -73,6 +74,7 @@ pub struct ActorKind {
     pub width: f32,
     pub height: f32,
     pub physics: Option<KindPhysics>,
+    pub mob: bool,
     pub blocks_building: bool,
     pub summonable: bool,
     pub attributes: &'static [KindAttribute],
@@ -90,6 +92,7 @@ impl ActorKind {
             width,
             height,
             physics: None,
+            mob: false,
             blocks_building: false,
             summonable: true,
             attributes: &[],
@@ -104,6 +107,15 @@ impl ActorKind {
     pub const fn physics(mut self, gravity: f32, drag: f32) -> Self {
         self.physics = Some(KindPhysics { gravity, drag });
         self
+    }
+
+    pub const fn mob(mut self) -> Self {
+        self.mob = true;
+        self
+    }
+
+    pub fn attribute(&self, name: &str) -> Option<f32> {
+        self.attributes.iter().find(|attribute| attribute.name == name).map(|attribute| attribute.value)
     }
 
     pub const fn blocks_building(mut self) -> Self {
@@ -151,6 +163,14 @@ impl ActorKind {
         ));
         if let Some(physics) = self.physics {
             entity.insert(Physics::new(self.width, self.height, physics.gravity, physics.drag));
+        }
+        if self.mob {
+            entity.insert(MobMovement::new(
+                self.width,
+                self.height,
+                self.attribute(MOVEMENT_ATTRIBUTE).unwrap_or(0.0),
+                self.attribute(KNOCKBACK_RESISTANCE_ATTRIBUTE).unwrap_or(0.0),
+            ));
         }
         if self.blocks_building {
             entity.insert(BlocksBuilding);

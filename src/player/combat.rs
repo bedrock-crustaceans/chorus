@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::actor::locomotion::MobMovement;
 use crate::actor::physics::Physics;
 use crate::entity::components::transform::Transform;
 use crate::interaction::Aabb;
@@ -34,9 +35,36 @@ pub const ATTACK_COOLDOWN_TICKS: i64 = 10;
 pub const CREATIVE_REACH: f32 = 6.0;
 pub const SURVIVAL_REACH: f32 = 3.0;
 pub const REACH_TOLERANCE: f32 = 1.0;
-pub const KNOCKBACK_STRENGTH: f32 = 0.4;
-pub const SPRINT_KNOCKBACK_BONUS: f32 = 0.5;
-pub const KNOCKBACK_MAX_LIFT: f32 = 0.4;
+pub const KNOCKBACK: KnockbackParameters = KnockbackParameters {
+    power: 0.4,
+    height: 0.4,
+    height_cap: 0.4,
+    retention: 0.5,
+};
+const KNOCKBACK_LIFT_SCALE: f32 = 1.2;
+const KNOCKBACK_MIN_DIRECTION: f32 = 1e-4;
+const KNOCKBACK_MAX_HORIZONTAL: f32 = 128.0;
+const EXTRA_KNOCKBACK_POWER: f32 = 0.4;
+const EXTRA_KNOCKBACK_HEIGHT: f32 = 0.1;
+const SPRINT_EXTRA_KNOCKBACK: f32 = 1.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KnockbackParameters {
+    pub power: f32,
+    pub height: f32,
+    pub height_cap: f32,
+    pub retention: f32,
+}
+
+impl KnockbackParameters {
+    pub fn extra(power: f32) -> Self {
+        Self {
+            power: EXTRA_KNOCKBACK_POWER * power,
+            height: EXTRA_KNOCKBACK_HEIGHT * power,
+            ..KNOCKBACK
+        }
+    }
+}
 
 const MAX_ARMOR_POINTS: f32 = 20.0;
 const MAX_ENCHANT_PROTECTION: i32 = 20;
@@ -116,14 +144,30 @@ pub fn reach_limit(gamemode: Gamemode) -> f32 {
     }
 }
 
-pub fn knockback_velocity(attacker: Vec3, victim: Vec3, current: Vec3, sprinting: bool) -> Vec3 {
-    let away = Vec2::new(victim.x - attacker.x, victim.z - attacker.z).try_normalize().unwrap_or(Vec2::Y);
-    let strength = KNOCKBACK_STRENGTH + if sprinting { SPRINT_KNOCKBACK_BONUS } else { 0.0 };
+pub fn knockback(velocity: Vec3, toward_attacker: Vec2, resistance: f32, parameters: KnockbackParameters) -> Vec3 {
+    if resistance >= 1.0 {
+        return velocity;
+    }
+    let scale = (1.0 - resistance).max(0.0);
+    let away = -toward_attacker;
+    let direction = if away.length() < KNOCKBACK_MIN_DIRECTION { Vec2::ZERO } else { away.normalize() };
+    let retention = parameters.retention.clamp(0.0, 1.0);
+    let power = parameters.power * scale;
     Vec3::new(
-        current.x / 2.0 + away.x * strength,
-        (current.y / 2.0 + KNOCKBACK_STRENGTH).min(KNOCKBACK_MAX_LIFT),
-        current.z / 2.0 + away.y * strength,
+        (velocity.x * retention + direction.x * power).clamp(-KNOCKBACK_MAX_HORIZONTAL, KNOCKBACK_MAX_HORIZONTAL),
+        (velocity.y * retention + parameters.height * scale * KNOCKBACK_LIFT_SCALE).min(parameters.height_cap),
+        (velocity.z * retention + direction.y * power).clamp(-KNOCKBACK_MAX_HORIZONTAL, KNOCKBACK_MAX_HORIZONTAL),
     )
+}
+
+pub fn hit_knockback(velocity: Vec3, attacker: Vec3, victim: Vec3, resistance: f32, extra_power: f32) -> Vec3 {
+    let toward_attacker = Vec2::new(attacker.x - victim.x, attacker.z - victim.z);
+    let velocity = knockback(velocity, toward_attacker, resistance, KNOCKBACK);
+    if extra_power > 0.0 {
+        knockback(velocity, toward_attacker, resistance, KnockbackParameters::extra(extra_power))
+    } else {
+        velocity
+    }
 }
 
 pub struct CombatPlugin;
@@ -285,34 +329,37 @@ pub fn apply_knockback(
     mut impulses: MessageWriter<PlayerImpulseMessage>,
     attackers: Query<(&Transform, &Hunger), With<Player>>,
     mut players: Query<Knocked, (With<Player>, Without<Dead>)>,
-    mut mobs: Query<&mut Transform, (Without<Player>, Without<Dead>)>,
+    mut mobs: Query<(&mut Transform, Option<&MobMovement>), (Without<Player>, Without<Dead>)>,
 ) {
     for dealt in reader.read() {
-        let (origin, sprinting) = match dealt.source {
+        let (origin, extra_power) = match dealt.source {
             DamageSource::Player(attacker) => {
                 let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
-                (attacker_transform.position, hunger.is_sprinting())
+                (attacker_transform.position, if hunger.is_sprinting() { SPRINT_EXTRA_KNOCKBACK } else { 0.0 })
             }
             DamageSource::Mob(attacker) => {
-                let Ok(position) = mobs.get(attacker).map(|transform| transform.position) else { continue };
-                (position, false)
+                let Ok(position) = mobs.get(attacker).map(|(transform, _)| transform.position) else { continue };
+                (position, 0.0)
             }
             _ => continue,
         };
 
         if let Ok((transform, movement)) = players.get_mut(dealt.entity) {
+            let current = movement.as_ref().map_or(Vec3::ZERO, |movement| movement.state.velocity);
+            let motion = hit_knockback(current, origin, transform.position, 0.0, extra_power);
             if let Some(mut movement) = movement {
-                let current = movement.state.velocity;
-                movement.set_knockback(knockback_velocity(origin, transform.position, current, sprinting));
-                continue;
+                movement.set_knockback(motion);
             }
-            let motion = knockback_velocity(origin, transform.position, Vec3::ZERO, sprinting);
             impulses.write(PlayerImpulseMessage {
                 entity: dealt.entity,
                 velocity: motion,
             });
-        } else if let Ok(mut transform) = mobs.get_mut(dealt.entity) {
-            transform.velocity = knockback_velocity(origin, transform.position, transform.velocity, sprinting);
+        } else if let Ok((mut transform, mob)) = mobs.get_mut(dealt.entity) {
+            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
+            let motion = hit_knockback(transform.velocity, origin, transform.position, resistance, extra_power);
+            if motion != transform.velocity {
+                transform.velocity = motion;
+            }
         }
     }
 }
@@ -430,13 +477,26 @@ mod tests {
     }
 
     #[test]
-    fn knockback_pushes_away_and_lifts() {
-        let velocity = knockback_velocity(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, false);
+    fn knockback_halves_the_velocity_and_pushes_away() {
+        let velocity = hit_knockback(Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), 0.0, 0.0);
         assert!(velocity.x.abs() < 1e-6 && (velocity.z - 0.4).abs() < 1e-6 && (velocity.y - 0.4).abs() < 1e-6);
-        let sprint = knockback_velocity(Vec3::ZERO, Vec3::new(-3.0, 0.0, 0.0), Vec3::ZERO, true);
-        assert!((sprint.x + 0.9).abs() < 1e-6);
-        let airborne = knockback_velocity(Vec3::ZERO, Vec3::X, Vec3::new(0.2, 0.5, 0.0), false);
-        assert!((airborne.x - 0.5).abs() < 1e-6 && airborne.y == 0.4);
+        let moving = hit_knockback(Vec3::new(0.2, -0.3, 0.0), Vec3::ZERO, Vec3::X, 0.0, 0.0);
+        assert!((moving.x - 0.5).abs() < 1e-6 && (moving.y - 0.33).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_sprint_hit_adds_a_second_weaker_knockback() {
+        let velocity = hit_knockback(Vec3::ZERO, Vec3::ZERO, Vec3::new(-3.0, 0.0, 0.0), 0.0, 1.0);
+        assert!((velocity.x + 0.6).abs() < 1e-6, "{velocity}");
+        assert!((velocity.y - 0.32).abs() < 1e-6, "{velocity}");
+    }
+
+    #[test]
+    fn knockback_resistance_scales_and_full_resistance_ignores_it() {
+        let half = hit_knockback(Vec3::ZERO, Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), 0.5, 0.0);
+        assert!((half.z - 0.2).abs() < 1e-6 && (half.y - 0.24).abs() < 1e-6);
+        let still = Vec3::new(0.1, 0.0, 0.0);
+        assert_eq!(hit_knockback(still, Vec3::ZERO, Vec3::Z, 1.0, 0.0), still);
     }
 
     #[test]

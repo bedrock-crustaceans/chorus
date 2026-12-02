@@ -1,5 +1,6 @@
 use crate::actor::hostile::{AttackDamage, MobAttackMessage, Target, TargetCandidate};
-use crate::actor::physics::{BlockCollision, Physics};
+use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
+use crate::actor::physics::BlockCollision;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
@@ -23,19 +24,18 @@ use std::f32::consts::TAU;
 
 pub const MAX_GOALS: usize = 5;
 pub const MAX_BRAIN_UPDATES_PER_TICK: usize = 512;
-pub const WALK_SPEED: f32 = 0.25;
 pub const WANDER_RANGE: f32 = 6.0;
 pub const WANDER_MIN_DISTANCE: f32 = 2.0;
-pub const WANDER_ARRIVAL_DISTANCE: f32 = 0.3;
+pub const WANDER_ARRIVAL_DISTANCE: f32 = 0.5;
 pub const WANDER_BLOCKED_TICKS: u32 = 20;
 pub const WANDER_COOLDOWN: (i64, i64) = (100, 200);
 pub const LOOK_RANGE: f32 = 6.0;
 pub const LOOK_CHANCE: f32 = 0.02;
 pub const LOOK_DURATION: (i64, i64) = (40, 100);
-pub const KNOCKBACK_THRESHOLD: f32 = 0.02;
-pub const MAX_TURN_PER_TICK: f32 = 30.0;
 pub const MAX_STEP_DOWN: i32 = 3;
 const WANDER_ATTEMPTS: usize = 4;
+const NODE_EPSILON: f32 = 1e-4;
+const NODE_LOOKAHEAD: f32 = 0.5;
 const EYE_HEIGHT: f32 = 1.62;
 
 #[derive(Resource, Clone, Debug)]
@@ -98,7 +98,7 @@ pub enum GoalStatus {
 pub struct Steer {
     pub walk_to: Option<Vec3>,
     pub look_at: Option<Vec3>,
-    pub walk_speed: Option<f32>,
+    pub speed_multiplier: Option<f32>,
     pub attack: bool,
     pub set_target: Option<Option<Entity>>,
 }
@@ -115,7 +115,7 @@ pub struct GoalContext<'a> {
     pub position: Vec3,
     pub rotation: Vec2,
     pub tick: i64,
-    pub moved: f32,
+    pub blocked: bool,
     pub nearest_player: Option<Vec3>,
     pub candidates: &'a [TargetCandidate],
     pub target: Option<Entity>,
@@ -167,7 +167,7 @@ fn wander_tick(context: &mut GoalContext) -> GoalStatus {
     if (target - context.position).with_y(0.0).length() < WANDER_ARRIVAL_DISTANCE {
         return GoalStatus::Finished;
     }
-    if context.state.age > 0 && context.moved < WALK_SPEED * 0.25 {
+    if context.state.age > 0 && context.blocked {
         context.state.blocked_ticks += 1;
     } else {
         context.state.blocked_ticks = 0;
@@ -247,7 +247,7 @@ pub struct Brain {
     pub active: Option<usize>,
     pub ready_at: [i64; MAX_GOALS],
     pub states: [GoalState; MAX_GOALS],
-    pub moved: f32,
+    pub blocked: bool,
     pub updates: u64,
 }
 
@@ -262,12 +262,12 @@ pub struct BrainInput<'a> {
     pub solid: &'a dyn Fn(IVec3) -> bool,
 }
 
-fn context<'a>(input: &BrainInput<'a>, moved: f32, state: &'a mut GoalState, steer: &'a mut Steer, rng: &'a mut AiRng) -> GoalContext<'a> {
+fn context<'a>(input: &BrainInput<'a>, blocked: bool, state: &'a mut GoalState, steer: &'a mut Steer, rng: &'a mut AiRng) -> GoalContext<'a> {
     GoalContext {
         position: input.position,
         rotation: input.rotation,
         tick: input.tick,
-        moved,
+        blocked,
         nearest_player: input.nearest_player,
         candidates: input.candidates,
         target: input.target,
@@ -282,7 +282,7 @@ fn context<'a>(input: &BrainInput<'a>, moved: f32, state: &'a mut GoalState, ste
 impl Brain {
     fn stop(&mut self, goals: &[GoalDef], index: usize, input: &BrainInput, rng: &mut AiRng) {
         let mut steer = Steer::default();
-        (goals[index].stop)(&mut context(input, self.moved, &mut self.states[index], &mut steer, rng));
+        (goals[index].stop)(&mut context(input, self.blocked, &mut self.states[index], &mut steer, rng));
         self.ready_at[index] = input.tick + rng.between_ticks(goals[index].cooldown);
         if self.active == Some(index) {
             self.active = None;
@@ -307,7 +307,7 @@ impl Brain {
                 continue;
             }
             let mut steer = Steer::default();
-            if !(goals[index].can_start)(&mut context(input, self.moved, &mut self.states[index], &mut steer, rng)) {
+            if !(goals[index].can_start)(&mut context(input, self.blocked, &mut self.states[index], &mut steer, rng)) {
                 continue;
             }
             if let Some(active) = self.active {
@@ -315,14 +315,14 @@ impl Brain {
             }
             let state = &mut self.states[index];
             state.age = 0;
-            (goals[index].start)(&mut context(input, self.moved, state, &mut steer, rng));
+            (goals[index].start)(&mut context(input, self.blocked, state, &mut steer, rng));
             self.active = Some(index);
             break;
         }
 
         let Some(active) = self.active else { return Steer::default() };
         let mut steer = Steer::default();
-        let status = (goals[active].tick)(&mut context(input, self.moved, &mut self.states[active], &mut steer, rng));
+        let status = (goals[active].tick)(&mut context(input, self.blocked, &mut self.states[active], &mut steer, rng));
         self.states[active].age += 1;
         if status == GoalStatus::Finished {
             self.stop(goals, active, input, rng);
@@ -339,12 +339,8 @@ pub fn nearest_position(origin: Vec3, candidates: impl IntoIterator<Item = Vec3>
     candidates.into_iter().min_by(|a, b| a.distance_squared(origin).total_cmp(&b.distance_squared(origin)))
 }
 
-fn angle_difference(from: f32, to: f32) -> f32 {
-    (to - from + 180.0).rem_euclid(360.0) - 180.0
-}
-
 fn turn_toward(current: f32, target: f32) -> f32 {
-    current + angle_difference(current, target).clamp(-MAX_TURN_PER_TICK, MAX_TURN_PER_TICK)
+    clamp_rotate(current, target, DEFAULT_MAX_TURN)
 }
 
 pub fn yaw_toward(direction: Vec3) -> f32 {
@@ -360,7 +356,7 @@ type Mob = (
     &'static mut Brain,
     &'static Goals,
     &'static mut Transform,
-    &'static Physics,
+    &'static mut MobMovement,
     &'static DimensionId,
     Option<&'static mut Target>,
     Option<&'static AttackDamage>,
@@ -399,9 +395,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         .iter()
         .filter(|(_, _, _, transform, _, dimension, ..)| {
             let block = transform.position.floor().as_ivec3();
-            level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some()
-                && simulated.contains(dimension.0, (block.x >> 4, block.z >> 4))
-                && transform.velocity.with_y(0.0).length() <= KNOCKBACK_THRESHOLD
+            level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some() && simulated.contains(dimension.0, (block.x >> 4, block.z >> 4))
         })
         .map(|(entity, ..)| entity)
         .collect();
@@ -429,7 +423,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
     *cursor = cursor.wrapping_add(budget.0);
 
     for index in 0..budget.0.min(total) {
-        let Ok((entity, mut brain, goals, mut transform, physics, dimension, mut target, damage)) = mobs.get_mut(eligible[(start + index) % total]) else {
+        let Ok((entity, mut brain, goals, mut transform, mut mob, dimension, mut target, damage)) = mobs.get_mut(eligible[(start + index) % total]) else {
             continue;
         };
         let position = transform.position;
@@ -439,6 +433,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             blocks: &blocks,
             dimension: dimension.0,
             air,
+            moving: None,
         };
         let solid = |block: IVec3| collision.collision_box(block).is_some();
         let nearby = players.iter().filter(|(player_dimension, _)| *player_dimension == dimension.0).map(|(_, position)| *position);
@@ -464,34 +459,43 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             });
         }
 
-        let mut new_position = position;
-        let mut new_rotation = transform.rotation;
-        brain.moved = 0.0;
+        brain.blocked = mob.blocked();
         if let Some(target) = steer.walk_to {
-            let offset = (target - position).with_y(0.0);
-            let length = offset.length();
-            if length > 1e-4 {
-                let direction = offset / length;
-                let stepped = collision.walk(physics, position, direction * length.min(steer.walk_speed.unwrap_or(WALK_SPEED)));
-                if safe_step(&collision, position, stepped) {
-                    new_position = stepped;
-                }
-                brain.moved = (new_position - position).with_y(0.0).length();
-                new_rotation.y = turn_toward(new_rotation.y, yaw_toward(direction));
+            match next_node(&collision, &mob, position, target) {
+                Some((node, final_node)) => mob.move_control.set_wanted(node, steer.speed_multiplier.unwrap_or(1.0), final_node),
+                None => mob.move_control.wanted = None,
             }
-        } else if let Some(target) = steer.look_at {
-            let eyes = position + Vec3::new(0.0, physics.height * 0.8, 0.0);
-            let direction = target + Vec3::new(0.0, EYE_HEIGHT, 0.0) - eyes;
-            new_rotation.y = turn_toward(new_rotation.y, yaw_toward(direction));
-            new_rotation.x = turn_toward(new_rotation.x, pitch_toward(direction));
-        }
-        if new_position != position {
-            transform.position = new_position;
-        }
-        if new_rotation != transform.rotation {
-            transform.rotation = new_rotation;
+        } else {
+            mob.move_control.wanted = None;
+            if let Some(target) = steer.look_at {
+                let eyes = position + Vec3::new(0.0, mob.height * 0.8, 0.0);
+                let direction = target + Vec3::new(0.0, EYE_HEIGHT, 0.0) - eyes;
+                let rotation = Vec2::new(turn_toward(transform.rotation.x, pitch_toward(direction)), turn_toward(transform.rotation.y, yaw_toward(direction)));
+                if rotation != transform.rotation {
+                    transform.rotation = rotation;
+                }
+            }
         }
     }
+}
+
+fn next_node(collision: &BlockCollision, mob: &MobMovement, position: Vec3, target: Vec3) -> Option<(Vec3, bool)> {
+    let offset = (target - position).with_y(0.0);
+    let length = offset.length();
+    if length < NODE_EPSILON {
+        return Some((target, true));
+    }
+    let ahead = position + offset / length * (mob.width * 0.5 + NODE_LOOKAHEAD).min(length);
+    if !safe_step(collision, position, ahead) {
+        return None;
+    }
+    let cell = ahead.floor().as_ivec3();
+    let Some((_, top)) = collision.collision_box(cell) else {
+        return Some((target, true));
+    };
+    let headroom = mob.height.ceil() as i32;
+    let clear = (1..=headroom).all(|dy| collision.collision_box(cell + IVec3::Y * dy).is_none()) && collision.collision_box(position.floor().as_ivec3() + IVec3::Y * headroom).is_none();
+    clear.then(|| (Vec3::new(cell.x as f32 + 0.5, top.y, cell.z as f32 + 0.5), false))
 }
 
 fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
@@ -517,6 +521,8 @@ fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_ecs::prelude::World;
+    use bevy_ecs::system::RunSystemOnce;
 
     fn open(_: IVec3) -> bool {
         false
@@ -573,7 +579,7 @@ mod tests {
         let mut brain = Brain::default();
         let mut ticks = 0;
         while ticks == 0 || brain.active.is_some() {
-            brain.moved = 0.0;
+            brain.blocked = true;
             brain.update(&[WANDER], &input(Vec3::ZERO, None, 0, &open), &mut rng);
             ticks += 1;
             assert!(ticks < 100, "never gave up");
@@ -630,7 +636,7 @@ mod tests {
     fn yaw_points_the_way_bedrock_faces() {
         assert!(yaw_toward(Vec3::Z).abs() < 1e-4);
         assert!((yaw_toward(Vec3::NEG_X) - 90.0).abs() < 1e-4);
-        assert!((angle_difference(350.0, 10.0) - 20.0).abs() < 1e-4);
+        assert!((turn_toward(350.0, 10.0) - 370.0).abs() < 1e-4);
     }
 
     #[test]
@@ -650,6 +656,7 @@ mod tests {
             blocks: &blocks,
             dimension: 0,
             air: Some(air),
+            moving: None,
         };
         let feet = Vec3::new(8.5, 4.0, 8.5);
         assert!(safe_step(&collision, feet, Vec3::new(7.5, 4.0, 8.5)));
@@ -665,8 +672,6 @@ mod tests {
         use crate::network::transport::SessionId;
         use bedrock::network::login::{LoginOptions, NetworkSettings};
         use bevy_ecs::message::Messages;
-        use bevy_ecs::prelude::World;
-        use bevy_ecs::system::RunSystemOnce;
         use std::sync::Arc;
 
         let mut blocks = BlockRegistry::new();
@@ -709,7 +714,7 @@ mod tests {
         ));
         let mob = |world: &mut World, position: Vec3| {
             world
-                .spawn((Brain::default(), Goals(&[]), Transform::at(position), Physics::new(0.9, 0.9, 0.08, 0.98), DimensionId(0)))
+                .spawn((Brain::default(), Goals(&[]), Transform::at(position), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0)))
                 .id()
         };
         world.run_system_once(crate::world::tick_area::update_simulated_chunks).expect("simulated chunks update");
@@ -719,5 +724,68 @@ mod tests {
             world.run_system_once(run_brains).expect("brains run");
         }
         assert_eq!(world.get::<Brain>(near).expect("near mob").updates, 4);
+    }
+
+    fn walking_world(step: Option<IVec3>) -> (World, Entity) {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
+        if let Some(step) = step {
+            let stone = blocks.get_block_id("minecraft:stone").unwrap();
+            level.dimension_mut(0).unwrap().set_block(step.x, step.y, step.z, 0, stone);
+        }
+        let mut world = World::new();
+        world.insert_resource(level);
+        world.insert_resource(blocks);
+        world.init_resource::<crate::actor::locomotion::MobSimulator>();
+        let mob = world.spawn((Transform::at(Vec3::new(1.5, 4.0, 8.5)), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0))).id();
+        (world, mob)
+    }
+
+    fn walk_towards(world: &mut World, mob: Entity, target: Vec3, ticks: usize) -> Vec<Vec3> {
+        let mut positions = Vec::new();
+        for _ in 0..ticks {
+            world.run_system_once(crate::actor::locomotion::move_mobs).expect("mobs move");
+            {
+                let level = world.resource::<Level>();
+                let blocks = world.resource::<BlockRegistry>();
+                let collision = BlockCollision {
+                    level,
+                    blocks,
+                    dimension: 0,
+                    air: Some(blocks.air()),
+                    moving: None,
+                };
+                let position = world.get::<Transform>(mob).unwrap().position;
+                let node = next_node(&collision, world.get::<MobMovement>(mob).unwrap(), position, target);
+                let mut movement = world.get_mut::<MobMovement>(mob).unwrap();
+                match node {
+                    Some((node, final_node)) => movement.move_control.set_wanted(node, 1.0, final_node),
+                    None => movement.move_control.wanted = None,
+                }
+            }
+            world.run_system_once(crate::actor::locomotion::control_mobs).expect("mobs steer");
+            positions.push(world.get::<Transform>(mob).unwrap().position);
+        }
+        positions
+    }
+
+    #[test]
+    fn a_walking_mob_ramps_up_to_the_bedrock_ground_speed() {
+        let (mut world, mob) = walking_world(None);
+        let positions = walk_towards(&mut world, mob, Vec3::new(14.5, 4.0, 8.5), 45);
+        let speed = positions[44].x - positions[43].x;
+        let terminal = 0.98 * 0.25 * 0.25 / (1.0 - 0.546);
+        assert!((speed - terminal).abs() < 1e-3, "speed {speed}, terminal {terminal}");
+        assert!(positions[1].x - positions[0].x < 0.01);
+        assert!(positions.iter().all(|position| position.y == 4.0));
+    }
+
+    #[test]
+    fn a_walking_mob_jumps_onto_a_block_in_its_way() {
+        let (mut world, mob) = walking_world(Some(IVec3::new(5, 4, 8)));
+        let positions = walk_towards(&mut world, mob, Vec3::new(9.5, 4.0, 8.5), 120);
+        let last = positions[positions.len() - 1];
+        assert!(last.x > 5.5, "stuck at {last}");
     }
 }

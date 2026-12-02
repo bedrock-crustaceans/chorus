@@ -1,5 +1,5 @@
-use super::AuthoritativeMovement;
 use super::message::{ClientReportMessage, ClientResyncMessage};
+use super::{AuthoritativeMovement, MovementSimulatorResource};
 use crate::movement::{ReportedState, compare};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
@@ -13,13 +13,13 @@ pub fn record_client_reports(mut reader: MessageReader<ClientReportMessage>, mut
     }
 }
 
-pub fn detect_resyncs(mut movements: Query<(Entity, &mut AuthoritativeMovement)>, mut writer: MessageWriter<ClientResyncMessage>) {
+pub fn detect_resyncs(simulator: Res<MovementSimulatorResource>, mut movements: Query<(Entity, &mut AuthoritativeMovement)>, mut writer: MessageWriter<ClientResyncMessage>) {
     for (entity, mut movement) in &mut movements {
         let Some(reported) = movement.client_report.take() else {
             continue;
         };
         let expected = ReportedState {
-            attributes: movement.state.attributes,
+            attributes: simulator.reported_attributes(&movement.state),
             flying: movement.state.flying,
             status: movement.state.status(),
             bounds: reported.bounds,

@@ -25,6 +25,7 @@ impl MovementStrategy for ReportedMovement {
     fn advance(&self, subject: &mut MovementSubjectItem<'_, '_>, environment: &StepEnvironment<'_>, outputs: &mut MovementOutputs<'_>) {
         let inputs = std::mem::take(&mut subject.movement.reported);
         for input in inputs {
+            subject.movement.input_tick = input.tick;
             let position = input.eye_position;
             let limits = environment.limits;
 

@@ -1,4 +1,4 @@
-use crate::movement::{BlockProperties, InputFlags, MovementInput, MovementMedium, MovementState, Pose};
+use crate::movement::{BlockProperties, InputFlags, MovementInput, MovementMedium, MovementState, Pose, StepPhases, TravelType};
 use glam::Vec3;
 use std::collections::VecDeque;
 
@@ -9,6 +9,7 @@ const CONSECUTIVE_WINDOW_TICKS: u32 = 10;
 pub enum StepAction {
     Resynced,
     Corrected,
+    Nudged,
     AcceptedClient,
     KeptServer,
 }
@@ -23,6 +24,7 @@ pub struct StepRecord {
     pub client_displacement: Vec3,
     pub server_displacement: Vec3,
     pub medium: MovementMedium,
+    pub travel: TravelType,
     pub on_ground: bool,
     pub pose: Pose,
     pub action: StepAction,
@@ -95,6 +97,7 @@ pub struct CorrectionReport<'a> {
     pub server_feet: Vec3,
     pub velocity_before: Vec3,
     pub velocity_after: Vec3,
+    pub phases: StepPhases,
     pub on_ground_before: bool,
     pub medium: MovementMedium,
     pub state: &'a MovementState,
@@ -118,11 +121,11 @@ fn horizontal(value: Vec3) -> f32 {
 
 fn cell(properties: &BlockProperties) -> String {
     format!(
-        "friction={:.2} climbable={} fluid={:?} velocity_scale={} bounciness={:.2}",
+        "friction={:.2} climbable={} liquid={:?} slowdown={} bounciness={:.2}",
         properties.friction,
         properties.climbable,
-        properties.fluid,
-        vector(properties.velocity_scale),
+        properties.liquid,
+        vector(properties.slowdown.unwrap_or(Vec3::ONE)),
         properties.bounciness
     )
 }
@@ -158,10 +161,11 @@ impl CorrectionReport<'_> {
     pub fn summary(&self) -> String {
         let error = self.server_feet - self.client_feet;
         format!(
-            "{} #{} tick={} error={:.3} (horizontal {:.3} y={:+.3}) client_feet={} server_feet={} in a row={} cooldown={}",
+            "{} #{} tick={} travel={:?} error={:.3} (horizontal {:.3} y={:+.3}) client_feet={} server_feet={} in a row={} cooldown={}",
             self.label,
             self.trace.corrections(),
             self.tick,
+            self.phases.travel,
             error.length(),
             horizontal(error),
             error.y,
@@ -185,7 +189,7 @@ impl CorrectionReport<'_> {
 
         let mut lines = vec![
             format!(
-                "{} #{} tick={} error={:.3} (x={:+.3} y={:+.3} z={:+.3} horizontal={:.3}, threshold {:.2}) client_feet={} server_feet={}",
+                "{} #{} tick={} error={:.3} (x={:+.3} y={:+.3} z={:+.3} horizontal={:.3}, squared threshold {:.2}) client_feet={} server_feet={}",
                 self.label,
                 self.trace.corrections(),
                 self.tick,
@@ -216,6 +220,17 @@ impl CorrectionReport<'_> {
                 horizontal(self.velocity_after),
                 ratio(horizontal(self.velocity_after), horizontal(client_velocity)),
                 vector(self.velocity_before)
+            ),
+            format!(
+                "  phases: travel={:?} start={} after_input={} after_pre_move={} requested={} moved={} after_collision={} after_post_move={}",
+                self.phases.travel,
+                vector(self.phases.start),
+                vector(self.phases.after_input),
+                vector(self.phases.after_pre_move),
+                vector(self.phases.requested),
+                vector(self.phases.moved),
+                vector(self.phases.after_collision),
+                vector(self.phases.after_post_move)
             ),
             format!(
                 "  state: medium={:?} pose={:?} on_ground {} -> {} horizontal_collision={} sprint={} sneak={} swim={} glide={} crawl={} fly={} may_fly={} creative={} no_clip={} jump_delay={}",
@@ -264,7 +279,7 @@ impl CorrectionReport<'_> {
         ];
         for record in self.trace.records() {
             lines.push(format!(
-                "  tick {} step={} error_h={:.3} error_y={:+.3} client_move_h={:.3} server_move_h={:.3} client_move_y={:+.3} server_move_y={:+.3} medium={:?} ground={} pose={:?} action={:?}",
+                "  tick {} step={} error_h={:.3} error_y={:+.3} client_move_h={:.3} server_move_h={:.3} client_move_y={:+.3} server_move_y={:+.3} medium={:?} travel={:?} ground={} pose={:?} action={:?}",
                 record.tick,
                 record.tick_step,
                 horizontal(record.error),
@@ -274,6 +289,7 @@ impl CorrectionReport<'_> {
                 record.client_displacement.y,
                 record.server_displacement.y,
                 record.medium,
+                record.travel,
                 record.on_ground,
                 record.pose,
                 record.action
@@ -297,6 +313,7 @@ mod tests {
             client_displacement: Vec3::new(0.2, 0.0, 0.0),
             server_displacement: Vec3::new(0.26, 0.0, 0.0),
             medium: MovementMedium::Ground,
+            travel: TravelType::Ground,
             on_ground: true,
             pose: Pose::Standing,
             action: StepAction::KeptServer,
@@ -350,6 +367,7 @@ mod tests {
             server_feet: Vec3::new(0.62, 0.0, 0.0),
             velocity_before: Vec3::ZERO,
             velocity_after: Vec3::new(0.26, 0.0, 0.0),
+            phases: StepPhases::default(),
             on_ground_before: true,
             medium: MovementMedium::Ground,
             state: &state,
@@ -398,6 +416,7 @@ mod tests {
             server_feet: Vec3::new(0.62, 0.0, 0.0),
             velocity_before: Vec3::ZERO,
             velocity_after: Vec3::ZERO,
+            phases: StepPhases::default(),
             on_ground_before: true,
             medium: MovementMedium::Ground,
             state: &state,
@@ -412,7 +431,7 @@ mod tests {
         };
         let summary = report.summary();
         assert!(!summary.contains('\n'));
-        assert!(summary.starts_with("correction suppressed by cooldown #1 tick=7 error=0.620"));
+        assert!(summary.starts_with("correction suppressed by cooldown #1 tick=7 travel=Air error=0.620"));
         assert!(summary.len() < report.lines()[0].len() + 40);
     }
 
@@ -433,6 +452,7 @@ mod tests {
             server_feet: Vec3::new(0.62, 0.0, 0.0),
             velocity_before: Vec3::ZERO,
             velocity_after: Vec3::ZERO,
+            phases: StepPhases::default(),
             on_ground_before: true,
             medium: MovementMedium::Ground,
             state: &state,

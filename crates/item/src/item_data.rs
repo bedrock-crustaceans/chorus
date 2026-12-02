@@ -4,10 +4,12 @@ pub mod enchantment {
     pub const PROTECTION: u16 = 0;
     pub const FIRE_PROTECTION: u16 = 1;
     pub const FEATHER_FALLING: u16 = 2;
+    pub const DEPTH_STRIDER: u16 = 7;
     pub const SHARPNESS: u16 = 9;
     pub const EFFICIENCY: u16 = 15;
     pub const SILK_TOUCH: u16 = 16;
     pub const UNBREAKING: u16 = 17;
+    pub const SOUL_SPEED: u16 = 36;
 }
 
 const DAMAGE: &str = "Damage";

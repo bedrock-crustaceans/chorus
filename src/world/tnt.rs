@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
+use crate::actor::locomotion::MobMovement;
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::Physics;
 use crate::actor::viewers::Despawn;
@@ -27,6 +28,7 @@ use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
+use crate::server_auth::movement::AuthoritativeMovement;
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::BlockEntitySystems;
 use crate::world::interaction::BlockUseMessage;
@@ -45,6 +47,7 @@ const RESISTANCE_PER_HARDNESS: f32 = 5.0;
 const LIQUID_RESISTANCE: f32 = 100.0;
 const HEIGHT_OFFSET: f32 = 0.5;
 const PLAYER_HEIGHT: f32 = 1.8;
+const DAMAGE_SCALING_EPSILON: f32 = 1.0e-5;
 const SOUND_EXPLODE: &str = "explode";
 
 #[derive(Message, Clone, Copy, Debug, PartialEq)]
@@ -148,6 +151,31 @@ pub struct ExplosionMessage {
     pub dimension: i32,
     pub center: Vec3,
     pub radius: f32,
+    pub damage_scaling: f32,
+    pub knockback_scaling: f32,
+    pub breaks_blocks: bool,
+}
+
+impl ExplosionMessage {
+    pub fn new(dimension: i32, center: Vec3, radius: f32) -> Self {
+        Self {
+            dimension,
+            center,
+            radius,
+            damage_scaling: 1.0,
+            knockback_scaling: 1.0,
+            breaks_blocks: true,
+        }
+    }
+
+    pub fn burst(dimension: i32, center: Vec3, radius: f32, knockback_scaling: f32) -> Self {
+        Self {
+            damage_scaling: 0.0,
+            knockback_scaling,
+            breaks_blocks: false,
+            ..Self::new(dimension, center, radius)
+        }
+    }
 }
 
 fn resistance(blocks: &BlockRegistry, block: i32, liquid: bool) -> f32 {
@@ -190,11 +218,7 @@ pub fn burn_fuses(mut primed: Query<(Entity, &mut PrimedTnt, &Transform, &Dimens
             continue;
         }
         commands.entity(entity).despawn();
-        explosions.write(ExplosionMessage {
-            dimension: dimension.0,
-            center: transform.position + Vec3::Y * HEIGHT_OFFSET,
-            radius: tnt.radius,
-        });
+        explosions.write(ExplosionMessage::new(dimension.0, transform.position + Vec3::Y * HEIGHT_OFFSET, tnt.radius));
     }
 }
 
@@ -242,6 +266,9 @@ type Victim<'a> = (
     Has<Health>,
     Has<ItemEntity>,
     Has<ExperienceOrb>,
+    Has<PrimedTnt>,
+    Option<&'a MobMovement>,
+    Option<&'a mut AuthoritativeMovement>,
 );
 
 fn blocks_sight(level: &Level, blocks: &BlockRegistry, dimension: i32, cell: IVec3) -> bool {
@@ -305,7 +332,14 @@ pub fn explode(
     mut commands: Commands,
 ) {
     for explosion in explosions.read() {
-        let ExplosionMessage { dimension, center, radius } = *explosion;
+        let ExplosionMessage {
+            dimension,
+            center,
+            radius,
+            damage_scaling,
+            knockback_scaling,
+            breaks_blocks,
+        } = *explosion;
         sounds.write(LevelSoundMessage {
             dimension_id: dimension,
             name: SOUND_EXPLODE,
@@ -313,7 +347,7 @@ pub fn explode(
             data: 0,
         });
         let underwater = centre_in_water(&level, &blocks, dimension, center);
-        let cells = if underwater {
+        let cells = if underwater || !breaks_blocks {
             Vec::new()
         } else {
             reached_blocks(&level, &blocks, blocks.air(), dimension, center, radius)
@@ -336,45 +370,60 @@ pub fn explode(
                 spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), cell.as_vec3() + Vec3::splat(0.5), dimension);
             }
         }
-        for (entity, mut transform, victim_dimension, physics, gamemode, is_player, living, is_item, is_orb) in &mut victims {
-            if victim_dimension.0 != dimension {
+        for (entity, mut transform, victim_dimension, physics, gamemode, is_player, living, is_item, is_orb, is_tnt, mob, movement) in &mut victims {
+            if victim_dimension.0 != dimension || gamemode.is_some_and(|mode| *mode == Gamemode::Spectator) {
                 continue;
             }
             let (width, height) = physics.map_or((PLAYER_WIDTH, PLAYER_HEIGHT), |physics| (physics.width, physics.height));
             let feet = if is_player { transform.position - Vec3::Y * PLAYER_EYE_HEIGHT } else { transform.position };
-            let middle = feet + Vec3::Y * (height / 2.0);
-            let distance = middle.distance(center);
-            if distance >= radius * 2.0 {
+            let reach = Vec3::new(transform.position.x, feet.y, transform.position.z).distance(center);
+            let distance = if is_player { reach } else { (reach - width * 0.5).max(0.0) };
+            let ratio = distance / (radius * 2.0);
+            if ratio > 1.0 {
                 continue;
             }
             let exposure = seen_fraction(&level, &blocks, dimension, center, feet, width, height);
-            let impact = (1.0 - distance / (radius * 2.0)) * exposure;
-            if impact <= 0.0 {
-                continue;
-            }
+            let impact = (1.0 - ratio) * exposure * knockback_scaling;
             if is_item || is_orb {
-                commands.entity(entity).insert(Despawn);
+                if impact > 0.0 {
+                    commands.entity(entity).insert(Despawn);
+                }
                 continue;
             }
-            let protected = gamemode.is_some_and(|mode| matches!(mode, Gamemode::Creative | Gamemode::Spectator));
-            if living {
+            if living && damage_scaling.abs() > DAMAGE_SCALING_EPSILON {
                 requests.write(DamageRequest {
                     id: ids.allocate(),
                     entity,
-                    amount: ((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0).floor(),
+                    amount: (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
                     source: DamageSource::Generic,
                 });
             }
-            if protected {
+            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
+            if resistance >= 1.0 {
                 continue;
             }
-            let direction = (if is_player { transform.position } else { middle } - center).normalize_or_zero();
-            let motion = direction * impact;
-            if is_player {
-                impulses.write(PlayerImpulseMessage { entity, velocity: motion });
-            } else {
-                transform.velocity += motion;
+            let aim_y = match (is_player, mob) {
+                (true, _) => transform.position.y,
+                (false, Some(mob)) if !is_tnt => feet.y + mob.state.dimensions.eye_height,
+                _ => feet.y,
+            };
+            let motion = (Vec3::new(transform.position.x, aim_y, transform.position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
+            if motion == Vec3::ZERO {
+                continue;
             }
+            if !is_player {
+                transform.velocity += motion;
+                continue;
+            }
+            let velocity = match movement {
+                Some(mut movement) => {
+                    let velocity = movement.state.velocity + motion;
+                    movement.set_knockback(velocity);
+                    velocity
+                }
+                None => motion,
+            };
+            impulses.write(PlayerImpulseMessage { entity, velocity });
         }
     }
 }

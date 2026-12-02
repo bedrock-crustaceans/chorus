@@ -1,13 +1,17 @@
+use crate::actor::physics::MovingShapes;
 use crate::block::component::bounce_component::BounceComponent;
 use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
-use crate::block::component::fluid_component::FluidComponent;
 use crate::block::component::friction_component::FrictionComponent;
+use crate::block::component::movement_component::MovementComponent;
+use crate::block::component::solid_component::SolidComponent;
 use crate::block::component::velocity_scale_component::VelocityScaleComponent;
+use crate::block::state::block_state::BlockState;
+use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
 use crate::level::Level;
-use crate::movement::{BlockProperties, CollisionWorld, Fluid};
+use crate::movement::{BlockProperties, BubbleColumn, CollisionWorld, Fluid, Liquid};
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};
 
@@ -16,9 +20,24 @@ pub struct LevelCollision<'a> {
     pub blocks: &'a BlockRegistry,
     pub dimension: i32,
     pub air: Option<i32>,
+    pub moving: Option<&'a MovingShapes>,
 }
 
 impl LevelCollision<'_> {
+    fn liquid(&self, id: i32) -> Option<Liquid> {
+        let found = liquid_of(self.blocks, id)?;
+        let fluid = match found.flow.liquid {
+            liquid::WATER => Fluid::Water,
+            liquid::LAVA => Fluid::Lava,
+            _ => return None,
+        };
+        Some(Liquid { fluid, depth: found.depth })
+    }
+
+    fn layer_liquid(&self, block: IVec3, layer: usize) -> Option<Liquid> {
+        self.level.get_block(self.dimension, block.x, block.y, block.z, layer).and_then(|id| self.liquid(id))
+    }
+
     fn is_unloaded(&self, block: IVec3) -> bool {
         self.level.dimension(self.dimension).is_none_or(|dimension| dimension.get_chunk(block.x >> 4, block.z >> 4).is_none())
     }
@@ -26,6 +45,9 @@ impl LevelCollision<'_> {
 
 impl CollisionWorld for LevelCollision<'_> {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)> {
+        if let Some(shape) = self.moving.and_then(|moving| moving.get(self.dimension, block)) {
+            return shape;
+        }
         let Some(id) = self.level.get_block(self.dimension, block.x, block.y, block.z, 0) else {
             return self.is_unloaded(block).then(|| (block.as_vec3(), block.as_vec3() + Vec3::ONE));
         };
@@ -44,6 +66,12 @@ impl CollisionWorld for LevelCollision<'_> {
     }
 
     fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        if let Some(shape) = self.moving.and_then(|moving| moving.get(self.dimension, block)) {
+            if let Some((min, max)) = shape {
+                visit(min, max);
+            }
+            return;
+        }
         let volumes = self
             .level
             .get_block(self.dimension, block.x, block.y, block.z, 0)
@@ -68,23 +96,47 @@ impl CollisionWorld for LevelCollision<'_> {
         let Some(id) = self.level.get_block(self.dimension, block.x, block.y, block.z, 0) else {
             return BlockProperties::with_friction(FrictionComponent::DEFAULT);
         };
+        if Some(id) == self.air {
+            return BlockProperties {
+                liquid: self.layer_liquid(block, 1),
+                ..BlockProperties::AIR
+            };
+        }
         let Some(components) = self.blocks.get_components(id) else {
             return BlockProperties::with_friction(FrictionComponent::DEFAULT);
         };
-        let mut properties = BlockProperties::with_friction(components.get::<FrictionComponent>().map_or(FrictionComponent::DEFAULT, |friction| friction.friction));
-        properties.climbable = components.get::<ClimbableComponent>().is_some_and(|climbable| climbable.climbable);
-        properties.fluid = components.get::<FluidComponent>().and_then(|fluid| match fluid.liquid_type {
-            liquid::WATER => Some(Fluid::Water),
-            liquid::LAVA => Some(Fluid::Lava),
-            _ => None,
-        });
-        if let Some(scale) = components.get::<VelocityScaleComponent>() {
-            properties.velocity_scale = scale.scale;
+        let movement = components.get::<MovementComponent>().copied().unwrap_or(MovementComponent::DEFAULT);
+        let liquid = self.liquid(id).or_else(|| self.layer_liquid(block, 1));
+        let blocks_motion = liquid.is_none() && self.collision_box(block).is_some();
+        BlockProperties {
+            friction: components.get::<FrictionComponent>().map_or(FrictionComponent::DEFAULT, |friction| friction.friction),
+            climbable: components.get::<ClimbableComponent>().is_some_and(|climbable| climbable.climbable),
+            hoverable: movement.hoverable,
+            ascendable: movement.ascendable,
+            powder_snow: movement.climbable_with_powder_snow_gear,
+            liquid,
+            solid: components.get::<SolidComponent>().is_none_or(|solid| solid.solid),
+            blocks_motion,
+            slowdown: components.get::<VelocityScaleComponent>().map(|scale| scale.scale),
+            bounciness: components.get::<BounceComponent>().map_or(0.0, |bounce| bounce.bounciness),
+            stand_on_slowdown: movement.stand_on_slowdown,
+            prevents_jumping: movement.prevents_jumping,
+            carpet_like: movement.jump_check_below,
+            honey_slide: movement.side_slide,
+            ground_speed_friction_scale: movement.ground_speed_friction_scale,
+            soul_speed_surface: movement.soul_speed_surface,
+            bubble_column: movement.bubble_column_drag_state.map(|state| BubbleColumn {
+                drag_down: self
+                    .blocks
+                    .get_permutation(id)
+                    .is_some_and(|permutation| matches!(permutation.get_state_value(state), Some(BlockState::Bool(true)))),
+            }),
+            is_air: false,
         }
-        if let Some(bounce) = components.get::<BounceComponent>() {
-            properties.bounciness = bounce.bounciness;
-        }
-        properties
+    }
+
+    fn is_loaded(&self, block: IVec3) -> bool {
+        !self.is_unloaded(block)
     }
 }
 
@@ -102,6 +154,7 @@ mod tests {
             blocks: &blocks,
             dimension: 0,
             air: Some(blocks.air()),
+            moving: None,
         };
 
         assert_eq!(world.collision_box(IVec3::new(40, 70, 4)), Some((Vec3::new(40.0, 70.0, 4.0), Vec3::new(41.0, 71.0, 5.0))));

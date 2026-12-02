@@ -10,15 +10,18 @@ use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::placement_filter_component::PlacementFilterComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::component::velocity_scale_component::VelocityScaleComponent;
 use crate::placement;
 use crate::state::common::GROWTH_8;
 use crate::tick::vanilla::liquid;
 use crate::{const_block, const_permutation};
+use glam::Vec3;
 
 pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
     identifier: block_id::SWEET_BERRY_BUSH,
     states: [GROWTH_8],
     components: [
+        VelocityScaleComponent { scale: Vec3::new(0.8, 0.75, 0.8) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },

@@ -226,6 +226,7 @@ impl<'a> Terrain<'a> {
             blocks: self.blocks,
             dimension: self.dimension,
             air: self.air,
+            moving: None,
         };
         match collision.collision_box(position) {
             Some((min, max)) if max.y - min.y >= 0.99 => Cell::Solid,

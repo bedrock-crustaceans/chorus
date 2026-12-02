@@ -3,6 +3,7 @@ mod benchmark;
 pub mod diagnostics;
 pub mod input_queue;
 pub mod message;
+pub mod policy;
 pub mod predicted;
 pub mod reported;
 pub mod strategy;
@@ -12,12 +13,13 @@ pub mod world;
 pub use crate::movement::ParametricSimulator;
 pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
-pub use message::{ClientReportMessage, ClientResyncMessage, MovementCorrectionMessage, MovementInputMessage, MovementKickMessage};
+pub use message::{ClientReportMessage, ClientResyncMessage, ForcedMoveMessage, MovementCorrectionMessage, MovementInputMessage, MovementKickMessage};
 pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
 
 use crate::Tick;
+use crate::actor::physics::MovingShapes;
 use crate::actor::viewers::ActorSet;
 use crate::core::config::ServerConfig;
 use crate::entity::components::transform::Transform;
@@ -51,14 +53,18 @@ pub struct AuthoritativeMovement {
     pub queue: input_queue::InputQueue,
     pub reported: Vec<MovementInput>,
     pub initialized: bool,
-    pub correction_cooldown: u32,
+    pub correction: policy::CorrectionHistory,
     pub client_report: Option<crate::movement::ReportedState>,
     pub trace: diagnostics::StepTrace,
+    pub riding: bool,
+    pub rider_input: Option<MovementInput>,
+    pub input_tick: u64,
 }
 
 impl AuthoritativeMovement {
     pub fn set_knockback(&mut self, velocity: Vec3) {
         self.state.knockback = Some(velocity);
+        self.correction.note_external();
     }
 }
 
@@ -88,7 +94,9 @@ impl Plugin for MovementPlugin {
             .add_message::<ClientReportMessage>()
             .add_message::<MovementCorrectionMessage>()
             .add_message::<ClientResyncMessage>()
+            .add_message::<ForcedMoveMessage>()
             .add_message::<MovementKickMessage>()
+            .add_message::<crate::player::wear::ItemWearMessage>()
             .configure_sets(Tick, (MovementSet::Decode, MovementSet::Simulate, MovementSet::Encode).chain())
             .configure_sets(Tick, MovementSet::Decode.in_set(GameSet::Input))
             .configure_sets(Tick, (MovementSet::Simulate, MovementSet::Encode).in_set(GameSet::Actors))
@@ -125,9 +133,12 @@ fn init_authoritative_movement(trigger: On<Add<Player>>, transforms: Query<&Tran
         queue: input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.movement.max_input_burst_ticks),
         reported: Vec::new(),
         initialized: false,
-        correction_cooldown: 0,
+        correction: policy::CorrectionHistory::default(),
         client_report: None,
         trace: diagnostics::StepTrace::default(),
+        riding: false,
+        rider_input: None,
+        input_tick: 0,
     });
 }
 
@@ -159,6 +170,7 @@ fn simulate_movement(
     server_state: Res<ServerState>,
     level: Option<Res<Level>>,
     blocks: Option<Res<BlockRegistry>>,
+    moving: Option<Res<MovingShapes>>,
     mut subjects: Query<MovementSubject>,
     mut outputs: MovementOutputs,
 ) {
@@ -169,6 +181,7 @@ fn simulate_movement(
         tick: server_state.tick(),
         simulator: &**simulator,
         world: level.as_deref().zip(blocks.as_deref()),
+        moving: moving.as_deref(),
     };
     for mut subject in &mut subjects {
         strategy.advance(&mut subject, &environment, &mut outputs);

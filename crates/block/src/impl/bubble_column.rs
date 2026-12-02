@@ -4,6 +4,7 @@ use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::movement_component::MovementComponent;
 use crate::component::replaceable_component::ReplaceableComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
@@ -15,6 +16,7 @@ pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
     identifier: block_id::BUBBLE_COLUMN,
     states: [DRAG_DOWN],
     components: [
+        MovementComponent { bubble_column_drag_state: Some("drag_down"), ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 64, g: 64, b: 255, a: 255 },

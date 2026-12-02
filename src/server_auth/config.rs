@@ -1,3 +1,4 @@
+use super::movement::policy::CorrectionPolicy;
 use crate::core::config::ConfigSection;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,7 @@ pub struct MovementConfig {
     pub correction_threshold: f32,
     pub rewind_history_size: i32,
     pub min_correction_delay_ticks: u32,
+    pub max_divergence_ticks: u8,
     pub accept_client_position: bool,
     pub position_acceptance_threshold: f32,
     pub max_input_burst_ticks: u32,
@@ -41,14 +43,25 @@ impl Default for MovementConfig {
             correction_threshold: 0.5,
             rewind_history_size: 40,
             min_correction_delay_ticks: 5,
+            max_divergence_ticks: 10,
             accept_client_position: true,
-            position_acceptance_threshold: 0.05,
+            position_acceptance_threshold: 0.005,
             max_input_burst_ticks: 10,
         }
     }
 }
 
 impl MovementConfig {
+    pub fn correction_policy(&self) -> CorrectionPolicy {
+        CorrectionPolicy {
+            threshold_sq: self.correction_threshold,
+            persuasion: self.position_acceptance_threshold,
+            min_delay: u64::from(self.min_correction_delay_ticks),
+            max_divergence: self.max_divergence_ticks,
+            strict: !self.accept_client_position,
+        }
+    }
+
     pub fn rewind_history_size(&self) -> i32 {
         if self.mode == MovementMode::Off { 0 } else { self.rewind_history_size }
     }

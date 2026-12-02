@@ -1,5 +1,5 @@
 use crate::Tick;
-use crate::actor::physics::BlockCollision;
+use crate::actor::physics::{BlockCollision, MovingShapes};
 use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::fall_damage_component::FallDamageComponent;
 use crate::entity::components::transform::Transform;
@@ -31,12 +31,8 @@ pub fn fall_damage_with(distance: f32, forgiveness: f32) -> f32 {
 }
 
 pub fn scaled_fall_damage(distance: f32, forgiveness: f32, multiplier: f32) -> f32 {
-    let safe = SAFE_FALL_DISTANCE + forgiveness;
-    if distance.is_finite() && distance > safe {
-        ((distance - safe) * multiplier).ceil().max(0.0)
-    } else {
-        0.0
-    }
+    let damage = (distance * multiplier - SAFE_FALL_DISTANCE - forgiveness).trunc();
+    if damage.is_finite() && damage > 0.0 { damage } else { 0.0 }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +86,7 @@ pub fn is_standing(level: &Level, blocks: &BlockRegistry, dimension: i32, eye: V
         blocks,
         dimension,
         air: Some(blocks.air()),
+        moving: None,
     };
     is_supported(&collision, eye - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0))
 }
@@ -175,28 +172,45 @@ type Falling = (
     &'static PendingTeleport,
     &'static mut FallTracker,
     &'static Effects,
-    &'static Locomotion,
+    &'static mut Locomotion,
     Option<&'static PlayerFlags>,
 );
 
-pub fn track_falls(level: Res<Level>, blocks: Res<BlockRegistry>, mut players: Query<Falling, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
+pub fn track_falls(
+    level: Res<Level>,
+    blocks: Res<BlockRegistry>,
+    moving: Option<Res<MovingShapes>>,
+    mut players: Query<Falling, (With<Player>, Without<Dead>)>,
+    mut ids: ResMut<DamageIds>,
+    mut requests: MessageWriter<DamageRequest>,
+) {
     let air = Some(blocks.air());
-    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, locomotion, flags) in &mut players {
-        if pending.is_pending() || gamemode.invulnerable() || flags.is_some_and(|flags| flags.gliding) {
+    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, mut locomotion, flags) in &mut players {
+        let landing = locomotion.take_landing();
+        if pending.is_pending() || gamemode.invulnerable() || (!locomotion.simulated && flags.is_some_and(|flags| flags.gliding)) {
             tracker.reset();
             continue;
         }
 
-        let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
         let collision = BlockCollision {
             level: &level,
             blocks: &blocks,
             dimension: dimension.0,
             air,
+            moving: moving.as_deref(),
         };
-        let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
-        let multiplier = if footing == Footing::Grounded { landing_multiplier(&collision, feet) } else { 1.0 };
-        let damage = tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier);
+        let damage = if locomotion.simulated {
+            tracker.reset();
+            landing.map_or(0.0, |landing| {
+                let multiplier = landing.block.and_then(|block| fall_multiplier(&collision, block)).unwrap_or(1.0);
+                scaled_fall_damage(landing.distance, effects.jump_boost_level(), multiplier)
+            })
+        } else {
+            let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+            let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
+            let multiplier = if footing == Footing::Grounded { landing_multiplier(&collision, feet) } else { 1.0 };
+            tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier)
+        };
         if damage > 0.0 {
             requests.write(DamageRequest {
                 id: ids.allocate(),
@@ -213,10 +227,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn damage_is_the_distance_past_three_blocks_rounded_up() {
+    fn damage_is_the_distance_past_three_blocks_truncated() {
         assert_eq!(fall_damage(0.0), 0.0);
         assert_eq!(fall_damage(3.0), 0.0);
-        assert_eq!(fall_damage(3.1), 1.0);
+        assert_eq!(fall_damage(3.1), 0.0);
+        assert_eq!(fall_damage(4.9), 1.0);
         assert_eq!(fall_damage(4.0), 1.0);
         assert_eq!(fall_damage(6.0), 3.0);
         assert_eq!(fall_damage(23.0), 20.0);
@@ -225,15 +240,15 @@ mod tests {
     }
 
     #[test]
-    fn landing_blocks_scale_the_damage_before_rounding() {
-        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.2), 4.0);
-        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.5), 10.0);
-        assert_eq!(scaled_fall_damage(5.0, 0.0, 0.2), 1.0);
+    fn landing_blocks_scale_the_fall_distance() {
+        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.2), 1.0);
+        assert_eq!(scaled_fall_damage(23.0, 0.0, 0.5), 8.0);
+        assert_eq!(scaled_fall_damage(5.0, 0.0, 0.2), 0.0);
         assert_eq!(scaled_fall_damage(23.0, 0.0, 0.0), 0.0);
 
         let mut tracker = FallTracker::default();
         tracker.update(30.0, Footing::Airborne);
-        assert_eq!(tracker.update_landing(10.0, Footing::Grounded, 0.0, 0.5), 9.0);
+        assert_eq!(tracker.update_landing(10.0, Footing::Grounded, 0.0, 0.5), 7.0);
     }
 
     #[test]

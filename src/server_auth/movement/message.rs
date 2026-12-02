@@ -1,7 +1,7 @@
 use crate::movement::{Discrepancy, MovementInput, ReportedState};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::Message;
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 #[derive(Message, Clone, Copy, Debug)]
 pub struct MovementInputMessage {
@@ -22,6 +22,14 @@ pub struct MovementCorrectionMessage {
     pub velocity: Vec3,
     pub on_ground: bool,
     pub tick: u64,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ForcedMoveMessage {
+    pub entity: Entity,
+    pub eye_position: Vec3,
+    pub rotation: Vec2,
+    pub on_ground: bool,
 }
 
 #[derive(Message, Clone, Copy, Debug)]

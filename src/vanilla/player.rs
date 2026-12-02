@@ -3,14 +3,14 @@ use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::forms::FormRequestMessage;
 use crate::player::{PlayerImpulseMessage, PlayerTeleportMessage};
-use crate::server::ServerState;
+use crate::server_auth::movement::AuthoritativeMovement;
 use bedrock::protocol::v662::packets::{ModalFormRequestPacket, SetActorMotionPacket};
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v2168::enums::PlayerPositionMode;
 use bedrock::protocol::v2168::packets::MovePlayerPacket;
 use bedrock::protocol::v2168::types::MovePlayerTeleportData;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Query, Res};
+use bevy_ecs::prelude::Query;
 
 pub fn send_teleports(mut reader: MessageReader<PlayerTeleportMessage>, mut players: Query<(&mut Session, &ActorId)>) {
     for message in reader.read() {
@@ -52,9 +52,9 @@ pub fn send_form_requests(mut reader: MessageReader<FormRequestMessage>, mut ses
     }
 }
 
-pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, state: Res<ServerState>, mut players: Query<(&mut Session, &ActorId)>) {
+pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, mut players: Query<(&mut Session, &ActorId, Option<&AuthoritativeMovement>)>) {
     for message in reader.read() {
-        let Ok((mut session, actor)) = players.get_mut(message.entity) else {
+        let Ok((mut session, actor, movement)) = players.get_mut(message.entity) else {
             continue;
         };
         let motion = message.velocity;
@@ -62,7 +62,7 @@ pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, state: Res
             SetActorMotionPacket {
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 motion: (motion.x, motion.y, motion.z),
-                server_tick: state.tick().max(0) as u64,
+                server_tick: movement.map_or(0, |movement| movement.input_tick),
             }
             .into(),
         ));

@@ -480,6 +480,17 @@ impl ItemRegistry {
         })
     }
 
+    pub fn use_movement_modifier(&self, runtime_id: i16) -> Option<f32> {
+        let identifier = self.identifier(runtime_id)?;
+        let nbtx::Value::Compound(components) = self.components.get(identifier)? else {
+            return None;
+        };
+        let nbtx::Value::Compound(modifiers) = components.get("minecraft:use_modifiers".as_bytes())? else {
+            return None;
+        };
+        nbt_number(modifiers, "movement_modifier")
+    }
+
     pub fn smelting(&self) -> &SmeltingTable {
         &self.smelting
     }
@@ -591,6 +602,14 @@ mod tests {
         let ids: HashSet<i16> = registry.items().iter().map(|item| item.runtime_id).collect();
         assert_eq!(identifiers.len(), registry.items().len());
         assert_eq!(ids.len(), registry.items().len());
+    }
+
+    #[test]
+    fn spears_keep_their_full_speed_while_used() {
+        let registry = registry();
+        let spear = registry.get("minecraft:iron_spear").expect("a spear");
+        assert_eq!(registry.use_movement_modifier(spear), Some(1.0));
+        assert_eq!(registry.use_movement_modifier(registry.get("minecraft:bow").expect("a bow")), None);
     }
 
     #[test]

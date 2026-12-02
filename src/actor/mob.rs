@@ -1,7 +1,8 @@
 use crate::actor::ai::{LOOK_AT_PLAYER, WANDER};
-use crate::actor::hostile::{AttackDamage, BurnsInDaylight, CHASE_SPEED, CHASE_TARGET, Hostile, MELEE_ATTACK, NEAREST_PLAYER_TARGET, Target};
+use crate::actor::hostile::{AttackDamage, BurnsInDaylight, CHASE_TARGET, Hostile, MELEE_ATTACK, NEAREST_PLAYER_TARGET, Target};
 use crate::actor::item::MobDrop;
 use crate::actor::kind::{ActorFlag, ActorKind, KindAttribute, SpawnContext};
+use crate::actor::locomotion::KNOCKBACK_RESISTANCE_ATTRIBUTE;
 use crate::actor::orb::ExperienceReward;
 use crate::player::health::Health;
 use bevy_ecs::prelude::{Commands, Component, Entity};
@@ -11,6 +12,8 @@ const MOB_DRAG: f32 = 0.98;
 const PIG_HEALTH: f32 = 10.0;
 const ZOMBIE_HEALTH: f32 = 20.0;
 const ARMOR_STAND_HEALTH: f32 = 6.0;
+const PIG_MOVEMENT: f32 = 0.25;
+const ZOMBIE_MOVEMENT: f32 = 0.23;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Passive;
@@ -46,17 +49,27 @@ fn spawn_zombie(commands: &mut Commands, context: SpawnContext) -> Entity {
 
 pub const ARMOR_STAND: ActorKind = ActorKind::new(ARMOR_STAND_IDENTIFIER, 0.5, 1.975, spawn_armor_stand)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .mob()
     .blocks_building()
-    .attributes(&[KindAttribute {
-        name: "minecraft:health",
-        min: 0.0,
-        value: 6.0,
-        max: 6.0,
-    }])
+    .attributes(&[
+        KindAttribute {
+            name: "minecraft:health",
+            min: 0.0,
+            value: ARMOR_STAND_HEALTH,
+            max: ARMOR_STAND_HEALTH,
+        },
+        KindAttribute {
+            name: KNOCKBACK_RESISTANCE_ATTRIBUTE,
+            min: 0.0,
+            value: 1.0,
+            max: 1.0,
+        },
+    ])
     .flags(&[ActorFlag::Gravity, ActorFlag::Collision]);
 
 pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .mob()
     .blocks_building()
     .attributes(&[
         KindAttribute {
@@ -68,15 +81,16 @@ pub const PIG: ActorKind = ActorKind::new(PIG_IDENTIFIER, 0.9, 0.9, spawn_pig)
         KindAttribute {
             name: "minecraft:movement",
             min: 0.0,
-            value: 0.25,
+            value: PIG_MOVEMENT,
             max: f32::MAX,
         },
     ])
     .goals(&[WANDER, LOOK_AT_PLAYER])
     .flags(&[ActorFlag::Gravity, ActorFlag::Collision, ActorFlag::Breathing, ActorFlag::Walking]);
 
-pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn_zombie)
+pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.9, spawn_zombie)
     .physics(MOB_GRAVITY, MOB_DRAG)
+    .mob()
     .blocks_building()
     .attributes(&[
         KindAttribute {
@@ -88,7 +102,7 @@ pub const ZOMBIE: ActorKind = ActorKind::new(ZOMBIE_IDENTIFIER, 0.6, 1.95, spawn
         KindAttribute {
             name: "minecraft:movement",
             min: 0.0,
-            value: CHASE_SPEED,
+            value: ZOMBIE_MOVEMENT,
             max: f32::MAX,
         },
     ])

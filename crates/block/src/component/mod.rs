@@ -26,6 +26,7 @@ pub mod loot_component;
 pub mod map_color_component;
 pub mod mineable_component;
 pub mod moveable_component;
+pub mod movement_component;
 pub mod note_instrument_component;
 pub mod pick_item_component;
 pub mod placed_by_item_component;

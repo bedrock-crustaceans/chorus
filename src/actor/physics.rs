@@ -1,3 +1,4 @@
+use crate::actor::locomotion::MobMovement;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
@@ -5,8 +6,9 @@ use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::Level;
 use crate::registry::block_registry::BlockRegistry;
-use bevy_ecs::prelude::{Component, Query, Res};
+use bevy_ecs::prelude::{Component, Query, Res, Resource, Without};
 use glam::{IVec3, Vec3};
+use std::collections::HashMap;
 
 const STEP_HEIGHT: f32 = 1.0;
 
@@ -21,6 +23,26 @@ pub struct Physics {
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct BlocksBuilding;
+
+#[derive(Resource, Default)]
+pub struct MovingShapes(HashMap<(i32, IVec3), Option<(Vec3, Vec3)>>);
+
+impl MovingShapes {
+    pub fn get(&self, dimension: i32, block: IVec3) -> Option<Option<(Vec3, Vec3)>> {
+        if self.0.is_empty() {
+            return None;
+        }
+        self.0.get(&(dimension, block)).copied()
+    }
+
+    pub fn set(&mut self, dimension: i32, block: IVec3, shape: Option<(Vec3, Vec3)>) {
+        self.0.insert((dimension, block), shape);
+    }
+
+    pub fn retain(&mut self, mut keep: impl FnMut(i32, IVec3) -> bool) {
+        self.0.retain(|(dimension, block), _| keep(*dimension, *block));
+    }
+}
 
 impl Physics {
     pub const fn new(width: f32, height: f32, gravity: f32, drag: f32) -> Self {
@@ -43,6 +65,7 @@ pub struct BlockCollision<'a> {
     pub blocks: &'a BlockRegistry,
     pub dimension: i32,
     pub air: Option<i32>,
+    pub moving: Option<&'a MovingShapes>,
 }
 
 pub fn collision_box_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, position: IVec3) -> Option<(Vec3, Vec3)> {
@@ -78,6 +101,9 @@ pub fn collision_volumes_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, p
 
 impl BlockCollision<'_> {
     pub fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)> {
+        if let Some(shape) = self.moving.and_then(|moving| moving.get(self.dimension, block)) {
+            return shape;
+        }
         let origin = block.as_vec3();
         let Some(id) = self.level.get_block(self.dimension, block.x, block.y, block.z, 0) else {
             return Some((origin, origin + Vec3::ONE));
@@ -184,7 +210,12 @@ impl BlockCollision<'_> {
     }
 }
 
-pub fn apply_physics(mut entities: Query<(&mut Transform, &mut Physics, &DimensionId)>, level: Option<Res<Level>>, blocks: Res<BlockRegistry>) {
+pub fn apply_physics(
+    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), Without<MobMovement>>,
+    level: Option<Res<Level>>,
+    blocks: Res<BlockRegistry>,
+    moving: Option<Res<MovingShapes>>,
+) {
     let Some(level) = level else { return };
     let air = Some(blocks.air());
     for (mut transform, mut physics, dimension) in &mut entities {
@@ -193,6 +224,7 @@ pub fn apply_physics(mut entities: Query<(&mut Transform, &mut Physics, &Dimensi
             blocks: &blocks,
             dimension: dimension.0,
             air,
+            moving: moving.as_deref(),
         };
         let below = (transform.position - Vec3::new(0.0, 0.01, 0.0)).floor().as_ivec3();
         if physics.on_ground && transform.velocity.length_squared() < 1e-6 && collision.collision_box(below).is_some() {
@@ -252,6 +284,7 @@ mod tests {
             blocks: &blocks,
             dimension: 0,
             air: Some(blocks.air()),
+            moving: None,
         };
         let (mut position, mut velocity, mut on_ground) = (start, velocity, false);
         let mut ticks = 0;
@@ -296,6 +329,7 @@ mod tests {
             blocks: &blocks,
             dimension: 0,
             air: Some(blocks.air()),
+            moving: None,
         };
         let mut physics = Physics::new(0.6, 1.8, 0.08, 0.98);
         physics.on_ground = true;

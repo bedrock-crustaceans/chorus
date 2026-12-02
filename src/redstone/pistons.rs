@@ -1,5 +1,5 @@
 use super::component::{Component, Piston, PistonArm};
-use super::effects::{Effects, Moving};
+use super::effects::{Effects, Moving, PistonMotion};
 use super::power::{Grid, Wires};
 use super::sound;
 use crate::block::component::moveable_component::Movement;
@@ -278,9 +278,6 @@ fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, exp
         fx.break_block(*cell);
     }
     let destinations: Vec<IVec3> = plan.moved.iter().map(|cell| direction.step(*cell)).collect();
-    let mut swept = plan.moved.clone();
-    swept.extend(destinations.iter().filter(|cell| !plan.moved.contains(cell)));
-    fx.shove(swept, direction);
     for cell in plan.moved.iter().filter(|cell| !destinations.contains(cell)) {
         fx.set_block(*cell, grid.blocks.air());
     }
@@ -299,6 +296,17 @@ fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, exp
     destinations
 }
 
+fn motion(grid: &Grid, position: IVec3, piston: Piston, expanding: bool, plan: &Plan) -> PistonMotion {
+    let direction = if expanding { piston.facing } else { piston.facing.get_opposite() };
+    PistonMotion {
+        piston: position,
+        facing: piston.facing,
+        expanding,
+        sticky: piston.sticky,
+        blocks: plan.moved.iter().filter_map(|cell| grid.block(*cell).map(|block| (direction.step(*cell), block))).collect(),
+    }
+}
+
 fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effects) {
     let head = piston.facing.step(position);
     let Some(plan) = resolve(grid, position, piston.facing, &[head], None, false) else {
@@ -311,9 +319,7 @@ fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effec
         return;
     };
     let attached = apply_plan(grid, position, &plan, piston.facing, true, fx);
-    if !plan.moved.contains(&head) {
-        fx.shove(vec![head], piston.facing);
-    }
+    fx.shove(motion(grid, position, piston, true, &plan));
     fx.set_block(head, arm);
     fx.store_entity(
         position,
@@ -338,13 +344,15 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
         fx.set_block(head, grid.blocks.air());
     }
     let mut attached = Vec::new();
+    let mut pulled = Plan::default();
     if piston.sticky {
         let seed = piston.facing.step(head);
-        let pulled = resolve(grid, position, piston.facing.get_opposite(), &[seed], Some(head), true);
-        if let Some(plan) = pulled {
+        if let Some(plan) = resolve(grid, position, piston.facing.get_opposite(), &[seed], Some(head), true) {
             attached = apply_plan(grid, position, &plan, piston.facing.get_opposite(), false, fx);
+            pulled = plan;
         }
     }
+    fx.shove(motion(grid, position, piston, false, &pulled));
     fx.store_entity(
         position,
         entity(

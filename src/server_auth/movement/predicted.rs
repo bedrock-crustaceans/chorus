@@ -1,17 +1,21 @@
 use super::diagnostics::{CorrectionReport, StepAction, StepRecord};
-use super::message::MovementCorrectionMessage;
+use super::message::{ClientResyncMessage, MovementCorrectionMessage};
+use super::policy::Verdict;
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use super::world::LevelCollision;
 use crate::movement::collision::fits;
 use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
-use crate::movement::{CollisionWorld, MovementInput};
+use crate::movement::{CollisionWorld, Discrepancy, MovementInput};
 use crate::network::handler::play::PlayerInputMessage;
 use crate::player::gamemode::Gamemode;
+use crate::player::movement::FEET_ARMOR_SLOT;
+use crate::player::wear::{ItemWearMessage, WearTarget};
 use bevy_ecs::entity::Entity;
 use glam::Vec3;
 use tracing::{Level, debug};
 
 const RESYNC_DISTANCE_SQ: f32 = 16.0;
+const SOUL_SPEED_WEAR_CHANCE: f32 = 0.04;
 
 pub struct PredictedMovement;
 
@@ -30,10 +34,8 @@ impl MovementStrategy for PredictedMovement {
         };
         let air = Some(blocks.air());
         let config = environment.config;
-        let threshold = config.correction_threshold;
-        let min_delay = config.min_correction_delay_ticks;
-        let accept_threshold_sq = config.position_acceptance_threshold.powi(2);
-        let resync_distance_sq = RESYNC_DISTANCE_SQ.max(threshold * threshold);
+        let policy = config.correction_policy();
+        let resync_distance_sq = RESYNC_DISTANCE_SQ.max(policy.threshold_sq);
         let entity = subject.entity;
         let movement = &mut *subject.movement;
         let transform = &mut *subject.transform;
@@ -43,12 +45,22 @@ impl MovementStrategy for PredictedMovement {
             return;
         }
 
+        if movement.riding {
+            if let Some(input) = movement.queue.take_due().pop() {
+                movement.rider_input = Some(input);
+            }
+            movement.state.position = movement.state.feet_from_eye(transform.position);
+            movement.state.velocity = Vec3::ZERO;
+            return;
+        }
+
         let no_clip = !subject.gamemode.has_collision();
         movement.state.may_fly = subject.gamemode.allows_flying();
         movement.state.no_clip = no_clip;
         movement.state.fly_speed = FLY_SPEED * subject.fly_speed.horizontal;
         movement.state.vertical_fly_speed = VERTICAL_FLY_SPEED * subject.fly_speed.vertical;
         movement.state.creative = *subject.gamemode == Gamemode::Creative;
+        subject.effects.apply_to_movement(&mut movement.state.effects);
         if no_clip {
             movement.state.flying = true;
         }
@@ -57,7 +69,7 @@ impl MovementStrategy for PredictedMovement {
             movement.state.position = movement.state.feet_from_eye(destination);
             movement.state.velocity = Vec3::ZERO;
             movement.state.on_ground = false;
-            movement.correction_cooldown = 0;
+            movement.correction.note_external();
             movement.queue.clear();
             transform.position = destination;
             return;
@@ -68,27 +80,30 @@ impl MovementStrategy for PredictedMovement {
             blocks,
             dimension: subject.dimension.0,
             air,
+            moving: environment.moving,
         };
 
+        let soul_speed_before = movement.state.soul_speed_boost;
         for input in movement.queue.take_due() {
             let (position_before, velocity_before, on_ground_before) = (movement.state.position, movement.state.velocity, movement.state.on_ground);
             let (eye_before, sprinting_before) = (movement.state.eye_position(), movement.state.sprinting);
             let output = environment.simulator.step(&mut movement.state, &input, &world);
+            movement.input_tick = input.tick;
 
             let reported = movement.state.feet_from_eye(input.eye_position);
             let error = output.position - reported;
             let distance_sq = error.length_squared();
-            let mut cooldown = movement.correction_cooldown.saturating_sub(1);
-            let should_correct = distance_sq > threshold * threshold && cooldown == 0;
-
-            let action = if distance_sq > resync_distance_sq {
-                StepAction::Resynced
-            } else if should_correct {
-                StepAction::Corrected
-            } else if config.accept_client_position && distance_sq < accept_threshold_sq {
-                StepAction::AcceptedClient
+            let verdict = if distance_sq > resync_distance_sq {
+                None
             } else {
-                StepAction::KeptServer
+                Some(policy.judge(&mut movement.correction, input.tick, output.position, reported))
+            };
+            let action = match verdict {
+                None => StepAction::Resynced,
+                Some(Verdict::Send) => StepAction::Corrected,
+                Some(Verdict::Nudge(_)) => StepAction::Nudged,
+                Some(Verdict::Accept(_)) => StepAction::AcceptedClient,
+                Some(Verdict::Hold) => StepAction::KeptServer,
             };
 
             let (tick_step, client_displacement) = movement.trace.observe(input.tick, reported);
@@ -101,12 +116,13 @@ impl MovementStrategy for PredictedMovement {
                 client_displacement,
                 server_displacement: output.position - position_before,
                 medium: output.medium,
+                travel: output.phases.travel,
                 on_ground: output.on_ground,
                 pose: output.pose,
                 action,
             });
 
-            let suppressed = action == StepAction::KeptServer && distance_sq > threshold * threshold;
+            let suppressed = action == StepAction::KeptServer && distance_sq > policy.threshold_sq;
             if matches!(action, StepAction::Resynced | StepAction::Corrected) || suppressed {
                 if action != StepAction::KeptServer {
                     movement.trace.note_correction();
@@ -119,13 +135,14 @@ impl MovementStrategy for PredictedMovement {
                         label: match action {
                             StepAction::Resynced => "resync",
                             StepAction::Corrected => "correction",
-                            _ => "correction suppressed by cooldown",
+                            _ => "correction held by the policy",
                         },
                         tick: input.tick,
                         client_feet: reported,
                         server_feet: output.position,
                         velocity_before,
                         velocity_after: output.velocity,
+                        phases: output.phases,
                         on_ground_before,
                         medium: output.medium,
                         state: &movement.state,
@@ -134,8 +151,8 @@ impl MovementStrategy for PredictedMovement {
                         below_cell: cell_at(output.position - Vec3::new(0.0, 0.01, 0.0)),
                         client_position_fits: fits(&world, bounds, reported),
                         server_position_fits: fits(&world, bounds, output.position),
-                        threshold,
-                        cooldown,
+                        threshold: policy.threshold_sq,
+                        cooldown: movement.correction.ticks_until_allowed(input.tick, &policy) as u32,
                         trace: &movement.trace,
                     };
                     if detailed || tracing::enabled!(Level::TRACE) {
@@ -153,6 +170,7 @@ impl MovementStrategy for PredictedMovement {
                     movement.state.position = reported;
                     movement.state.velocity = Vec3::ZERO;
                     movement.state.on_ground = false;
+                    environment.simulator.resynced(&mut movement.state);
                     transform.position = input.eye_position;
                 }
                 StepAction::Corrected => {
@@ -164,24 +182,40 @@ impl MovementStrategy for PredictedMovement {
                         on_ground: output.on_ground,
                         tick: input.tick,
                     });
-                    cooldown = min_delay;
                 }
-                StepAction::AcceptedClient => {
-                    transform.position = movement.state.eye_position();
-                    movement.state.position = reported;
-                    movement.state.velocity = input.delta;
-                }
-                StepAction::KeptServer => {
+                StepAction::Nudged | StepAction::AcceptedClient | StepAction::KeptServer => {
+                    if let Some(target) = verdict.and_then(Verdict::target) {
+                        movement.state.velocity += target - movement.state.position;
+                    }
                     transform.position = movement.state.eye_position();
                 }
             }
-            movement.correction_cooldown = cooldown;
             let jumped = input.flags.jumping && on_ground_before;
             locomotion.travel(eye_before, movement.state.eye_position());
             locomotion.grounded = movement.state.on_ground;
+            locomotion.simulated = true;
+            if let Some(landing) = output.landing {
+                locomotion.land(landing);
+            }
             outputs.activity.write_batch(action_message(entity, sprinting_before, movement.state.sprinting, jumped));
             transform.rotation = output.rotation;
             transform.velocity = output.velocity;
+            if output.soul_speed_used && rand::random::<f32>() < SOUL_SPEED_WEAR_CHANCE {
+                outputs.wear.write(ItemWearMessage {
+                    entity,
+                    target: WearTarget::Armor(FEET_ARMOR_SLOT),
+                    amount: 1,
+                });
+            }
+        }
+        if movement.state.soul_speed_boost != soul_speed_before {
+            outputs.resyncs.write(ClientResyncMessage {
+                entity,
+                discrepancy: Discrepancy {
+                    attributes: true,
+                    ..Discrepancy::default()
+                },
+            });
         }
     }
 }

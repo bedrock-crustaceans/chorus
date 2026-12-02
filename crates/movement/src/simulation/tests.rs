@@ -1,67 +1,85 @@
 use super::*;
-use crate::{BlockProperties, CollisionWorld, Fluid, InputFlags, MovementInput, MovementState, ParametricSimulator, Pose};
+use crate::state::{InputFlags, MovementMedium, TravelType};
+use crate::world::{BlockProperties, BubbleColumn, Fluid, Liquid};
+use crate::{Pose, profile};
 use glam::{IVec3, Vec2, Vec3};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
+#[derive(Default)]
 struct TestWorld {
-    blocks: HashSet<IVec3>,
-    climbable: HashSet<IVec3>,
-    water: HashSet<IVec3>,
-    bouncy: HashSet<IVec3>,
+    solid: HashMap<IVec3, (Vec3, Vec3)>,
+    properties: HashMap<IVec3, BlockProperties>,
+}
+
+impl TestWorld {
+    fn floor(top: i32) -> Self {
+        let mut world = Self::default();
+        world.fill(IVec3::new(-8, 0, -8), IVec3::new(8, top - 1, 8), BlockProperties::with_friction(0.6));
+        world
+    }
+
+    fn set(&mut self, block: IVec3, properties: BlockProperties) {
+        if properties.blocks_motion {
+            let origin = block.as_vec3();
+            self.solid.insert(block, (origin, origin + Vec3::ONE));
+        } else {
+            self.solid.remove(&block);
+        }
+        self.properties.insert(block, properties);
+    }
+
+    fn fill(&mut self, from: IVec3, to: IVec3, properties: BlockProperties) {
+        for y in from.y..=to.y {
+            for z in from.z..=to.z {
+                for x in from.x..=to.x {
+                    self.set(IVec3::new(x, y, z), properties);
+                }
+            }
+        }
+    }
+
+    fn water(depth: u8) -> BlockProperties {
+        BlockProperties {
+            liquid: Some(Liquid { fluid: Fluid::Water, depth }),
+            is_air: false,
+            ..BlockProperties::AIR
+        }
+    }
+
+    fn pool(top: i32) -> Self {
+        let mut world = Self::floor(1);
+        world.fill(IVec3::new(-8, 1, -8), IVec3::new(8, top - 1, 8), Self::water(0));
+        world
+    }
 }
 
 impl CollisionWorld for TestWorld {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)> {
-        if !self.blocks.contains(&block) {
-            return None;
-        }
-        let origin = block.as_vec3();
-        Some((origin, origin + Vec3::ONE))
+        self.solid.get(&block).copied()
     }
 
     fn properties(&self, block: IVec3) -> BlockProperties {
-        BlockProperties {
-            climbable: self.climbable.contains(&block),
-            fluid: self.water.contains(&block).then_some(Fluid::Water),
-            bounciness: if self.bouncy.contains(&block) { 1.0 } else { 0.0 },
-            ..BlockProperties::with_friction(0.6)
-        }
+        self.properties.get(&block).copied().unwrap_or(BlockProperties::AIR)
     }
 }
 
-fn ground(world: &mut TestWorld, top: i32) {
-    for y in 0..top {
-        for x in -4..=4 {
-            for z in -4..=4 {
-                world.blocks.insert(IVec3::new(x, y, z));
-            }
-        }
-    }
+fn simulator() -> ParametricSimulator {
+    ParametricSimulator::vanilla()
 }
 
-fn world() -> TestWorld {
-    let mut world = TestWorld {
-        blocks: HashSet::new(),
-        climbable: HashSet::new(),
-        water: HashSet::new(),
-        bouncy: HashSet::new(),
-    };
-    ground(&mut world, 4);
-    world
-}
-
-fn ladder(world: &mut TestWorld, x: i32, z: i32) {
-    for y in 4..8 {
-        world.climbable.insert(IVec3::new(x, y, z));
-    }
-}
-
-fn input(move_vector: Vec2) -> MovementInput {
+fn forward() -> MovementInput {
     MovementInput {
-        move_vector,
-        rotation: Vec2::ZERO,
+        analog_move_vector: Vec2::new(0.0, 1.0),
         ..MovementInput::default()
     }
+}
+
+fn idle() -> MovementInput {
+    MovementInput::default()
+}
+
+fn with_flags(flags: InputFlags) -> MovementInput {
+    MovementInput { flags, ..MovementInput::default() }
 }
 
 fn state_at(position: Vec3, on_ground: bool) -> MovementState {
@@ -72,566 +90,761 @@ fn state_at(position: Vec3, on_ground: bool) -> MovementState {
     }
 }
 
-#[test]
-fn a_dropped_player_settles_on_the_ground() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
-    let mut on_ground = false;
-    for _ in 0..400 {
-        let out = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-        on_ground = out.on_ground;
-        if on_ground && out.velocity == Vec3::ZERO {
-            break;
-        }
+fn run(state: &mut MovementState, input: &MovementInput, world: &TestWorld, ticks: usize) {
+    for _ in 0..ticks {
+        simulator().step(state, input, world);
     }
-    assert!(on_ground);
-    assert!((state.position.y - 4.0).abs() < 1e-3, "settled at {}", state.position);
+}
+
+fn close(actual: f32, expected: f32) -> bool {
+    (actual - expected).abs() < 1e-4
 }
 
 #[test]
-fn walking_moves_forward_at_walk_speed() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
+fn a_dropped_player_lands_on_the_floor() {
+    let world = TestWorld::floor(4);
+    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
+    run(&mut state, &idle(), &world, 100);
+    assert!(state.on_ground);
+    assert_eq!(state.position.y, 4.0);
+    assert_eq!(state.travel, TravelType::Ground);
+}
+
+#[test]
+fn falling_applies_gravity_then_vertical_drag() {
+    let world = TestWorld::default();
+    let mut state = state_at(Vec3::new(0.5, 100.0, 0.5), false);
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.position.y, 100.0);
+    assert!(close(state.velocity.y, -0.08 * 0.98));
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.position.y, 100.0 - 0.0784));
+    assert!(close(state.velocity.y, (-0.0784 - 0.08) * 0.98));
+}
+
+#[test]
+fn standing_still_keeps_the_ground_contact() {
+    let world = TestWorld::floor(4);
     let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let forward = input(Vec2::new(0.0, 1.0));
-    for _ in 0..40 {
-        simulator.step(&mut state, &forward, &world);
-    }
-    let start = state.position.z;
-    for _ in 0..20 {
-        simulator.step(&mut state, &forward, &world);
-    }
-    let per_tick = (state.position.z - start) / 20.0;
-    assert!((0.19..0.24).contains(&per_tick), "walk speed {per_tick}");
+    run(&mut state, &idle(), &world, 5);
+    assert!(state.on_ground);
+    assert_eq!(state.position.y, 4.0);
+    assert_eq!(state.velocity.y, -0.08 * 0.98);
 }
 
 #[test]
-fn jumping_lifts_the_player() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
+fn walking_reaches_the_ground_terminal_speed() {
+    let world = TestWorld::floor(4);
+    let mut state = state_at(Vec3::new(0.5, 4.0, -7.5), true);
+    run(&mut state, &forward(), &world, 40);
+    let terminal = 0.1 * 0.98 * 0.546 / (1.0 - 0.546);
+    assert!(close(state.velocity.z, terminal), "{}", state.velocity.z);
+}
+
+#[test]
+fn sprinting_multiplies_the_ground_speed_attribute() {
+    let world = TestWorld::floor(4);
+    let mut state = MovementState {
+        sprinting: true,
+        ..state_at(Vec3::new(0.5, 4.0, -7.5), true)
+    };
+    run(&mut state, &forward(), &world, 40);
+    let terminal = 0.13 * 0.98 * 0.546 / (1.0 - 0.546);
+    assert!(close(state.velocity.z, terminal), "{}", state.velocity.z);
+}
+
+#[test]
+fn slipperier_ground_reduces_the_impulse() {
+    let mut world = TestWorld::floor(4);
+    world.fill(IVec3::new(-8, 3, -8), IVec3::new(8, 3, 8), BlockProperties::with_friction(0.98));
     let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut jump = input(Vec2::ZERO);
-    jump.flags = InputFlags {
-        jumping: true,
-        ..InputFlags::default()
+    simulator().step(&mut state, &forward(), &world);
+    let friction = 0.98 * 0.91;
+    let ratio = 0.546_000_06 / friction;
+    let impulse = 0.1 * ratio * ratio * ratio * 0.98;
+    assert!(close(state.velocity.z, impulse * friction), "{}", state.velocity.z);
+}
+
+#[test]
+fn air_speed_ignores_the_movement_attribute() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        attributes: crate::MovementAttributes {
+            speed: 5.0,
+            ..profile::vanilla::attributes()
+        },
+        ..state_at(Vec3::new(0.5, 100.0, 0.5), false)
     };
-    let out = simulator.step(&mut state, &jump, &world);
-    assert!(!out.on_ground);
-    assert!(out.position.y > 4.4, "jump position {}", out.position.y);
+    simulator().step(&mut state, &forward(), &world);
+    assert!(close(state.velocity.z, 0.02 * 0.98 * 0.91));
 }
 
 #[test]
-fn sprinting_is_faster_than_walking() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-
-    let mut walking = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let forward = input(Vec2::new(0.0, 1.0));
-    for _ in 0..20 {
-        simulator.step(&mut walking, &forward, &world);
-    }
-
-    let mut sprinting = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut sprint = input(Vec2::new(0.0, 1.0));
-    sprint.flags = InputFlags {
-        sprinting: true,
-        start_sprinting: true,
-        ..InputFlags::default()
-    };
-    for _ in 0..20 {
-        simulator.step(&mut sprinting, &sprint, &world);
-    }
-
-    assert!(sprinting.position.z > walking.position.z + 0.1);
-}
-
-#[test]
-fn sneaking_is_slower_than_walking() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-
-    let mut walking = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let forward = input(Vec2::new(0.0, 1.0));
-    for _ in 0..20 {
-        simulator.step(&mut walking, &forward, &world);
-    }
-
-    let mut sneaking = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut sneak = input(Vec2::new(0.0, 1.0));
-    sneak.flags = InputFlags {
-        sneaking: true,
-        start_sneaking: true,
-        ..InputFlags::default()
-    };
-    for _ in 0..20 {
-        simulator.step(&mut sneaking, &sneak, &world);
-    }
-
-    assert!(sneaking.position.z < walking.position.z);
-}
-
-#[test]
-fn flying_ascends_and_moves_forward() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    let mut fly = input(Vec2::new(0.0, 1.0));
-    fly.flags = InputFlags {
-        ascend: true,
-        ..InputFlags::default()
-    };
-    let out = simulator.step(&mut state, &fly, &world);
-    assert!(out.velocity.y > 0.0 && out.velocity.y < 0.5, "vertical fly should accelerate gradually, got {}", out.velocity.y);
-    assert!(out.velocity.z > 0.0, "horizontal fly velocity {}", out.velocity.z);
-    assert!(out.position.y > 10.0, "ascended to {}", out.position.y);
-}
-
-#[test]
-fn creative_sprint_flight_keeps_accelerating_when_ascend_stops() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    state.creative = true;
-    let mut forward = input(Vec2::new(0.0, 1.0));
-    forward.flags = InputFlags {
-        sprinting: true,
-        ascend: true,
-        ..InputFlags::default()
-    };
-    for _ in 0..9 {
-        simulator.step(&mut state, &forward, &world);
-    }
-    let mut previous = state.position;
-    let mut deltas = Vec::new();
-    forward.flags.ascend = false;
-    for _ in 0..4 {
-        simulator.step(&mut state, &forward, &world);
-        deltas.push(state.position - previous);
-        previous = state.position;
-    }
-    let expected = [0.225, 0.135, 0.081, 0.0486];
-    for (delta, expected) in deltas.iter().zip(expected) {
-        assert!((delta.y - expected).abs() < 0.01, "vertical delta {} expected {}", delta.y, expected);
-    }
-    assert!(deltas.windows(2).all(|pair| pair[1].z > pair[0].z), "horizontal deltas {:?}", deltas);
-}
-
-#[test]
-fn creative_flight_slows_vertically_and_horizontally_only_when_idle() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    state.creative = true;
-    state.velocity = Vec3::new(0.0, 0.0, 0.5);
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!(state.velocity.z < 0.5 * 0.91 * 0.4, "idle creative friction, got {}", state.velocity.z);
-}
-
-#[test]
-fn flying_does_not_apply_gravity() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    let idle = input(Vec2::ZERO);
-    for _ in 0..10 {
-        simulator.step(&mut state, &idle, &world);
-    }
-    assert!((state.position.y - 10.0).abs() < 1e-3, "hovered at {}", state.position.y);
-}
-
-#[test]
-fn climbing_a_ladder_ascends() {
-    let mut world = world();
-    ladder(&mut world, 1, 0);
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(1.5, 4.0, 0.5), true);
-    let mut climb = input(Vec2::ZERO);
-    climb.flags = InputFlags {
+fn a_jump_sets_the_vertical_speed_and_waits_for_the_delay() {
+    let world = TestWorld::floor(4);
+    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
+    let jump = with_flags(InputFlags {
         jump_held: true,
         ..InputFlags::default()
+    });
+    simulator().step(&mut state, &jump, &world);
+    assert!(close(state.position.y, 4.42));
+    assert!(close(state.velocity.y, (0.42 - 0.08) * 0.98));
+    assert_eq!(state.jump_delay, 10);
+    simulator().step(&mut state, &jump, &world);
+    assert_eq!(state.jump_delay, 9);
+}
+
+#[test]
+fn releasing_jump_clears_the_delay() {
+    let world = TestWorld::floor(4);
+    let mut state = MovementState {
+        jump_delay: 7,
+        ..state_at(Vec3::new(0.5, 4.0, 0.5), true)
     };
-    for _ in 0..20 {
-        simulator.step(&mut state, &climb, &world);
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.jump_delay, 0);
+}
+
+#[test]
+fn a_sprint_jump_pushes_along_the_yaw() {
+    let world = TestWorld::floor(4);
+    let mut state = MovementState {
+        sprinting: true,
+        ..state_at(Vec3::new(0.5, 4.0, 0.5), true)
+    };
+    let jump = with_flags(InputFlags {
+        jump_held: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &jump, &world);
+    assert!(close(state.position.z, 0.7));
+}
+
+#[test]
+fn jump_boost_and_honey_scale_the_jump() {
+    let mut world = TestWorld::floor(4);
+    world.set(
+        IVec3::new(0, 3, 0),
+        BlockProperties {
+            prevents_jumping: true,
+            ..BlockProperties::with_friction(0.8)
+        },
+    );
+    let mut state = MovementState {
+        effects: crate::MovementEffects {
+            jump_boost: Some(1),
+            ..Default::default()
+        },
+        ..state_at(Vec3::new(0.5, 4.0, 0.5), true)
+    };
+    let jump = with_flags(InputFlags {
+        jump_held: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &jump, &world);
+    assert!(close(state.position.y, 4.0 + (0.42 + 0.2) * 0.6));
+}
+
+#[test]
+fn the_move_vector_comes_from_buttons_and_sneaking_scales_it() {
+    let parameters = profile::vanilla::parameters();
+    let state = MovementState::default();
+    let input = with_flags(InputFlags {
+        up: true,
+        left: true,
+        ..InputFlags::default()
+    });
+    let vector = input::move_vector(&parameters, &state, &input);
+    assert!(close(vector.length(), 1.0) && vector.x > 0.0 && vector.y > 0.0);
+
+    let sneaking = MovementState {
+        sneaking: true,
+        ..MovementState::default()
+    };
+    assert!(close(input::move_vector(&parameters, &sneaking, &forward()).y, 0.3));
+    let swimming = MovementState {
+        sneaking: true,
+        was_in_water: true,
+        ..MovementState::default()
+    };
+    assert!(close(input::move_vector(&parameters, &swimming, &forward()).y, 1.0));
+
+    let analog = MovementInput {
+        analog_move_vector: Vec2::new(3.0, 4.0),
+        ..MovementInput::default()
+    };
+    assert!(close(input::move_vector(&parameters, &state, &analog).length(), 1.0));
+}
+
+#[test]
+fn sneaking_stops_at_a_ledge() {
+    let mut world = TestWorld::default();
+    world.set(IVec3::new(0, 3, 0), BlockProperties::with_friction(0.6));
+    let mut state = MovementState {
+        sneaking: true,
+        ..state_at(Vec3::new(0.5, 4.0, 0.5), true)
+    };
+    let input = MovementInput {
+        analog_move_vector: Vec2::new(0.0, 1.0),
+        flags: InputFlags {
+            sneaking: true,
+            ..InputFlags::default()
+        },
+        ..MovementInput::default()
+    };
+    run(&mut state, &input, &world, 40);
+    assert!(state.on_ground);
+    assert!(state.position.z < 1.3, "{}", state.position);
+}
+
+#[test]
+fn water_is_sensed_one_tick_late() {
+    let world = TestWorld::pool(10);
+    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
+    state.velocity.y = -0.5;
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.travel, TravelType::Air);
+    assert!(state.position.y < 10.0);
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.travel, TravelType::Water);
+    assert!(state.was_in_water);
+}
+
+#[test]
+fn the_water_box_ignores_the_bottom_four_tenths() {
+    let world = TestWorld::pool(10);
+    let mut state = state_at(Vec3::new(0.5, 9.6, 0.5), false);
+    simulator().step(&mut state, &idle(), &world);
+    assert!(!state.was_in_water);
+    let mut state = state_at(Vec3::new(0.5, 9.59, 0.5), false);
+    simulator().step(&mut state, &idle(), &world);
+    assert!(state.was_in_water);
+}
+
+#[test]
+fn a_floating_player_sinks_to_the_water_terminal_speed() {
+    let world = TestWorld::pool(60);
+    let mut state = state_at(Vec3::new(0.5, 40.0, 0.5), false);
+    run(&mut state, &idle(), &world, 60);
+    assert_eq!(state.medium(), MovementMedium::Water);
+    assert!(close(state.velocity.y, -0.025), "{}", state.velocity.y);
+}
+
+#[test]
+fn holding_jump_in_water_rises() {
+    let world = TestWorld::pool(60);
+    let mut state = state_at(Vec3::new(0.5, 40.0, 0.5), false);
+    let jump = with_flags(InputFlags {
+        jump_held: true,
+        ..InputFlags::default()
+    });
+    run(&mut state, &jump, &world, 60);
+    assert!(close(state.velocity.y, 0.135), "{}", state.velocity.y);
+}
+
+#[test]
+fn a_swimmer_has_no_gravity_and_follows_the_look_direction() {
+    let world = TestWorld::pool(60);
+    let mut state = MovementState {
+        swimming: true,
+        sprinting: true,
+        was_in_water: true,
+        rotation: Vec2::new(30.0, 0.0),
+        ..state_at(Vec3::new(0.5, 40.0, 0.5), false)
+    };
+    let input = MovementInput {
+        rotation: Vec2::new(30.0, 0.0),
+        ..MovementInput::default()
+    };
+    run(&mut state, &input, &world, 200);
+    assert_eq!(state.pose, Pose::Compact);
+    let look = -(30.0f32.to_radians().sin());
+    let terminal = 0.085 * look * 0.8 / (1.0 - 0.8 * (1.0 - 0.085));
+    assert!((state.velocity.y - terminal).abs() < 1e-3, "{} vs {}", state.velocity.y, terminal);
+}
+
+#[test]
+fn the_move_vector_keeps_the_sneak_scale_on_the_tick_sneaking_stops() {
+    let world = TestWorld::floor(1);
+    let mut state = MovementState {
+        sneaking: true,
+        ..state_at(Vec3::new(0.5, 1.0, 0.5), true)
+    };
+    let input = |stop_sneaking| MovementInput {
+        analog_move_vector: Vec2::new(0.0, 1.0),
+        flags: InputFlags {
+            stop_sneaking,
+            ..InputFlags::default()
+        },
+        ..MovementInput::default()
+    };
+    let output = simulator().step(&mut state, &input(true), &world);
+    assert!(!state.sneaking);
+    assert!(close(output.phases.after_pre_move.z, 0.3 * 0.98 * 0.1), "{}", output.phases.after_pre_move.z);
+    let output = simulator().step(&mut state, &input(false), &world);
+    assert!(output.phases.after_pre_move.z > 0.098, "{}", output.phases.after_pre_move.z);
+}
+
+#[test]
+fn a_swimmer_holding_jump_rises_regardless_of_the_look_direction() {
+    let world = TestWorld::pool(60);
+    let mut state = MovementState {
+        swimming: true,
+        sprinting: true,
+        was_in_water: true,
+        rotation: Vec2::new(30.0, 0.0),
+        ..state_at(Vec3::new(0.5, 30.0, 0.5), false)
+    };
+    let input = MovementInput {
+        rotation: Vec2::new(30.0, 0.0),
+        flags: InputFlags {
+            jump_held: true,
+            ..InputFlags::default()
+        },
+        ..MovementInput::default()
+    };
+    run(&mut state, &input, &world, 60);
+    assert!(close(state.velocity.y, 0.16), "{}", state.velocity.y);
+}
+
+#[test]
+fn a_swimmer_looking_up_with_a_dry_head_stops_rising() {
+    let mut world = TestWorld::pool(10);
+    world.fill(IVec3::new(-8, 10, -8), IVec3::new(8, 12, 8), BlockProperties::AIR);
+    let body = profile::vanilla::parameters().body;
+    let mut state = MovementState {
+        swimming: true,
+        pose: Pose::Compact,
+        dimensions: body.dimensions(Pose::Compact),
+        rotation: Vec2::new(-30.0, 0.0),
+        ..state_at(Vec3::new(0.5, 9.65, 0.5), false)
+    };
+    let input = MovementInput {
+        rotation: Vec2::new(-30.0, 0.0),
+        ..MovementInput::default()
+    };
+    simulator().step(&mut state, &input, &world);
+    assert!(state.was_in_water && !state.head_in_water);
+    assert_eq!(state.velocity.y, 0.0);
+}
+
+#[test]
+fn head_in_water_uses_the_liquid_surface() {
+    let mut world = TestWorld::pool(10);
+    world.fill(IVec3::new(-8, 9, -8), IVec3::new(8, 9, 8), TestWorld::water(3));
+    let surface = 10.0 - 3.0 / 9.0;
+    let mut below = state_at(Vec3::new(0.5, surface - 1.62001 - 0.01, 0.5), false);
+    simulator().step(&mut below, &idle(), &world);
+    assert!(below.head_in_water);
+    let mut above = state_at(Vec3::new(0.5, surface - 1.62001 + 0.01, 0.5), false);
+    simulator().step(&mut above, &idle(), &world);
+    assert!(!above.head_in_water);
+}
+
+#[test]
+fn flowing_water_pushes_the_player() {
+    let mut world = TestWorld::floor(1);
+    for x in -8..=8 {
+        let depth = (x + 4).clamp(0, 7) as u8;
+        world.fill(IVec3::new(x, 1, -8), IVec3::new(x, 1, 8), TestWorld::water(depth));
     }
-    assert!(state.position.y > 6.0, "climbed to {}", state.position.y);
+    let mut state = state_at(Vec3::new(0.5, 1.0, 0.5), true);
+    simulator().step(&mut state, &idle(), &world);
+    assert!(state.velocity.x > 0.0, "{}", state.velocity);
+}
+
+#[test]
+fn climbing_out_of_water_hops_onto_the_ledge() {
+    let mut world = TestWorld::pool(10);
+    world.fill(IVec3::new(1, 1, -8), IVec3::new(8, 9, 8), BlockProperties::with_friction(0.6));
+    let mut state = MovementState {
+        rotation: Vec2::new(0.0, -90.0),
+        ..state_at(Vec3::new(0.69, 9.5, 0.5), false)
+    };
+    let input = MovementInput {
+        analog_move_vector: Vec2::new(0.0, 1.0),
+        rotation: Vec2::new(0.0, -90.0),
+        ..MovementInput::default()
+    };
+    run(&mut state, &input, &world, 1);
+    assert!(state.horizontal_collision);
+    assert_eq!(state.velocity.y, 0.3);
+}
+
+#[test]
+fn flying_drags_vertically_and_has_no_gravity() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        flying: true,
+        may_fly: true,
+        ..state_at(Vec3::new(0.5, 50.0, 0.5), false)
+    };
+    let ascend = with_flags(InputFlags {
+        ascend: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &ascend, &world);
+    assert!(close(state.position.y, 50.15));
+    assert!(close(state.velocity.y, 0.15 * 0.6));
+    state.velocity.y = 0.0;
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.velocity.y, 0.0);
+}
+
+#[test]
+fn idle_creative_flight_uses_the_friction_override() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        flying: true,
+        may_fly: true,
+        creative: true,
+        velocity: Vec3::new(1.0, 1.0, 0.0),
+        ..state_at(Vec3::new(0.5, 50.0, 0.5), false)
+    };
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.velocity.x, 0.91 * 0.375));
+    assert!(close(state.velocity.y, 0.375 * 0.6));
+}
+
+#[test]
+fn gliding_level_converts_height_to_speed() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        gliding: true,
+        velocity: Vec3::new(0.0, 0.0, 1.0),
+        ..state_at(Vec3::new(0.5, 200.0, 0.5), false)
+    };
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.travel, TravelType::Glide);
+    assert_eq!(state.pose, Pose::Compact);
+    let vy = -0.08 + 0.06;
+    let k = vy * -0.1;
+    let vz = 1.0 + k;
+    assert!((state.velocity.y - (vy + k) * 0.98).abs() < 1e-3, "{}", state.velocity);
+    assert!((state.velocity.z - (vz + (1.0 - vz) * 0.1) * 0.99).abs() < 1e-3, "{}", state.velocity);
+}
+
+#[test]
+fn a_firework_boost_pulls_towards_the_look_direction() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        gliding: true,
+        firework_boost_ticks: 1,
+        ..state_at(Vec3::new(0.5, 200.0, 0.5), false)
+    };
+    simulator().step(&mut state, &idle(), &world);
+    assert!(state.velocity.z > 0.7, "{}", state.velocity);
+    assert_eq!(state.firework_boost_ticks, 0);
+}
+
+#[test]
+fn a_ladder_caps_the_descent_and_climbs_on_a_wall() {
+    let mut world = TestWorld::floor(1);
+    for y in 1..10 {
+        world.set(
+            IVec3::new(0, y, 0),
+            BlockProperties {
+                climbable: true,
+                ..BlockProperties::AIR
+            },
+        );
+        world.set(IVec3::new(0, y, 1), BlockProperties::with_friction(0.6));
+    }
+    let mut state = MovementState {
+        velocity: Vec3::new(0.0, -1.0, 0.0),
+        ..state_at(Vec3::new(0.5, 5.0, 0.5), false)
+    };
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.position.y, 4.8));
+
+    let mut climber = state_at(Vec3::new(0.5, 1.0, 0.69), true);
+    run(&mut climber, &forward(), &world, 3);
+    assert!(climber.position.y > 1.3, "{}", climber.position);
+}
+
+#[test]
+fn slime_bounces_and_bed_bounces_less() {
+    for (bounciness, expected) in [(1.0f32, 1.0f32), (0.75, 0.75)] {
+        let mut world = TestWorld::floor(4);
+        world.set(
+            IVec3::new(0, 3, 0),
+            BlockProperties {
+                bounciness,
+                ..BlockProperties::with_friction(0.6)
+            },
+        );
+        let mut state = MovementState {
+            velocity: Vec3::new(0.0, -0.5, 0.0),
+            ..state_at(Vec3::new(0.5, 4.2, 0.5), false)
+        };
+        simulator().step(&mut state, &idle(), &world);
+        assert_eq!(state.position.y, 4.0);
+        let speed = 0.5f32;
+        let time = (speed - (speed * speed + 2.0 * 0.08 * speed).sqrt()).abs() / 0.08;
+        let after = (0.5 * expected - (1.0 - time) * 0.08) * 0.98;
+        assert!(close(state.velocity.y, after), "{} vs {}", state.velocity.y, after);
+    }
+}
+
+#[test]
+fn sneaking_skips_the_bounce() {
+    let mut world = TestWorld::floor(4);
+    world.set(
+        IVec3::new(0, 3, 0),
+        BlockProperties {
+            bounciness: 1.0,
+            ..BlockProperties::with_friction(0.6)
+        },
+    );
+    let mut state = MovementState {
+        sneaking: true,
+        velocity: Vec3::new(0.0, -0.5, 0.0),
+        ..state_at(Vec3::new(0.5, 4.2, 0.5), false)
+    };
+    let sneak = with_flags(InputFlags {
+        sneaking: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &sneak, &world);
+    assert!(state.velocity.y < 0.0);
+}
+
+#[test]
+fn a_cobweb_scales_the_next_move_and_stops_the_player() {
+    let mut world = TestWorld::floor(4);
+    world.set(
+        IVec3::new(0, 4, 0),
+        BlockProperties {
+            slowdown: Some(Vec3::new(0.25, 0.05, 0.25)),
+            ..BlockProperties::AIR
+        },
+    );
+    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.slowdown, Vec3::new(0.25, 0.05, 0.25));
+    state.velocity = Vec3::new(1.0, 0.0, 0.0);
+    let start = state.position.x;
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.position.x - start, 0.25));
+    assert_eq!(state.velocity.x, 0.0);
+}
+
+#[test]
+fn a_bubble_column_pushes_up_to_its_limit() {
+    let mut world = TestWorld::pool(20);
+    world.fill(
+        IVec3::new(0, 1, 0),
+        IVec3::new(0, 19, 0),
+        BlockProperties {
+            bubble_column: Some(BubbleColumn { drag_down: false }),
+            ..TestWorld::water(0)
+        },
+    );
+    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
+    run(&mut state, &idle(), &world, 2);
+    assert!(state.velocity.y > 0.0);
+}
+
+#[test]
+fn levitation_rises_without_gravity() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        effects: crate::MovementEffects {
+            levitation: Some(0),
+            ..Default::default()
+        },
+        ..state_at(Vec3::new(0.5, 50.0, 0.5), false)
+    };
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.velocity.y, 0.01 * 0.98));
+}
+
+#[test]
+fn knockback_replaces_the_velocity_once() {
+    let world = TestWorld::default();
+    let mut state = state_at(Vec3::new(0.5, 50.0, 0.5), false);
+    state.knockback = Some(Vec3::new(0.4, 0.4, 0.0));
+    simulator().step(&mut state, &idle(), &world);
+    assert!(close(state.position.x, 0.9));
+    assert!(state.knockback.is_none());
 }
 
 #[test]
 fn no_clip_passes_through_blocks() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    state.no_clip = true;
-    let mut fly = input(Vec2::ZERO);
-    fly.flags = InputFlags {
-        descend: true,
-        ..InputFlags::default()
+    let world = TestWorld::floor(10);
+    let mut state = MovementState {
+        no_clip: true,
+        flying: true,
+        may_fly: true,
+        velocity: Vec3::new(0.0, -1.0, 0.0),
+        ..state_at(Vec3::new(0.5, 5.0, 0.5), false)
     };
-    for _ in 0..5 {
-        simulator.step(&mut state, &fly, &world);
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.position.y, 4.0);
+    assert_eq!(state.medium(), MovementMedium::NoClip);
+}
+
+#[test]
+fn the_eye_stays_above_the_feet_in_every_pose() {
+    let body = profile::vanilla::parameters().body;
+    for pose in [Pose::Standing, Pose::Sneaking, Pose::Compact] {
+        assert_eq!(body.dimensions(pose).eye_height, 1.62001);
     }
-    assert!(state.position.y < 4.0, "descended through the floor to {}", state.position.y);
+    assert_eq!(body.dimensions(Pose::Sneaking).height, 1.49);
+    assert_eq!(body.dimensions(Pose::Compact).height, 0.6);
+    assert!(close(body.dimensions(Pose::Compact).breathing_height, 0.4));
 }
 
-#[test]
-fn gliding_descends_gradually() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
-    state.gliding = true;
-    state.velocity = Vec3::new(0.0, 0.0, 1.0);
-    let glide = input(Vec2::ZERO);
-    for _ in 0..20 {
-        simulator.step(&mut state, &glide, &world);
+fn mob_at(position: Vec3, speed: f32) -> MovementState {
+    MovementState {
+        position,
+        on_ground: true,
+        driver: crate::state::Driver::Mob {
+            speed,
+            air_speed: profile::vanilla::MOB_AIR_SPEED,
+        },
+        ..MovementState::default()
     }
-    assert!(state.position.z > 2.0, "glided forward to {}", state.position);
-    assert!(state.position.y < 10.0, "descended to {}", state.position.y);
 }
 
-#[test]
-fn a_swimmer_rises_when_jumping() {
-    let mut world = world();
-    for y in 4..6 {
-        world.water.insert(IVec3::new(0, y, 0));
+fn walk_mob(state: &mut MovementState, world: &TestWorld, speed: f32, ticks: usize) {
+    let simulator = ParametricSimulator::new(profile::vanilla::mob_parameters());
+    let mut control = MobControl::default();
+    for _ in 0..ticks {
+        control.local = Vec3::new(0.0, 0.0, speed);
+        simulator.step_mob(state, &mut control, world);
     }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.5, 0.5), false);
-    let mut swim = input(Vec2::ZERO);
-    swim.flags = InputFlags {
-        jump_held: true,
-        ..InputFlags::default()
-    };
-    for _ in 0..20 {
-        simulator.step(&mut state, &swim, &world);
-    }
-    assert!(state.position.y > 5.0, "swam up to {}", state.position.y);
 }
 
 #[test]
-fn a_floating_player_sinks_slowly() {
-    let mut world = world();
-    for y in 4..6 {
-        world.water.insert(IVec3::new(0, y, 0));
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 5.5, 0.5), false);
-    let idle = input(Vec2::ZERO);
-    for _ in 0..20 {
-        simulator.step(&mut state, &idle, &world);
-    }
-    assert!(state.position.y < 5.5, "sank to {}", state.position.y);
-    assert!(state.position.y > 4.5, "sank too fast to {}", state.position.y);
+fn a_mob_uses_its_speed_as_both_input_and_impulse_scale() {
+    let world = TestWorld::floor(4);
+    let mut state = mob_at(Vec3::new(0.5, 4.0, -7.5), 0.25);
+    walk_mob(&mut state, &world, 0.25, 1);
+    assert!(close(state.velocity.z, 0.98 * 0.25 * 0.25 * 0.546));
+    walk_mob(&mut state, &world, 0.25, 40);
+    assert!(close(state.velocity.z, 0.98 * 0.25 * 0.25 * 0.546 / (1.0 - 0.546)), "{}", state.velocity.z);
 }
 
 #[test]
-fn knockback_overrides_velocity_and_is_consumed() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    state.knockback = Some(Vec3::new(0.0, 0.0, -2.0));
-    let out = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!(out.velocity.z < -1.0, "knockback applied {}", out.velocity);
-    assert!(state.knockback.is_none(), "knockback consumed");
+fn an_airborne_mob_uses_its_air_speed() {
+    let world = TestWorld::default();
+    let mut state = mob_at(Vec3::new(0.5, 100.0, 0.5), 0.25);
+    state.on_ground = false;
+    walk_mob(&mut state, &world, 0.25, 1);
+    assert!(close(state.velocity.z, 0.98 * 0.25 * 0.02 * 0.91));
 }
 
 #[test]
-fn landing_on_slime_bounces_up() {
-    let mut world = world();
-    for x in -4..=4 {
-        for z in -4..=4 {
-            world.bouncy.insert(IVec3::new(x, 3, z));
-        }
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
-    state.velocity = Vec3::new(0.0, -2.0, 0.0);
-    let out = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!(out.velocity.y > 0.0, "bounced with velocity {}", out.velocity.y);
+fn a_mob_sinks_faster_than_a_player_in_water() {
+    let world = TestWorld::pool(20);
+    let mut state = mob_at(Vec3::new(0.5, 18.0, 0.5), 0.25);
+    state.on_ground = false;
+    walk_mob(&mut state, &world, 0.0, 50);
+    assert!(close(state.velocity.y, -0.1), "{}", state.velocity.y);
 }
 
 #[test]
-fn sneaking_uses_the_short_hitbox() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut sneak = input(Vec2::ZERO);
-    sneak.flags.start_sneaking = true;
-    simulator.step(&mut state, &sneak, &world);
-    assert_eq!(state.pose, Pose::Sneaking);
+fn a_jumping_mob_leaves_the_ground_with_its_jump_strength() {
+    let world = TestWorld::floor(4);
+    let mut state = mob_at(Vec3::new(0.5, 4.0, 0.5), 0.25);
+    let simulator = ParametricSimulator::new(profile::vanilla::mob_parameters());
+    let mut control = MobControl { local: Vec3::ZERO, jumping: true };
+    simulator.step_mob(&mut state, &mut control, &world);
+    assert!(close(state.position.y, 4.42));
 }
 
 #[test]
-fn a_low_ceiling_forces_crawling() {
-    let mut world = world();
-    world.blocks.insert(IVec3::new(0, 5, 0));
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert_eq!(state.pose, Pose::Compact);
+fn falling_against_the_side_of_honey_slides_slowly() {
+    let mut world = TestWorld::default();
+    let honey = IVec3::new(1, 4, 0);
+    world.properties.insert(
+        honey,
+        BlockProperties {
+            honey_slide: true,
+            is_air: false,
+            ..BlockProperties::AIR
+        },
+    );
+    world.solid.insert(honey, (Vec3::new(1.0625, 4.0, 0.0625), Vec3::new(1.9375, 5.0, 0.9375)));
+    let mut state = state_at(Vec3::new(0.76, 4.5, 0.5), false);
+    state.velocity.y = -0.5;
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.velocity.y, -0.12);
+
+    let mut centred = state_at(Vec3::new(0.5, 4.5, 0.5), false);
+    centred.velocity.y = -0.5;
+    simulator().step(&mut centred, &idle(), &world);
+    assert!(centred.velocity.y < -0.12);
 }
 
 #[test]
-fn standing_up_is_allowed_once_the_ceiling_is_gone() {
-    let mut world = world();
-    world.blocks.insert(IVec3::new(0, 5, 0));
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    world.blocks.remove(&IVec3::new(0, 5, 0));
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert_eq!(state.pose, Pose::Standing);
-}
-
-#[test]
-fn a_swim_request_in_deep_water_starts_swimming() {
-    let mut world = world();
-    for y in 4..9 {
-        world.water.insert(IVec3::new(0, y, 0));
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), false);
-    let mut start = input(Vec2::ZERO);
-    start.flags.start_swimming = true;
-    simulator.step(&mut state, &start, &world);
-    assert!(state.swimming);
-    assert_eq!(state.pose, Pose::Compact);
-}
-
-#[test]
-fn walking_in_water_does_not_swim() {
-    let mut world = world();
-    for y in 4..9 {
-        world.water.insert(IVec3::new(0, y, 0));
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), false);
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!(!state.swimming);
-}
-
-#[test]
-fn a_swimmer_dives_where_they_look() {
-    let mut world = world();
-    for y in 4..30 {
-        world.water.insert(IVec3::new(0, y, 0));
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.swimming = true;
-    state.sprinting = true;
-    let mut dive = input(Vec2::ZERO);
-    dive.rotation = Vec2::new(60.0, 0.0);
-    for _ in 0..10 {
-        simulator.step(&mut state, &dive, &world);
-    }
-    assert!(state.position.y < 19.0, "dived to {}", state.position.y);
-}
-
-#[test]
-fn a_swimmer_looking_up_without_jumping_stops_rising() {
-    let mut world = world();
-    for y in 4..30 {
-        world.water.insert(IVec3::new(0, y, 0));
-    }
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.swimming = true;
-    state.sprinting = true;
-    let mut look_up = input(Vec2::ZERO);
-    look_up.rotation = Vec2::new(-60.0, 0.0);
-    for _ in 0..10 {
-        simulator.step(&mut state, &look_up, &world);
-    }
-    assert!(state.position.y < 20.0, "rose to {}", state.position.y);
-}
-
-#[test]
-fn a_swim_request_out_of_water_is_dropped() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut start = input(Vec2::ZERO);
-    start.flags.start_swimming = true;
-    simulator.step(&mut state, &start, &world);
-    assert!(!state.swimming);
-    assert_eq!(state.pose, Pose::Standing);
-}
-
-#[test]
-fn a_crawl_request_uses_the_compact_box_until_stopped() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-    let mut start = input(Vec2::ZERO);
-    start.flags.start_crawling = true;
-    simulator.step(&mut state, &start, &world);
-    assert_eq!(state.pose, Pose::Compact);
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert_eq!(state.pose, Pose::Compact);
-    let mut stop = input(Vec2::ZERO);
-    stop.flags.stop_crawling = true;
-    simulator.step(&mut state, &stop, &world);
-    assert_eq!(state.pose, Pose::Standing);
-}
-
-#[test]
-fn a_higher_jump_strength_jumps_higher() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let mut jump = input(Vec2::ZERO);
-    jump.flags.jumping = true;
-    let apex = |strength: f32| {
-        let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-        state.attributes.jump_strength = strength;
-        let mut top = state.position.y;
-        for tick in 0..30 {
-            let step_input = if tick == 0 { jump } else { input(Vec2::ZERO) };
-            simulator.step(&mut state, &step_input, &world);
-            top = top.max(state.position.y);
-        }
-        top
-    };
-    assert!(apex(0.84) > apex(0.42) + 0.5);
-}
-
-#[test]
-fn a_higher_speed_attribute_walks_faster() {
-    let world = world();
-    let simulator = ParametricSimulator::vanilla();
-    let travelled = |speed: f32| {
-        let mut state = state_at(Vec3::new(0.5, 4.0, 0.5), true);
-        state.attributes.speed = speed;
-        for _ in 0..10 {
-            simulator.step(&mut state, &input(Vec2::new(0.0, 1.0)), &world);
-        }
-        state.position.z - 0.5
-    };
-    assert!(travelled(0.2) > travelled(0.1) * 1.5);
-}
-
-#[test]
-fn dimensions_follow_the_pose_table() {
-    let body = crate::profile::vanilla::parameters().body;
-    assert!((body.dimensions(Pose::Standing).eye_height - 1.62001).abs() < 1e-6);
-    assert!((body.dimensions(Pose::Sneaking).eye_height - 1.27001).abs() < 1e-6);
-    assert!((body.dimensions(Pose::Compact).eye_height - 0.2).abs() < 1e-6);
-    assert_eq!(body.dimensions(Pose::Compact).height, body.compact_height);
-}
-
-#[test]
-fn custom_parameters_change_the_behaviour() {
-    let world = world();
-    let mut parameters = crate::profile::vanilla::parameters();
-    parameters.ground.gravity = 0.0;
-    parameters.ground.vertical_drag = 1.0;
-    let simulator = ParametricSimulator::new(parameters);
-    let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);
-    for _ in 0..20 {
-        simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    }
-    assert!((state.position.y - 10.0).abs() < 1e-3);
-}
-
-fn pool() -> TestWorld {
-    let mut world = world();
-    for y in 4..40 {
-        for x in -4..=4 {
-            for z in -4..=4 {
-                world.water.insert(IVec3::new(x, y, z));
-            }
-        }
-    }
-    world
-}
-
-#[test]
-fn water_gravity_applies_before_the_move_and_drag_after() {
-    let world = pool();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    let mut displacements = Vec::new();
-    for _ in 0..4 {
+fn falling_accumulates_distance_and_landing_reports_it() {
+    let world = TestWorld::floor(4);
+    let start = 14.0;
+    let mut state = state_at(Vec3::new(0.5, start, 0.5), false);
+    let mut landing = None;
+    let mut airborne_drop = 0.0;
+    for _ in 0..60 {
         let before = state.position.y;
-        simulator.step(&mut state, &input(Vec2::ZERO), &world);
-        displacements.push(state.position.y - before);
+        let output = simulator().step(&mut state, &idle(), &world);
+        if output.landing.is_some() {
+            landing = output.landing;
+            break;
+        }
+        airborne_drop += before - state.position.y;
     }
-    let expected = [-0.005, -0.009, -0.0122, -0.0148];
-    for (actual, expected) in displacements.iter().zip(expected) {
-        assert!((actual - expected).abs() < 5e-4, "displacements {displacements:?}");
-    }
+    let landing = landing.expect("a landing");
+    assert!(close(landing.distance, airborne_drop), "{} {}", landing.distance, airborne_drop);
+    assert!(landing.distance < start - 4.0);
+    assert_eq!(landing.block, Some(IVec3::new(0, 3, 0)));
+    assert_eq!(state.fall_distance, 0.0);
 }
 
 #[test]
-fn entering_water_at_speed_moves_by_the_incoming_velocity_then_slows() {
-    let world = pool();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.velocity = Vec3::new(0.0, -0.58, 0.0);
-    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!((state.position.y - (20.0 - 0.585)).abs() < 1e-3, "moved to {}", state.position.y);
-    assert!((output.velocity.y - -0.468).abs() < 1e-3, "velocity {}", output.velocity.y);
-}
-
-#[test]
-fn a_sprinting_swimmer_keeps_more_horizontal_momentum() {
-    let world = pool();
-    let simulator = ParametricSimulator::vanilla();
-    let run = |sprinting: bool| {
-        let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-        state.velocity = Vec3::new(0.0, 0.0, 0.27);
-        state.sprinting = sprinting;
-        simulator.step(&mut state, &input(Vec2::new(0.0, 1.0)), &world).velocity.z
+fn rising_resets_the_fall_distance() {
+    let world = TestWorld::floor(4);
+    let mut state = MovementState {
+        fall_distance: 5.0,
+        velocity: Vec3::new(0.0, 0.5, 0.0),
+        ..state_at(Vec3::new(0.5, 10.0, 0.5), false)
     };
-    let sprinting = run(true);
-    let walking = run(false);
-    assert!(sprinting > walking, "{sprinting} vs {walking}");
-    assert!((sprinting - 0.9 * (0.27 + 0.02)).abs() < 2e-3, "sprint velocity {sprinting}");
-    assert!((walking - 0.8 * (0.27 + 0.02)).abs() < 2e-3, "walk velocity {walking}");
+    simulator().step(&mut state, &idle(), &world);
+    assert_eq!(state.fall_distance, 0.0);
 }
 
 #[test]
-fn a_swimmer_at_the_surface_keeps_swimming_while_the_head_is_dry() {
-    let mut world = world();
-    world.water.insert(IVec3::new(0, 4, 0));
-    world.water.insert(IVec3::new(0, 5, 0));
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
-    state.swimming = true;
-    simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert!(state.swimming);
+fn water_cancels_the_fall_distance() {
+    let world = TestWorld::pool(4);
+    let mut state = MovementState {
+        fall_distance: 20.0,
+        ..state_at(Vec3::new(0.5, 2.0, 0.5), false)
+    };
+    let output = simulator().step(&mut state, &idle(), &world);
+    assert!(output.landing.is_none());
+    assert!(state.fall_distance < 1.0);
 }
 
 #[test]
-fn a_flying_creative_player_ignores_water() {
-    let world = pool();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.may_fly = true;
-    state.flying = true;
-    state.creative = true;
-    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert_eq!(output.medium, crate::MovementMedium::Flight);
-    assert!(state.position.y > 19.99, "flying player sank to {}", state.position.y);
-}
-
-#[test]
-fn a_creative_player_falling_into_water_is_in_water_not_flight() {
-    let world = pool();
-    let simulator = ParametricSimulator::vanilla();
-    let mut state = state_at(Vec3::new(0.5, 20.0, 0.5), false);
-    state.may_fly = true;
-    state.creative = true;
-    let output = simulator.step(&mut state, &input(Vec2::ZERO), &world);
-    assert_eq!(output.medium, crate::MovementMedium::Water);
+fn soul_speed_boots_boost_the_speed_attribute_only_while_moving_over_soul_blocks() {
+    let mut world = TestWorld::floor(4);
+    let soul = BlockProperties {
+        soul_speed_surface: true,
+        ..BlockProperties::with_friction(0.6)
+    };
+    world.fill(IVec3::new(-8, 3, -8), IVec3::new(8, 3, 0), soul);
+    let mut state = MovementState {
+        effects: crate::MovementEffects { soul_speed: 2, ..Default::default() },
+        ..state_at(Vec3::new(0.5, 4.0, -7.5), true)
+    };
+    let output = simulator().step(&mut state, &idle(), &world);
+    assert!(!output.soul_speed_used && state.soul_speed_boost.is_none());
+    let output = simulator().step(&mut state, &forward(), &world);
+    let boost = 0.03 * (1.0 + 2.0 * 0.35);
+    assert!(output.soul_speed_used && state.soul_speed_boost.is_some_and(|value| close(value, boost)));
+    assert!(close(simulator().reported_attributes(&state).speed, 0.1 + boost));
+    state.position = Vec3::new(0.5, 4.0, 4.5);
+    simulator().step(&mut state, &forward(), &world);
+    assert_eq!(state.soul_speed_boost, None);
 }

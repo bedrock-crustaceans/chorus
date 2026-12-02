@@ -9,7 +9,6 @@ use glam::Vec3;
 pub const FOLLOW_RANGE: f32 = 16.0;
 pub const LOSE_RANGE: f32 = 24.0;
 pub const TARGET_INTERVAL: i64 = 10;
-pub const CHASE_SPEED: f32 = 0.23;
 pub const CHASE_STOP_DISTANCE: f32 = 1.2;
 pub const MELEE_START_REACH: f32 = 1.5;
 pub const MELEE_KEEP_REACH: f32 = 2.0;
@@ -108,7 +107,6 @@ fn chase_tick(context: &mut GoalContext) -> GoalStatus {
     };
     if horizontal(context.position, target.position) > CHASE_STOP_DISTANCE {
         context.steer.walk_to = Some(target.position);
-        context.steer.walk_speed = Some(CHASE_SPEED);
     } else {
         context.steer.look_at = Some(target.position);
     }
@@ -248,7 +246,6 @@ mod tests {
         let mut brain = Brain::default();
         let steer = brain.update(&ZOMBIE, &input(&players, Some(entity), 0, Difficulty::Normal), &mut AiRng::new(1));
         assert_eq!(steer.walk_to, Some(players[0].position));
-        assert_eq!(steer.walk_speed, Some(CHASE_SPEED));
 
         players[0].position = Vec3::new(25.0, 0.0, 0.0);
         let steer = brain.update(&ZOMBIE, &input(&players, Some(entity), 1, Difficulty::Normal), &mut AiRng::new(1));

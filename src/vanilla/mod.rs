@@ -1,4 +1,5 @@
 pub mod actor;
+pub mod actor_movement;
 pub mod bed;
 pub mod blob_cache;
 pub mod block;
@@ -17,6 +18,7 @@ pub mod item_use;
 pub mod movement;
 pub mod player;
 pub mod properties;
+pub mod riding;
 pub mod skin;
 pub mod transfer;
 pub mod window;
@@ -105,7 +107,7 @@ impl Plugin for VanillaProtocolPlugin {
                 .in_set(crate::world::window::WindowSet::Notify),
         )
         .add_systems(Tick, (window::send_block_events, window::send_block_entity_data).in_set(GameSet::Broadcast))
-        .add_systems(Tick, actor::broadcast_movement.in_set(ActorSet::Move))
+        .add_systems(Tick, actor_movement::broadcast_movement.in_set(ActorSet::Move))
         .add_systems(Tick, actor::send_actor_removed.in_set(ActorSet::Remove))
         .add_systems(Tick, (chat::broadcast_chat, chat::send_player_text, chat::send_player_translated).in_set(ChatSet::Done))
         .add_systems(Tick, chat::broadcast_message.in_set(ChatSet::Done).after(crate::chat::announce_join_quit))
@@ -120,10 +122,14 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, item_use::decode_item_use.in_set(GameSet::Input).before(crate::command::dispatch::CommandSet::Request))
         .add_systems(Tick, (player::send_teleports, player::send_form_requests))
         .add_systems(Tick, player::send_impulses.in_set(GameSet::Broadcast))
+        .add_systems(Tick, riding::decode_stop_riding.in_set(GameSet::Input))
+        .add_systems(Tick, riding::send_links.in_set(GameSet::Broadcast))
         .add_systems(Tick, (gamemode::sync_gamemode, gamemode::sync_fly_speed).in_set(GameSet::Actors))
+        .add_systems(Tick, movement::apply_equipment.in_set(GameSet::Actors).before(MovementSet::Simulate))
         .add_systems(Tick, interaction::decode_attack_requests.in_set(InteractionSet::Decode))
         .add_systems(Tick, (movement::send_corrections, movement::send_resyncs).in_set(MovementSet::Encode).run_if(movement_enabled))
-        .add_systems(Tick, movement::send_movement_kicks.in_set(MovementSet::Encode));
+        .add_systems(Tick, movement::send_movement_kicks.in_set(MovementSet::Encode))
+        .add_systems(Tick, movement::send_forced_moves.in_set(GameSet::Broadcast));
     }
 }
 

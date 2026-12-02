@@ -1,5 +1,6 @@
+use crate::parameters::CollisionParameters;
 use crate::world::CollisionWorld;
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bounds {
@@ -7,164 +8,375 @@ pub struct Bounds {
     pub height: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Collision {
-    pub position: Vec3,
-    pub velocity: Vec3,
-    pub on_ground: bool,
-    pub horizontal_collision: bool,
-    pub vertical_collision: bool,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Aabb {
+    pub min: Vec3,
+    pub max: Vec3,
 }
 
-impl Collision {
-    pub fn unobstructed(position: Vec3, velocity: Vec3) -> Self {
-        Self {
-            position: position + velocity,
-            velocity,
-            on_ground: false,
-            horizontal_collision: false,
-            vertical_collision: false,
+impl Aabb {
+    pub fn new(min: Vec3, max: Vec3) -> Self {
+        Self { min, max }
+    }
+
+    pub fn at_feet(feet: Vec3, bounds: Bounds) -> Self {
+        let half = Vec3::new(bounds.half_width, 0.0, bounds.half_width);
+        Self::new(feet - half, feet + half + Vec3::new(0.0, bounds.height, 0.0))
+    }
+
+    pub fn feet(&self) -> Vec3 {
+        Vec3::new((self.min.x + self.max.x) * 0.5, self.min.y, (self.min.z + self.max.z) * 0.5)
+    }
+
+    pub fn offset(&self, delta: Vec3) -> Self {
+        Self::new(self.min + delta, self.max + delta)
+    }
+
+    pub fn expand_towards(&self, delta: Vec3) -> Self {
+        Self::new(self.min + delta.min(Vec3::ZERO), self.max + delta.max(Vec3::ZERO))
+    }
+
+    pub fn union(&self, other: &Aabb) -> Self {
+        Self::new(self.min.min(other.min), self.max.max(other.max))
+    }
+
+    pub fn shrink(&self, inset: Vec3) -> Self {
+        let mut min = self.min + inset;
+        let mut max = self.max - inset;
+        for axis in 0..3 {
+            if min[axis] > max[axis] {
+                let centre = (self.min[axis] + self.max[axis]) * 0.5;
+                min[axis] = centre;
+                max[axis] = centre;
+            }
         }
+        Self::new(min, max)
+    }
+
+    pub fn intersects(&self, other: &Aabb) -> bool {
+        (0..3).all(|axis| self.min[axis] < other.max[axis] && other.min[axis] < self.max[axis])
+    }
+
+    pub fn block_range(&self) -> (IVec3, IVec3) {
+        (self.min.floor().as_ivec3(), self.max.floor().as_ivec3())
     }
 }
 
-pub fn fits(world: &dyn CollisionWorld, bounds: Bounds, position: Vec3) -> bool {
-    const MARGIN: f32 = 1e-3;
-    let half = Vec3::new(bounds.half_width - MARGIN, 0.0, bounds.half_width - MARGIN);
-    let min = position - half + Vec3::new(0.0, MARGIN, 0.0);
-    let max = position + half + Vec3::new(0.0, bounds.height - MARGIN, 0.0);
-    let from = min.floor().as_ivec3();
-    let to = max.floor().as_ivec3();
-    for x in from.x..=to.x {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub aabb: Aabb,
+    pub block: IVec3,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Shapes {
+    pub shapes: Vec<Shape>,
+    pub unloaded: bool,
+}
+
+impl Shapes {
+    pub fn gather(world: &dyn CollisionWorld, area: Aabb) -> Self {
+        let from = (area.min - Vec3::ONE).floor().as_ivec3();
+        let to = (area.max + Vec3::ONE).floor().as_ivec3();
+        let mut shapes = Vec::new();
+        let mut unloaded = false;
         for y in from.y..=to.y {
             for z in from.z..=to.z {
-                let mut blocked = false;
-                world.collision_boxes(IVec3::new(x, y, z), &mut |block_min, block_max| {
-                    blocked |= (0..3).all(|axis| min[axis] < block_max[axis] && max[axis] > block_min[axis]);
-                });
-                if blocked {
-                    return false;
+                for x in from.x..=to.x {
+                    let block = IVec3::new(x, y, z);
+                    let before = shapes.len();
+                    world.collision_boxes(block, &mut |min, max| shapes.push(Shape { aabb: Aabb::new(min, max), block }));
+                    if shapes.len() != before && !world.is_loaded(block) {
+                        unloaded = true;
+                    }
                 }
             }
         }
+        Self { shapes, unloaded }
     }
-    true
-}
 
-pub fn collide(world: &dyn CollisionWorld, bounds: Bounds, step_height: f32, position: Vec3, mut velocity: Vec3, mut on_ground: bool) -> Collision {
-    let half = Vec3::new(bounds.half_width, 0.0, bounds.half_width);
-    let min = |pos: Vec3| pos - half;
-    let max = |pos: Vec3| pos + half + Vec3::new(0.0, bounds.height, 0.0);
+    pub fn any_intersects(&self, aabb: &Aabb) -> bool {
+        self.shapes.iter().any(|shape| shape.aabb.intersects(aabb))
+    }
 
-    let original_velocity = velocity;
-    let mut pos = position;
+    pub fn move_with_depenetration(&self, aabb: &Aabb, delta: Vec3, limit: Vec3, epsilon: f32) -> (Vec3, f32) {
+        let mut penetration = 0.0;
+        let delta = self.shapes.iter().rev().fold(delta, |delta, shape| {
+            let clip = clip_collide(&shape.aabb, aabb, delta, epsilon);
+            penetration += clip.penetration;
+            if clip.penetration <= limit[clip.axis] { clip.pushed } else { clip.plain }
+        });
+        (delta, penetration)
+    }
 
-    let y_moved = sweep_axis(world, min(pos), max(pos), 1, velocity.y);
-    let y_collision = y_moved != velocity.y;
-    velocity.y = y_moved;
-    pos.y += y_moved;
-
-    let x_moved = sweep_axis(world, min(pos), max(pos), 0, velocity.x);
-    let x_collision = x_moved != velocity.x;
-    velocity.x = x_moved;
-    pos.x += x_moved;
-
-    let z_moved = sweep_axis(world, min(pos), max(pos), 2, velocity.z);
-    let z_collision = z_moved != velocity.z;
-    velocity.z = z_moved;
-    pos.z += z_moved;
-
-    on_ground = (y_collision && original_velocity.y < 0.0) || (on_ground && !y_collision && original_velocity.y.abs() <= 1e-5);
-
-    if on_ground
-        && (x_collision || z_collision)
-        && let Some(stepped) = try_step(world, bounds, step_height, position, original_velocity)
-    {
-        let horizontal_gain = Vec2::new(stepped.0.x - position.x, stepped.0.z - position.z).length_squared();
-        let current_gain = Vec2::new(pos.x - position.x, pos.z - position.z).length_squared();
-        if horizontal_gain > current_gain {
-            pos = stepped.0;
-            velocity = stepped.1;
+    pub fn move_yxz(&self, aabb: Aabb, delta: Vec3, limit: Vec3, epsilon: f32) -> Sweep {
+        let mut sweep = Sweep {
+            aabb,
+            moved: Vec3::ZERO,
+            penetration: 0.0,
+        };
+        for axis in [1, 0, 2] {
+            let mut step = Vec3::ZERO;
+            step[axis] = delta[axis];
+            let (step, penetration) = self.move_with_depenetration(&sweep.aabb, step, limit, epsilon);
+            sweep.aabb = sweep.aabb.offset(step);
+            sweep.moved += step;
+            sweep.penetration += penetration;
         }
+        sweep
     }
 
-    Collision {
-        position: pos,
-        velocity,
-        on_ground,
-        horizontal_collision: x_collision || z_collision,
-        vertical_collision: y_collision,
+    pub fn standing_on(&self, aabb: &Aabb, epsilon: f32) -> Option<IVec3> {
+        let feet = aabb.feet();
+        self.shapes
+            .iter()
+            .filter(|shape| (shape.aabb.max.y - aabb.min.y).abs() <= epsilon)
+            .filter(|shape| [0, 2].into_iter().all(|axis| shape.aabb.min[axis] < aabb.max[axis] && aabb.min[axis] < shape.aabb.max[axis]))
+            .min_by(|a, b| {
+                let distance = |shape: &Shape| (shape.block.as_vec3() + Vec3::splat(0.5) - feet).with_y(0.0).length_squared();
+                distance(a).total_cmp(&distance(b))
+            })
+            .map(|shape| shape.block)
     }
 }
 
-fn sweep_axis(world: &dyn CollisionWorld, min: Vec3, max: Vec3, axis: usize, delta: f32) -> f32 {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sweep {
+    pub aabb: Aabb,
+    pub moved: Vec3,
+    pub penetration: f32,
+}
+
+struct Clip {
+    penetration: f32,
+    axis: usize,
+    plain: Vec3,
+    pushed: Vec3,
+}
+
+fn clip_collide(shape: &Aabb, aabb: &Aabb, delta: Vec3, epsilon: f32) -> Clip {
+    let gap = |value: f32| if value.abs() <= epsilon { 0.0 } else { value.max(0.0) };
+    let overlaps = |axis: usize| gap(aabb.max[axis] - shape.min[axis]) > 0.0 && gap(shape.max[axis] - aabb.min[axis]) > 0.0;
+    if (0..3).all(overlaps) {
+        let mut axis = 0;
+        let mut penetration = f32::MAX;
+        for candidate in 0..3 {
+            let overlap = (aabb.max[candidate] - shape.min[candidate]).min(shape.max[candidate] - aabb.min[candidate]);
+            if overlap < penetration {
+                penetration = overlap;
+                axis = candidate;
+            }
+        }
+        let sign = if shape.max[axis] - aabb.min[axis] <= aabb.max[axis] - shape.min[axis] { 1.0 } else { -1.0 };
+        let push = penetration * sign;
+        let mut pushed = delta;
+        pushed[axis] = if push > 0.0 { delta[axis].max(push) } else { delta[axis].min(push) };
+        return Clip {
+            penetration,
+            axis,
+            plain: delta,
+            pushed,
+        };
+    }
+    let mut clipped = delta;
+    for axis in 0..3 {
+        clipped[axis] = clip_axis(shape, aabb, axis, delta[axis], epsilon);
+    }
+    Clip {
+        penetration: 0.0,
+        axis: 0,
+        plain: clipped,
+        pushed: clipped,
+    }
+}
+
+fn clip_axis(shape: &Aabb, aabb: &Aabb, axis: usize, delta: f32, epsilon: f32) -> f32 {
     if delta == 0.0 {
         return 0.0;
     }
-    let (mut swept_min, mut swept_max) = (min, max);
-    if delta < 0.0 {
-        swept_min[axis] += delta;
-    } else {
-        swept_max[axis] += delta;
+    let gap = |value: f32| if value.abs() <= epsilon { 0.0 } else { value.max(0.0) };
+    let overlaps = |other: usize| gap(aabb.max[other] - shape.min[other]) > 0.0 && gap(shape.max[other] - aabb.min[other]) > 0.0;
+    if !(0..3).filter(|&other| other != axis).all(overlaps) || overlaps(axis) {
+        return delta;
     }
-    let from = (swept_min - Vec3::splat(0.5)).floor().as_ivec3();
-    let to = (swept_max + Vec3::splat(0.5)).floor().as_ivec3();
-    let mut allowed = delta;
-    for x in from.x..=to.x {
-        for y in from.y..=to.y {
-            for z in from.z..=to.z {
-                world.collision_boxes(IVec3::new(x, y, z), &mut |block_min, block_max| {
-                    let overlaps = (0..3).filter(|&other| other != axis).all(|other| min[other] < block_max[other] && max[other] > block_min[other]);
-                    if !overlaps {
-                        return;
-                    }
-                    if delta > 0.0 && block_min[axis] >= max[axis] {
-                        allowed = allowed.min(block_min[axis] - max[axis]);
-                    } else if delta < 0.0 && block_max[axis] <= min[axis] {
-                        allowed = allowed.max(block_max[axis] - min[axis]);
-                    }
-                });
-            }
+    if delta > 0.0 {
+        let distance = (shape.min[axis] - aabb.max[axis]).max(0.0);
+        if aabb.max[axis] - shape.min[axis] <= epsilon && delta > distance {
+            return if distance <= epsilon { 0.0 } else { distance };
+        }
+    } else {
+        let distance = (aabb.min[axis] - shape.max[axis]).max(0.0);
+        if shape.max[axis] - aabb.min[axis] <= epsilon && -delta > distance {
+            return if distance <= epsilon { 0.0 } else { -distance };
         }
     }
-    allowed
+    delta
 }
 
-fn try_step(world: &dyn CollisionWorld, bounds: Bounds, step_height: f32, position: Vec3, velocity: Vec3) -> Option<(Vec3, Vec3)> {
-    let half = Vec3::new(bounds.half_width, 0.0, bounds.half_width);
-    let min = |pos: Vec3| pos - half;
-    let max = |pos: Vec3| pos + half + Vec3::new(0.0, bounds.height, 0.0);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MoveRequest {
+    pub position: Vec3,
+    pub bounds: Bounds,
+    pub delta: Vec3,
+    pub on_ground: bool,
+    pub sneak_edge: bool,
+    pub step_height: f32,
+    pub depenetration: Vec3,
+}
 
-    let up = sweep_axis(world, min(position), max(position), 1, step_height);
-    if up < step_height - 1e-3 {
-        return None;
+#[derive(Clone, Debug)]
+pub struct Collision {
+    pub position: Vec3,
+    pub requested: Vec3,
+    pub moved: Vec3,
+    pub on_ground: bool,
+    pub collided_x: bool,
+    pub collided_z: bool,
+    pub vertical_collision: bool,
+    pub unloaded: bool,
+    pub stepped: bool,
+    pub sneak_stopped_x: bool,
+    pub sneak_stopped_z: bool,
+    pub standing_on: Option<IVec3>,
+    pub penetration: f32,
+}
+
+impl Collision {
+    pub fn horizontal_collision(&self) -> bool {
+        self.collided_x || self.collided_z
     }
-    let mut step_pos = position + Vec3::new(0.0, up, 0.0);
 
-    let x = sweep_axis(world, min(step_pos), max(step_pos), 0, velocity.x);
-    step_pos.x += x;
+    pub fn unobstructed(position: Vec3, delta: Vec3) -> Self {
+        Self {
+            position: position + delta,
+            requested: delta,
+            moved: delta,
+            on_ground: false,
+            collided_x: false,
+            collided_z: false,
+            vertical_collision: false,
+            unloaded: false,
+            stepped: false,
+            sneak_stopped_x: false,
+            sneak_stopped_z: false,
+            standing_on: None,
+            penetration: 0.0,
+        }
+    }
+}
 
-    let z = sweep_axis(world, min(step_pos), max(step_pos), 2, velocity.z);
-    step_pos.z += z;
+pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, request: MoveRequest) -> Collision {
+    let epsilon = parameters.clip_epsilon;
+    let mut delta = request.delta;
+    let limit = parameters.max_delta;
+    if delta.length_squared() > limit * limit {
+        delta = delta.normalize() * limit;
+    }
+    let before = Aabb::at_feet(request.position, request.bounds);
+    let step = request.step_height;
+    let probe = step * parameters.sneak_edge_probe;
+    let sneak_box = before.shrink(Vec3::new(parameters.sneak_edge_inset, 0.0, parameters.sneak_edge_inset));
+    let fetch = [
+        before.expand_towards(delta),
+        before.expand_towards(Vec3::new(0.0, step, 0.0)),
+        before.expand_towards(delta + Vec3::new(0.0, step, 0.0)),
+        sneak_box.expand_towards(Vec3::new(delta.x, -probe, delta.z)),
+    ]
+    .iter()
+    .fold(before, |area, other| area.union(other));
+    let shapes = Shapes::gather(world, fetch);
 
-    let down = sweep_axis(world, min(step_pos), max(step_pos), 1, -step_height);
-    step_pos.y += down;
-
-    if step_pos.y <= position.y + 1e-4 {
-        return None;
+    let mut sneak_stopped_x = false;
+    let mut sneak_stopped_z = false;
+    if request.sneak_edge && request.on_ground {
+        let (x, z) = sneak_edge(&shapes, &sneak_box, delta.x, delta.z, probe, parameters.sneak_edge_step);
+        delta.x = x;
+        delta.z = z;
+        sneak_stopped_x = x.abs() <= f32::EPSILON;
+        sneak_stopped_z = z.abs() <= f32::EPSILON;
     }
 
-    Some((step_pos, Vec3::new(x, 0.0, z)))
+    let requested = delta;
+    let limit = request.depenetration;
+    let sweep = shapes.move_yxz(before, requested, limit, epsilon);
+    let (mut aabb, mut moved, penetration) = (sweep.aabb, sweep.moved, sweep.penetration);
+    let mut stepped = false;
+    let clipped_horizontally = requested.x != moved.x || requested.z != moved.z;
+    if step > 0.0 && clipped_horizontally && (request.on_ground || (requested.y != moved.y && requested.y < 0.0)) {
+        let ceiling_free = Shapes {
+            shapes: shapes.shapes.iter().copied().filter(|shape| shape.aabb.min.y < before.max.y).collect(),
+            unloaded: shapes.unloaded,
+        };
+        let raised = ceiling_free.move_yxz(before, Vec3::new(requested.x, step, requested.z), limit, epsilon);
+        let (lowered, _) = ceiling_free.move_with_depenetration(&raised.aabb, Vec3::new(0.0, -raised.moved.y, 0.0), limit, epsilon);
+        let lowered_box = raised.aabb.offset(lowered);
+        let total = raised.moved + lowered;
+        if !shapes.any_intersects(&lowered_box) && moved.x * moved.x + moved.z * moved.z < total.x * total.x + total.z * total.z {
+            aabb = lowered_box;
+            moved = total;
+            stepped = true;
+        }
+    }
+
+    let difference = (requested - moved).abs();
+    let collided_x = difference.x > f32::EPSILON;
+    let collided_z = difference.z > f32::EPSILON;
+    let vertical_collision = difference.y > f32::EPSILON;
+    let on_ground = if vertical_collision && requested.y < 0.0 { true } else { request.on_ground && requested.y == 0.0 };
+
+    Collision {
+        position: aabb.feet(),
+        requested,
+        moved,
+        on_ground,
+        collided_x,
+        collided_z,
+        vertical_collision,
+        unloaded: shapes.unloaded,
+        stepped,
+        sneak_stopped_x,
+        sneak_stopped_z,
+        standing_on: if on_ground { shapes.standing_on(&aabb, epsilon) } else { None },
+        penetration,
+    }
+}
+
+fn approach(value: f32, step: f32) -> f32 {
+    if value > 0.0 { (value - step).max(0.0) } else { (value + step).min(0.0) }
+}
+
+fn sneak_edge(shapes: &Shapes, sneak_box: &Aabb, mut x: f32, mut z: f32, probe: f32, step: f32) -> (f32, f32) {
+    let unsupported = |x: f32, z: f32| !shapes.any_intersects(&sneak_box.offset(Vec3::new(x, -probe, z)));
+    while x != 0.0 && unsupported(x, 0.0) {
+        x = approach(x, step);
+    }
+    while z != 0.0 && unsupported(0.0, z) {
+        z = approach(z, step);
+    }
+    while (x != 0.0 || z != 0.0) && unsupported(x, z) {
+        x = approach(x, step);
+        z = approach(z, step);
+    }
+    (x, z)
+}
+
+pub fn is_free(world: &dyn CollisionWorld, aabb: &Aabb) -> bool {
+    !Shapes::gather(world, *aabb).any_intersects(aabb)
+}
+
+pub fn fits(world: &dyn CollisionWorld, bounds: Bounds, position: Vec3) -> bool {
+    is_free(world, &Aabb::at_feet(position, bounds).shrink(Vec3::splat(1e-3)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const PLAYER: Bounds = Bounds { half_width: 0.3, height: 1.8 };
-    const STEP_HEIGHT: f32 = 0.5625;
+    use crate::profile::vanilla;
     use std::collections::HashMap;
 
+    const PLAYER: Bounds = Bounds { half_width: 0.3, height: 1.8 };
+
+    #[derive(Default)]
     struct TestWorld {
         boxes: HashMap<IVec3, (Vec3, Vec3)>,
     }
@@ -181,7 +393,7 @@ mod tests {
         }
 
         fn floor(top: i32) -> Self {
-            let mut world = Self { boxes: HashMap::new() };
+            let mut world = Self::default();
             for y in 0..top {
                 for x in -4..=4 {
                     for z in -4..=4 {
@@ -203,47 +415,91 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_falling_body_lands_on_the_floor() {
-        let world = TestWorld::floor(4);
-        let mut position = Vec3::new(0.5, 10.0, 0.5);
-        let mut velocity = Vec3::new(0.0, -1.0, 0.0);
-        let mut on_ground = false;
-        for _ in 0..20 {
-            let result = collide(&world, PLAYER, STEP_HEIGHT, position, velocity, on_ground);
-            position = result.position;
-            velocity = result.velocity;
-            on_ground = result.on_ground;
-        }
-        assert!(on_ground);
-        assert!((position.y - 4.0).abs() < 1e-4, "landed at {}", position);
+    fn run(world: &TestWorld, position: Vec3, delta: Vec3, on_ground: bool, sneak_edge: bool) -> Collision {
+        let parameters = vanilla::parameters();
+        collide(
+            world,
+            &parameters.collision,
+            MoveRequest {
+                position,
+                bounds: PLAYER,
+                delta,
+                on_ground,
+                sneak_edge,
+                step_height: parameters.body.step_height,
+                depenetration: Vec3::ZERO,
+            },
+        )
     }
 
     #[test]
-    fn a_wall_stops_horizontal_motion() {
-        let mut world = TestWorld { boxes: HashMap::new() };
+    fn landing_sets_on_ground_and_vertical_collision() {
+        let world = TestWorld::floor(4);
+        let result = run(&world, Vec3::new(0.5, 4.3, 0.5), Vec3::new(0.0, -1.0, 0.0), false, false);
+        assert!(result.on_ground && result.vertical_collision);
+        assert_eq!(result.position.y, 4.0);
+    }
+
+    #[test]
+    fn on_ground_survives_only_an_exactly_zero_vertical_request() {
+        let world = TestWorld::floor(4);
+        let standing = Vec3::new(0.5, 4.0, 0.5);
+        assert!(run(&world, standing, Vec3::ZERO, true, false).on_ground);
+        assert!(!run(&world, standing, Vec3::new(0.0, 0.1, 0.0), true, false).on_ground);
+    }
+
+    #[test]
+    fn a_wall_stops_one_axis_only() {
+        let mut world = TestWorld::default();
         for y in 0..3 {
             world.block(IVec3::new(1, y, 0));
         }
-        let result = collide(&world, PLAYER, STEP_HEIGHT, Vec3::new(0.5, 0.0, 0.5), Vec3::new(1.0, 0.0, 0.0), true);
-        assert!(result.horizontal_collision);
-        assert!(result.position.x < 1.0 - 0.3 + 1e-3, "position {}", result.position);
+        let result = run(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(1.0, 0.0, 0.3), false, false);
+        assert!(result.collided_x && !result.collided_z);
+        assert!((result.position.x - 0.7).abs() < 1e-5, "{}", result.position);
+        assert!((result.position.z - 0.8).abs() < 1e-5, "{}", result.position);
     }
 
     #[test]
-    fn a_slab_is_climbed() {
-        let mut world = TestWorld { boxes: HashMap::new() };
+    fn a_slab_is_stepped_onto() {
+        let mut world = TestWorld::floor(0);
         world.slab(IVec3::new(1, 0, 0));
-        let result = collide(&world, PLAYER, STEP_HEIGHT, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), true);
-        assert!((result.position.y - 0.5).abs() < 1e-3, "stepped to {}", result.position);
-        assert!(result.position.x > 0.9, "moved over the slab to {}", result.position);
+        let result = run(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), true, false);
+        assert!(result.stepped);
+        assert_eq!(result.position.y, 0.5);
+        assert!(result.position.x > 0.9);
     }
 
     #[test]
-    fn a_full_block_is_not_climbed() {
-        let mut world = TestWorld { boxes: HashMap::new() };
+    fn a_full_block_is_not_stepped_onto() {
+        let mut world = TestWorld::default();
         world.block(IVec3::new(1, 0, 0));
-        let result = collide(&world, PLAYER, STEP_HEIGHT, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), true);
-        assert!(result.position.y < 1e-3, "should not step a full block, got {}", result.position);
+        let result = run(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), true, false);
+        assert!(!result.stepped);
+        assert_eq!(result.position.y, 0.0);
+    }
+
+    #[test]
+    fn sneaking_stops_at_the_edge() {
+        let mut world = TestWorld::default();
+        world.block(IVec3::new(0, -1, 0));
+        let result = run(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(1.0, -0.08, 0.0), true, true);
+        assert!(result.position.x < 1.0 + 0.3, "{}", result.position);
+        assert!(result.position.x > 1.0 - 0.3, "{}", result.position);
+        assert_eq!(result.position.y, 0.0);
+    }
+
+    #[test]
+    fn large_deltas_are_clamped_to_sixteen_blocks() {
+        let world = TestWorld::default();
+        let result = run(&world, Vec3::ZERO, Vec3::new(0.0, 0.0, 100.0), false, false);
+        assert_eq!(result.position.z, 16.0);
+    }
+
+    #[test]
+    fn shrink_collapses_inverted_axes_to_the_centre() {
+        let aabb = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)).shrink(Vec3::new(0.0, 0.4, 0.0));
+        assert_eq!(aabb.min.y, 0.25);
+        assert_eq!(aabb.max.y, 0.25);
     }
 }

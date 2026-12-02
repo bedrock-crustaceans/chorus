@@ -11,7 +11,7 @@ pub enum Effect {
     Schedule { position: IVec3, delay: i64, priority: i8 },
     Sound { position: IVec3, name: &'static str, data: i32 },
     ComparatorOutput { position: IVec3, signal: u8 },
-    Shove { cells: Vec<IVec3>, direction: BlockFace },
+    Shove(PistonMotion),
     Ignite(IVec3),
     SetMoving(Moving),
     FinishMoving(IVec3),
@@ -19,6 +19,15 @@ pub enum Effect {
     Move { from: IVec3, to: IVec3, entering: BlockFace },
     Launch { from: IVec3, facing: BlockFace, dropper: bool },
     Collect(IVec3),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PistonMotion {
+    pub piston: IVec3,
+    pub facing: BlockFace,
+    pub expanding: bool,
+    pub sticky: bool,
+    pub blocks: Vec<(IVec3, i32)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,8 +78,8 @@ impl Effects {
         self.list.push(Effect::ComparatorOutput { position, signal });
     }
 
-    pub fn shove(&mut self, cells: Vec<IVec3>, direction: BlockFace) {
-        self.list.push(Effect::Shove { cells, direction });
+    pub fn shove(&mut self, motion: PistonMotion) {
+        self.list.push(Effect::Shove(motion));
     }
 
     pub fn set_moving(&mut self, moving: Moving) {

@@ -5,6 +5,7 @@ use crate::component::flammable_component::FlammableComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
+use crate::component::movement_component::MovementComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::support_component::SupportComponent;
 use crate::component::transparent_component::TransparentComponent;
@@ -16,6 +17,7 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
     identifier: block_id::SCAFFOLDING,
     states: [STABILITY, STABILITY_CHECK],
     components: [
+        MovementComponent { ascendable: true, hoverable: true, ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },

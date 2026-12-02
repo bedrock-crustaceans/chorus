@@ -398,11 +398,7 @@ fn explode_bed(level: &mut Level, registry: &BlockRegistry, dimension: i32, foot
     for half in [foot, head] {
         level.set_block(dimension, half.x, half.y, half.z, 0, air, block_writer);
     }
-    ExplosionMessage {
-        dimension,
-        center: (foot + head).as_vec3() / 2.0 + Vec3::splat(0.5),
-        radius: BED_EXPLOSION_POWER,
-    }
+    ExplosionMessage::new(dimension, (foot + head).as_vec3() / 2.0 + Vec3::splat(0.5), BED_EXPLOSION_POWER)
 }
 
 type Resting = (

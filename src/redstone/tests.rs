@@ -1117,7 +1117,7 @@ fn a_tripwire_powers_both_hooks_while_something_stands_in_it() {
 }
 
 #[test]
-fn an_extending_piston_reports_the_cells_it_moves_so_entities_can_be_shoved() {
+fn an_extending_piston_reports_the_blocks_it_moves_so_entities_can_be_pushed() {
     let mut sim = Sim::new();
     sim.place_component(at(2, 0), piston(BlockFace::East, false));
     sim.place(at(3, 0), block_id::STONE);
@@ -1125,8 +1125,11 @@ fn an_extending_piston_reports_the_cells_it_moves_so_entities_can_be_shoved() {
     sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
     sim.run(4);
     assert_eq!(sim.shoves.len(), 1);
-    assert_eq!(sim.shoves[0].cells, vec![at(3, 0), at(4, 0)]);
-    assert_eq!(sim.shoves[0].direction, BlockFace::East);
+    let motion = &sim.shoves[0].motion;
+    assert_eq!(motion.piston, at(2, 0));
+    assert_eq!(motion.facing, BlockFace::East);
+    assert!(motion.expanding);
+    assert_eq!(motion.blocks.iter().map(|(cell, _)| *cell).collect::<Vec<_>>(), vec![at(4, 0)]);
 }
 
 #[test]
@@ -1436,6 +1439,7 @@ fn an_extended_arm_collides_with_the_plate_on_the_head_side_and_a_thin_rod_towar
                 blocks: &sim.registry,
                 dimension: DIMENSION,
                 air: Some(sim.registry.air()),
+                moving: None,
             };
             let mut boxes = Vec::new();
             collision.collision_boxes(origin, &mut |min, max| boxes.push((min - origin.as_vec3(), max - origin.as_vec3())));

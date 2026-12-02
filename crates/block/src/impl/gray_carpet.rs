@@ -5,6 +5,7 @@ use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
+use crate::component::movement_component::MovementComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
@@ -15,6 +16,7 @@ pub static GRAY_CARPET: BlockDefinition = const_block! {
     identifier: block_id::GRAY_CARPET,
     states: [],
     components: [
+        MovementComponent { jump_check_below: true, ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 76, g: 76, b: 76, a: 255 },

@@ -20,11 +20,12 @@ use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::persistence::item_stack;
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, PlayerTeleportMessage, teleport};
+use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player, PlayerTeleportMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockActionKind, BlockBreakMessage, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
+use crate::server_auth::movement::ForcedMoveMessage;
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey, BlockEntitySystems};
 use crate::world::container::BlockEntityChangedMessage;
@@ -33,7 +34,7 @@ use crate::world::tnt::{Ignition, TntSystems};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
-use bevy_ecs::prelude::{Commands, Entity, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Commands, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -50,6 +51,8 @@ impl Plugin for RedstonePlugin {
             return;
         }
         app.init_resource::<RedstoneState>()
+            .init_resource::<super::push::ActivePistons>()
+            .init_resource::<crate::actor::physics::MovingShapes>()
             .init_resource::<ActiveBlockEntities>()
             .add_message::<BlockUpdatedMessage>()
             .add_message::<BlockUseMessage>()
@@ -61,6 +64,7 @@ impl Plugin for RedstonePlugin {
             .add_message::<Ejection>()
             .add_message::<Collection>()
             .add_message::<Shove>()
+            .add_message::<ForcedMoveMessage>()
             .add_message::<Ignition>()
             .add_message::<LevelSoundMessage>()
             .add_observer(veto_unsupported_placement)
@@ -73,7 +77,7 @@ impl Plugin for RedstonePlugin {
             )
             .add_systems(
                 Tick,
-                (sense_contacts, break_piston_base, run_redstone, collect_dropped_items, spawn_ejections, shove_entities)
+                (sense_contacts, break_piston_base, run_redstone, collect_dropped_items, spawn_ejections, super::push::push_entities)
                     .chain()
                     .run_if(redstone_enabled)
                     .in_set(GameSet::Actors)
@@ -421,35 +425,6 @@ fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegist
         let direction = ejection.facing.offset().as_vec3();
         let position = ejection.from.as_vec3() + Vec3::splat(0.5) + direction * EJECT_OFFSET;
         spawn_item_at(&mut commands, &mut server_state, ItemEntity::new(stack), position, direction * EJECT_SPEED, ejection.dimension);
-    }
-}
-
-const CARRY_TOLERANCE: f32 = 0.1;
-
-fn carried(cells: &[IVec3], feet: Vec3) -> bool {
-    let cell = feet.floor().as_ivec3();
-    cells.contains(&cell) || (feet.y - feet.y.floor() <= CARRY_TOLERANCE && cells.contains(&(cell - IVec3::Y)))
-}
-
-type Shoved = (&'static mut Transform, &'static DimensionId);
-type Shoveable = (Entity, &'static mut Transform, &'static DimensionId, &'static mut PendingTeleport);
-
-fn shove_entities(mut shoves: MessageReader<Shove>, mut actors: Query<Shoved, Without<Player>>, mut players: Query<Shoveable, With<Player>>, mut teleports: MessageWriter<PlayerTeleportMessage>) {
-    let shoves: Vec<&Shove> = shoves.read().collect();
-    if shoves.is_empty() {
-        return;
-    }
-    for (mut transform, dimension) in &mut actors {
-        if let Some(shove) = shoves.iter().find(|shove| shove.dimension == dimension.0 && carried(&shove.cells, transform.position)) {
-            transform.position += shove.direction.offset().as_vec3();
-        }
-    }
-    for (entity, mut transform, dimension, mut pending) in &mut players {
-        let feet = transform.position - Vec3::Y * PLAYER_EYE_HEIGHT;
-        if let Some(shove) = shoves.iter().find(|shove| shove.dimension == dimension.0 && carried(&shove.cells, feet)) {
-            let (eye, rotation) = teleport(&mut transform, &mut pending, feet + shove.direction.offset().as_vec3(), None);
-            teleports.write(PlayerTeleportMessage { entity, eye, rotation });
-        }
     }
 }
 

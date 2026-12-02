@@ -1,6 +1,6 @@
 use super::component::{Component, Repeater};
 use super::devices::{self, Contacts, Environment, TORCH_BURNOUT_WINDOW, TickContext};
-use super::effects::{Effect, Effects, Moving};
+use super::effects::{Effect, Effects, Moving, PistonMotion};
 use super::inventory::{self, Contents};
 use super::pistons;
 use super::power::{COMPARATOR_SIGNAL_KEY, Grid};
@@ -46,8 +46,7 @@ pub struct Destroyed {
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct Shove {
     pub dimension: i32,
-    pub cells: Vec<IVec3>,
-    pub direction: BlockFace,
+    pub motion: PistonMotion,
 }
 
 #[derive(Message, Clone, Debug, PartialEq)]
@@ -423,7 +422,7 @@ impl<'a> Engine<'a> {
                     data,
                 }),
                 Effect::ComparatorOutput { position, signal } => self.store_comparator_output(dimension, position, signal),
-                Effect::Shove { cells, direction } => self.shoves.push(Shove { dimension, cells, direction }),
+                Effect::Shove(motion) => self.shoves.push(Shove { dimension, motion }),
                 Effect::Ignite(position) => self.light(dimension, position),
                 Effect::SetMoving(moving) => self.set_moving(dimension, moving),
                 Effect::FinishMoving(position) => self.finish_moving(dimension, position),

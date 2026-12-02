@@ -1,5 +1,6 @@
 use super::AuthoritativeMovement;
-use super::message::{MovementCorrectionMessage, MovementKickMessage};
+use super::message::{ClientResyncMessage, MovementCorrectionMessage, MovementKickMessage};
+use crate::actor::physics::MovingShapes;
 use crate::core::config::MovementConfig as LimitConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
@@ -11,6 +12,7 @@ use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::{Locomotion, MovementState as ReviewState};
+use crate::player::wear::ItemWearMessage;
 use crate::player::{PendingTeleport, PlayerFlags, PlayerTeleportMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::config::MovementConfig;
@@ -49,6 +51,8 @@ pub struct MovementOutputs<'w> {
     pub activity: MessageWriter<'w, PlayerInputMessage>,
     pub teleports: MessageWriter<'w, PlayerTeleportMessage>,
     pub kicks: MessageWriter<'w, MovementKickMessage>,
+    pub resyncs: MessageWriter<'w, ClientResyncMessage>,
+    pub wear: MessageWriter<'w, ItemWearMessage>,
 }
 
 pub struct StepEnvironment<'a> {
@@ -57,6 +61,7 @@ pub struct StepEnvironment<'a> {
     pub tick: i64,
     pub simulator: &'a dyn MovementSimulator,
     pub world: Option<(&'a Level, &'a BlockRegistry)>,
+    pub moving: Option<&'a MovingShapes>,
 }
 
 pub trait MovementStrategy: Send + Sync {
@@ -72,7 +77,7 @@ pub fn apply_input_flags(flags: &mut Mut<PlayerFlags>, input: &InputFlags) {
 }
 
 pub fn is_valid_input(input: &MovementInput) -> bool {
-    is_valid_movement(input.eye_position, input.rotation) && input.move_vector.is_finite() && input.delta.is_finite()
+    is_valid_movement(input.eye_position, input.rotation) && input.move_vector.is_finite() && input.analog_move_vector.is_finite() && input.delta.is_finite()
 }
 
 pub fn sanitized_input(mut input: MovementInput) -> MovementInput {
@@ -98,6 +103,7 @@ mod tests {
             eye_position: Vec3::new(0., 64., 0.),
             rotation: Vec2::ZERO,
             move_vector,
+            analog_move_vector: Vec2::ZERO,
             delta,
             tick: 0,
             flags: InputFlags::default(),
