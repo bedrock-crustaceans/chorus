@@ -1,3 +1,4 @@
+use crate::actor::projectile::LaunchCooldowns;
 use crate::debug::hud::DebugHud;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -13,8 +14,10 @@ use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::Health;
 use crate::player::hunger::Hunger;
+use crate::player::input_lock::InputLocks;
 use crate::player::movement::Locomotion;
 use crate::player::movement::MovementState;
+use crate::player::potion::Drinker;
 use crate::server_auth::block::BlockBreaking;
 use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
 use bedrock::protocol::v662::enums::{ActorFlags, PlayerActionType};
@@ -32,15 +35,19 @@ pub mod gamemode;
 pub mod health;
 pub mod hunger;
 pub mod identity;
+pub mod input_lock;
 pub mod item_use;
 pub mod movement;
 pub mod persistence;
+pub mod potion;
 pub mod spawn;
 pub mod tool;
+pub mod using;
 pub mod wear;
 
 pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
 pub const PLAYER_WIDTH: f32 = 0.6;
+pub const PLAYER_HEIGHT: f32 = 1.8;
 
 const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
 
@@ -61,9 +68,13 @@ const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
     Locomotion,
     MovementState,
     Eater,
+    Drinker,
+    using::ItemInUse,
+    InputLocks,
     PlayerFlags,
     SyncedEquipment,
     AttackCooldown,
+    LaunchCooldowns,
     Experience,
     DebugHud
 )]
@@ -78,6 +89,14 @@ pub struct PlayerFlags {
     pub gliding: bool,
     pub using_item: bool,
     pub sleeping: Option<IVec3>,
+    pub nametag: NametagVisibility,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NametagVisibility {
+    #[default]
+    Always,
+    Hover,
 }
 
 impl PlayerFlags {
@@ -216,9 +235,68 @@ impl PendingTeleport {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TeleportOptions {
     pub rotation: Option<Vec2>,
+}
+
+impl TeleportOptions {
+    pub fn face_yaw(yaw: f32) -> Self {
+        Self { rotation: Some(Vec2::new(0.0, yaw)) }
+    }
+
+    pub fn face_point(feet: Vec3, target: Vec3) -> Self {
+        Self {
+            rotation: Some(facing_rotation(feet + Vec3::Y * PLAYER_EYE_HEIGHT, target)),
+        }
+    }
+}
+
+pub fn facing_rotation(eye: Vec3, target: Vec3) -> Vec2 {
+    let delta = target - eye;
+    let yaw = (-delta.x).atan2(delta.z).to_degrees();
+    let pitch = (-delta.y).atan2(delta.x.hypot(delta.z)).to_degrees();
+    Vec2::new(pitch, yaw)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Teleport {
+    pub feet: Vec3,
+    pub options: TeleportOptions,
+}
+
+impl Teleport {
+    pub fn to(feet: Vec3) -> Self {
+        Self {
+            feet,
+            options: TeleportOptions::default(),
+        }
+    }
+
+    pub fn with(mut self, options: TeleportOptions) -> Self {
+        self.options = options;
+        self
+    }
+}
+
+impl EntityCommand for Teleport {
+    type Out = ();
+
+    fn apply(self, mut entity: EntityWorldMut) {
+        let id = entity.id();
+        let Some(mut transform) = entity.get_mut::<Transform>().map(|transform| *transform) else {
+            return;
+        };
+        let Some(mut pending) = entity.get_mut::<PendingTeleport>() else {
+            return;
+        };
+        let (eye, rotation) = teleport(&mut transform, &mut pending, self.feet, Some(self.options));
+        let rotation = self.options.rotation.map_or(transform.rotation, |_| rotation);
+        entity.insert(transform);
+        entity.world_scope(|world| {
+            world.write_message(PlayerTeleportMessage { entity: id, eye, rotation });
+        });
+    }
 }
 
 #[derive(bevy_ecs::message::Message, Clone, Copy, Debug)]
@@ -257,6 +335,42 @@ pub fn resync(entity: Entity, transform: &Transform, pending: &mut PendingTelepo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.001
+    }
+
+    #[test]
+    fn facing_yaw_follows_the_bedrock_convention() {
+        assert!(near(facing_rotation(Vec3::ZERO, Vec3::Z).y, 0.0));
+        assert!(near(facing_rotation(Vec3::ZERO, Vec3::X).y, -90.0));
+        assert!(near(facing_rotation(Vec3::ZERO, -Vec3::X).y, 90.0));
+        assert!(near(facing_rotation(Vec3::ZERO, -Vec3::Z).y.abs(), 180.0));
+    }
+
+    #[test]
+    fn facing_down_gives_a_positive_pitch() {
+        let eye = Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+        let down = facing_rotation(eye, Vec3::new(0.0, 0.0, 10.0));
+        assert!(down.x > 0.0 && down.x < 10.0);
+        assert!(facing_rotation(eye, Vec3::new(0.0, 10.0, 10.0)).x < 0.0);
+        assert_eq!(TeleportOptions::face_yaw(90.0).rotation, Some(Vec2::new(0.0, 90.0)));
+    }
+
+    #[test]
+    fn the_teleport_command_moves_the_player_and_queues_the_packet() {
+        let mut world = World::new();
+        world.init_resource::<bevy_ecs::message::Messages<PlayerTeleportMessage>>();
+        let player = world.spawn((Transform::at(Vec3::ZERO), PendingTeleport::default())).id();
+        world.commands().entity(player).queue(Teleport::to(Vec3::new(1.0, 70.0, 2.0)).with(TeleportOptions::face_yaw(45.0)));
+        world.flush();
+        let eye = Vec3::new(1.0, 70.0 + PLAYER_EYE_HEIGHT, 2.0);
+        assert_eq!(world.get::<Transform>(player).unwrap().position, eye);
+        assert!(world.get::<PendingTeleport>(player).unwrap().is_pending());
+        let sent: Vec<_> = world.resource_mut::<bevy_ecs::message::Messages<PlayerTeleportMessage>>().drain().collect();
+        assert_eq!(sent[0].eye, eye);
+        assert_eq!(sent[0].rotation, Vec2::new(0.0, 45.0));
+    }
 
     #[test]
     fn an_unacknowledged_teleport_is_sent_again() {

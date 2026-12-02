@@ -90,6 +90,8 @@ pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Movement
             up_right: has(PlayerAuthInputData::UpRight),
             down_left: has(PlayerAuthInputData::DownLeft),
             down_right: has(PlayerAuthInputData::DownRight),
+            horizontal_collision: has(PlayerAuthInputData::HorizontalCollision),
+            vertical_collision: has(PlayerAuthInputData::VerticalCollision),
             sprinting: has(PlayerAuthInputData::Sprinting),
             start_sprinting: has(PlayerAuthInputData::StartSprinting),
             stop_sprinting: has(PlayerAuthInputData::StopSprinting),

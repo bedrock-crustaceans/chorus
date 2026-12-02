@@ -38,10 +38,10 @@ fn movement_packet(actor: &ActorId, effects: &Effects, movement: Option<&Authori
     super::movement::movement_attributes_packet(actor, &attributes, sprinting, &movement_effects, soul_speed_boost)
 }
 
-type Syncing = (&'static mut Effects, &'static ActorId, Option<&'static mut Session>, Option<&'static AuthoritativeMovement>);
+type Syncing = (&'static mut Effects, &'static ActorId, Option<&'static mut Session>, Option<&'static mut AuthoritativeMovement>);
 
 pub fn sync_effects(state: Res<ServerState>, mut targets: Query<Syncing>) {
-    for (mut effects, actor, session, movement) in &mut targets {
+    for (mut effects, actor, session, mut movement) in &mut targets {
         if !effects.has_pending() {
             continue;
         }
@@ -61,9 +61,12 @@ pub fn sync_effects(state: Res<ServerState>, mut targets: Query<Syncing>) {
                 (_, None) => continue,
             };
             session.send(packet);
+            if let Some(movement) = movement.as_mut() {
+                movement.correction.note_external();
+            }
         }
         if effects.take_movement_dirty() {
-            session.send(movement_packet(actor, &effects, movement));
+            session.send(movement_packet(actor, &effects, movement.as_deref()));
         }
     }
 }

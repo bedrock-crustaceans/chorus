@@ -2,14 +2,27 @@ use super::hud::command::{HUD_ACTION, HUD_PAGE, HUD_SWITCH};
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
 use crate::network::session::Session;
-use crate::player::forms::{FormRequestMessage, PendingForms};
+use crate::player::forms::{FormResponseMessage, OpenFormMessage};
 use crate::player::gamemode::FlySpeed;
 use crate::values;
 use bedrock::form::elems::button::Button;
 use bedrock::form::forms::Form;
 use bedrock::form::forms::simple::SimpleForm;
+use bevy_ecs::message::MessageReader;
 use chorus_core::permission::PermissionLevel;
 use tracing::info;
+
+pub struct DebugForm {
+    name: String,
+}
+
+pub fn log_debug_form_responses(mut responses: MessageReader<FormResponseMessage>) {
+    for response in responses.read() {
+        if let Some(form) = response.context::<DebugForm>() {
+            info!("{} responded!", form.name);
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlyAxis {
@@ -49,30 +62,22 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
         }
         Some("form") => {
             let name = context.sender_name().to_owned();
-            let Some((mut forms,)) = context.components_mut::<(&mut PendingForms,)>() else {
+            if context.get::<Session>().is_none() {
                 return Err("must be sent by player!".to_owned());
-            };
-
-            let request = forms.open(
-                Form::Simple(SimpleForm {
-                    body: format!("Hello {}!", name),
-                    buttons: vec![
-                        Button { text: "Hey!".to_owned(), image: None },
-                        Button {
-                            text: "Fuck you".to_owned(),
-                            image: None,
-                        },
-                    ],
-                    title: "Simple Form".to_owned(),
-                }),
-                move || {
-                    info!("{} responded!", name);
-                },
-            );
-            if let Some((id, json)) = request {
-                let entity = context.sender();
-                context.world_mut().write_message(FormRequestMessage { entity, id, json });
             }
+            let form = Form::Simple(SimpleForm {
+                body: format!("Hello {}!", name),
+                buttons: vec![
+                    Button { text: "Hey!".to_owned(), image: None },
+                    Button {
+                        text: "Fuck you".to_owned(),
+                        image: None,
+                    },
+                ],
+                title: "Simple Form".to_owned(),
+            });
+            let entity = context.sender();
+            context.world_mut().write_message(OpenFormMessage::new(entity, form, DebugForm { name }));
         }
         Some("flyspeed") => {
             let multiplier = args.float("multiplier");

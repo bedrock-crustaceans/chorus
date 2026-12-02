@@ -1,3 +1,4 @@
+use crate::acceptance::{ClientAcceptance, ClientMove};
 use crate::collision::Aabb;
 use crate::depenetration::Depenetration;
 use crate::parameters::Dimensions;
@@ -37,6 +38,8 @@ pub struct InputFlags {
     pub up_right: bool,
     pub down_left: bool,
     pub down_right: bool,
+    pub horizontal_collision: bool,
+    pub vertical_collision: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -131,6 +134,8 @@ pub struct MovementState {
     pub attributes: MovementAttributes,
     pub effects: MovementEffects,
     pub soul_speed_boost: Option<f32>,
+    pub acceptance: ClientAcceptance,
+    pub client_move: Option<ClientMove>,
     pub knockback: Option<Vec3>,
     pub travel: TravelType,
     pub driver: Driver,
@@ -170,6 +175,8 @@ impl Default for MovementState {
             attributes: MovementAttributes::default(),
             effects: MovementEffects::default(),
             soul_speed_boost: None,
+            acceptance: ClientAcceptance::default(),
+            client_move: None,
             knockback: None,
             travel: TravelType::Air,
             driver: Driver::Player,

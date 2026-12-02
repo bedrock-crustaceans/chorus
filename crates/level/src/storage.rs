@@ -129,6 +129,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             do_mob_spawning: flag("domobspawning").unwrap_or(defaults.rules.do_mob_spawning),
             pvp: flag("pvp").unwrap_or(defaults.rules.pvp),
             show_coordinates: flag("showcoordinates").unwrap_or(defaults.rules.show_coordinates),
+            show_tags: flag("showtags").unwrap_or(defaults.rules.show_tags),
             do_weather_cycle: flag("doweathercycle").unwrap_or(defaults.rules.do_weather_cycle),
             natural_regeneration: flag("naturalregeneration").unwrap_or(defaults.rules.natural_regeneration),
         },
@@ -187,6 +188,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("domobspawning".into(), flag(state.rules.do_mob_spawning));
     tag.insert("pvp".into(), flag(state.rules.pvp));
     tag.insert("showcoordinates".into(), flag(state.rules.show_coordinates));
+    tag.insert("showtags".into(), flag(state.rules.show_tags));
     tag.insert("doweathercycle".into(), flag(state.rules.do_weather_cycle));
     tag.insert("naturalregeneration".into(), flag(state.rules.natural_regeneration));
     tag.insert("rainLevel".into(), nbtx::Value::Float(state.weather.rain_level));

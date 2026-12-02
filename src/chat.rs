@@ -135,11 +135,30 @@ pub fn apply_chat(
     }
 }
 
-pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
+#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConnectionAnnouncements {
+    pub join: bool,
+    pub quit: bool,
+}
+
+impl Default for ConnectionAnnouncements {
+    fn default() -> Self {
+        Self { join: true, quit: true }
+    }
+}
+
+impl ConnectionAnnouncements {
+    pub fn silent() -> Self {
+        Self { join: false, quit: false }
+    }
+}
+
+pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, announcements: bevy_ecs::prelude::Res<ConnectionAnnouncements>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
     for ev in reader.read() {
         let (key, name) = match ev {
-            PlayerConnectionMessage::Joined { name, .. } => ("§e%multiplayer.player.joined", name),
-            PlayerConnectionMessage::Quit { name, .. } => ("§e%multiplayer.player.left", name),
+            PlayerConnectionMessage::Joined { name, .. } if announcements.join => ("§e%multiplayer.player.joined", name),
+            PlayerConnectionMessage::Quit { name, .. } if announcements.quit => ("§e%multiplayer.player.left", name),
+            PlayerConnectionMessage::Joined { .. } | PlayerConnectionMessage::Quit { .. } => continue,
             PlayerConnectionMessage::PreLogin { .. } | PlayerConnectionMessage::Login { .. } => continue,
         };
         broadcast_writer.write(BroadcastMessage::translate(key, vec![name.clone()]));
@@ -151,17 +170,40 @@ pub struct ChatPlugin;
 impl bevy_app::Plugin for ChatPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
-        app.configure_sets(
-            crate::Tick,
-            (ChatSet::Request, ChatSet::Resolve, ChatSet::Apply, ChatSet::Done).chain().in_set(crate::schedule::GameSet::Chat),
-        )
-        .add_systems(crate::Tick, (apply_chat.in_set(ChatSet::Apply), announce_join_quit.in_set(ChatSet::Done)));
+        app.init_resource::<ConnectionAnnouncements>()
+            .configure_sets(
+                crate::Tick,
+                (ChatSet::Request, ChatSet::Resolve, ChatSet::Apply, ChatSet::Done).chain().in_set(crate::schedule::GameSet::Chat),
+            )
+            .add_systems(crate::Tick, (apply_chat.in_set(ChatSet::Apply), announce_join_quit.in_set(ChatSet::Done)));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::exceeds_length;
+    use super::*;
+    use bevy_ecs::message::Messages;
+    use bevy_ecs::prelude::{Entity, World};
+    use bevy_ecs::system::RunSystemOnce;
+
+    fn announced(announcements: ConnectionAnnouncements) -> usize {
+        let mut world = World::new();
+        world.insert_resource(announcements);
+        world.init_resource::<Messages<PlayerConnectionMessage>>();
+        world.init_resource::<Messages<BroadcastMessage>>();
+        let entity = Entity::PLACEHOLDER;
+        world.write_message(PlayerConnectionMessage::Joined { entity, name: "Steve".into() });
+        world.write_message(PlayerConnectionMessage::Quit { entity, name: "Steve".into() });
+        world.run_system_once(announce_join_quit).expect("system runs");
+        world.resource::<Messages<BroadcastMessage>>().len()
+    }
+
+    #[test]
+    fn join_and_quit_lines_follow_the_announcement_switches() {
+        assert_eq!(announced(ConnectionAnnouncements::default()), 2);
+        assert_eq!(announced(ConnectionAnnouncements::silent()), 0);
+        assert_eq!(announced(ConnectionAnnouncements { join: true, quit: false }), 1);
+    }
 
     #[test]
     fn length_counts_characters_not_bytes() {

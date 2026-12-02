@@ -1,4 +1,5 @@
 pub mod vanilla {
+    use crate::acceptance::{AcceptanceConfig, AcceptanceParameters};
     use crate::parameters::{
         BlockEffectParameters, BodyParameters, BubbleColumnPush, ClimbParameters, CollisionParameters, FlightParameters, FluidParameters, GlideParameters, GroundParameters, InputParameters,
         JumpParameters, MovementParameters,
@@ -153,6 +154,30 @@ pub mod vanilla {
                 correction_lift: 0.05,
                 closest_space_push: 0.1,
                 closest_space_min_length: 1e-4,
+            },
+            acceptance: AcceptanceParameters {
+                strict: AcceptanceConfig {
+                    refill: 0.035,
+                    max_budget: 0.5,
+                    vertical_cap: 0.43,
+                    horizontal_cap: 0.1,
+                    dead_zone: 0.05,
+                    collide_horizontally: true,
+                    collide_vertically: true,
+                    refill_when_accepting: true,
+                },
+                permissive: AcceptanceConfig {
+                    refill: 0.1,
+                    max_budget: 1.0,
+                    vertical_cap: 1.0,
+                    horizontal_cap: 0.75,
+                    dead_zone: 0.05,
+                    collide_horizontally: false,
+                    collide_vertically: true,
+                    refill_when_accepting: true,
+                },
+                server_motion_cooldown: 20,
+                snap_epsilon: 1e-4,
             },
         }
     }

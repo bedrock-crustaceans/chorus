@@ -1,12 +1,17 @@
 use crate::network::BedrockProtocol;
+use crate::network::handler::PacketReceivedMessage;
+use crate::network::session::Session;
+use crate::network::session::state::SessionState;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::auth::ClientData;
 use bedrock::auth::client_data::{PersonaPiece, PersonaPieceTintColour, SkinAnimation};
 use bedrock::protocol::v2168::enums::{AnimatedTextureType, AnimationExpression, ArmSizeType};
+use bedrock::protocol::v2168::packets::PlayerSkinPacket;
 use bedrock::protocol::v2225::enums::PersonaPieceType;
 use bedrock::protocol::v2225::types::{PersonaPiecesEntry, PieceTintColorsEntry, SerializedSkin, SerializedSkinAnimationFrame};
-use bevy_ecs::prelude::Component;
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Component, Entity, Query};
 use uuid::Uuid;
 
 #[derive(Component, Clone, Debug)]
@@ -15,6 +20,54 @@ pub struct PlayerAppearance {
     pub skin: SerializedSkin<BedrockProtocol>,
     pub play_fab_id: String,
     pub device_id: String,
+}
+
+const MAX_SKIN_SIDE: u32 = 1024;
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayerSkinChangedMessage {
+    pub entity: Entity,
+}
+
+fn image_fits(width: u32, height: u32, bytes: &[u8]) -> bool {
+    width <= MAX_SKIN_SIDE && height <= MAX_SKIN_SIDE && width as usize * height as usize * 4 == bytes.len()
+}
+
+pub fn skin_is_sane(skin: &SerializedSkin<BedrockProtocol>) -> bool {
+    image_fits(skin.skin_image_width, skin.skin_image_height, &skin.skin_image_bytes)
+        && (skin.cape_image_bytes.is_empty() || image_fits(skin.cape_image_width, skin.cape_image_height, &skin.cape_image_bytes))
+        && skin.animations.iter().all(|frame| image_fits(frame.image_width, frame.image_height, &frame.image_bytes))
+}
+
+pub fn handle_skin_changes(
+    mut reader: MessageReader<PacketReceivedMessage>,
+    mut appearances: Query<&mut PlayerAppearance>,
+    mut sessions: Query<&mut Session>,
+    mut changed: MessageWriter<PlayerSkinChangedMessage>,
+) {
+    for ev in reader.read() {
+        let BedrockProtocol::PlayerSkinPacket(packet) = &ev.packet else { continue };
+        let Ok(mut appearance) = appearances.get_mut(ev.entity) else { continue };
+        if !skin_is_sane(&packet.serialized_skin) {
+            continue;
+        }
+        let old_skin_name = std::mem::replace(&mut appearance.skin, packet.serialized_skin.clone()).skin_id;
+        let update = BedrockProtocol::PlayerSkinPacket(
+            PlayerSkinPacket {
+                uuid: appearance.uuid,
+                serialized_skin: appearance.skin.clone(),
+                old_skin_name,
+                new_skin_name: appearance.skin.skin_id.clone(),
+            }
+            .into(),
+        );
+        for mut session in &mut sessions {
+            if session.get_state() == SessionState::Play {
+                session.send(update.clone());
+            }
+        }
+        changed.write(PlayerSkinChangedMessage { entity: ev.entity });
+    }
 }
 
 fn bytes(base64: &String) -> Vec<u8> {
@@ -151,6 +204,15 @@ impl PlayerAppearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skin_whose_pixels_do_not_match_its_size_is_rejected() {
+        let claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
+        let mut skin = PlayerAppearance::from_client_data(&claims).skin;
+        assert!(skin_is_sane(&skin));
+        skin.skin_image_bytes.pop();
+        assert!(!skin_is_sane(&skin));
+    }
 
     #[test]
     fn the_resource_patch_goes_out_as_json_not_base64() {

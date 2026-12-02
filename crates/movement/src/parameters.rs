@@ -1,3 +1,4 @@
+use crate::acceptance::AcceptanceParameters;
 use crate::collision::Bounds;
 use crate::pose::Pose;
 use glam::Vec3;
@@ -211,6 +212,7 @@ pub struct MovementParameters {
     pub glide: GlideParameters,
     pub blocks: BlockEffectParameters,
     pub collision: CollisionParameters,
+    pub acceptance: AcceptanceParameters,
 }
 
 impl Default for MovementParameters {

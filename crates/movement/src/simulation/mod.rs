@@ -9,6 +9,7 @@ mod travel;
 #[cfg(test)]
 mod tests;
 
+use crate::acceptance::ClientMove;
 use crate::collision::{self, Aabb, Collision, MoveRequest};
 use crate::depenetration::move_towards_closest_space;
 use crate::parameters::MovementParameters;
@@ -106,6 +107,7 @@ impl ParametricSimulator {
 
     fn move_entity(&self, state: &mut MovementState, sneak_edge: bool, world: &dyn CollisionWorld) -> (Collision, Option<BounceCorrection>) {
         let parameters = &self.parameters;
+        let report = state.client_move.take();
         let mut delta = state.velocity;
         if state.slowdown != Vec3::ZERO {
             delta *= state.slowdown;
@@ -133,8 +135,12 @@ impl ParametricSimulator {
                 sneak_edge,
                 step_height: parameters.body.step_height,
                 depenetration: state.depenetration.limit(&parameters.collision, parameters.body.depenetration_floor),
+                acceptance: report.and_then(|report| state.acceptance.request(parameters.acceptance, report)),
             },
         );
+        if let Some(budget) = collision.acceptance_budget {
+            state.acceptance.budget = budget;
+        }
         if collision.sneak_stopped_x {
             state.velocity.x = 0.0;
         }
@@ -219,6 +225,11 @@ impl MovementSimulator for ParametricSimulator {
         }
         let start = state.velocity;
         let sensing = sensing::sense(parameters, state, world);
+        state.client_move = Some(ClientMove {
+            position: state.feet_from_eye(input.eye_position),
+            horizontal_collision: flags.horizontal_collision,
+            vertical_collision: flags.vertical_collision,
+        });
 
         let vector = input::move_vector(parameters, state, input);
         state.apply_flags(flags);

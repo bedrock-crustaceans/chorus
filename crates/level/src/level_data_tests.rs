@@ -19,6 +19,7 @@ fn sample() -> LevelData {
                 do_mob_spawning: false,
                 pvp: false,
                 show_coordinates: true,
+                show_tags: false,
                 do_weather_cycle: false,
                 natural_regeneration: false,
             },

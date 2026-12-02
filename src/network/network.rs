@@ -4,13 +4,13 @@ use crate::item::ItemTakenMessage;
 use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
 use crate::network::handler::PacketHandlers;
-use crate::network::handler::form::FormResponseMessage;
 use crate::network::handler::play::{PlayerConnectionMessage, PlayerInputMessage, QuitAnnounced};
 use crate::network::handler::resource::ResourcePackResponseMessage;
 use crate::network::session::state::SessionState;
 use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
 use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
+use crate::player::forms::FormResponseMessage;
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
 use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
@@ -47,6 +47,8 @@ impl Network {
             crate::player::combat::CombatPlugin,
             crate::player::hunger::HungerPlugin,
             crate::player::food::FoodPlugin,
+            crate::player::using::ItemUsePlugin,
+            crate::player::potion::PotionPlugin,
             crate::player::effect::EffectPlugin,
             crate::player::wear::WearPlugin,
         ))
@@ -79,10 +81,12 @@ impl Network {
         .add_message::<crate::player::PlayerTeleportMessage>()
         .add_message::<crate::player::PlayerImpulseMessage>()
         .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
-        .add_message::<crate::player::forms::FormRequestMessage>()
+        .add_message::<crate::player::forms::OpenFormMessage>()
         .add_message::<crate::player::item_use::ItemUseMessage>()
         .add_message::<LevelEventMessage>()
-        .add_message::<LevelSoundMessage>();
+        .add_message::<LevelSoundMessage>()
+        .add_message::<crate::world::presentation::PlaySoundMessage>()
+        .add_message::<crate::world::presentation::ParticleMessage>();
     }
 
     fn sample_bandwidth(mut tracker: ResMut<BandwidthTracker>, state: Res<ServerState>) {

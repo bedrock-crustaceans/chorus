@@ -22,7 +22,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::DamageSet;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
 use crate::player::wear::{ItemWearMessage, WearTarget};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player};
+use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
@@ -46,7 +46,6 @@ const AIR_DECAY: f32 = 0.225;
 const RESISTANCE_PER_HARDNESS: f32 = 5.0;
 const LIQUID_RESISTANCE: f32 = 100.0;
 const HEIGHT_OFFSET: f32 = 0.5;
-const PLAYER_HEIGHT: f32 = 1.8;
 const DAMAGE_SCALING_EPSILON: f32 = 1.0e-5;
 const SOUND_EXPLODE: &str = "explode";
 
@@ -391,12 +390,12 @@ pub fn explode(
                 continue;
             }
             if living && damage_scaling.abs() > DAMAGE_SCALING_EPSILON {
-                requests.write(DamageRequest {
-                    id: ids.allocate(),
+                requests.write(DamageRequest::new(
+                    ids.allocate(),
                     entity,
-                    amount: (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
-                    source: DamageSource::Generic,
-                });
+                    (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
+                    DamageSource::Generic,
+                ));
             }
             let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
             if resistance >= 1.0 {

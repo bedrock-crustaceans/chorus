@@ -146,6 +146,17 @@ impl Inventory {
         taken
     }
 
+    pub fn take_where(&mut self, mut taken: impl FnMut(&ItemStack) -> bool) -> Vec<ItemStack> {
+        let mut removed = Vec::new();
+        for slot in 0..self.slots.len() {
+            if !self.slots[slot].is_empty() && taken(&self.slots[slot]) {
+                removed.push(std::mem::replace(&mut self.slots[slot], ItemStack::air()));
+                self.stack_ids[slot] = 0;
+            }
+        }
+        removed
+    }
+
     pub fn swap(&mut self, from: usize, to: usize) -> bool {
         if from >= self.slots.len() || to >= self.slots.len() {
             return false;
@@ -252,6 +263,14 @@ impl PlayerInventory {
             .collect()
     }
 
+    pub fn take_death_drops(&mut self) -> Vec<ItemStack> {
+        let dropped = |stack: &ItemStack| !stack.data.as_ref().is_some_and(|data| data.keep_on_death);
+        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.cursor, &mut self.craft]
+            .into_iter()
+            .flat_map(|inventory| inventory.take_where(dropped))
+            .collect()
+    }
+
     pub fn held_slot(&self) -> u8 {
         self.held_slot
     }
@@ -337,5 +356,21 @@ mod tests {
             assert!((0..container.size()).all(|slot| container.stack_id(slot) == 0));
         }
         assert!(inventory.take_all().is_empty());
+    }
+
+    #[test]
+    fn items_kept_on_death_stay_in_their_slots() {
+        let mut inventory = PlayerInventory::new();
+        let mut kept = stack(1, 1);
+        kept.edit_data(|data| data.keep_on_death = true);
+        inventory.main_mut().set(3, kept.clone());
+        inventory.main_mut().set(4, stack(2, 8));
+        inventory.armor_mut().set(0, stack(3, 1));
+
+        let mut dropped = inventory.take_death_drops();
+        dropped.sort_by_key(|stack| stack.id);
+        assert_eq!(dropped, vec![stack(2, 8), stack(3, 1)]);
+        assert_eq!(inventory.main().get(3), Some(&kept));
+        assert!(inventory.armor().slots().iter().all(ItemStack::is_empty));
     }
 }

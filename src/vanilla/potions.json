@@ -1,0 +1,437 @@
+{
+  "potions": {
+    "0": {
+      "name": "water"
+    },
+    "1": {
+      "name": "mundane"
+    },
+    "2": {
+      "name": "long_mundane"
+    },
+    "3": {
+      "name": "thick"
+    },
+    "4": {
+      "name": "awkward"
+    },
+    "5": {
+      "name": "night_vision",
+      "effects": [
+        {
+          "effect": "night_vision",
+          "duration": 3600
+        }
+      ]
+    },
+    "6": {
+      "name": "long_night_vision",
+      "effects": [
+        {
+          "effect": "night_vision",
+          "duration": 9600
+        }
+      ]
+    },
+    "7": {
+      "name": "invisibility",
+      "effects": [
+        {
+          "effect": "invisibility",
+          "duration": 3600
+        }
+      ]
+    },
+    "8": {
+      "name": "long_invisibility",
+      "effects": [
+        {
+          "effect": "invisibility",
+          "duration": 9600
+        }
+      ]
+    },
+    "9": {
+      "name": "leaping",
+      "effects": [
+        {
+          "effect": "jump_boost",
+          "duration": 3600
+        }
+      ]
+    },
+    "10": {
+      "name": "long_leaping",
+      "effects": [
+        {
+          "effect": "jump_boost",
+          "duration": 9600
+        }
+      ]
+    },
+    "11": {
+      "name": "strong_leaping",
+      "effects": [
+        {
+          "effect": "jump_boost",
+          "amplifier": 1,
+          "duration": 1800
+        }
+      ]
+    },
+    "12": {
+      "name": "fire_resistance",
+      "effects": [
+        {
+          "effect": "fire_resistance",
+          "duration": 3600
+        }
+      ]
+    },
+    "13": {
+      "name": "long_fire_resistance",
+      "effects": [
+        {
+          "effect": "fire_resistance",
+          "duration": 9600
+        }
+      ]
+    },
+    "14": {
+      "name": "swiftness",
+      "effects": [
+        {
+          "effect": "speed",
+          "duration": 3600
+        }
+      ]
+    },
+    "15": {
+      "name": "long_swiftness",
+      "effects": [
+        {
+          "effect": "speed",
+          "duration": 9600
+        }
+      ]
+    },
+    "16": {
+      "name": "strong_swiftness",
+      "effects": [
+        {
+          "effect": "speed",
+          "amplifier": 1,
+          "duration": 1800
+        }
+      ]
+    },
+    "17": {
+      "name": "slowness",
+      "effects": [
+        {
+          "effect": "slowness",
+          "duration": 1800
+        }
+      ]
+    },
+    "18": {
+      "name": "long_slowness",
+      "effects": [
+        {
+          "effect": "slowness",
+          "duration": 4800
+        }
+      ]
+    },
+    "19": {
+      "name": "water_breathing",
+      "effects": [
+        {
+          "effect": "water_breathing",
+          "duration": 3600
+        }
+      ]
+    },
+    "20": {
+      "name": "long_water_breathing",
+      "effects": [
+        {
+          "effect": "water_breathing",
+          "duration": 9600
+        }
+      ]
+    },
+    "21": {
+      "name": "healing",
+      "effects": [
+        {
+          "effect": "instant_health"
+        }
+      ]
+    },
+    "22": {
+      "name": "strong_healing",
+      "effects": [
+        {
+          "effect": "instant_health",
+          "amplifier": 1
+        }
+      ]
+    },
+    "23": {
+      "name": "harming",
+      "effects": [
+        {
+          "effect": "instant_damage"
+        }
+      ]
+    },
+    "24": {
+      "name": "strong_harming",
+      "effects": [
+        {
+          "effect": "instant_damage",
+          "amplifier": 1
+        }
+      ]
+    },
+    "25": {
+      "name": "poison",
+      "effects": [
+        {
+          "effect": "poison",
+          "duration": 900
+        }
+      ]
+    },
+    "26": {
+      "name": "long_poison",
+      "effects": [
+        {
+          "effect": "poison",
+          "duration": 1800
+        }
+      ]
+    },
+    "27": {
+      "name": "strong_poison",
+      "effects": [
+        {
+          "effect": "poison",
+          "amplifier": 1,
+          "duration": 432
+        }
+      ]
+    },
+    "28": {
+      "name": "regeneration",
+      "effects": [
+        {
+          "effect": "regeneration",
+          "duration": 900
+        }
+      ]
+    },
+    "29": {
+      "name": "long_regeneration",
+      "effects": [
+        {
+          "effect": "regeneration",
+          "duration": 1800
+        }
+      ]
+    },
+    "30": {
+      "name": "strong_regeneration",
+      "effects": [
+        {
+          "effect": "regeneration",
+          "amplifier": 1,
+          "duration": 440
+        }
+      ]
+    },
+    "31": {
+      "name": "strength",
+      "effects": [
+        {
+          "effect": "strength",
+          "duration": 3600
+        }
+      ]
+    },
+    "32": {
+      "name": "long_strength",
+      "effects": [
+        {
+          "effect": "strength",
+          "duration": 9600
+        }
+      ]
+    },
+    "33": {
+      "name": "strong_strength",
+      "effects": [
+        {
+          "effect": "strength",
+          "amplifier": 1,
+          "duration": 1800
+        }
+      ]
+    },
+    "34": {
+      "name": "weakness",
+      "effects": [
+        {
+          "effect": "weakness",
+          "duration": 1800
+        }
+      ]
+    },
+    "35": {
+      "name": "long_weakness",
+      "effects": [
+        {
+          "effect": "weakness",
+          "duration": 4800
+        }
+      ]
+    },
+    "36": {
+      "name": "wither",
+      "effects": [
+        {
+          "effect": "wither",
+          "amplifier": 1,
+          "duration": 800
+        }
+      ]
+    },
+    "37": {
+      "name": "turtle_master",
+      "effects": [
+        {
+          "effect": "slowness",
+          "amplifier": 3,
+          "duration": 400
+        },
+        {
+          "effect": "resistance",
+          "amplifier": 2,
+          "duration": 400
+        }
+      ]
+    },
+    "38": {
+      "name": "long_turtle_master",
+      "effects": [
+        {
+          "effect": "slowness",
+          "amplifier": 3,
+          "duration": 800
+        },
+        {
+          "effect": "resistance",
+          "amplifier": 2,
+          "duration": 800
+        }
+      ]
+    },
+    "39": {
+      "name": "strong_turtle_master",
+      "effects": [
+        {
+          "effect": "slowness",
+          "amplifier": 5,
+          "duration": 400
+        },
+        {
+          "effect": "resistance",
+          "amplifier": 3,
+          "duration": 400
+        }
+      ]
+    },
+    "40": {
+      "name": "slow_falling",
+      "effects": [
+        {
+          "effect": "slow_falling",
+          "duration": 1800
+        }
+      ]
+    },
+    "41": {
+      "name": "long_slow_falling",
+      "effects": [
+        {
+          "effect": "slow_falling",
+          "duration": 4800
+        }
+      ]
+    },
+    "42": {
+      "name": "strong_slowness",
+      "effects": [
+        {
+          "effect": "slowness",
+          "amplifier": 3,
+          "duration": 400
+        }
+      ]
+    }
+  },
+  "colours": {
+    "speed": 8171462,
+    "slowness": 5926017,
+    "strength": 9643043,
+    "instant_health": 16262179,
+    "instant_damage": 4393481,
+    "jump_boost": 2293580,
+    "regeneration": 13458603,
+    "resistance": 10044730,
+    "fire_resistance": 14981690,
+    "water_breathing": 3035801,
+    "invisibility": 8356754,
+    "night_vision": 2039713,
+    "weakness": 4738376,
+    "poison": 5149489,
+    "wither": 3484199,
+    "levitation": 13565951,
+    "slow_falling": 16251104
+  },
+  "water_colour": 3694022,
+  "minimum_duration": 20,
+  "drinkable": {
+    "minecraft:potion": {
+      "ticks": 32,
+      "leaves": "minecraft:glass_bottle"
+    }
+  },
+  "shattering": {
+    "minecraft:splash_potion": {
+      "radius": 4.0,
+      "level_event": 2002,
+      "sound": "random.glass",
+      "sound_range": 32.0
+    },
+    "minecraft:lingering_potion": {
+      "radius": 4.0,
+      "level_event": 2002,
+      "sound": "random.glass",
+      "sound_range": 32.0,
+      "cloud": {
+        "actor": "minecraft:area_effect_cloud",
+        "radius": 3.0,
+        "duration": 600,
+        "wait": 10,
+        "interval": 10,
+        "reapply": 20,
+        "height": 1.5,
+        "instant_scale": 0.5,
+        "duration_divisor": 4,
+        "radius_update_interval": 20
+      }
+    }
+  }
+}

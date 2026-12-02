@@ -248,6 +248,15 @@ impl ActiveBlockEntities {
         Some(entry.state.to_nbt(&context(blocks, items, level, key, block_id)))
     }
 
+    pub fn remove_dimension(&mut self, dimension: i32) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|key, _| key.dimension != dimension);
+        self.edited.retain(|(key, _)| key.dimension != dimension);
+        self.pins.retain(|key| key.dimension != dimension);
+        self.cursors.remove(&dimension);
+        before - self.entries.len()
+    }
+
     pub fn is_pinned(&self, key: &BlockEntityKey) -> bool {
         self.pins.contains(key)
     }
@@ -750,6 +759,19 @@ mod tests {
         fixture.tick();
         assert!(fixture.store.is_empty());
         assert_eq!(fixture.stored_ticks(pinned), Some(3));
+    }
+
+    #[test]
+    fn removing_a_dimension_forgets_only_its_block_entities() {
+        let mut fixture = Fixture::new(Activation::Always, 100, None);
+        let position = IVec3::new(4, 10, 4);
+        fixture.place(position, 0);
+        fixture.track();
+        fixture.tick();
+        assert!(fixture.store.contains(&Fixture::key(position)));
+        assert_eq!(fixture.store.remove_dimension(1), 0);
+        assert_eq!(fixture.store.remove_dimension(0), 1);
+        assert!(fixture.store.is_empty());
     }
 
     #[test]

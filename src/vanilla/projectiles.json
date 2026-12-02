@@ -1,0 +1,70 @@
+{
+  "definitions": {
+    "minecraft:arrow": {
+      "gravity": 0.05,
+      "inertia": 0.99,
+      "liquid_inertia": 0.6,
+      "lifetime": 1200,
+      "stick_ticks": 20,
+      "damage": { "per_speed": 2.0, "min": 1.0, "max": 10.0 }
+    },
+    "minecraft:snowball": {
+      "gravity": 0.03,
+      "inertia": 0.99,
+      "liquid_inertia": 0.8,
+      "lifetime": 200
+    },
+    "minecraft:wind_charge_projectile": {
+      "gravity": 0.0,
+      "inertia": 0.99,
+      "liquid_inertia": 0.8,
+      "lifetime": 200,
+      "burst": {
+        "radius": 2.0,
+        "knockback": 0.2,
+        "lift": 0.6,
+        "level_event": 16467,
+        "sound": "wind_charge.burst",
+        "sound_range": 32.0
+      }
+    },
+    "minecraft:splash_potion": {
+      "gravity": 0.05,
+      "inertia": 0.99,
+      "liquid_inertia": 0.8,
+      "lifetime": 200
+    },
+    "minecraft:lingering_potion": {
+      "gravity": 0.05,
+      "inertia": 0.99,
+      "liquid_inertia": 0.8,
+      "lifetime": 200
+    }
+  },
+  "launchers": {
+    "minecraft:bow": {
+      "projectile": "minecraft:arrow",
+      "power": 3.5,
+      "draw": { "min_ticks": 3, "full_ticks": 20 },
+      "ammunition": "minecraft:arrow",
+      "offset": [0.0, -0.1, 0.0]
+    },
+    "minecraft:snowball": {
+      "projectile": "minecraft:snowball",
+      "power": 1.5,
+      "cooldown": 4
+    },
+    "minecraft:splash_potion": {
+      "projectile": "minecraft:splash_potion",
+      "power": 0.5,
+      "pitch_offset": -20.0,
+      "cooldown": 4
+    },
+    "minecraft:lingering_potion": {
+      "projectile": "minecraft:lingering_potion",
+      "power": 0.5,
+      "pitch_offset": -20.0,
+      "cooldown": 4
+    }
+  }
+}

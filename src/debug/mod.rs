@@ -2,7 +2,10 @@ pub mod command;
 pub mod hud;
 pub mod profile;
 
+use crate::Tick;
+use crate::player::forms::FormResponseMessage;
 use crate::registry::command_registry::CommandRegistry;
+use crate::schedule::GameSet;
 use bevy_app::{App, Plugin, Startup};
 use bevy_ecs::prelude::{IntoScheduleConfigs, ResMut};
 
@@ -12,7 +15,10 @@ pub struct DebugPlugin;
 
 impl Plugin for DebugPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(hud::DebugHudPlugin).add_systems(Startup, DebugPlugin::register_command.after(CommandRegistry::init));
+        app.add_plugins(hud::DebugHudPlugin)
+            .add_message::<FormResponseMessage>()
+            .add_systems(Startup, DebugPlugin::register_command.after(CommandRegistry::init))
+            .add_systems(Tick, command::log_debug_form_responses.in_set(GameSet::Chat));
     }
 }
 

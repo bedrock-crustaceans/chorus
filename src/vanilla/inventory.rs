@@ -534,7 +534,7 @@ fn stack_at(inventory: &PlayerInventory, open: Option<&Inventory>, address: Slot
     (container.get(address.slot).cloned().unwrap_or_else(ItemStack::air), container.stack_id(address.slot))
 }
 
-pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
+pub fn resync(session: &mut Session, inventory: &PlayerInventory) {
     for container in [ContainerID::INVENTORY, ContainerID::OFFHAND, ContainerID::ARMOR] {
         send_content(session, inventory, container);
     }
@@ -557,7 +557,7 @@ pub(crate) fn resync(session: &mut Session, inventory: &PlayerInventory) {
 }
 
 /// Tells the client what the crafting grid holds. The grid is part of the cursor's UI container.
-pub(crate) fn send_grid(session: &mut Session, inventory: &PlayerInventory, workbench: bool) {
+pub fn send_grid(session: &mut Session, inventory: &PlayerInventory, workbench: bool) {
     for slot in 0..GRID_SIZE {
         let in_small_grid = slot % recipe::GRID_WIDTH < recipe::SMALL_GRID_WIDTH && slot / recipe::GRID_WIDTH < recipe::SMALL_GRID_WIDTH;
         if !workbench && !in_small_grid {
@@ -597,7 +597,7 @@ pub fn send_worn_slots(mut reader: MessageReader<ItemWornMessage>, mut players: 
     }
 }
 
-pub(crate) fn send_slot(session: &mut Session, inventory: &PlayerInventory, container: ContainerID, slot: usize) {
+pub fn send_slot(session: &mut Session, inventory: &PlayerInventory, container: ContainerID, slot: usize) {
     let source = container_of(inventory, &container);
     let item = source.get(slot).cloned().unwrap_or_else(ItemStack::air);
     session.send(BedrockProtocol::InventorySlotPacket(
@@ -615,15 +615,15 @@ pub(crate) fn send_slot(session: &mut Session, inventory: &PlayerInventory, cont
     ));
 }
 
-pub(crate) fn send_content(session: &mut Session, inventory: &PlayerInventory, container: ContainerID) {
+pub fn send_content(session: &mut Session, inventory: &PlayerInventory, container: ContainerID) {
     send_inventory(session, container_of(inventory, &container), container, container_name(&container));
 }
 
-pub(crate) fn send_inventory(session: &mut Session, inventory: &Inventory, container: ContainerID, name: ContainerEnumName) {
+pub fn send_inventory(session: &mut Session, inventory: &Inventory, container: ContainerID, name: ContainerEnumName) {
     session.send(inventory_content_packet(inventory, container, name));
 }
 
-pub(crate) fn inventory_content_packet(inventory: &Inventory, container: ContainerID, name: ContainerEnumName) -> BedrockProtocol {
+pub fn inventory_content_packet(inventory: &Inventory, container: ContainerID, name: ContainerEnumName) -> BedrockProtocol {
     let slots = (0..inventory.size())
         .map(|slot| {
             let item = inventory.get(slot).cloned().unwrap_or_else(ItemStack::air);

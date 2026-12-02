@@ -285,12 +285,20 @@ pub fn seconds_to_ticks(seconds: i32) -> i32 {
     seconds.saturating_mul(TICKS_PER_SECOND)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstantEffect {
+    pub kind: EffectKind,
+    pub amplifier: u8,
+    pub scale: f32,
+    pub owner: Option<Entity>,
+}
+
 #[derive(Component, Default, Clone, Debug)]
 pub struct Effects {
     active: BTreeMap<EffectKind, ActiveEffect>,
     hidden: BTreeMap<EffectKind, Vec<ActiveEffect>>,
     changes: Vec<(EffectKind, EffectChange)>,
-    instants: Vec<(EffectKind, u8)>,
+    instants: Vec<InstantEffect>,
     movement_dirty: bool,
     health_dirty: bool,
 }
@@ -346,7 +354,7 @@ impl Effects {
 
     pub fn set(&mut self, kind: EffectKind, effect: ActiveEffect) {
         if kind.is_instant() {
-            self.instants.push((kind, effect.amplifier));
+            self.apply_instant(kind, effect.amplifier, 1.0, None);
             return;
         }
         if effect.remaining <= 0 {
@@ -357,6 +365,27 @@ impl Effects {
         self.changes.push((kind, change));
         self.movement_dirty |= kind.touches_movement();
         self.health_dirty |= kind.touches_health();
+    }
+
+    pub fn apply_instant(&mut self, kind: EffectKind, amplifier: u8, scale: f32, owner: Option<Entity>) {
+        if kind.is_instant() {
+            self.instants.push(InstantEffect { kind, amplifier, scale, owner });
+        }
+    }
+
+    pub fn refresh(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
+        if kind.is_instant() {
+            return false;
+        }
+        let fresh = self
+            .active
+            .get(&kind)
+            .is_some_and(|current| current.amplifier == effect.amplifier && current.remaining >= effect.remaining / 2);
+        if fresh {
+            return false;
+        }
+        self.set(kind, effect);
+        true
     }
 
     pub fn apply(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
@@ -528,7 +557,7 @@ impl Effects {
         std::mem::take(&mut self.changes)
     }
 
-    fn take_instants(&mut self) -> Vec<(EffectKind, u8)> {
+    fn take_instants(&mut self) -> Vec<InstantEffect> {
         std::mem::take(&mut self.instants)
     }
 
@@ -584,21 +613,17 @@ pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: 
             effects.instants.clear();
             continue;
         }
-        for (kind, amplifier) in effects.take_instants() {
-            match kind {
+        for instant in effects.take_instants() {
+            match instant.kind {
                 EffectKind::InstantHealth => {
                     if health.current() < health.max() {
-                        health.heal(instant_health_amount(amplifier));
+                        health.heal(instant_health_amount(instant.amplifier) * instant.scale);
                         healed.write(HealthChangedMessage { entity });
                     }
                 }
                 _ => {
-                    requests.write(DamageRequest {
-                        id: ids.allocate(),
-                        entity,
-                        amount: instant_damage_amount(amplifier),
-                        source: DamageSource::Magic,
-                    });
+                    let source = instant.owner.map_or(DamageSource::Magic, DamageSource::IndirectMagic);
+                    requests.write(DamageRequest::new(ids.allocate(), entity, instant_damage_amount(instant.amplifier) * instant.scale, source));
                 }
             }
         }
@@ -621,12 +646,7 @@ pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<
                 }
                 EffectTick::Hurt { source, lethal } => {
                     if lethal || health.current() > PERIODIC_DAMAGE {
-                        requests.write(DamageRequest {
-                            id: ids.allocate(),
-                            entity,
-                            amount: PERIODIC_DAMAGE,
-                            source,
-                        });
+                        requests.write(DamageRequest::new(ids.allocate(), entity, PERIODIC_DAMAGE, source));
                     }
                 }
                 EffectTick::Exhaust(amount) => {
@@ -772,12 +792,43 @@ mod tests {
     }
 
     #[test]
+    fn refresh_keeps_an_effect_with_more_than_half_its_duration_left() {
+        let mut effects = Effects::default();
+        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(0, 100)));
+        effects.take_changes();
+        assert!(!effects.refresh(EffectKind::Speed, ActiveEffect::new(0, 200)));
+        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(1, 100)));
+        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(1, 300)));
+        assert_eq!(effects.get(EffectKind::Speed).unwrap().remaining, 300);
+        assert!(!effects.refresh(EffectKind::InstantDamage, ActiveEffect::new(0, 1)));
+    }
+
+    #[test]
+    fn owned_instant_damage_is_indirect_magic_from_the_owner() {
+        let mut effects = Effects::default();
+        let owner = Entity::from_raw_u32(7).unwrap();
+        effects.apply_instant(EffectKind::InstantDamage, 0, 0.5, Some(owner));
+        let instant = effects.take_instants()[0];
+        assert_eq!(instant.owner, Some(owner));
+        assert_eq!(instant.owner.map_or(DamageSource::Magic, DamageSource::IndirectMagic), DamageSource::IndirectMagic(owner));
+        assert_eq!(instant.scale, 0.5);
+    }
+
+    #[test]
     fn instant_effects_are_queued_instead_of_stored() {
         let mut effects = Effects::default();
         effects.set(EffectKind::InstantHealth, ActiveEffect::new(1, 1));
         assert!(effects.is_empty());
         assert!(effects.take_changes().is_empty());
-        assert_eq!(effects.take_instants(), vec![(EffectKind::InstantHealth, 1)]);
+        assert_eq!(
+            effects.take_instants(),
+            vec![InstantEffect {
+                kind: EffectKind::InstantHealth,
+                amplifier: 1,
+                scale: 1.0,
+                owner: None,
+            }]
+        );
         assert_eq!(
             (instant_health_amount(0), instant_health_amount(1), instant_damage_amount(0), instant_damage_amount(2)),
             (4.0, 8.0, 6.0, 24.0)

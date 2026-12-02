@@ -194,7 +194,12 @@ pub struct HungerPlugin;
 
 impl Plugin for HungerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, ((reset_on_respawn, exert_from_activity, tick_hunger).chain().in_set(DamageSet::Request),));
+        app.add_systems(
+            Tick,
+            ((reset_on_respawn, (exert_from_activity, tick_hunger).run_if(crate::GameFeatures::hunger))
+                .chain()
+                .in_set(DamageSet::Request),),
+        );
     }
 }
 
@@ -256,12 +261,7 @@ pub fn tick_hunger(
                 }
             }
             HungerEffect::Starve => {
-                requests.write(DamageRequest {
-                    id: ids.allocate(),
-                    entity,
-                    amount: STARVE_DAMAGE,
-                    source: DamageSource::Starvation,
-                });
+                requests.write(DamageRequest::new(ids.allocate(), entity, STARVE_DAMAGE, DamageSource::Starvation));
             }
         }
     }

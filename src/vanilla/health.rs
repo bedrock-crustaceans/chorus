@@ -13,14 +13,16 @@ use bedrock::protocol::v662::enums::PlayerRespawnState;
 use bedrock::protocol::v662::packets::{DeathInfoPacket, RespawnPacket};
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
+use bedrock::protocol::v898::packets::AnimatePacketAction;
 use bedrock::protocol::v975::enums::ActorEvent;
+use bedrock::protocol::v2225::packets::AnimatePacket;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Entity, Has, Query, Without};
 
 const HEALTH_ATTRIBUTE: &str = "minecraft:health";
 const ABSORPTION_ATTRIBUTE: &str = "minecraft:absorption";
 
-pub(crate) fn health_attribute_packet(actor: &ActorId, health: &Health) -> BedrockProtocol {
+pub fn health_attribute_packet(actor: &ActorId, health: &Health) -> BedrockProtocol {
     BedrockProtocol::UpdateAttributesPacket(
         UpdateAttributesPacket {
             target_runtime_id: ActorRuntimeID(actor.runtime_id),
@@ -64,15 +66,34 @@ fn actor_event_packet(actor: &ActorId, event: ActorEvent) -> BedrockProtocol {
     )
 }
 
+const CRITICAL_HIT_PARTICLES: f32 = 55.0;
+
+pub fn critical_hit_packet(actor: &ActorId) -> BedrockProtocol {
+    BedrockProtocol::AnimatePacket(
+        AnimatePacket {
+            action: AnimatePacketAction::CriticalHit,
+            target_runtime_id: ActorRuntimeID(actor.runtime_id),
+            data: CRITICAL_HIT_PARTICLES,
+            swing_source: None,
+            hand: 0,
+        }
+        .into(),
+    )
+}
+
 type Hurting = (Entity, &'static mut Session, &'static ActorId, &'static DimensionId, &'static Health, Has<Dead>);
 
 pub fn send_damage_events(mut reader: MessageReader<DamageDealtMessage>, mut players: Query<Hurting>, mobs: Query<(&ActorId, &Viewers, Has<Dead>), Without<Session>>) {
     for dealt in reader.read() {
         if let Ok((victim, viewers, dead)) = mobs.get(dealt.entity) {
             let packet = actor_event_packet(victim, if dead { ActorEvent::Death } else { ActorEvent::Hurt });
+            let critical = dealt.critical.then(|| critical_hit_packet(victim));
             for (entity, mut session, ..) in &mut players {
                 if viewers.0.contains(&entity) && session.get_state() == SessionState::Play {
                     session.send(packet.clone());
+                    if let Some(critical) = &critical {
+                        session.send(critical.clone());
+                    }
                 }
             }
             continue;
@@ -82,6 +103,7 @@ pub fn send_damage_events(mut reader: MessageReader<DamageDealtMessage>, mut pla
         };
         let (victim, victim_dimension) = (*victim, victim_dimension.0);
         let event = if dead { ActorEvent::Death } else { ActorEvent::Hurt };
+        let critical = dealt.critical.then(|| critical_hit_packet(&victim));
 
         for (entity, mut session, actor, dimension, health, _) in &mut players {
             if session.get_state() != SessionState::Play {
@@ -92,6 +114,9 @@ pub fn send_damage_events(mut reader: MessageReader<DamageDealtMessage>, mut pla
             }
             if dimension.0 == victim_dimension {
                 session.send(actor_event_packet(&victim, event.clone()));
+                if let Some(critical) = &critical {
+                    session.send(critical.clone());
+                }
             }
         }
     }

@@ -15,6 +15,9 @@ pub mod fluid;
 pub mod furnace;
 pub mod interaction;
 pub mod jukebox;
+pub mod presentation;
+pub mod scoreboard;
+pub mod structure;
 pub mod tick_area;
 pub mod time;
 pub mod tnt;
@@ -38,7 +41,9 @@ impl Plugin for WorldPlugin {
             furnace::FurnacePlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
+            structure::StructurePlugin,
         ))
+        .init_resource::<scoreboard::Scoreboard>()
         .add_message::<block::BlockActionMessage>()
         .add_message::<block::BlockEffectMessage>()
         .add_message::<block::BlockEditRejected>()

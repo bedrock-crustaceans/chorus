@@ -1,3 +1,4 @@
+use crate::acceptance::{AcceptanceRequest, accept};
 use crate::parameters::CollisionParameters;
 use crate::world::CollisionWorld;
 use glam::{IVec3, Vec3};
@@ -222,6 +223,7 @@ pub struct MoveRequest {
     pub sneak_edge: bool,
     pub step_height: f32,
     pub depenetration: Vec3,
+    pub acceptance: Option<AcceptanceRequest>,
 }
 
 #[derive(Clone, Debug)]
@@ -239,6 +241,7 @@ pub struct Collision {
     pub sneak_stopped_z: bool,
     pub standing_on: Option<IVec3>,
     pub penetration: f32,
+    pub acceptance_budget: Option<f32>,
 }
 
 impl Collision {
@@ -261,6 +264,7 @@ impl Collision {
             sneak_stopped_z: false,
             standing_on: None,
             penetration: 0.0,
+            acceptance_budget: None,
         }
     }
 }
@@ -296,7 +300,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
         sneak_stopped_z = z.abs() <= f32::EPSILON;
     }
 
-    let requested = delta;
+    let mut requested = delta;
     let limit = request.depenetration;
     let sweep = shapes.move_yxz(before, requested, limit, epsilon);
     let (mut aabb, mut moved, penetration) = (sweep.aabb, sweep.moved, sweep.penetration);
@@ -316,6 +320,13 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
             moved = total;
             stepped = true;
         }
+    }
+
+    let mut acceptance_budget = None;
+    if let Some(acceptance) = &request.acceptance {
+        let accepted = accept(acceptance, &shapes, aabb, requested, moved, epsilon);
+        (aabb, requested, moved) = (accepted.aabb, accepted.requested, accepted.moved);
+        acceptance_budget = Some(accepted.budget);
     }
 
     let difference = (requested - moved).abs();
@@ -338,6 +349,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
         sneak_stopped_z,
         standing_on: if on_ground { shapes.standing_on(&aabb, epsilon) } else { None },
         penetration,
+        acceptance_budget,
     }
 }
 
@@ -428,6 +440,7 @@ mod tests {
                 sneak_edge,
                 step_height: parameters.body.step_height,
                 depenetration: Vec3::ZERO,
+                acceptance: None,
             },
         )
     }

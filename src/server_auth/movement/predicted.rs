@@ -69,7 +69,7 @@ impl MovementStrategy for PredictedMovement {
             movement.state.position = movement.state.feet_from_eye(destination);
             movement.state.velocity = Vec3::ZERO;
             movement.state.on_ground = false;
-            movement.correction.note_external();
+            movement.state.acceptance.pause();
             movement.queue.clear();
             transform.position = destination;
             return;

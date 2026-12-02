@@ -173,12 +173,7 @@ pub fn resolve_mob_attacks(
         if !living.contains(attack.attacker) || !living.contains(attack.target) {
             continue;
         }
-        requests.write(DamageRequest {
-            id: ids.allocate(),
-            entity: attack.target,
-            amount: attack.damage,
-            source: DamageSource::Mob(attack.attacker),
-        });
+        requests.write(DamageRequest::new(ids.allocate(), attack.target, attack.damage, DamageSource::Mob(attack.attacker)));
         swings.write(ActorSwingMessage { actor: attack.attacker });
     }
 }

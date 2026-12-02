@@ -510,12 +510,7 @@ pub fn burn_in_daylight(
         let in_water = probe(feet) == Cell::Water;
         let step = burn_step(burning.map(|burning| burning.0), sunlit, in_water);
         if step.damage {
-            requests.write(DamageRequest {
-                id: ids.allocate(),
-                entity,
-                amount: BURN_DAMAGE,
-                source: DamageSource::Fire,
-            });
+            requests.write(DamageRequest::new(ids.allocate(), entity, BURN_DAMAGE, DamageSource::Fire));
         }
         match step.remaining {
             Some(seconds) => {

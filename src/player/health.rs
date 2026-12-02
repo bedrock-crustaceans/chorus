@@ -19,9 +19,11 @@ use crate::server::ServerState;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
-use std::collections::HashSet;
+use bevy_ecs::system::SystemParam;
+use glam::Vec3;
+use std::collections::{HashMap, HashSet};
 
 pub const PLAYER_MAX_HEALTH: f32 = 20.0;
 pub const VOID_DAMAGE: f32 = 4.0;
@@ -84,6 +86,8 @@ pub enum DamageSource {
     Fire,
     Player(Entity),
     Mob(Entity),
+    Projectile(Option<Entity>),
+    IndirectMagic(Entity),
 }
 
 impl DamageSource {
@@ -96,7 +100,14 @@ impl DamageSource {
     }
 
     pub fn reduced_by_armor(self) -> bool {
-        matches!(self, Self::Player(_) | Self::Mob(_))
+        matches!(self, Self::Player(_) | Self::Mob(_) | Self::Projectile(_))
+    }
+
+    pub fn attacker(self) -> Option<Entity> {
+        match self {
+            Self::Player(attacker) | Self::Mob(attacker) | Self::IndirectMagic(attacker) | Self::Projectile(Some(attacker)) => Some(attacker),
+            _ => None,
+        }
     }
 
     pub fn is_fire(self) -> bool {
@@ -133,6 +144,9 @@ impl DamageSource {
             Self::Generic | Self::Kill => "death.attack.generic",
             Self::Player(_) => "death.attack.player",
             Self::Mob(_) => "death.attack.mob",
+            Self::Projectile(Some(_)) => "death.attack.arrow",
+            Self::Projectile(None) => "death.attack.generic",
+            Self::IndirectMagic(_) => "death.attack.indirectMagic",
         }
     }
 }
@@ -251,6 +265,8 @@ impl DamageIds {
 pub enum DamageSet {
     Request,
     Resolve,
+    Compute,
+    Review,
     Apply,
     Done,
 }
@@ -261,6 +277,31 @@ pub struct DamageRequest {
     pub entity: Entity,
     pub amount: f32,
     pub source: DamageSource,
+    pub critical: bool,
+    pub push: Option<Vec3>,
+}
+
+impl DamageRequest {
+    pub fn new(id: DamageId, entity: Entity, amount: f32, source: DamageSource) -> Self {
+        Self {
+            id,
+            entity,
+            amount,
+            source,
+            critical: false,
+            push: None,
+        }
+    }
+
+    pub fn critical(mut self, critical: bool) -> Self {
+        self.critical = critical;
+        self
+    }
+
+    pub fn pushed_along(mut self, direction: Vec3) -> Self {
+        self.push = Some(direction);
+        self
+    }
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -269,10 +310,53 @@ pub struct CancelDamage {
 }
 
 #[derive(Message, Clone, Debug)]
+pub struct DamageResolvedMessage {
+    pub id: DamageId,
+    pub entity: Entity,
+    pub source: DamageSource,
+    pub incoming: f32,
+    pub reduced: f32,
+    pub amount: f32,
+    pub lethal: bool,
+    pub critical: bool,
+    pub push: Option<Vec3>,
+}
+
+#[derive(Message, Clone, Debug)]
 pub struct DamageDealtMessage {
     pub entity: Entity,
     pub incoming: f32,
     pub amount: f32,
+    pub source: DamageSource,
+    pub critical: bool,
+    pub lethal: bool,
+    pub push: Option<Vec3>,
+}
+
+impl DamageDealtMessage {
+    pub fn new(entity: Entity, amount: f32, source: DamageSource) -> Self {
+        Self {
+            entity,
+            incoming: amount,
+            amount,
+            source,
+            critical: false,
+            lethal: false,
+            push: None,
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeathPolicy {
+    #[default]
+    Die,
+    Revive,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct EntityRevivedMessage {
+    pub entity: Entity,
     pub source: DamageSource,
 }
 
@@ -313,18 +397,26 @@ impl Plugin for HealthPlugin {
         app.init_resource::<DamageIds>()
             .add_message::<DamageRequest>()
             .add_message::<CancelDamage>()
+            .add_message::<DamageResolvedMessage>()
             .add_message::<DamageDealtMessage>()
+            .add_message::<EntityRevivedMessage>()
             .add_message::<PlayerDeathMessage>()
             .add_message::<RespawnRequestMessage>()
             .add_message::<HealthChangedMessage>()
             .add_message::<PlayerRespawnedMessage>()
             .add_message::<DeathAnnouncedMessage>()
             .add_message::<PlayerTeleportMessage>()
-            .configure_sets(Tick, (DamageSet::Request, DamageSet::Resolve, DamageSet::Apply, DamageSet::Done).chain().in_set(GameSet::Actors))
+            .configure_sets(
+                Tick,
+                (DamageSet::Request, DamageSet::Resolve, DamageSet::Compute, DamageSet::Review, DamageSet::Apply, DamageSet::Done)
+                    .chain()
+                    .in_set(GameSet::Actors),
+            )
             .add_systems(
                 Tick,
                 (
                     void_damage.in_set(DamageSet::Request),
+                    resolve_damage.in_set(DamageSet::Compute),
                     (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
                     (crate::actor::orb::spawn_mob_experience, crate::actor::item::spawn_mob_drops, remove_dead_mobs, announce_death)
                         .chain()
@@ -342,13 +434,19 @@ type Respawning = (
     &'static mut DimensionId,
     Option<&'static SpawnPoint>,
 );
+type Assessed = (
+    &'static Health,
+    &'static HurtTime,
+    Option<&'static Gamemode>,
+    Option<&'static Effects>,
+    Option<&'static PlayerInventory>,
+);
 type Victim = (
     &'static mut Health,
     &'static mut HurtTime,
     Option<&'static Gamemode>,
     Option<&'static PlayerIdentity>,
-    Option<&'static Effects>,
-    Option<&'static PlayerInventory>,
+    Option<&'static DeathPolicy>,
 );
 type DeadMob = (With<Dead>, Without<Player>, Without<Despawn>);
 
@@ -361,82 +459,158 @@ pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Pla
         if *gamemode == Gamemode::Spectator || !below_world(dimension.0, transform.position.y - PLAYER_EYE_HEIGHT) {
             continue;
         }
-        requests.write(DamageRequest {
-            id: ids.allocate(),
-            entity,
-            amount: VOID_DAMAGE,
-            source: DamageSource::Void,
-        });
+        requests.write(DamageRequest::new(ids.allocate(), entity, VOID_DAMAGE, DamageSource::Void));
     }
 }
 
-pub fn apply_damage(
-    state: Res<ServerState>,
-    items: Res<ItemRegistry>,
-    mut vetoes: MessageReader<CancelDamage>,
-    mut requests: MessageReader<DamageRequest>,
-    mut victims: Query<Victim, Without<Dead>>,
-    mut commands: Commands,
-    mut dealt_writer: MessageWriter<DamageDealtMessage>,
-    mut death_writer: MessageWriter<PlayerDeathMessage>,
-) {
-    let vetoed: HashSet<DamageId> = vetoes.read().map(|veto| veto.id).collect();
+pub fn reduced_damage(request: &DamageRequest, items: &ItemRegistry, effects: Option<&Effects>, inventory: Option<&PlayerInventory>) -> f32 {
+    let mut amount = request.amount;
+    if let Some(inventory) = inventory {
+        if request.source.reduced_by_armor() {
+            let (points, toughness) = armor_of(inventory, items);
+            amount = reduce_for_armor(amount, points, toughness);
+        }
+        amount = reduce_for_enchantments(amount, inventory.armor().slots(), request.source);
+    }
+    effects.map_or(amount, |effects| effects.reduce_damage(request.source, amount))
+}
 
+fn harmable(health: &Health, gamemode: Gamemode, source: DamageSource, amount: f32) -> bool {
+    let usable = source.ignores_hurt_time() || (amount.is_finite() && amount > 0.0);
+    !health.is_dead() && (!gamemode.invulnerable() || source.bypasses_invulnerability()) && usable
+}
+
+#[derive(SystemParam)]
+pub struct ResolveDamageParams<'w, 's> {
+    state: Res<'w, ServerState>,
+    items: Res<'w, ItemRegistry>,
+    vetoes: MessageReader<'w, 's, CancelDamage>,
+    requests: MessageReader<'w, 's, DamageRequest>,
+    victims: Query<'w, 's, Assessed, Without<Dead>>,
+    resolved: MessageWriter<'w, DamageResolvedMessage>,
+    projected: Local<'s, HashMap<Entity, (Health, HurtTime)>>,
+}
+
+pub fn resolve_damage(params: ResolveDamageParams) {
+    let ResolveDamageParams {
+        state,
+        items,
+        mut vetoes,
+        mut requests,
+        victims,
+        mut resolved,
+        mut projected,
+    } = params;
+    projected.clear();
+    let vetoed: HashSet<DamageId> = vetoes.read().map(|veto| veto.id).collect();
     for request in requests.read() {
         if vetoed.contains(&request.id) {
             continue;
         }
-        let Ok((mut health, mut hurt, gamemode, identity, effects, inventory)) = victims.get_mut(request.entity) else {
+        let Ok((health, hurt, gamemode, effects, inventory)) = victims.get(request.entity) else {
             continue;
         };
-        let mut amount = request.amount;
-        if let Some(inventory) = inventory {
-            if request.source.reduced_by_armor() {
-                let (points, toughness) = armor_of(inventory, &items);
-                amount = reduce_for_armor(amount, points, toughness);
-            }
-            amount = reduce_for_enchantments(amount, inventory.armor().slots(), request.source);
-        }
-        let amount = effects.map_or(amount, |effects| effects.reduce_damage(request.source, amount));
+        let reduced = reduced_damage(request, &items, effects, inventory);
         let gamemode = gamemode.copied().unwrap_or_default();
-        let usable = request.source.ignores_hurt_time() || (amount.is_finite() && amount > 0.0);
-        if health.is_dead() || (gamemode.invulnerable() && !request.source.bypasses_invulnerability()) || !usable {
+        let (health, hurt) = projected.entry(request.entity).or_insert((*health, *hurt));
+        if !harmable(health, gamemode, request.source, reduced) {
             continue;
         }
-        let Some(amount) = hurt.admit(request.source, amount, state.tick()) else {
+        let Some(amount) = hurt.admit(request.source, reduced, state.tick()) else {
             continue;
+        };
+        let lethal = matches!(health.apply(request.source, amount, gamemode), DamageOutcome::Killed { .. });
+        resolved.write(DamageResolvedMessage {
+            id: request.id,
+            entity: request.entity,
+            source: request.source,
+            incoming: request.amount,
+            reduced,
+            amount,
+            lethal,
+            critical: request.critical,
+            push: request.push,
+        });
+    }
+}
+
+#[derive(SystemParam)]
+pub struct ApplyDamageParams<'w, 's> {
+    state: Res<'w, ServerState>,
+    vetoes: MessageReader<'w, 's, CancelDamage>,
+    resolved: MessageReader<'w, 's, DamageResolvedMessage>,
+    victims: Query<'w, 's, Victim, Without<Dead>>,
+    commands: Commands<'w, 's>,
+    dealt: MessageWriter<'w, DamageDealtMessage>,
+    revived: MessageWriter<'w, EntityRevivedMessage>,
+    deaths: MessageWriter<'w, PlayerDeathMessage>,
+}
+
+pub fn apply_damage(params: ApplyDamageParams) {
+    let ApplyDamageParams {
+        state,
+        mut vetoes,
+        mut resolved,
+        mut victims,
+        mut commands,
+        mut dealt,
+        mut revived,
+        mut deaths,
+    } = params;
+    let vetoed: HashSet<DamageId> = vetoes.read().map(|veto| veto.id).collect();
+
+    for hit in resolved.read() {
+        if vetoed.contains(&hit.id) {
+            continue;
+        }
+        let Ok((mut health, mut hurt, gamemode, identity, policy)) = victims.get_mut(hit.entity) else {
+            continue;
+        };
+        let gamemode = gamemode.copied().unwrap_or_default();
+        if !harmable(&health, gamemode, hit.source, hit.reduced) {
+            continue;
+        }
+        let Some(amount) = hurt.admit(hit.source, hit.reduced, state.tick()) else {
+            continue;
+        };
+        let message = |amount: f32, lethal: bool| DamageDealtMessage {
+            entity: hit.entity,
+            incoming: hit.incoming,
+            amount,
+            source: hit.source,
+            critical: hit.critical,
+            lethal,
+            push: hit.push,
         };
 
-        match health.apply(request.source, amount, gamemode) {
+        match health.apply(hit.source, amount, gamemode) {
             DamageOutcome::Ignored => {}
-            DamageOutcome::Hurt { dealt } => {
-                dealt_writer.write(DamageDealtMessage {
-                    entity: request.entity,
-                    incoming: request.amount,
-                    amount: dealt,
-                    source: request.source,
+            DamageOutcome::Hurt { dealt: amount } => {
+                dealt.write(message(amount, false));
+            }
+            DamageOutcome::Killed { dealt: amount } if policy == Some(&DeathPolicy::Revive) => {
+                health.restore();
+                health.set_absorption(0.0);
+                dealt.write(message(amount, true));
+                revived.write(EntityRevivedMessage {
+                    entity: hit.entity,
+                    source: hit.source,
                 });
             }
-            DamageOutcome::Killed { dealt } => {
-                commands.entity(request.entity).insert(Dead);
-                dealt_writer.write(DamageDealtMessage {
-                    entity: request.entity,
-                    incoming: request.amount,
-                    amount: dealt,
-                    source: request.source,
-                });
+            DamageOutcome::Killed { dealt: amount } => {
+                commands.entity(hit.entity).insert(Dead);
+                dealt.write(message(amount, true));
                 if let Some(identity) = identity {
-                    death_writer.write(PlayerDeathMessage {
-                        entity: request.entity,
+                    deaths.write(PlayerDeathMessage {
+                        entity: hit.entity,
                         name: identity.name().to_string(),
-                        source: request.source,
+                        source: hit.source,
                     });
                 }
             }
         }
     }
 }
-
 pub fn handle_respawn(
     mut requests: MessageReader<RespawnRequestMessage>,
     mut players: Query<Respawning, With<Dead>>,
@@ -491,10 +665,14 @@ pub fn announce_death(
 ) {
     for death in reader.read() {
         let mut names = vec![death.name.clone()];
-        match death.source {
-            DamageSource::Player(attacker) => names.extend(identities.get(attacker).map(|identity| identity.name().to_string())),
-            DamageSource::Mob(attacker) => names.extend(kinds.get(attacker).map(|kind| mob_name(kind.0))),
-            _ => {}
+        if let Some(attacker) = death.source.attacker() {
+            names.extend(
+                identities
+                    .get(attacker)
+                    .map(|identity| identity.name().to_string())
+                    .ok()
+                    .or_else(|| kinds.get(attacker).ok().map(|kind| mob_name(kind.0))),
+            );
         }
         announced.write(DeathAnnouncedMessage {
             entity: death.entity,
@@ -523,7 +701,7 @@ mod tests {
 
     fn request(app: &mut App, entity: Entity, amount: f32, source: DamageSource) {
         let id = app.world_mut().resource_mut::<DamageIds>().allocate();
-        app.world_mut().write_message(DamageRequest { id, entity, amount, source });
+        app.world_mut().write_message(DamageRequest::new(id, entity, amount, source));
     }
 
     fn test_app() -> App {
@@ -655,5 +833,68 @@ mod tests {
         assert_eq!(app.world().resource::<Messages<DamageDealtMessage>>().len(), 2);
         assert_eq!(app.world().resource::<Messages<PlayerDeathMessage>>().len(), 1);
         assert_eq!(app.world().resource::<Messages<BroadcastMessage>>().len(), 1);
+    }
+
+    fn veto_reviewed_lethal(mut resolved: MessageReader<DamageResolvedMessage>, mut cancel: MessageWriter<CancelDamage>) {
+        for hit in resolved.read().filter(|hit| hit.lethal) {
+            cancel.write(CancelDamage { id: hit.id });
+        }
+    }
+
+    #[test]
+    fn resolved_damage_reports_the_final_amount_and_whether_it_kills() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        request(&mut app, player, 6.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        let resolved: Vec<_> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().collect();
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(resolved[0].amount, 6.0);
+        assert!(!resolved[0].lethal);
+
+        request(&mut app, player, 100.0, DamageSource::Kill);
+        app.world_mut().run_schedule(Tick);
+        let resolved: Vec<_> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().collect();
+        assert!(resolved[0].lethal);
+    }
+
+    #[test]
+    fn plugins_can_cancel_a_resolved_lethal_hit_in_the_review_set() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>().add_systems(Tick, veto_reviewed_lethal.in_set(DamageSet::Review));
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        request(&mut app, player, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(app.world().get::<Health>(player).unwrap().current(), PLAYER_MAX_HEALTH);
+        assert!(app.world().get::<Dead>(player).is_none());
+    }
+
+    #[test]
+    fn a_revive_policy_restores_health_instead_of_dying() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        app.world_mut().entity_mut(player).insert(DeathPolicy::Revive);
+        request(&mut app, player, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(app.world().get::<Health>(player).unwrap().current(), PLAYER_MAX_HEALTH);
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert_eq!(app.world().resource::<Messages<EntityRevivedMessage>>().len(), 1);
+        assert_eq!(app.world().resource::<Messages<PlayerDeathMessage>>().len(), 0);
+        let dealt: Vec<_> = app.world_mut().resource_mut::<Messages<DamageDealtMessage>>().drain().collect();
+        assert!(dealt[0].lethal);
+    }
+
+    #[test]
+    fn two_hits_in_one_tick_resolve_against_the_projected_hurt_window() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        request(&mut app, player, 4.0, DamageSource::Generic);
+        request(&mut app, player, 3.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(app.world().resource::<Messages<DamageResolvedMessage>>().len(), 1);
+        assert_eq!(app.world().get::<Health>(player).unwrap().current(), 16.0);
     }
 }

@@ -2,7 +2,6 @@ use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
 use crate::level::world_state::{RuleError, WorldState};
 use crate::values;
-use crate::world::announce::{broadcast, game_rules_changed};
 use chorus_core::permission::PermissionLevel;
 
 const GAME_RULES: CommandEnum = CommandEnum::new(
@@ -14,6 +13,7 @@ const GAME_RULES: CommandEnum = CommandEnum::new(
         "domobspawning",
         "pvp",
         "showcoordinates",
+        "showtags",
         "doweathercycle",
         "naturalregeneration"
     ],
@@ -34,15 +34,11 @@ pub const GAMERULE_COMMAND: CommandDefinition = CommandDefinition::new("gamerule
         return Ok(());
     };
 
-    let previous = context.resource::<WorldState>().rule(&rule);
     let value = context.world_mut().resource_mut::<WorldState>().set_rule(&rule, &raw).map_err(|error| match error {
         RuleError::Unknown => format!("Invalid game rule \"{rule}\"."),
         RuleError::ExpectedBool => format!("The game rule \"{rule}\" needs true or false."),
         RuleError::ExpectedInt => format!("The game rule \"{rule}\" needs a whole number of 0 or more."),
     })?;
-    if previous != Some(value) {
-        broadcast(context.world_mut(), game_rules_changed(&[(&rule, value)]));
-    }
     context.reply_translated(
         "commands.gamerule.success",
         vec![rule.clone(), value.to_string()],

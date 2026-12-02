@@ -12,13 +12,18 @@ pub mod gamemode;
 pub mod health;
 pub mod hud;
 pub mod hunger;
+pub mod input_lock;
 pub mod interaction;
 pub mod inventory;
 pub mod item_use;
 pub mod movement;
 pub mod player;
+pub mod potion;
+pub mod presentation;
+pub mod projectile;
 pub mod properties;
 pub mod riding;
+pub mod scoreboard;
 pub mod skin;
 pub mod transfer;
 pub mod window;
@@ -42,6 +47,8 @@ pub struct VanillaProtocolPlugin;
 impl Plugin for VanillaProtocolPlugin {
     fn build(&self, app: &mut App) {
         Scheduler::register::<ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
+        app.insert_resource(projectile::vanilla_projectiles());
+        app.insert_resource(potion::vanilla_potions());
         app.add_systems(
             Tick,
             (
@@ -60,6 +67,8 @@ impl Plugin for VanillaProtocolPlugin {
                 actor::send_actor_hidden,
                 actor::send_player_spawns,
                 actor::send_actor_spawns.after(crate::actor::kind::sync_summon_enum),
+                projectile::send_projectile_spawns,
+                potion::send_cloud_spawns,
                 actor::send_item_taken,
                 actor::send_item_stack_sizes,
             )
@@ -112,6 +121,7 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, (chat::broadcast_chat, chat::send_player_text, chat::send_player_translated).in_set(ChatSet::Done))
         .add_systems(Tick, chat::broadcast_message.in_set(ChatSet::Done).after(crate::chat::announce_join_quit))
         .add_systems(Startup, register_commands.after(CommandRegistry::init))
+        .add_systems(Startup, item_use::register_use_rules.after(crate::registry::item_registry::ItemRegistry::init))
         .insert_resource(ChunkPipeline::new(chunks::build_payload))
         .add_observer(chunks::track_world_state)
         .add_systems(Tick, blob_cache::handle_cache_status.in_set(GameSet::Connection))
@@ -122,9 +132,14 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, item_use::decode_item_use.in_set(GameSet::Input).before(crate::command::dispatch::CommandSet::Request))
         .add_systems(Tick, (player::send_teleports, player::send_form_requests))
         .add_systems(Tick, player::send_impulses.in_set(GameSet::Broadcast))
+        .add_systems(Tick, (presentation::send_sounds, presentation::send_particles, potion::send_cloud_radius).in_set(GameSet::Broadcast))
+        .add_systems(Tick, crate::world::announce::broadcast_rule_changes.in_set(GameSet::Broadcast))
         .add_systems(Tick, riding::decode_stop_riding.in_set(GameSet::Input))
+        .add_message::<skin::PlayerSkinChangedMessage>()
+        .add_systems(Tick, skin::handle_skin_changes.in_set(GameSet::Input))
         .add_systems(Tick, riding::send_links.in_set(GameSet::Broadcast))
-        .add_systems(Tick, (gamemode::sync_gamemode, gamemode::sync_fly_speed).in_set(GameSet::Actors))
+        .add_systems(Tick, scoreboard::sync_scoreboard.in_set(GameSet::Broadcast))
+        .add_systems(Tick, (gamemode::sync_gamemode, gamemode::sync_fly_speed, input_lock::sync_input_locks).in_set(GameSet::Actors))
         .add_systems(Tick, movement::apply_equipment.in_set(GameSet::Actors).before(MovementSet::Simulate))
         .add_systems(Tick, interaction::decode_attack_requests.in_set(InteractionSet::Decode))
         .add_systems(Tick, (movement::send_corrections, movement::send_resyncs).in_set(MovementSet::Encode).run_if(movement_enabled))

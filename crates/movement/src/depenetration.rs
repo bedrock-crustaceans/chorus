@@ -153,6 +153,7 @@ mod tests {
                     sneak_edge: false,
                     step_height: 0.0,
                     depenetration,
+                    acceptance: None,
                 },
             )
         };

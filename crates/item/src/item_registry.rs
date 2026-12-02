@@ -74,6 +74,27 @@ pub struct ItemDefinition {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ItemThrowable {
+    pub launch_power_scale: f32,
+    pub max_launch_power: f32,
+    pub min_draw_duration: f32,
+    pub max_draw_duration: f32,
+    pub scale_power_by_draw_duration: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemProjectile {
+    pub entity: String,
+    pub minimum_critical_power: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemCooldown {
+    pub category: String,
+    pub duration: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemFood {
     pub nutrition: f32,
     pub saturation: f32,
@@ -458,6 +479,45 @@ impl ItemRegistry {
         }
     }
 
+    pub fn component(&self, runtime_id: i16, name: &str) -> Option<&nbtx::Compound> {
+        let nbtx::Value::Compound(components) = self.components.get(self.identifier(runtime_id)?)? else {
+            return None;
+        };
+        match components.get(name.as_bytes())? {
+            nbtx::Value::Compound(component) => Some(component),
+            _ => None,
+        }
+    }
+
+    pub fn throwable(&self, runtime_id: i16) -> Option<ItemThrowable> {
+        let throwable = self.component(runtime_id, "minecraft:throwable")?;
+        Some(ItemThrowable {
+            launch_power_scale: nbt_number(throwable, "launch_power_scale").unwrap_or(1.0),
+            max_launch_power: nbt_number(throwable, "max_launch_power").unwrap_or(1.0),
+            min_draw_duration: nbt_number(throwable, "min_draw_duration").unwrap_or(0.0),
+            max_draw_duration: nbt_number(throwable, "max_draw_duration").unwrap_or(0.0),
+            scale_power_by_draw_duration: nbt_number(throwable, "scale_power_by_draw_duration").is_some_and(|value| value != 0.0),
+        })
+    }
+
+    pub fn projectile(&self, runtime_id: i16) -> Option<ItemProjectile> {
+        let projectile = self.component(runtime_id, "minecraft:projectile")?;
+        let entity = nbt_string(projectile, "projectile_entity")?;
+        let entity = entity.split('<').next().unwrap_or_default();
+        Some(ItemProjectile {
+            entity: namespaced(entity),
+            minimum_critical_power: nbt_number(projectile, "minimum_critical_power").unwrap_or(0.0),
+        })
+    }
+
+    pub fn cooldown(&self, runtime_id: i16) -> Option<ItemCooldown> {
+        let cooldown = self.component(runtime_id, "minecraft:cooldown")?;
+        Some(ItemCooldown {
+            category: nbt_string(cooldown, "category").unwrap_or_default(),
+            duration: nbt_number(cooldown, "duration")?,
+        })
+    }
+
     pub fn food(&self, runtime_id: i16) -> Option<ItemFood> {
         let identifier = self.identifier(runtime_id)?;
         let nbtx::Value::Compound(components) = self.components.get(identifier)? else {
@@ -575,6 +635,23 @@ mod tests {
         registry.load_armor();
         registry.load_durability();
         registry
+    }
+
+    #[test]
+    fn wind_charges_read_their_launch_components() {
+        let registry = registry();
+        let id = registry.get("minecraft:wind_charge").unwrap();
+        let throwable = registry.throwable(id).unwrap();
+        assert_eq!((throwable.launch_power_scale, throwable.max_launch_power, throwable.scale_power_by_draw_duration), (1.5, 1.5, false));
+        assert_eq!(registry.projectile(id).unwrap().entity, "minecraft:wind_charge_projectile");
+        assert_eq!(
+            registry.cooldown(id).unwrap(),
+            ItemCooldown {
+                category: "wind_charge".into(),
+                duration: 0.5
+            }
+        );
+        assert_eq!(registry.throwable(registry.get("minecraft:stone").unwrap()), None);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::level::world_state::{Difficulty, RuleValue};
+use crate::level::world_state::{Difficulty, RuleValue, WorldState};
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -7,6 +7,8 @@ use bedrock::protocol::v662::enums::{Difficulty as NetworkDifficulty, SpawnPosit
 use bedrock::protocol::v662::packets::{GameRulesChangedPacket, SetDefaultGameTypePacket, SetDifficultyPacket, SetSpawnPositionPacket};
 use bedrock::protocol::v844::types::{GameRuleChanged, GameRulesChangedPacketData, Type};
 use bedrock::protocol::v944::types::NetworkBlockPosition;
+use bevy_ecs::change_detection::DetectChanges;
+use bevy_ecs::prelude::{Local, Query, Res};
 use bevy_ecs::world::World;
 use glam::IVec3;
 
@@ -47,6 +49,28 @@ pub fn game_rules_changed(rules: &[(&str, RuleValue)]) -> BedrockProtocol {
     )
 }
 
+pub fn changed_rules(before: &[(&'static str, RuleValue)], after: &[(&'static str, RuleValue)]) -> Vec<(&'static str, RuleValue)> {
+    after.iter().filter(|rule| !before.contains(rule)).copied().collect()
+}
+
+pub fn broadcast_rule_changes(state: Res<WorldState>, mut known: Local<Option<Vec<(&'static str, RuleValue)>>>, mut sessions: Query<&mut Session>) {
+    if !state.is_changed() && known.is_some() {
+        return;
+    }
+    let rules = state.rule_list();
+    let changed = known.as_deref().map_or_else(Vec::new, |before| changed_rules(before, &rules));
+    *known = Some(rules);
+    if changed.is_empty() {
+        return;
+    }
+    let packet = game_rules_changed(&changed);
+    for mut session in &mut sessions {
+        if session.get_state() == SessionState::Play {
+            session.send(packet.clone());
+        }
+    }
+}
+
 pub fn difficulty_changed(difficulty: Difficulty) -> BedrockProtocol {
     BedrockProtocol::SetDifficultyPacket(SetDifficultyPacket { difficulty: difficulty.id() as u32 }.into())
 }
@@ -83,4 +107,18 @@ pub fn world_spawn_changed(position: IVec3, dimension: i32) -> BedrockProtocol {
 
 pub fn player_spawn_changed(position: IVec3, dimension: i32) -> BedrockProtocol {
     spawn_position(SpawnPositionType::PlayerRespawn, position, dimension)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_rules_that_changed_are_announced() {
+        let mut state = WorldState::default();
+        let before = state.rule_list();
+        state.rules.show_tags = false;
+        assert_eq!(changed_rules(&before, &state.rule_list()), vec![("showtags", RuleValue::Bool(false))]);
+        assert!(changed_rules(&before, &before).is_empty());
+    }
 }

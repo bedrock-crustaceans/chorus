@@ -263,7 +263,7 @@ pub fn drop_inventory_on_death(
         }
 
         let position = transform.position - Vec3::new(0.0, THROW_BELOW_EYES, 0.0);
-        for stack in inventory.take_all() {
+        for stack in inventory.take_death_drops() {
             spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack), position, scatter_velocity(), view.dimension);
         }
 

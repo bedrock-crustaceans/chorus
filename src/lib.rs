@@ -205,6 +205,38 @@ pub struct ChorusPlugin {
     pub schedule_driver: bool,
     pub console: bool,
     pub redstone: bool,
+    pub features: GameFeatures,
+}
+
+#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameFeatures {
+    pub combat: bool,
+    pub hunger: bool,
+    pub mob_spawning: bool,
+}
+
+impl Default for GameFeatures {
+    fn default() -> Self {
+        Self {
+            combat: true,
+            hunger: true,
+            mob_spawning: true,
+        }
+    }
+}
+
+impl GameFeatures {
+    pub fn combat(features: Option<bevy_ecs::prelude::Res<Self>>) -> bool {
+        features.is_none_or(|features| features.combat)
+    }
+
+    pub fn hunger(features: Option<bevy_ecs::prelude::Res<Self>>) -> bool {
+        features.is_none_or(|features| features.hunger)
+    }
+
+    pub fn mob_spawning(features: Option<bevy_ecs::prelude::Res<Self>>) -> bool {
+        features.is_none_or(|features| features.mob_spawning)
+    }
 }
 
 impl Default for ChorusPlugin {
@@ -214,6 +246,7 @@ impl Default for ChorusPlugin {
             schedule_driver: true,
             console: true,
             redstone: true,
+            features: GameFeatures::default(),
         }
     }
 }
@@ -237,6 +270,11 @@ impl ChorusPlugin {
 
     pub fn without_redstone(mut self) -> Self {
         self.redstone = false;
+        self
+    }
+
+    pub fn with_features(mut self, features: GameFeatures) -> Self {
+        self.features = features;
         self
     }
 }
@@ -300,6 +338,7 @@ impl Plugin for ChorusPlugin {
 
         app.add_systems(PreStartup, setup_logger).add_plugins(Server);
 
+        app.insert_resource(self.features);
         if self.redstone {
             app.add_plugins(redstone::RedstonePlugin);
         }

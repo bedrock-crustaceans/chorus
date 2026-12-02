@@ -64,7 +64,7 @@ pub struct AuthoritativeMovement {
 impl AuthoritativeMovement {
     pub fn set_knockback(&mut self, velocity: Vec3) {
         self.state.knockback = Some(velocity);
-        self.correction.note_external();
+        self.state.acceptance.pause();
     }
 }
 

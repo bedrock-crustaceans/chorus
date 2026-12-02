@@ -61,6 +61,7 @@ pub struct GameRules {
     pub do_mob_spawning: bool,
     pub pvp: bool,
     pub show_coordinates: bool,
+    pub show_tags: bool,
     pub do_weather_cycle: bool,
     pub natural_regeneration: bool,
 }
@@ -73,19 +74,21 @@ impl Default for GameRules {
             do_mob_spawning: true,
             pvp: true,
             show_coordinates: false,
+            show_tags: true,
             do_weather_cycle: true,
             natural_regeneration: true,
         }
     }
 }
 
-pub const RULE_NAMES: [&str; 8] = [
+pub const RULE_NAMES: [&str; 9] = [
     "dodaylightcycle",
     "randomtickspeed",
     "keepinventory",
     "domobspawning",
     "pvp",
     "showcoordinates",
+    "showtags",
     "doweathercycle",
     "naturalregeneration",
 ];
@@ -266,6 +269,7 @@ impl WorldState {
             "domobspawning" => RuleValue::Bool(self.rules.do_mob_spawning),
             "pvp" => RuleValue::Bool(self.rules.pvp),
             "showcoordinates" => RuleValue::Bool(self.rules.show_coordinates),
+            "showtags" => RuleValue::Bool(self.rules.show_tags),
             "doweathercycle" => RuleValue::Bool(self.rules.do_weather_cycle),
             "naturalregeneration" => RuleValue::Bool(self.rules.natural_regeneration),
             _ => return None,
@@ -284,6 +288,7 @@ impl WorldState {
             "domobspawning" => self.rules.do_mob_spawning = parse_bool(raw)?,
             "pvp" => self.rules.pvp = parse_bool(raw)?,
             "showcoordinates" => self.rules.show_coordinates = parse_bool(raw)?,
+            "showtags" => self.rules.show_tags = parse_bool(raw)?,
             "doweathercycle" => self.rules.do_weather_cycle = parse_bool(raw)?,
             "naturalregeneration" => self.rules.natural_regeneration = parse_bool(raw)?,
             _ => return Err(RuleError::Unknown),

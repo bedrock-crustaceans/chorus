@@ -9,6 +9,7 @@ pub mod enchantment {
     pub const EFFICIENCY: u16 = 15;
     pub const SILK_TOUCH: u16 = 16;
     pub const UNBREAKING: u16 = 17;
+    pub const QUICK_CHARGE: u16 = 35;
     pub const SOUL_SPEED: u16 = 36;
 }
 
@@ -20,11 +21,51 @@ const DISPLAY: &str = "display";
 const NAME: &str = "Name";
 const LORE: &str = "Lore";
 const REPAIR_COST: &str = "RepairCost";
+const CAN_PLACE_ON: &str = "CanPlaceOn";
+const CAN_DESTROY: &str = "CanDestroy";
+const ITEM_LOCK: &str = "minecraft:item_lock";
+const KEEP_ON_DEATH: &str = "minecraft:keep_on_death";
+const UNBREAKABLE: &str = "Unbreakable";
 
-const KNOWN_KEYS: [&str; 4] = [DAMAGE, ENCHANTMENTS, DISPLAY, REPAIR_COST];
+const KNOWN_KEYS: [&str; 9] = [DAMAGE, ENCHANTMENTS, DISPLAY, REPAIR_COST, CAN_PLACE_ON, CAN_DESTROY, ITEM_LOCK, KEEP_ON_DEATH, UNBREAKABLE];
 
 const USER_DATA_WITH_NBT: [u8; 3] = [0xFF, 0xFF, 1];
-const USER_DATA_LISTS: [u8; 8] = [0; 8];
+const USER_DATA_WITHOUT_NBT: [u8; 2] = [0, 0];
+const MAX_NAME_LENGTH: usize = 0x7fff;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ItemLock {
+    #[default]
+    None,
+    InSlot,
+    InInventory,
+}
+
+impl ItemLock {
+    pub fn byte(self) -> i8 {
+        match self {
+            Self::None => 0,
+            Self::InSlot => 1,
+            Self::InInventory => 2,
+        }
+    }
+
+    pub fn from_byte(byte: i32) -> Self {
+        match byte {
+            1 => Self::InSlot,
+            2 => Self::InInventory,
+            _ => Self::None,
+        }
+    }
+
+    pub fn allows_drop(self) -> bool {
+        self == Self::None
+    }
+
+    pub fn allows_moving_slots(self) -> bool {
+        self != Self::InSlot
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemData {
@@ -33,12 +74,65 @@ pub struct ItemData {
     pub custom_name: Option<String>,
     pub lore: Vec<String>,
     pub repair_cost: i32,
+    pub can_place_on: Vec<String>,
+    pub can_destroy: Vec<String>,
+    pub lock: ItemLock,
+    pub keep_on_death: bool,
+    pub unbreakable: bool,
     pub extra: Option<Value>,
 }
 
 impl ItemData {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.custom_name = Some(name.into());
+        self
+    }
+
+    pub fn with_lore<S: Into<String>>(mut self, lines: impl IntoIterator<Item = S>) -> Self {
+        self.lore.extend(lines.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn enchanted(mut self, id: u16, level: u16) -> Self {
+        self.enchant(id, level);
+        self
+    }
+
+    pub fn placeable_on<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> Self {
+        self.can_place_on.extend(blocks.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn destroys<S: Into<String>>(mut self, blocks: impl IntoIterator<Item = S>) -> Self {
+        self.can_destroy.extend(blocks.into_iter().map(Into::into));
+        self
+    }
+
+    pub fn locked(mut self, lock: ItemLock) -> Self {
+        self.lock = lock;
+        self
+    }
+
+    pub fn kept_on_death(mut self, keep: bool) -> Self {
+        self.keep_on_death = keep;
+        self
+    }
+
+    pub fn made_unbreakable(mut self, unbreakable: bool) -> Self {
+        self.unbreakable = unbreakable;
+        self
+    }
+
+    pub fn may_place_on(&self, block: &str) -> bool {
+        self.can_place_on.iter().any(|name| name == block)
+    }
+
+    pub fn may_destroy(&self, block: &str) -> bool {
+        self.can_destroy.iter().any(|name| name == block)
     }
 
     pub fn enchantment_level(&self, id: u16) -> u16 {
@@ -53,6 +147,17 @@ impl ItemData {
     }
 
     pub fn to_tag(&self) -> Compound {
+        let mut tag = self.to_wire_tag();
+        if !self.can_place_on.is_empty() {
+            tag.insert(CAN_PLACE_ON.into(), string_list(&self.can_place_on));
+        }
+        if !self.can_destroy.is_empty() {
+            tag.insert(CAN_DESTROY.into(), string_list(&self.can_destroy));
+        }
+        tag
+    }
+
+    fn to_wire_tag(&self) -> Compound {
         let mut tag = match &self.extra {
             Some(Value::Compound(extra)) => extra.clone(),
             _ => Compound::new(),
@@ -87,6 +192,15 @@ impl ItemData {
             }
             tag.insert(DISPLAY.into(), Value::Compound(display));
         }
+        if self.lock != ItemLock::None {
+            tag.insert(ITEM_LOCK.into(), Value::Byte(self.lock.byte()));
+        }
+        if self.keep_on_death {
+            tag.insert(KEEP_ON_DEATH.into(), Value::Byte(1));
+        }
+        if self.unbreakable {
+            tag.insert(UNBREAKABLE.into(), Value::Byte(1));
+        }
         tag
     }
 
@@ -94,6 +208,11 @@ impl ItemData {
         let mut data = Self {
             damage: read_number(tag.get(DAMAGE.as_bytes())).unwrap_or(0),
             repair_cost: read_number(tag.get(REPAIR_COST.as_bytes())).unwrap_or(0),
+            can_place_on: read_strings(tag.get(CAN_PLACE_ON.as_bytes())),
+            can_destroy: read_strings(tag.get(CAN_DESTROY.as_bytes())),
+            lock: ItemLock::from_byte(read_number(tag.get(ITEM_LOCK.as_bytes())).unwrap_or(0)),
+            keep_on_death: read_number(tag.get(KEEP_ON_DEATH.as_bytes())).is_some_and(|value| value != 0),
+            unbreakable: read_number(tag.get(UNBREAKABLE.as_bytes())).is_some_and(|value| value != 0),
             ..Self::default()
         };
 
@@ -131,18 +250,36 @@ impl ItemData {
     }
 
     pub fn to_user_data(&self) -> Vec<u8> {
-        let mut buffer = USER_DATA_WITH_NBT.to_vec();
-        buffer.extend(nbtx::to_le_bytes(&Value::Compound(self.to_tag())).unwrap_or_default());
-        buffer.extend(USER_DATA_LISTS);
+        let tag = self.to_wire_tag();
+        let mut buffer = if tag.is_empty() {
+            USER_DATA_WITHOUT_NBT.to_vec()
+        } else {
+            let mut buffer = USER_DATA_WITH_NBT.to_vec();
+            buffer.extend(nbtx::to_le_bytes(&Value::Compound(tag)).unwrap_or_default());
+            buffer
+        };
+        write_names(&mut buffer, &self.can_place_on);
+        write_names(&mut buffer, &self.can_destroy);
         buffer
     }
 
     pub fn from_user_data(buffer: &[u8]) -> Option<Self> {
-        let rest = buffer.strip_prefix(&USER_DATA_WITH_NBT)?;
-        let Value::Compound(tag) = nbtx::from_le_bytes::<Value>(&mut &*rest).ok()? else {
-            return None;
+        let (mut data, mut rest) = match buffer.strip_prefix(&USER_DATA_WITH_NBT) {
+            Some(mut rest) => {
+                let Value::Compound(tag) = nbtx::from_le_bytes::<Value>(&mut rest).ok()? else {
+                    return None;
+                };
+                (Self::from_tag(&tag), rest)
+            }
+            None => (Self::default(), buffer.strip_prefix(&USER_DATA_WITHOUT_NBT)?),
         };
-        Some(Self::from_tag(&tag)).filter(|data| !data.is_empty())
+        if let Some(names) = read_names(&mut rest) {
+            data.can_place_on = names;
+        }
+        if let Some(names) = read_names(&mut rest) {
+            data.can_destroy = names;
+        }
+        Some(data).filter(|data| !data.is_empty())
     }
 }
 
@@ -155,6 +292,41 @@ fn read_number(value: Option<&Value>) -> Option<i32> {
     }
 }
 
+fn string_list(names: &[String]) -> Value {
+    Value::List(ValueList::String(names.iter().map(|name| name.as_str().into()).collect()))
+}
+
+fn read_strings(value: Option<&Value>) -> Vec<String> {
+    match value {
+        Some(Value::List(ValueList::String(names))) => names.iter().map(|name| name.to_string()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn write_names(buffer: &mut Vec<u8>, names: &[String]) {
+    buffer.extend((names.len() as i32).to_le_bytes());
+    for name in names {
+        let bytes = &name.as_bytes()[..name.len().min(MAX_NAME_LENGTH)];
+        buffer.extend((bytes.len() as u16).to_le_bytes());
+        buffer.extend(bytes);
+    }
+}
+
+fn read_names(rest: &mut &[u8]) -> Option<Vec<String>> {
+    let (count, mut cursor) = rest.split_first_chunk::<4>()?;
+    let count = usize::try_from(i32::from_le_bytes(*count)).ok()?;
+    let mut names = Vec::with_capacity(count.min(cursor.len() / 2));
+    for _ in 0..count {
+        let (length, after) = cursor.split_first_chunk::<2>()?;
+        let length = usize::from(u16::from_le_bytes(*length)) & MAX_NAME_LENGTH;
+        let name = after.get(..length)?;
+        names.push(String::from_utf8_lossy(name).into_owned());
+        cursor = &after[length..];
+    }
+    *rest = cursor;
+    Some(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,13 +334,17 @@ mod tests {
     fn full() -> ItemData {
         let mut unknown = Compound::new();
         unknown.insert("Trim".into(), Value::String("silence".into()));
-        unknown.insert("Unbreakable".into(), Value::Byte(1));
         ItemData {
             damage: 42,
             enchantments: vec![(enchantment::EFFICIENCY, 3), (enchantment::UNBREAKING, 2)],
             custom_name: Some("Excalibur".to_string()),
             lore: vec!["first".to_string(), "second".to_string()],
             repair_cost: 7,
+            can_place_on: vec!["minecraft:grass_block".to_string()],
+            can_destroy: vec!["minecraft:stone".to_string(), "minecraft:dirt".to_string()],
+            lock: ItemLock::InInventory,
+            keep_on_death: true,
+            unbreakable: true,
             extra: Some(Value::Compound(unknown)),
         }
     }
@@ -192,6 +368,16 @@ mod tests {
         let Some(Value::Compound(display)) = tag.get("display".as_bytes()) else { panic!("display") };
         assert_eq!(display.get("Name".as_bytes()), Some(&Value::String("Excalibur".into())));
         assert!(tag.get("Trim".as_bytes()).is_some());
+    }
+
+    #[test]
+    fn stored_tags_keep_the_place_and_destroy_lists_and_the_lock() {
+        let tag = full().to_tag();
+        assert_eq!(tag.get("CanPlaceOn".as_bytes()), Some(&Value::List(ValueList::String(vec!["minecraft:grass_block".into()]))));
+        assert!(tag.get("CanDestroy".as_bytes()).is_some());
+        assert_eq!(tag.get("minecraft:item_lock".as_bytes()), Some(&Value::Byte(2)));
+        assert_eq!(tag.get("minecraft:keep_on_death".as_bytes()), Some(&Value::Byte(1)));
+        assert_eq!(tag.get("Unbreakable".as_bytes()), Some(&Value::Byte(1)));
     }
 
     #[test]
@@ -226,7 +412,21 @@ mod tests {
         let data = full();
         let buffer = data.to_user_data();
         assert_eq!(&buffer[..3], &[0xFF, 0xFF, 1]);
-        assert_eq!(&buffer[buffer.len() - 8..], &[0; 8]);
+        assert_eq!(ItemData::from_user_data(&buffer), Some(data));
+    }
+
+    #[test]
+    fn user_data_writes_place_and_destroy_lists_after_the_nbt() {
+        let data = ItemData::default().placeable_on(["minecraft:stone"]).destroys(["minecraft:dirt"]);
+        let buffer = data.to_user_data();
+        let mut expected = vec![0, 0];
+        expected.extend(1i32.to_le_bytes());
+        expected.extend(15u16.to_le_bytes());
+        expected.extend(b"minecraft:stone");
+        expected.extend(1i32.to_le_bytes());
+        expected.extend(14u16.to_le_bytes());
+        expected.extend(b"minecraft:dirt");
+        assert_eq!(buffer, expected);
         assert_eq!(ItemData::from_user_data(&buffer), Some(data));
     }
 
@@ -234,5 +434,26 @@ mod tests {
     fn empty_user_data_decodes_to_nothing() {
         assert_eq!(ItemData::from_user_data(&[0; 10]), None);
         assert_eq!(ItemData::from_user_data(&[]), None);
+    }
+
+    #[test]
+    fn item_locks_follow_the_bedrock_drop_and_move_rules() {
+        assert!(ItemLock::None.allows_drop() && ItemLock::None.allows_moving_slots());
+        assert!(!ItemLock::InSlot.allows_drop() && !ItemLock::InSlot.allows_moving_slots());
+        assert!(!ItemLock::InInventory.allows_drop() && ItemLock::InInventory.allows_moving_slots());
+    }
+
+    #[test]
+    fn the_builder_sets_adventure_lists_and_locks() {
+        let data = ItemData::default()
+            .named("Pick")
+            .placeable_on(["minecraft:stone"])
+            .destroys(["minecraft:dirt"])
+            .locked(ItemLock::InSlot)
+            .kept_on_death(true);
+        assert!(data.may_place_on("minecraft:stone") && !data.may_place_on("minecraft:dirt"));
+        assert!(data.may_destroy("minecraft:dirt"));
+        assert_eq!(data.lock, ItemLock::InSlot);
+        assert!(data.keep_on_death);
     }
 }

@@ -18,7 +18,7 @@ use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
-use crate::player::{PlayerFlags, SyncedEquipment};
+use crate::player::{NametagVisibility, PlayerFlags, SyncedEquipment};
 use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
 use crate::vanilla::skin::PlayerAppearance;
 use crate::world::tnt::PrimedTnt;
@@ -239,6 +239,10 @@ fn flag_items(gamemode: &Gamemode, flags: &PlayerFlags) -> Vec<DataItem<BedrockP
             data_item_type: DataItemType::Int64(high),
         },
     ];
+    items.push(DataItem {
+        data_item_id: ActorDataIDs::NametagAlwaysShow,
+        data_item_type: DataItemType::Byte(i8::from(flags.nametag == NametagVisibility::Always)),
+    });
     if let Some(bed) = flags.sleeping {
         items.push(DataItem {
             data_item_id: ActorDataIDs::BedPosition,
@@ -603,5 +607,27 @@ pub fn send_experience_collected(mut reader: MessageReader<ExperienceCollectedMe
             }
             .into(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn always_show(flags: PlayerFlags) -> Option<i8> {
+        flag_items(&Gamemode::Survival, &flags).into_iter().find_map(|item| match (item.data_item_id, item.data_item_type) {
+            (ActorDataIDs::NametagAlwaysShow, DataItemType::Byte(value)) => Some(value),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn name_tags_show_always_unless_set_to_hover() {
+        assert_eq!(always_show(PlayerFlags::default()), Some(1));
+        let hover = PlayerFlags {
+            nametag: NametagVisibility::Hover,
+            ..PlayerFlags::default()
+        };
+        assert_eq!(always_show(hover), Some(0));
     }
 }

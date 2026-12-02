@@ -219,6 +219,16 @@ fn reject_action(action: &BlockActionMessage, gamemode: Gamemode, writer: &mut M
     }
 }
 
+pub fn adventure_permits(gamemode: Gamemode, action: &BlockAction, held: &ItemStack, target: Option<&str>) -> bool {
+    let (Gamemode::Adventure, Some(data), Some(target)) = (gamemode, held.data.as_deref(), target) else {
+        return false;
+    };
+    match action {
+        BlockAction::Place => data.may_place_on(target),
+        _ => data.may_destroy(target),
+    }
+}
+
 fn responds_to_use(registry: &BlockRegistry, block: i32, held: Option<&str>) -> bool {
     registry.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.responds_to(held))
 }
@@ -566,7 +576,11 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 continue;
             }
         }
-        if !gamemode.allows_editing() {
+        let target = level
+            .get_block(dimension, action.position.x, action.position.y, action.position.z, 0)
+            .and_then(|block| registry.get_permutation(block))
+            .map(|permutation| permutation.get_identifier());
+        if !gamemode.allows_editing() && !adventure_permits(*gamemode, &action.action, inventory.held_item(), target) {
             stop_break(&mut breaking, dimension, &mut event_writer);
             reject_action(action, *gamemode, &mut rejected);
             continue;
@@ -1093,6 +1107,27 @@ pub(crate) mod tests {
 
     fn rejections(setup: &mut Setup) -> Vec<RejectReason> {
         setup.world.resource_mut::<Messages<BlockEditRejected>>().drain().map(|rejection| rejection.reason).collect()
+    }
+
+    #[test]
+    fn adventure_players_edit_only_blocks_their_item_names() {
+        let mut held = ItemStack {
+            id: 1,
+            count: 1,
+            ..ItemStack::default()
+        };
+        held.edit_data(|data| {
+            data.can_place_on = vec!["minecraft:stone".into()];
+            data.can_destroy = vec!["minecraft:dirt".into()];
+        });
+        let permits = |gamemode, action: BlockAction, target| adventure_permits(gamemode, &action, &held, Some(target));
+        assert!(permits(Gamemode::Adventure, BlockAction::Place, "minecraft:stone"));
+        assert!(!permits(Gamemode::Adventure, BlockAction::Place, "minecraft:dirt"));
+        assert!(permits(Gamemode::Adventure, BlockAction::StartBreak, "minecraft:dirt"));
+        assert!(permits(Gamemode::Adventure, BlockAction::FinishBreak, "minecraft:dirt"));
+        assert!(!permits(Gamemode::Adventure, BlockAction::FinishBreak, "minecraft:stone"));
+        assert!(!permits(Gamemode::Spectator, BlockAction::Place, "minecraft:stone"));
+        assert!(!adventure_permits(Gamemode::Adventure, &BlockAction::Place, &ItemStack::air(), Some("minecraft:stone")));
     }
 
     #[test]

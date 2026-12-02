@@ -212,12 +212,7 @@ pub fn track_falls(
             tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier)
         };
         if damage > 0.0 {
-            requests.write(DamageRequest {
-                id: ids.allocate(),
-                entity,
-                amount: damage,
-                source: DamageSource::Fall,
-            });
+            requests.write(DamageRequest::new(ids.allocate(), entity, damage, DamageSource::Fall));
         }
     }
 }

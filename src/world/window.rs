@@ -183,6 +183,12 @@ pub struct OpenWindowRequest {
     pub position: IVec3,
 }
 
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CancelWindowOpen {
+    pub entity: Entity,
+    pub position: IVec3,
+}
+
 #[derive(Message, Clone, Copy, Debug)]
 pub struct WindowClosedMessage {
     pub entity: Entity,
@@ -265,6 +271,7 @@ pub struct CraftingGridChangedMessage {
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WindowSet {
+    Review,
     Update,
     Notify,
 }
@@ -409,6 +416,7 @@ type Opening = (
 #[derive(SystemParam)]
 pub struct OpenWindowsParams<'w, 's> {
     requests: MessageReader<'w, 's, OpenWindowRequest>,
+    vetoes: MessageReader<'w, 's, CancelWindowOpen>,
     level: ResMut<'w, Level>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
@@ -426,6 +434,7 @@ pub struct OpenWindowsParams<'w, 's> {
 pub fn open_windows(params: OpenWindowsParams) {
     let OpenWindowsParams {
         mut requests,
+        mut vetoes,
         mut level,
         blocks,
         items,
@@ -439,7 +448,14 @@ pub fn open_windows(params: OpenWindowsParams) {
         mut updated,
         mut opened,
     } = params;
+    let vetoed: Vec<CancelWindowOpen> = vetoes.read().copied().collect();
     for request in requests.read() {
+        if vetoed.contains(&CancelWindowOpen {
+            entity: request.entity,
+            position: request.position,
+        }) {
+            continue;
+        }
         let Ok((entity, session, transform, view, dead, workbench_open, window_open, ender)) = players.get_mut(request.entity) else {
             continue;
         };
@@ -608,6 +624,7 @@ impl Plugin for WindowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<WindowBehaviors>()
             .add_message::<OpenWindowRequest>()
+            .add_message::<CancelWindowOpen>()
             .add_message::<WindowClosedMessage>()
             .add_message::<BlockEventMessage>()
             .add_message::<WindowOpenedMessage>()
@@ -615,7 +632,7 @@ impl Plugin for WindowPlugin {
             .add_message::<WindowRefreshMessage>()
             .add_message::<WindowCloseRequested>()
             .add_message::<CraftingGridChangedMessage>()
-            .configure_sets(Tick, (WindowSet::Update, WindowSet::Notify).chain().in_set(GameSet::Actors))
+            .configure_sets(Tick, (WindowSet::Review, WindowSet::Update, WindowSet::Notify).chain().in_set(GameSet::Actors))
             .add_systems(
                 Tick,
                 (

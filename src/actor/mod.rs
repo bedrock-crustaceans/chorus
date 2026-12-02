@@ -16,6 +16,7 @@ pub mod mob;
 pub mod orb;
 pub mod physics;
 pub mod player;
+pub mod projectile;
 pub mod properties;
 pub mod riding;
 pub mod spatial;
@@ -28,6 +29,7 @@ pub struct ActorPlugin;
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut().get_resource_or_insert_with(kind::ActorRegistry::vanilla);
+        app.add_plugins(projectile::ProjectilePlugin);
         app.init_resource::<ActorIndex>()
             .init_resource::<properties::ActorPropertyRegistry>()
             .init_resource::<ai::AiRng>()
@@ -99,7 +101,12 @@ impl Plugin for ActorPlugin {
                     item::merge_item_entities,
                     item::handle_item_pickup,
                     (orb::merge_orbs, orb::handle_orb_pickup).chain(),
-                    (spawning::spawn_hostiles, spawning::spawn_passives, spawning::despawn_distant_hostiles, viewers::update_viewers).chain(),
+                    (
+                        (spawning::spawn_hostiles, spawning::spawn_passives).run_if(crate::GameFeatures::mob_spawning),
+                        spawning::despawn_distant_hostiles,
+                        viewers::update_viewers,
+                    )
+                        .chain(),
                 )
                     .chain()
                     .in_set(ActorSet::Simulate),
@@ -107,6 +114,9 @@ impl Plugin for ActorPlugin {
             .add_systems(Tick, kind::sync_summon_enum.in_set(ActorSet::Show))
             .add_systems(Tick, player::sync_using_item.in_set(ActorSet::Notify).before(crate::vanilla::actor::broadcast_player_flags))
             .add_systems(Tick, viewers::despawn_actors.in_set(ActorSet::Despawn))
-            .add_systems(Tick, (hostile::resolve_mob_attacks, spawning::burn_in_daylight).in_set(DamageSet::Request));
+            .add_systems(
+                Tick,
+                (hostile::resolve_mob_attacks.run_if(crate::GameFeatures::combat), spawning::burn_in_daylight).in_set(DamageSet::Request),
+            );
     }
 }

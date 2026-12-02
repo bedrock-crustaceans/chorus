@@ -1,4 +1,5 @@
 use super::container::{Inventory, PlayerInventory};
+use crate::item::item_data::ItemLock;
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{GRID_SIZE, MAX_CRAFTS, Recipe};
 
@@ -187,6 +188,7 @@ impl RequestContext<'_> {
         }
 
         let moved = self.checked_source(source, amount)?;
+        check_lock(&moved, destination.address)?;
         let mut held = self.stack(destination)?;
         self.check_id(destination)?;
         let max = (self.rules.max_stack)(&moved);
@@ -219,6 +221,8 @@ impl RequestContext<'_> {
 
         let first = self.stack(source)?;
         let second = self.stack(destination)?;
+        check_lock(&first, destination.address)?;
+        check_lock(&second, source.address)?;
         self.check_id(source)?;
         self.check_id(destination)?;
         self.check_accepts(source.address, &second)?;
@@ -235,6 +239,9 @@ impl RequestContext<'_> {
         }
 
         let dropped = self.checked_source(source, amount)?;
+        if !lock_of(&dropped).allows_drop() {
+            return Err(StackError::NotAllowed);
+        }
         let stack = self.stack(source)?;
         self.store(source.address, remaining(stack, amount));
         self.applied.drops.push((ItemStack { count: amount, ..dropped }, randomly));
@@ -351,6 +358,19 @@ impl RequestContext<'_> {
             self.applied.touched.push(address);
         }
     }
+}
+
+fn lock_of(stack: &ItemStack) -> ItemLock {
+    stack.data.as_ref().map_or(ItemLock::None, |data| data.lock)
+}
+
+fn check_lock(stack: &ItemStack, destination: SlotAddress) -> Result<(), StackError> {
+    let allowed = match lock_of(stack) {
+        ItemLock::None => true,
+        ItemLock::InSlot => stack.is_empty(),
+        ItemLock::InInventory => destination.container != Container::Open,
+    };
+    if allowed { Ok(()) } else { Err(StackError::NotAllowed) }
 }
 
 fn remaining(stack: ItemStack, taken: u16) -> ItemStack {
@@ -583,6 +603,54 @@ mod tests {
 
         assert_eq!(applied.drops, vec![(stack(1, 3), true)]);
         assert_eq!(inventory.main().get(0), Some(&stack(1, 7)));
+    }
+
+    fn locked(id: i16, lock: ItemLock) -> ItemStack {
+        ItemStack {
+            data: Some(Box::new(crate::item::item_data::ItemData::default().locked(lock))),
+            ..stack(id, 1)
+        }
+    }
+
+    #[test]
+    fn an_item_locked_in_its_slot_cannot_move_or_drop() {
+        let mut inventory = with_slot(0, locked(1, ItemLock::InSlot));
+        let take = StackAction::Take {
+            amount: 1,
+            source: main(0, &inventory),
+            destination: cursor(&inventory),
+        };
+        assert_eq!(apply(&mut inventory, &[take], &SURVIVAL), Err(StackError::NotAllowed));
+        let drop = StackAction::Drop {
+            amount: 1,
+            source: main(0, &inventory),
+            randomly: false,
+        };
+        assert_eq!(apply(&mut inventory, &[drop], &SURVIVAL), Err(StackError::NotAllowed));
+    }
+
+    #[test]
+    fn an_item_locked_in_the_inventory_moves_inside_it_but_cannot_leave() {
+        let mut inventory = with_slot(0, locked(1, ItemLock::InInventory));
+        let take = StackAction::Take {
+            amount: 1,
+            source: main(0, &inventory),
+            destination: cursor(&inventory),
+        };
+        assert!(apply(&mut inventory, &[take], &SURVIVAL).is_ok());
+        let drop = StackAction::Drop {
+            amount: 1,
+            source: cursor(&inventory),
+            randomly: false,
+        };
+        assert_eq!(apply(&mut inventory, &[drop], &SURVIVAL), Err(StackError::NotAllowed));
+        let mut chest = chest_with(1, stack(2, 1));
+        let place = StackAction::Place {
+            amount: 1,
+            source: cursor(&inventory),
+            destination: open(0, &chest),
+        };
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut chest), &[place], &SURVIVAL), Err(StackError::NotAllowed));
     }
 
     #[test]

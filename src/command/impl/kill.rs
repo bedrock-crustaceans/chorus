@@ -27,12 +27,7 @@ pub const KILL_COMMAND: CommandDefinition = CommandDefinition::new("kill", "Kill
     }
 
     let id = context.world_mut().resource_mut::<DamageIds>().allocate();
-    context.world_mut().write_message(DamageRequest {
-        id,
-        entity,
-        amount: 0.0,
-        source: DamageSource::Kill,
-    });
+    context.world_mut().write_message(DamageRequest::new(id, entity, 0.0, DamageSource::Kill));
 
     context.reply(format!("Killed {name}"));
     Ok(())

@@ -1,0 +1,214 @@
+use crate::collision::{Aabb, Shapes};
+use glam::Vec3;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AcceptanceConfig {
+    pub refill: f32,
+    pub max_budget: f32,
+    pub vertical_cap: f32,
+    pub horizontal_cap: f32,
+    pub dead_zone: f32,
+    pub collide_horizontally: bool,
+    pub collide_vertically: bool,
+    pub refill_when_accepting: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AcceptanceParameters {
+    pub strict: AcceptanceConfig,
+    pub permissive: AcceptanceConfig,
+    pub server_motion_cooldown: u8,
+    pub snap_epsilon: f32,
+}
+
+impl AcceptanceParameters {
+    pub fn config(&self, permissive: bool) -> &AcceptanceConfig {
+        if permissive { &self.permissive } else { &self.strict }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClientAcceptance {
+    pub budget: f32,
+    pub cooldown: u8,
+    pub pause_requested: bool,
+}
+
+impl ClientAcceptance {
+    pub fn pause(&mut self) {
+        self.pause_requested = true;
+    }
+
+    pub fn request(&mut self, parameters: AcceptanceParameters, report: ClientMove) -> Option<AcceptanceRequest> {
+        if std::mem::take(&mut self.pause_requested) {
+            self.cooldown = parameters.server_motion_cooldown;
+        }
+        if self.cooldown > 0 {
+            self.cooldown -= 1;
+            return None;
+        }
+        Some(AcceptanceRequest {
+            parameters,
+            report,
+            budget: self.budget,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClientMove {
+    pub position: Vec3,
+    pub horizontal_collision: bool,
+    pub vertical_collision: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AcceptanceRequest {
+    pub parameters: AcceptanceParameters,
+    pub report: ClientMove,
+    pub budget: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Accepted {
+    pub aabb: Aabb,
+    pub requested: Vec3,
+    pub moved: Vec3,
+    pub budget: f32,
+}
+
+pub fn desired(config: &AcceptanceConfig, difference: Vec3, budget: f32) -> Vec3 {
+    let mut accepted = Vec3::ZERO;
+    if budget < config.dead_zone {
+        return accepted;
+    }
+    let mut remaining = budget;
+    if difference.y > config.dead_zone && difference.y < config.vertical_cap.min(remaining) {
+        accepted.y = difference.y;
+        remaining -= difference.y;
+    }
+    for axis in [0, 2] {
+        let magnitude = difference[axis].abs();
+        if magnitude > config.dead_zone && magnitude < config.horizontal_cap.min(remaining) {
+            accepted[axis] = difference[axis];
+            remaining -= magnitude;
+        }
+    }
+    accepted
+}
+
+fn refilled(config: &AcceptanceConfig, budget: f32) -> f32 {
+    (budget + config.refill).min(config.max_budget)
+}
+
+pub fn accept(request: &AcceptanceRequest, shapes: &Shapes, aabb: Aabb, requested: Vec3, moved: Vec3, epsilon: f32) -> Accepted {
+    let parameters = &request.parameters;
+    let config = parameters.config(shapes.unloaded);
+    let server = aabb.feet();
+    let accepted = desired(config, request.report.position - server, request.budget);
+    let spent = accepted.x.abs() + accepted.y.abs() + accepted.z.abs();
+    if spent <= config.dead_zone {
+        return Accepted {
+            aabb,
+            requested,
+            moved,
+            budget: refilled(config, request.budget),
+        };
+    }
+    let mut budget = request.budget - spent;
+    if config.refill_when_accepting {
+        budget = refilled(config, budget);
+    }
+
+    let none = Shapes::default();
+    let vertical = if config.collide_vertically { shapes } else { &none };
+    let horizontal = if config.collide_horizontally { shapes } else { &none };
+    let mut aabb = aabb;
+    let mut moved = moved;
+    for (axis, shapes) in [(1, vertical), (0, horizontal), (2, horizontal)] {
+        let mut step = Vec3::ZERO;
+        step[axis] = accepted[axis];
+        let (step, _) = shapes.move_with_depenetration(&aabb, step, Vec3::ZERO, epsilon);
+        aabb = aabb.offset(step);
+        moved += step;
+    }
+
+    let mut requested = requested;
+    let grows = [!request.report.horizontal_collision, !request.report.vertical_collision, !request.report.horizontal_collision];
+    for axis in 0..3 {
+        if grows[axis] {
+            requested[axis] += accepted[axis];
+        }
+        if (requested[axis] - moved[axis]).abs() <= parameters.snap_epsilon {
+            moved[axis] = requested[axis];
+        }
+    }
+    Accepted { aabb, requested, moved, budget }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::vanilla;
+
+    fn strict() -> AcceptanceConfig {
+        vanilla::parameters().acceptance.strict
+    }
+
+    #[test]
+    fn upward_differences_are_accepted_before_horizontal_ones_within_the_budget() {
+        let config = strict();
+        assert_eq!(desired(&config, Vec3::new(0.08, 0.2, 0.06), 0.5), Vec3::new(0.08, 0.2, 0.06));
+        assert_eq!(desired(&config, Vec3::new(0.08, 0.2, 0.06), 0.25), Vec3::new(0.0, 0.2, 0.0));
+        assert_eq!(desired(&config, Vec3::new(0.0, -0.2, 0.0), 0.5), Vec3::ZERO);
+    }
+
+    #[test]
+    fn differences_over_the_cap_or_inside_the_dead_zone_are_left_alone() {
+        let config = strict();
+        assert_eq!(desired(&config, Vec3::new(0.2, 0.5, 0.04), 0.5), Vec3::ZERO);
+        assert_eq!(desired(&config, Vec3::new(0.08, 0.0, 0.0), 0.04), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_server_motion_pauses_acceptance_without_refilling_the_budget() {
+        let parameters = vanilla::parameters().acceptance;
+        let mut acceptance = ClientAcceptance {
+            budget: 0.2,
+            ..ClientAcceptance::default()
+        };
+        acceptance.pause();
+        for _ in 0..parameters.server_motion_cooldown {
+            assert!(acceptance.request(parameters, ClientMove::default()).is_none());
+        }
+        assert_eq!(acceptance.request(parameters, ClientMove::default()).map(|request| request.budget), Some(0.2));
+    }
+
+    #[test]
+    fn accepted_motion_moves_the_box_and_spends_the_budget() {
+        let parameters = vanilla::parameters().acceptance;
+        let aabb = Aabb::at_feet(Vec3::ZERO, crate::collision::Bounds { half_width: 0.3, height: 1.8 });
+        let request = AcceptanceRequest {
+            parameters,
+            report: ClientMove {
+                position: Vec3::new(0.08, 0.0, 0.0),
+                ..ClientMove::default()
+            },
+            budget: 0.5,
+        };
+        let accepted = accept(&request, &Shapes::default(), aabb, Vec3::ZERO, Vec3::ZERO, 1e-7);
+        assert!((accepted.aabb.feet().x - 0.08).abs() < 1e-6);
+        assert_eq!((accepted.requested.x, accepted.moved.x), (0.08, 0.08));
+        assert!((accepted.budget - (0.5 - 0.08 + 0.035)).abs() < 1e-6);
+
+        let idle = accept(
+            &AcceptanceRequest { budget: 0.49, ..request },
+            &Shapes::default(),
+            aabb.offset(Vec3::new(0.08, 0.0, 0.0)),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            1e-7,
+        );
+        assert_eq!(idle.budget, 0.5);
+    }
+}

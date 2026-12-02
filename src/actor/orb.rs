@@ -14,7 +14,7 @@ use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::experience::{Experience, split_orb_values};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealtMessage, DamageSource, Dead, PlayerDeathMessage};
+use crate::player::health::{DamageDealtMessage, Dead, PlayerDeathMessage};
 use crate::player::tool::mining;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
@@ -343,12 +343,18 @@ pub struct LastPlayerHit(i64);
 type Slain = (&'static Transform, &'static DimensionId, &'static ExperienceReward, Option<&'static LastPlayerHit>, Has<Dead>);
 type SlainMob = (Without<Player>, Without<Despawn>);
 
-pub fn spawn_mob_experience(mut reader: MessageReader<DamageDealtMessage>, mobs: Query<Slain, SlainMob>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+pub fn spawn_mob_experience(
+    mut reader: MessageReader<DamageDealtMessage>,
+    mobs: Query<Slain, SlainMob>,
+    killers: Query<(), With<Player>>,
+    mut server_state: ResMut<ServerState>,
+    mut commands: Commands,
+) {
     let tick = server_state.tick();
     let mut rewarded = HashSet::new();
     for dealt in reader.read() {
         let Ok((transform, dimension, reward, last_hit, dead)) = mobs.get(dealt.entity) else { continue };
-        let by_player = matches!(dealt.source, DamageSource::Player(_));
+        let by_player = dealt.source.attacker().is_some_and(|attacker| killers.contains(attacker));
         if by_player && !dead {
             commands.entity(dealt.entity).insert(LastPlayerHit(tick));
         }
@@ -382,6 +388,7 @@ pub fn lose_experience_on_death(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::health::DamageSource;
 
     #[test]
     fn ore_rewards_follow_the_vanilla_ranges() {
@@ -452,17 +459,12 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(ServerState::new());
         world.init_resource::<bevy_ecs::message::Messages<DamageDealtMessage>>();
-        let player = world.spawn_empty().id();
+        let player = world.spawn(Player).id();
         let mob = |world: &mut World| world.spawn((Transform::at(Vec3::new(0.0, 64.0, 0.0)), DimensionId(0), ExperienceReward::new(5, 5))).id();
         let hit = mob(&mut world);
         let untouched = mob(&mut world);
         let deal = |world: &mut World, entity: Entity, source: DamageSource| {
-            world.write_message(DamageDealtMessage {
-                entity,
-                incoming: 1.0,
-                amount: 1.0,
-                source,
-            });
+            world.write_message(DamageDealtMessage::new(entity, 1.0, source));
         };
         let mut schedule = bevy_ecs::schedule::Schedule::default();
         schedule.add_systems(spawn_mob_experience);

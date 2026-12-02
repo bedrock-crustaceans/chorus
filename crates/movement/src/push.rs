@@ -56,6 +56,7 @@ pub fn push_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, r
                 sneak_edge: false,
                 step_height: request.step_height,
                 depenetration: Vec3::ZERO,
+                acceptance: None,
             },
         )
     };

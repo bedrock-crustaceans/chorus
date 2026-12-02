@@ -174,7 +174,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, resolve_attacks.in_set(DamageSet::Request))
+        app.add_systems(Tick, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request))
             .add_systems(Tick, apply_knockback.in_set(DamageSet::Done));
     }
 }
@@ -309,18 +309,14 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         } else {
             sharpness_bonus(inventory.held_item().enchantment_level(enchantment::SHARPNESS))
         };
-        let damage = critical_damage(base + sharpness, tracker.distance() > 0.0 && effects.level(EffectKind::Blindness) == 0);
+        let critical = tracker.distance() > 0.0 && effects.level(EffectKind::Blindness) == 0;
+        let damage = critical_damage(base + sharpness, critical);
         if *gamemode == Gamemode::Survival
             && let Some(message) = held_wear(attack.attacker, inventory, &items, attack_wear)
         {
             wear_writer.write(message);
         }
-        requests.write(DamageRequest {
-            id: ids.allocate(),
-            entity: target,
-            amount: damage,
-            source: DamageSource::Player(attack.attacker),
-        });
+        requests.write(DamageRequest::new(ids.allocate(), target, damage, DamageSource::Player(attack.attacker)).critical(critical));
     }
 }
 
@@ -332,12 +328,18 @@ pub fn apply_knockback(
     mut mobs: Query<(&mut Transform, Option<&MobMovement>), (Without<Player>, Without<Dead>)>,
 ) {
     for dealt in reader.read() {
-        let (origin, extra_power) = match dealt.source {
-            DamageSource::Player(attacker) => {
+        let victim = players
+            .get(dealt.entity)
+            .map(|(transform, _)| transform.position)
+            .or_else(|_| mobs.get(dealt.entity).map(|(transform, _)| transform.position));
+        let Ok(victim) = victim else { continue };
+        let (origin, extra_power) = match (dealt.push, dealt.source) {
+            (Some(push), _) => (victim - push, 0.0),
+            (None, DamageSource::Player(attacker)) => {
                 let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
                 (attacker_transform.position, if hunger.is_sprinting() { SPRINT_EXTRA_KNOCKBACK } else { 0.0 })
             }
-            DamageSource::Mob(attacker) => {
+            (None, DamageSource::Mob(attacker)) => {
                 let Ok(position) = mobs.get(attacker).map(|(transform, _)| transform.position) else { continue };
                 (position, 0.0)
             }
@@ -392,6 +394,14 @@ mod tests {
         assert_eq!(sharpness_bonus(1), 1.25);
         assert_eq!(sharpness_bonus(3), 3.75);
         assert_eq!(sharpness_bonus(5), 6.25);
+    }
+
+    #[test]
+    fn a_push_direction_knocks_the_victim_along_it() {
+        let victim = Vec3::new(5.0, 64.0, 5.0);
+        let velocity = hit_knockback(Vec3::ZERO, victim - Vec3::new(1.0, 0.0, 0.0), victim, 0.0, 0.0);
+        assert!(velocity.x > 0.0);
+        assert_eq!(velocity.z, 0.0);
     }
 
     #[test]
