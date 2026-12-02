@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::component::solid_component::SolidComponent;
@@ -18,6 +19,7 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         LightDampeningComponent { dampening: 0 },
+        CollisionBoxComponent::enabled(false),
     ],
     permutations: [],
 };

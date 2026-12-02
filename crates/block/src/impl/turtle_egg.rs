@@ -19,7 +19,7 @@ pub static TURTLE_EGG: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.5625, 0.4375, 0.5625)),
+        CollisionBoxComponent::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.6, 0.45, 0.6)),
     ],
     permutations: [],
 };

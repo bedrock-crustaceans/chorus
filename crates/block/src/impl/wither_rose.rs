@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
@@ -25,6 +26,7 @@ pub static WITHER_ROSE: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         liquid::BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::new(placement::VEGETATION),
+        CollisionBoxComponent::enabled(false),
     ],
     permutations: [],
 };

@@ -10,5 +10,6 @@ pub mod component;
 pub mod hash_utils;
 pub mod r#impl;
 pub mod placement;
+pub mod shape;
 pub mod state;
 pub mod tick;

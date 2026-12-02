@@ -7,8 +7,8 @@ use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
 use crate::state::common::{END_PORTAL_EYE_BIT, MINECRAFT_CARDINAL_DIRECTION};
-use crate::{const_block, const_permutation};
 use glam::Vec3;
 
 pub static END_PORTAL_FRAME: BlockDefinition = const_block! {
@@ -21,11 +21,7 @@ pub static END_PORTAL_FRAME: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
+        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.8125, 1.0)),
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["end_portal_eye_bit"] == false,
-            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.8125, 1.0))]
-        },
-    ],
+    permutations: [],
 };

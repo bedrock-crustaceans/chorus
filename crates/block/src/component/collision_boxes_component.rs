@@ -1,5 +1,6 @@
 use crate::component::block_component::BlockComponent;
 use glam::Vec3;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionVolume {
@@ -15,14 +16,18 @@ impl CollisionVolume {
 
 #[derive(Clone, Debug)]
 pub struct CollisionBoxesComponent {
-    pub volumes: &'static [CollisionVolume],
+    pub volumes: Cow<'static, [CollisionVolume]>,
 }
 
 impl BlockComponent for CollisionBoxesComponent {}
 
 impl CollisionBoxesComponent {
     pub const fn new(volumes: &'static [CollisionVolume]) -> Self {
-        Self { volumes }
+        Self { volumes: Cow::Borrowed(volumes) }
+    }
+
+    pub fn owned(volumes: Vec<CollisionVolume>) -> Self {
+        Self { volumes: Cow::Owned(volumes) }
     }
 
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {

@@ -1,12 +1,12 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
+use crate::shape;
 use crate::state::common::PILLAR_AXIS;
-use glam::Vec3;
 
 pub static OXIDIZED_COPPER_CHAIN: BlockDefinition = const_block! {
     identifier: block_id::OXIDIZED_COPPER_CHAIN,
@@ -15,7 +15,7 @@ pub static OXIDIZED_COPPER_CHAIN: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
-        CollisionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 1.0, 0.125)),
+        CollisionShapeComponent::new(shape::chain),
     ],
     permutations: [],
 };

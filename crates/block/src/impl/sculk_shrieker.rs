@@ -1,5 +1,6 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
@@ -7,6 +8,7 @@ use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
 use crate::state::common::{ACTIVE, CAN_SUMMON};
+use glam::Vec3;
 
 pub static SCULK_SHRIEKER: BlockDefinition = const_block! {
     identifier: block_id::SCULK_SHRIEKER,
@@ -17,6 +19,7 @@ pub static SCULK_SHRIEKER: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::None, sticky: false },
+        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0)),
     ],
     permutations: [],
 };

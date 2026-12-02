@@ -100,7 +100,7 @@ pub fn collision_volumes_of(blocks: &BlockRegistry, id: i32, air: Option<i32>, p
     let origin = position.as_vec3();
     match blocks.get_components(id).and_then(|components| components.get::<CollisionBoxesComponent>()) {
         Some(volumes) if Some(id) != air => {
-            for volume in volumes.volumes {
+            for volume in volumes.volumes.iter() {
                 visit(origin + volume.origin, origin + volume.origin + volume.size);
             }
         }
@@ -122,6 +122,22 @@ impl BlockCollision<'_> {
             return Some((origin, origin + Vec3::ONE));
         };
         collision_box_of(self.blocks, id, self.air, block)
+    }
+
+    pub fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        if let Some(shape) = self.moving.and_then(|moving| moving.get(self.dimension, block)) {
+            if let Some((min, max)) = shape {
+                visit(min, max);
+            }
+            return;
+        }
+        match self.level.get_block(self.dimension, block.x, block.y, block.z, 0) {
+            Some(id) => collision_volumes_of(self.blocks, id, self.air, block, visit),
+            None => {
+                let origin = block.as_vec3();
+                visit(origin, origin + Vec3::ONE);
+            }
+        }
     }
 
     fn friction(&self, block: IVec3) -> f32 {
@@ -148,16 +164,17 @@ impl BlockCollision<'_> {
         for x in from.x..=to.x {
             for y in from.y..=to.y {
                 for z in from.z..=to.z {
-                    let Some((block_min, block_max)) = self.collision_box(IVec3::new(x, y, z)) else { continue };
-                    let overlaps = (0..3).filter(|&other| other != axis).all(|other| min[other] < block_max[other] && max[other] > block_min[other]);
-                    if !overlaps {
-                        continue;
-                    }
-                    if delta > 0.0 && block_min[axis] >= max[axis] {
-                        allowed = allowed.min(block_min[axis] - max[axis]);
-                    } else if delta < 0.0 && block_max[axis] <= min[axis] {
-                        allowed = allowed.max(block_max[axis] - min[axis]);
-                    }
+                    self.collision_boxes(IVec3::new(x, y, z), &mut |block_min, block_max| {
+                        let overlaps = (0..3).filter(|&other| other != axis).all(|other| min[other] < block_max[other] && max[other] > block_min[other]);
+                        if !overlaps {
+                            return;
+                        }
+                        if delta > 0.0 && block_min[axis] >= max[axis] {
+                            allowed = allowed.min(block_min[axis] - max[axis]);
+                        } else if delta < 0.0 && block_max[axis] <= min[axis] {
+                            allowed = allowed.max(block_max[axis] - min[axis]);
+                        }
+                    });
                 }
             }
         }

@@ -23,7 +23,7 @@ pub static DAYLIGHT_DETECTOR: BlockDefinition = const_block! {
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),
-        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.625, 1.0)),
+        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.375, 1.0)),
     ],
     permutations: [],
 };

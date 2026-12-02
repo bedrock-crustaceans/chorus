@@ -443,14 +443,15 @@ pub fn raycast_blocks(collision: &BlockCollision, from: Vec3, to: Vec3) -> Optio
         for y in min.y..=max.y {
             for z in min.z..=max.z {
                 let position = IVec3::new(x, y, z);
-                let Some((low, high)) = collision.collision_box(position) else { continue };
-                let Some(t) = segment_aabb(from, to, low, high) else { continue };
-                if best.is_some_and(|(closest, ..)| closest <= t) {
-                    continue;
-                }
-                if let Some(block) = collision.level.get_block(collision.dimension, x, y, z, 0) {
-                    best = Some((t, position, block));
-                }
+                collision.collision_boxes(position, &mut |low, high| {
+                    let Some(t) = segment_aabb(from, to, low, high) else { return };
+                    if best.is_some_and(|(closest, ..)| closest <= t) {
+                        return;
+                    }
+                    if let Some(block) = collision.level.get_block(collision.dimension, x, y, z, 0) {
+                        best = Some((t, position, block));
+                    }
+                });
             }
         }
     }

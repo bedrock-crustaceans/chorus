@@ -2,6 +2,7 @@ use super::component::Component;
 use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
+use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::furnace_component::FurnaceComponent;
 use crate::block::component::interactable_component::InteractableComponent;
@@ -97,9 +98,12 @@ fn is_conductor(registry: &BlockRegistry, block_id: i32) -> bool {
     };
     let solid = components.get::<SolidComponent>().is_none_or(|component| component.solid);
     let opaque = components.get::<TransparentComponent>().is_none_or(|component| !component.transparent);
-    let full_cube = components
-        .get::<CollisionBoxComponent>()
-        .is_none_or(|component| component.enabled && component.size.cmpge(Vec3::ONE).all());
+    let full_cube = match components.get::<CollisionBoxesComponent>() {
+        Some(boxes) => boxes.volumes.iter().any(|volume| volume.size.cmpge(Vec3::ONE).all()),
+        None => components
+            .get::<CollisionBoxComponent>()
+            .is_none_or(|component| component.enabled && component.size.cmpge(Vec3::ONE).all()),
+    };
     solid && opaque && full_cube
 }
 

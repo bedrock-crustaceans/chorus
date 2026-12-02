@@ -27,6 +27,12 @@ impl BlockComponents {
         Arc::make_mut(&mut self.map).insert(type_id, component);
     }
 
+    pub fn remove<T: BlockComponent>(&mut self) {
+        if self.map.contains_key(&TypeId::of::<T>()) {
+            Arc::make_mut(&mut self.map).remove(&TypeId::of::<T>());
+        }
+    }
+
     pub fn get<T: BlockComponent>(&self) -> Option<&T> {
         self.map.get(&TypeId::of::<T>()).and_then(|component| {
             let component: &dyn BlockComponent = &**component;

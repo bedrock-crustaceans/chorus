@@ -18,13 +18,9 @@ pub static WHITE_CANDLE_CAKE: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.0625), Vec3::new(0.75, 0.5, 0.875)),
+        CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875)),
     ],
     permutations: [
-        const_permutation! {
-            condition: |it| it["lit"] == false,
-            components: [CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875))]
-        },
         const_permutation! {
             condition: |it| it["lit"] == true,
             components: [LightEmissionComponent { emission: 3 }]

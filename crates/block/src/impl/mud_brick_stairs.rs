@@ -1,13 +1,13 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
+use crate::shape;
 use crate::state::common::{MINECRAFT_CORNER, UPSIDE_DOWN_BIT, WEIRDO_DIRECTION};
 use crate::tick::vanilla::liquid;
-use crate::{const_block, const_permutation};
-use glam::Vec3;
 
 pub static MUD_BRICK_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::MUD_BRICK_STAIRS,
@@ -16,13 +16,8 @@ pub static MUD_BRICK_STAIRS: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         MapColorComponent { r: 135, g: 107, b: 98, a: 255 },
         LightDampeningComponent { dampening: 15 },
-        CollisionBoxComponent::new(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 1.0)),
+        CollisionShapeComponent::new(shape::stairs),
         liquid::CONTAINS_WATER,
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["upside_down_bit"] == false,
-            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0))]
-        },
-    ],
+    permutations: [],
 };

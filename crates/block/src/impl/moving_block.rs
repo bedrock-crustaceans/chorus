@@ -1,6 +1,7 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
 use crate::component::block_entity_component::BlockEntityComponent;
+use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::internal_friction_component::InternalFrictionComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
@@ -22,6 +23,7 @@ pub static MOVING_BLOCK: BlockDefinition = const_block! {
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MoveableComponent { movement: Movement::None, sticky: false },
+        CollisionBoxComponent::enabled(false),
     ],
     permutations: [],
 };

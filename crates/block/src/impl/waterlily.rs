@@ -21,7 +21,7 @@ pub static WATERLILY: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.015625, 0.875)),
+        CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.09375, 0.875)),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::new(placement::WATERLILY),
     ],

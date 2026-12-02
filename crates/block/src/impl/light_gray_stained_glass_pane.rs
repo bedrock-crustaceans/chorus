@@ -1,10 +1,12 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
+use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
+use crate::shape;
 use crate::state::common::{MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST};
 
 pub static LIGHT_GRAY_STAINED_GLASS_PANE: BlockDefinition = const_block! {
@@ -15,6 +17,7 @@ pub static LIGHT_GRAY_STAINED_GLASS_PANE: BlockDefinition = const_block! {
         SolidComponent { solid: false },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
+        CollisionShapeComponent::new(shape::pane),
     ],
     permutations: [],
 };

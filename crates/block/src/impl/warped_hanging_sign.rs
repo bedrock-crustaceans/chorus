@@ -1,12 +1,13 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
 use crate::const_block;
+use crate::shape;
 use crate::state::common::{ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING};
 
 pub static WARPED_HANGING_SIGN: BlockDefinition = const_block! {
@@ -18,7 +19,7 @@ pub static WARPED_HANGING_SIGN: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionShapeComponent::new(shape::hanging_sign),
     ],
     permutations: [],
 };

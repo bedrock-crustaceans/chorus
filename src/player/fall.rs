@@ -174,14 +174,16 @@ fn is_supported(collision: &BlockCollision, feet: Vec3) -> bool {
     (min_x..=max_x).any(|x| {
         (min_z..=max_z).any(|z| {
             (below - 1..=below).any(|y| {
-                collision.collision_box(IVec3::new(x, y, z)).is_some_and(|(box_min, box_max)| {
-                    box_min.x < feet.x + PLAYER_HALF_WIDTH
+                let mut supports = false;
+                collision.collision_boxes(IVec3::new(x, y, z), &mut |box_min, box_max| {
+                    supports |= box_min.x < feet.x + PLAYER_HALF_WIDTH
                         && box_max.x > feet.x - PLAYER_HALF_WIDTH
                         && box_min.z < feet.z + PLAYER_HALF_WIDTH
                         && box_max.z > feet.z - PLAYER_HALF_WIDTH
                         && box_max.y >= feet.y - GROUND_TOLERANCE
-                        && box_min.y <= feet.y + GROUND_TOLERANCE
-                })
+                        && box_min.y <= feet.y + GROUND_TOLERANCE;
+                });
+                supports
             })
         })
     })

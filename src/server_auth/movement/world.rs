@@ -89,7 +89,7 @@ impl CollisionWorld for LevelCollision<'_> {
         match volumes {
             Some(volumes) => {
                 let origin = block.as_vec3();
-                for volume in volumes.volumes {
+                for volume in volumes.volumes.iter() {
                     visit(origin + volume.origin, origin + volume.origin + volume.size);
                 }
             }
@@ -182,5 +182,33 @@ mod tests {
         assert_eq!(world.collision_box(IVec3::new(40, 70, 4)), Some((Vec3::new(40.0, 70.0, 4.0), Vec3::new(41.0, 71.0, 5.0))));
         assert_eq!(world.collision_box(IVec3::new(4, 70, 4)), None);
         assert_eq!(world.collision_box(IVec3::new(4, 1000, 4)), None);
+    }
+
+    #[test]
+    fn stairs_collide_as_a_slab_and_a_step_not_as_their_bounding_cube() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(crate::block::r#impl::DEFINITIONS.iter().copied());
+        let mut level = crate::server_auth::block::tests::flat_level(&blocks);
+        let stairs = blocks
+            .get_block_id_with_states(
+                "minecraft:polished_andesite_stairs",
+                &[("weirdo_direction", 2.into()), ("upside_down_bit", false.into()), ("minecraft:corner", "none".into())],
+            )
+            .expect("stairs");
+        let cell = IVec3::new(4, 4, 4);
+        assert!(level.dimension_mut(0).expect("dimension").set_block(cell.x, cell.y, cell.z, 0, stairs));
+        let world = LevelCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: 0,
+            air: Some(blocks.air()),
+            moving: None,
+            collidables: &[],
+        };
+
+        let mut shapes = Vec::new();
+        world.collision_boxes(cell, &mut |min, max| shapes.push((min - cell.as_vec3(), max - cell.as_vec3())));
+        assert_eq!(shapes, vec![(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), (Vec3::new(0.0, 0.5, 0.5), Vec3::ONE)]);
+        assert_eq!(world.collision_box(cell), Some((cell.as_vec3(), cell.as_vec3() + Vec3::ONE)));
     }
 }

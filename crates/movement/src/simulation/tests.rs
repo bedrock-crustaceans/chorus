@@ -8,6 +8,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 struct TestWorld {
     solid: HashMap<IVec3, (Vec3, Vec3)>,
+    shapes: HashMap<IVec3, Vec<(Vec3, Vec3)>>,
     properties: HashMap<IVec3, BlockProperties>,
 }
 
@@ -26,6 +27,15 @@ impl TestWorld {
             self.solid.remove(&block);
         }
         self.properties.insert(block, properties);
+    }
+
+    fn set_shape(&mut self, block: IVec3, volumes: &[(Vec3, Vec3)]) {
+        let origin = block.as_vec3();
+        let placed: Vec<(Vec3, Vec3)> = volumes.iter().map(|(min, max)| (origin + *min, origin + *max)).collect();
+        let bounds = placed.iter().fold((Vec3::MAX, Vec3::MIN), |(low, high), (min, max)| (low.min(*min), high.max(*max)));
+        self.solid.insert(block, bounds);
+        self.shapes.insert(block, placed);
+        self.properties.insert(block, BlockProperties::with_friction(0.6));
     }
 
     fn fill(&mut self, from: IVec3, to: IVec3, properties: BlockProperties) {
@@ -56,6 +66,17 @@ impl TestWorld {
 impl CollisionWorld for TestWorld {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)> {
         self.solid.get(&block).copied()
+    }
+
+    fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        match self.shapes.get(&block) {
+            Some(volumes) => volumes.iter().for_each(|(min, max)| visit(*min, *max)),
+            None => {
+                if let Some((min, max)) = self.collision_box(block) {
+                    visit(min, max);
+                }
+            }
+        }
     }
 
     fn properties(&self, block: IVec3) -> BlockProperties {
@@ -843,4 +864,37 @@ fn soul_speed_boots_boost_the_speed_attribute_only_while_moving_over_soul_blocks
     state.position = Vec3::new(0.5, 4.0, 4.5);
     simulator().step(&mut state, &forward(), &world);
     assert_eq!(state.soul_speed_boost, None);
+}
+
+fn stair_facing_south() -> [(Vec3, Vec3); 2] {
+    [(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), (Vec3::new(0.0, 0.5, 0.5), Vec3::new(1.0, 1.0, 1.0))]
+}
+
+#[test]
+fn a_player_walks_up_a_stair_made_of_two_volumes() {
+    let mut world = TestWorld::floor(4);
+    world.set_shape(IVec3::new(0, 4, 0), &stair_facing_south());
+    world.set(IVec3::new(0, 4, 1), BlockProperties::with_friction(0.6));
+    let mut state = state_at(Vec3::new(0.5, 4.0, -1.5), true);
+    run(&mut state, &forward(), &world, 16);
+    assert!(state.position.z > 1.5, "{}", state.position);
+    assert!(state.on_ground);
+    assert_eq!(state.position.y, 5.0);
+}
+
+#[test]
+fn a_player_walks_up_consecutive_stairs() {
+    let mut world = TestWorld::floor(4);
+    world.set_shape(IVec3::new(0, 4, 0), &stair_facing_south());
+    world.set(IVec3::new(0, 4, 1), BlockProperties::with_friction(0.6));
+    world.set_shape(IVec3::new(0, 5, 1), &stair_facing_south());
+    world.fill(IVec3::new(0, 4, 2), IVec3::new(0, 5, 2), BlockProperties::with_friction(0.6));
+    world.fill(IVec3::new(-2, 4, 4), IVec3::new(2, 8, 4), BlockProperties::with_friction(0.6));
+    let mut state = state_at(Vec3::new(0.5, 4.0, -1.5), true);
+    let mut highest = state.position.y;
+    for _ in 0..60 {
+        simulator().step(&mut state, &forward(), &world);
+        highest = highest.max(state.position.y);
+    }
+    assert!(highest >= 6.0, "{highest}");
 }

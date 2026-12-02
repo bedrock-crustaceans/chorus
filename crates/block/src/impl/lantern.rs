@@ -1,16 +1,16 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::component::collision_shape_component::CollisionShapeComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
+use crate::shape;
 use crate::state::common::HANGING;
 use crate::tick::vanilla::liquid;
-use crate::{const_block, const_permutation};
-use glam::Vec3;
 
 pub static LANTERN: BlockDefinition = const_block! {
     identifier: block_id::LANTERN,
@@ -22,13 +22,8 @@ pub static LANTERN: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.3125, 0.0625, 0.3125), Vec3::new(0.375, 0.4375, 0.375)),
+        CollisionShapeComponent::new(shape::lantern),
         liquid::CONTAINS_WATER,
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["hanging"] == false,
-            components: [CollisionBoxComponent::new(Vec3::new(0.3125, 0.0, 0.3125), Vec3::new(0.375, 0.4375, 0.375))]
-        },
-    ],
+    permutations: [],
 };
