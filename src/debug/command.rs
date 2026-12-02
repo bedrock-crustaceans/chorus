@@ -19,7 +19,7 @@ pub struct DebugForm {
 pub fn log_debug_form_responses(mut responses: MessageReader<FormResponseMessage>) {
     for response in responses.read() {
         if let Some(form) = response.context::<DebugForm>() {
-            info!("{} responded!", form.name);
+            info!("{} responded", form.name);
         }
     }
 }

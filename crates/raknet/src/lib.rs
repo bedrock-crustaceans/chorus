@@ -16,7 +16,7 @@ use chorus_network::{ChunkSendTask, NetworkPlugin, NetworkSet, NetworkState, Pac
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 const NAME: &str = "raknet";
 
@@ -87,7 +87,7 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, rak: Res<RakNetC
     })
     .expect("failed to bind raknet server");
 
-    info!("Listening for RakNet connections on {bind_addr}");
+    info!("listening for raknet connections on {bind_addr}");
     commands.insert_resource(RakNetSettings { encryption: rak.encryption });
     commands.insert_resource(server);
 }
@@ -95,8 +95,8 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, rak: Res<RakNetC
 #[tracing::instrument(name = "network", skip_all)]
 fn log_disconnect(id: RakSessionId, reason: RakDisconnectReason) {
     match reason {
-        RakDisconnectReason::Requested | RakDisconnectReason::Remote => info!("Disconnected: {:?} ({:?})", id, reason),
-        RakDisconnectReason::Timeout | RakDisconnectReason::ProtocolViolation | RakDisconnectReason::OutboundBytesExceeded => warn!("Disconnected: {:?} ({:?})", id, reason),
+        RakDisconnectReason::Requested | RakDisconnectReason::Remote => debug!(?id, ?reason, "raknet session disconnected"),
+        RakDisconnectReason::Timeout | RakDisconnectReason::ProtocolViolation | RakDisconnectReason::OutboundBytesExceeded => warn!(?id, ?reason, "raknet session lost"),
     }
 }
 
@@ -151,7 +151,7 @@ fn receive(
         let batch = match RakNetGamePacket::unwrap(&buf) {
             Ok(batch) => batch,
             Err(_) => {
-                warn!("dropping RakNet datagram with missing/invalid game packet header");
+                warn!("dropping raknet datagram with a missing or invalid game packet header");
                 continue;
             }
         };
@@ -194,7 +194,7 @@ fn send(server: Option<ResMut<RakServer>>, mut batches: MessageReader<SendBatchM
         let buf = RakNetGamePacket::wrap(&message.batch.data);
         let priority = if message.batch.immediate { RakPriority::Immediate } else { RakPriority::Normal };
         if let Err(err) = server.send(id, buf, RakReliability::ReliableOrdered, priority) {
-            warn!("failed to send batch of {} bytes to {id:?}: {err}", message.batch.data.len());
+            warn!(bytes = message.batch.data.len(), ?id, "failed to send batch: {err}");
         }
     }
 

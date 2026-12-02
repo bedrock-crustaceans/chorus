@@ -116,7 +116,7 @@ impl Session {
         let bytes = stream.len();
         let packets = self.decode(stream, max_batch_size);
         if !self.charge(packets.len(), bytes, now) {
-            warn!("Closing {:?}: exceeded its packet budget", self.id);
+            warn!(transport = self.id.transport, key = %self.id.key, "closing session, it exceeded its packet budget");
             self.close(Some("disconnect.spam"));
             return Vec::new();
         }
@@ -171,7 +171,7 @@ impl Session {
     }
 
     fn overflow(&mut self) {
-        warn!("Closing {:?}: outgoing queue exceeded {} bytes", self.id, self.limits.max_outgoing_queue);
+        warn!(transport = self.id.transport, key = %self.id.key, limit = self.limits.max_outgoing_queue, "closing session, its outgoing queue exceeded the limit");
         self.overflowed = true;
         self.pending_wire.clear();
         self.out_q.clear();

@@ -11,7 +11,7 @@ use bevy_ecs::prelude::*;
 use chorus_core::config::{NetworkLimitsConfig, ServerConfig};
 use chorus_core::protocol::BedrockProtocol;
 use std::collections::HashMap;
-use tracing::info;
+use tracing::{debug, info};
 
 #[derive(Message)]
 pub struct PacketReceivedMessage {
@@ -60,13 +60,14 @@ impl NetworkState {
 
         commands.entity(entity).insert(session);
 
-        info!("Connected: {:?}", id);
+        info!(transport = id.transport, key = %id.key, "connection opened");
 
         self.sessions.insert(id, entity);
     }
 
     pub fn disconnect(&mut self, commands: &mut Commands, sessions: &mut Query<&mut Session>, id: &SessionId) {
         let Some(entity) = self.sessions.remove(id) else { return };
+        info!(transport = id.transport, key = %id.key, "connection closed");
         match sessions.get_mut(entity) {
             Ok(mut session) if session.get_state() == SessionState::Play => session.close(None),
             _ => commands.entity(entity).despawn(),
@@ -98,7 +99,7 @@ fn enforce_timeouts(mut sessions: Query<&mut Session>) {
             continue;
         }
         if let Some(expiry) = session.expired(now) {
-            info!("Closing {:?}: {:?}", session.id, expiry);
+            debug!(transport = session.id.transport, key = %session.id.key, ?expiry, "closing expired session");
             session.close(Some(expiry.reason()));
         }
     }

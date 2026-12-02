@@ -9,11 +9,13 @@ use chrono::Local;
 use std::sync::OnceLock;
 
 use tracing::level_filters::LevelFilter;
-use tracing::{Event, Level, Subscriber};
+use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_appender::rolling;
+use tracing_log::NormalizeEvent;
+use tracing_subscriber::filter::FilterExt;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::format::Writer;
-use tracing_subscriber::layer::Layer;
+use tracing_subscriber::layer::{Context, Filter, Layer};
 use tracing_subscriber::registry::{LookupSpan, Registry};
 use tracing_subscriber::{
     EnvFilter,
@@ -71,13 +73,47 @@ where
     }
 }
 
-fn env_filter(log: &LogConfig) -> EnvFilter {
-    EnvFilter::builder()
-        .with_default_directive(LevelFilter::INFO.into())
-        .parse_lossy(log.level.clone())
-        .add_directive("reqwest=warn".parse().unwrap())
-        .add_directive("hyper=warn".parse().unwrap())
-        .add_directive("h2=warn".parse().unwrap())
+const QUIET_TARGETS: &[(&str, LevelFilter)] = &[
+    ("bevy_ecs::system::system", LevelFilter::ERROR),
+    ("rtc_sctp", LevelFilter::ERROR),
+    ("rtc", LevelFilter::WARN),
+    ("reqwest", LevelFilter::WARN),
+    ("hyper", LevelFilter::WARN),
+    ("h2", LevelFilter::WARN),
+];
+
+struct QuietDependencies {
+    limits: Vec<(&'static str, LevelFilter)>,
+}
+
+impl QuietDependencies {
+    fn new(log: &LogConfig) -> Self {
+        let limits = QUIET_TARGETS.iter().copied().filter(|(target, _)| !log.level.contains(target)).collect();
+        Self { limits }
+    }
+}
+
+impl<S> Filter<S> for QuietDependencies {
+    fn enabled(&self, _meta: &Metadata<'_>, _ctx: &Context<'_, S>) -> bool {
+        true
+    }
+
+    fn event_enabled(&self, event: &Event<'_>, _ctx: &Context<'_, S>) -> bool {
+        let normalized = event.normalized_metadata();
+        let meta = normalized.as_ref().unwrap_or_else(|| event.metadata());
+        match self.limits.iter().find(|(target, _)| meta.target().starts_with(target)) {
+            Some((_, limit)) => *meta.level() <= *limit,
+            None => true,
+        }
+    }
+}
+
+fn env_filter<S>(log: &LogConfig) -> impl Filter<S> + 'static
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    let user = EnvFilter::builder().with_default_directive(LevelFilter::INFO.into()).parse_lossy(log.level.clone());
+    user.and(QuietDependencies::new(log))
 }
 
 pub fn setup_logger(log: Res<LogConfig>) {

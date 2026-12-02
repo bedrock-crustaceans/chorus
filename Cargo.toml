@@ -66,6 +66,7 @@ base64 = "0.23.1"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+tracing-log = "0.2"
 
 chrono = "0.4.45"
 glam = "0.34.3"
@@ -131,6 +132,7 @@ base64.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
+tracing-log.workspace = true
 chrono.workspace = true
 glam.workspace = true
 rand.workspace = true

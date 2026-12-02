@@ -102,7 +102,7 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<Level
         let lan_addr = SocketAddr::new(ip, LAN_DISCOVERY_PORT);
         let mut lan = NetherServer::new(network_id, lan_addr, |_| {}).expect("failed to bind nethernet lan signaler");
         lan.set_server_data(data.clone());
-        info!("Listening for NetherNet LAN connections on {lan_addr}");
+        info!("listening for nethernet lan connections on {lan_addr}");
         commands.insert_resource(lan);
     }
     if signaler.http() {
@@ -111,7 +111,7 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<Level
         let store = IdentityStore::load_or_generate(IDENTITY_PATH).expect("failed to prepare nethernet identity");
         http.set_identity(store.identity().expect("nethernet identity was just validated"));
         commands.insert_resource(NetherIdentity(store));
-        info!("Listening for NetherNet HTTP signaling on {bind_addr}");
+        info!("listening for nethernet http signaling on {bind_addr}");
         commands.insert_resource(http);
     }
 }

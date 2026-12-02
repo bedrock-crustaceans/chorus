@@ -162,7 +162,7 @@ impl Session {
     }
 
     pub fn fail_login(&mut self, failure: LoginFailure) {
-        warn!("Rejected login: {failure}");
+        warn!("login rejected: {failure}");
         self.close(failure.disconnect_message());
     }
 }

@@ -19,10 +19,7 @@ pub fn init_permissions(config: Res<PermissionConfig>, server: Option<Res<Server
         names.sort_unstable();
         names.dedup();
         if !names.is_empty() {
-            warn!(
-                "authentication is off, so any client can join as these names and receive their permissions: {}. Grant by xuid or turn authentication on",
-                names.join(", ")
-            );
+            warn!(names = %names.join(", "), "authentication is off, any client can join under these names and get their permissions, grant by xuid or turn authentication on");
         }
     }
     commands.insert_resource(permissions);

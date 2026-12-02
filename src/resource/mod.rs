@@ -49,14 +49,14 @@ impl ResourcePacks {
 
         for directory in [&packs.resource_directory, &packs.behavior_directory] {
             if let Err(err) = std::fs::create_dir_all(directory) {
-                warn!("Could not create {}: {err}", directory.display());
+                warn!("could not create {}: {err}", directory.display());
             }
         }
 
         let entries = match std::fs::read_dir(&packs.resource_directory) {
             Ok(e) => e,
             Err(err) => {
-                warn!("Could not read resource packs directory: {err}");
+                warn!("could not read the resource packs directory: {err}");
                 commands.insert_resource(res);
                 return;
             }
@@ -77,7 +77,7 @@ impl ResourcePacks {
                     res.packs.push(pack);
                 }
                 Err(err) => {
-                    warn!("Skipping {:?}: {err}", path.file_name().unwrap_or_default());
+                    warn!("skipping {}: {err}", path.file_name().unwrap_or_default().to_string_lossy());
                 }
             }
         }

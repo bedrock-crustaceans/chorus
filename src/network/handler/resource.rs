@@ -161,7 +161,7 @@ fn announce_next(session: &mut Session, resource_packs: &ResourcePacks, download
         };
         match resource_packs.get(&pack_id) {
             Some(pack) => break pack,
-            None => warn!("Client requested unknown pack: {pack_id}"),
+            None => warn!("client requested unknown pack {pack_id}"),
         }
     };
 
@@ -188,12 +188,12 @@ fn announce_next(session: &mut Session, resource_packs: &ResourcePacks, download
 /// Sends one chunk, returning whether it was the pack's last, or `None` if the request was invalid.
 fn send_chunk(session: &mut Session, resource_packs: &ResourcePacks, resource_name: &str, chunk_id: u32) -> Option<bool> {
     let Some(pack) = resource_packs.get(resource_name) else {
-        warn!("Chunk request for unknown pack: {resource_name}");
+        warn!("chunk request for unknown pack {resource_name}");
         return None;
     };
 
     if chunk_id >= pack.chunk_count() {
-        warn!("Chunk {chunk_id} out of range for pack {resource_name} (count={})", pack.chunk_count());
+        warn!(count = pack.chunk_count(), "chunk {chunk_id} out of range for pack {resource_name}");
         return None;
     }
 

@@ -140,7 +140,7 @@ impl Plugin for Server {
 
 impl Server {
     pub fn start(network: Res<NetworkConfig>) {
-        info!("Started on {}:{}.", network.ip, network.port);
+        info!("started on {}:{}", network.ip, network.port);
     }
 
     pub fn restart_clock(mut clock: ResMut<TickClock>) {
