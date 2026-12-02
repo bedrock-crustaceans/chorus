@@ -902,19 +902,17 @@ pub fn retrieve_hooks(
         let outcome = Outcome::decide(target_alive, hook.bite.nibble, owner.is_some(), hook.in_ground);
 
         if let (true, Some(target), Some((_, head, ..))) = (target_alive, hook.target, owner.as_ref())
-            && let Ok((mut target_transform, _, movement, fall, _, is_player, _)) = actors.get_mut(target)
+            && let Ok((mut target_transform, _, movement, fall, _, _, _)) = actors.get_mut(target)
         {
             let velocity = bobber.pull.velocity(*head, target_transform.position);
             if let Some(mut fall) = fall {
                 fall.reset();
             }
-            if is_player {
-                if let Some(mut movement) = movement {
-                    movement.set_knockback(velocity);
+            match movement {
+                Some(mut movement) => {
+                    impulses.write(movement.knockback(target, velocity));
                 }
-                impulses.write(PlayerImpulseMessage { entity: target, velocity });
-            } else {
-                target_transform.velocity = velocity;
+                None => target_transform.velocity = velocity,
             }
         }
 

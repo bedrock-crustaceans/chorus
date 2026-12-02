@@ -163,8 +163,7 @@ pub fn smash_effects(
                 let mut velocity = movement.state.velocity;
                 velocity.y = 0.0;
                 movement.state.velocity = velocity;
-                movement.set_knockback(velocity);
-                impulses.write(PlayerImpulseMessage { entity: attacker, velocity });
+                impulses.write(movement.knockback(attacker, velocity));
             }
             None => {
                 attacker_transform.velocity.y = 0.0;
@@ -217,8 +216,7 @@ pub fn smash_effects(
                 Some(mut movement) => {
                     let velocity = movement.state.velocity + motion;
                     movement.state.velocity = velocity;
-                    movement.set_knockback(velocity);
-                    impulses.write(PlayerImpulseMessage { entity, velocity });
+                    impulses.write(movement.knockback(entity, velocity));
                 }
                 None => transform.velocity += motion,
             }

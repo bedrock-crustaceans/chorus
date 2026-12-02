@@ -903,19 +903,13 @@ pub fn burst_on_hit(
             if let Some(mut fall) = fall {
                 fall.reset();
             }
-            if !is_player {
-                transform.velocity += motion;
-                continue;
-            }
-            let velocity = match movement {
+            match movement {
                 Some(mut movement) => {
                     let velocity = movement.state.velocity + motion;
-                    movement.set_knockback(velocity);
-                    velocity
+                    impulses.write(movement.knockback(entity, velocity));
                 }
-                None => motion,
-            };
-            impulses.write(PlayerImpulseMessage { entity, velocity });
+                None => transform.velocity += motion,
+            }
         }
     }
 }

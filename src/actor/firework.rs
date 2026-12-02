@@ -511,25 +511,13 @@ mod tests {
 
     mod systems {
         use super::*;
-        use crate::movement::MovementState;
-        use crate::server_auth::movement::{diagnostics, input_queue, policy};
+        use crate::server_auth::movement::input_queue;
         use bevy_ecs::message::Messages;
         use bevy_ecs::prelude::{Schedule, World};
         use bevy_ecs::system::RunSystemOnce;
 
         fn movement() -> AuthoritativeMovement {
-            AuthoritativeMovement {
-                state: MovementState::default(),
-                queue: input_queue::InputQueue::new(4, 4),
-                reported: Vec::new(),
-                initialized: false,
-                correction: policy::CorrectionHistory::default(),
-                client_report: None,
-                trace: diagnostics::StepTrace::default(),
-                riding: false,
-                rider_input: None,
-                input_tick: 0,
-            }
+            AuthoritativeMovement::new(Vec3::ZERO, input_queue::InputQueue::new(4, 4))
         }
 
         fn world_with_items() -> (World, i16) {

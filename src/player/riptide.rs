@@ -82,7 +82,7 @@ type Spinner = (
     &'static DimensionId,
     &'static Gamemode,
     &'static PlayerInventory,
-    Option<&'static mut AuthoritativeMovement>,
+    &'static mut AuthoritativeMovement,
     &'static mut PlayerFlags,
     Has<Riding>,
     Has<Dead>,
@@ -105,7 +105,7 @@ pub fn start_spin(
         }
         let Some(launcher) = projectiles.launcher(&items, message.item) else { continue };
         let Some(riptide) = launcher.riptide.as_ref() else { continue };
-        let Ok((transform, dimension, gamemode, inventory, movement, mut flags, riding, dead)) = players.get_mut(message.entity) else {
+        let Ok((transform, dimension, gamemode, inventory, mut movement, mut flags, riding, dead)) = players.get_mut(message.entity) else {
             continue;
         };
         let level = inventory.held_item().enchantment_level(riptide.enchantment);
@@ -113,19 +113,10 @@ pub fn start_spin(
         if level == 0 || dead || riding || !held_enough || !gamemode.allows_interaction() || !wetness.wet(message.entity) {
             continue;
         }
-        let (on_ground, in_water, head_in_water) = movement
-            .as_ref()
-            .map_or((false, false, false), |movement| (movement.state.on_ground, movement.state.was_in_water, movement.state.head_in_water));
+        let (on_ground, in_water, head_in_water) = (movement.state.on_ground, movement.state.was_in_water, movement.state.head_in_water);
         let impulse = riptide.impulse(transform.rotation, level, on_ground, in_water, head_in_water);
-        let velocity = match movement {
-            Some(mut movement) => {
-                let velocity = movement.state.velocity + impulse;
-                movement.set_knockback(velocity);
-                velocity
-            }
-            None => impulse,
-        };
-        impulses.write(PlayerImpulseMessage { entity: message.entity, velocity });
+        let velocity = movement.state.velocity + impulse;
+        impulses.write(movement.knockback(message.entity, velocity));
         if let Some(sound) = riptide.sound(level) {
             sounds.write(LevelSoundMessage {
                 dimension_id: dimension.0,
@@ -148,7 +139,7 @@ type Spinning = (
     &'static DimensionId,
     &'static PlayerInventory,
     &'static mut PlayerFlags,
-    Option<&'static mut AuthoritativeMovement>,
+    &'static mut AuthoritativeMovement,
     Option<&'static mut FallTracker>,
     Has<Dead>,
 );
@@ -196,14 +187,11 @@ pub fn tick_spin(
                 hits += 1;
             }
         }
-        let on_ground = movement.as_ref().is_some_and(|movement| movement.state.on_ground);
-        let collided = movement.as_ref().is_some_and(|movement| movement.state.horizontal_collision);
+        let on_ground = movement.state.on_ground;
+        let collided = movement.state.horizontal_collision;
         let finished = if hits > 0 {
-            let velocity = movement.as_ref().map_or(Vec3::ZERO, |movement| movement.state.velocity) * riptide.recoil.powi(hits);
-            if let Some(movement) = movement.as_mut() {
-                movement.set_knockback(velocity);
-            }
-            impulses.write(PlayerImpulseMessage { entity, velocity });
+            let velocity = movement.state.velocity * riptide.recoil.powi(hits);
+            impulses.write(movement.knockback(entity, velocity));
             if let Some(mut fall) = fall {
                 fall.reset();
             }

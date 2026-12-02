@@ -63,9 +63,32 @@ pub struct AuthoritativeMovement {
 }
 
 impl AuthoritativeMovement {
-    pub fn set_knockback(&mut self, velocity: Vec3) {
+    pub fn new(feet: Vec3, queue: input_queue::InputQueue) -> Self {
+        Self {
+            state: MovementState {
+                position: feet,
+                ..MovementState::default()
+            },
+            queue,
+            reported: Vec::new(),
+            initialized: false,
+            correction: policy::CorrectionHistory::default(),
+            client_report: None,
+            trace: diagnostics::StepTrace::default(),
+            riding: false,
+            rider_input: None,
+            input_tick: 0,
+        }
+    }
+
+    pub fn knockback(&mut self, entity: bevy_ecs::entity::Entity, velocity: Vec3) -> crate::player::PlayerImpulseMessage {
         self.state.knockback = Some(velocity);
         self.state.acceptance.pause();
+        crate::player::PlayerImpulseMessage {
+            entity,
+            velocity,
+            server_tick: self.input_tick,
+        }
     }
 }
 
@@ -126,21 +149,9 @@ fn init_authoritative_movement(trigger: On<Add<Player>>, transforms: Query<&Tran
         return;
     };
     let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
-    commands.entity(trigger.entity).insert(AuthoritativeMovement {
-        state: MovementState {
-            position: feet,
-            ..MovementState::default()
-        },
-        queue: input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.movement.max_input_burst_ticks),
-        reported: Vec::new(),
-        initialized: false,
-        correction: policy::CorrectionHistory::default(),
-        client_report: None,
-        trace: diagnostics::StepTrace::default(),
-        riding: false,
-        rider_input: None,
-        input_tick: 0,
-    });
+    commands
+        .entity(trigger.entity)
+        .insert(AuthoritativeMovement::new(feet, input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.movement.max_input_burst_ticks)));
 }
 
 fn strategy_for(mode: MovementMode) -> &'static dyn MovementStrategy {
@@ -195,5 +206,20 @@ fn simulate_movement(
     };
     for mut subject in &mut subjects {
         strategy.advance(&mut subject, &environment, &mut outputs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knockback_is_stamped_with_the_input_it_lands_after() {
+        let mut movement = AuthoritativeMovement::new(Vec3::ZERO, input_queue::InputQueue::new(4, 4));
+        movement.input_tick = 119;
+        let entity = bevy_ecs::entity::Entity::from_raw_u32(1).unwrap();
+        let impulse = movement.knockback(entity, Vec3::new(0.0, 1.0, 2.0));
+        assert_eq!(impulse.server_tick, 119);
+        assert_eq!(movement.state.knockback, Some(Vec3::new(0.0, 1.0, 2.0)));
     }
 }

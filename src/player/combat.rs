@@ -323,7 +323,7 @@ type Attacker = (
     Option<&'static AuthoritativeMovement>,
     Has<Riding>,
 );
-type Knocked = (&'static Transform, Option<&'static mut AuthoritativeMovement>);
+type Knocked = (&'static Transform, &'static mut AuthoritativeMovement);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static AuthoritativeMovement>, Has<Player>);
 
 pub fn armor_slot(items: &ItemRegistry, stack: &ItemStack) -> Option<usize> {
@@ -566,16 +566,9 @@ pub fn apply_knockback(
             _ => continue,
         };
 
-        if let Ok((transform, movement)) = players.get_mut(dealt.entity) {
-            let current = movement.as_ref().map_or(Vec3::ZERO, |movement| movement.state.velocity);
-            let motion = hit_knockback(current, origin, transform.position, 0.0, extra_power);
-            if let Some(mut movement) = movement {
-                movement.set_knockback(motion);
-            }
-            impulses.write(PlayerImpulseMessage {
-                entity: dealt.entity,
-                velocity: motion,
-            });
+        if let Ok((transform, mut movement)) = players.get_mut(dealt.entity) {
+            let motion = hit_knockback(movement.state.velocity, origin, transform.position, 0.0, extra_power);
+            impulses.write(movement.knockback(dealt.entity, motion));
         } else if let Ok((mut transform, mob)) = mobs.get_mut(dealt.entity) {
             let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
             let motion = hit_knockback(transform.velocity, origin, transform.position, resistance, extra_power);

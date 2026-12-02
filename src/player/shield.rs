@@ -417,7 +417,7 @@ pub fn resolve_shield_blocks(
     }
 }
 
-type AttackerBody = (&'static Transform, Option<&'static mut AuthoritativeMovement>, &'static PlayerInventory);
+type AttackerBody = (&'static Transform, &'static mut AuthoritativeMovement, &'static PlayerInventory);
 
 #[allow(clippy::too_many_arguments)]
 pub fn punish_attackers(
@@ -444,14 +444,10 @@ pub fn punish_attackers(
         let (blocker_position, dimension) = (blocker_transform.position, dimension.0);
 
         let mut disables = false;
-        if let Ok((transform, movement, attacker_inventory)) = players.get_mut(attacker) {
+        if let Ok((transform, mut movement, attacker_inventory)) = players.get_mut(attacker) {
             let toward_blocker = Vec2::new(blocker_position.x - transform.position.x, blocker_position.z - transform.position.z);
-            let current = movement.as_ref().map_or(Vec3::ZERO, |movement| movement.state.velocity);
-            let motion = knockback(current, toward_blocker, 0.0, rules.attacker_knockback);
-            if let Some(mut movement) = movement {
-                movement.set_knockback(motion);
-            }
-            impulses.write(PlayerImpulseMessage { entity: attacker, velocity: motion });
+            let motion = knockback(movement.state.velocity, toward_blocker, 0.0, rules.attacker_knockback);
+            impulses.write(movement.knockback(attacker, motion));
             disables = rules.breaks_shields(attacker_inventory.held_item(), &items);
         } else if let Ok((mut transform, mob)) = mobs.get_mut(attacker) {
             let toward_blocker = Vec2::new(blocker_position.x - transform.position.x, blocker_position.z - transform.position.z);
@@ -486,7 +482,7 @@ pub fn knock_blockers(
     mut rng: ResMut<AiRng>,
     mut events: MessageWriter<BlockedReactionMessage>,
     positions: Query<&Transform, Without<Player>>,
-    mut blockers: Query<(&Transform, Option<&mut AuthoritativeMovement>), With<Player>>,
+    mut blockers: Query<(&Transform, &mut AuthoritativeMovement), With<Player>>,
 ) {
     for message in blocked.read() {
         if !message.source.is_melee() {
@@ -502,17 +498,10 @@ pub fn knock_blockers(
             });
         }
         let Ok(origin) = positions.get(attacker).map(|transform| transform.position) else { continue };
-        let Ok((transform, movement)) = blockers.get_mut(message.blocker) else { continue };
+        let Ok((transform, mut movement)) = blockers.get_mut(message.blocker) else { continue };
         let toward_attacker = Vec2::new(origin.x - transform.position.x, origin.z - transform.position.z);
-        let current = movement.as_ref().map_or(Vec3::ZERO, |movement| movement.state.velocity);
-        let motion = knockback(current, toward_attacker, 0.0, BlockedKnockback::parameters(strength));
-        if let Some(mut movement) = movement {
-            movement.set_knockback(motion);
-        }
-        impulses.write(PlayerImpulseMessage {
-            entity: message.blocker,
-            velocity: motion,
-        });
+        let motion = knockback(movement.state.velocity, toward_attacker, 0.0, BlockedKnockback::parameters(strength));
+        impulses.write(movement.knockback(message.blocker, motion));
     }
 }
 
@@ -637,6 +626,7 @@ mod tests {
                 gamemode,
                 PlayerFlags::default(),
                 Shield { active: true, ..Shield::default() },
+                test_movement(),
             ))
             .id()
     }
@@ -644,7 +634,11 @@ mod tests {
     fn spawn_attacker(world: &mut World, position: Vec3, held: ItemStack) -> Entity {
         let mut inventory = PlayerInventory::new();
         inventory.main_mut().set(0, held);
-        world.spawn((Player, Transform::at(position), DimensionId(0), inventory)).id()
+        world.spawn((Player, Transform::at(position), DimensionId(0), inventory, test_movement())).id()
+    }
+
+    fn test_movement() -> AuthoritativeMovement {
+        AuthoritativeMovement::new(Vec3::ZERO, crate::server_auth::movement::input_queue::InputQueue::new(4, 4))
     }
 
     fn request(world: &mut World, blocker: Entity, amount: f32, source: DamageSource, piercing: bool) -> DamageId {

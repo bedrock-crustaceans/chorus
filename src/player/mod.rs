@@ -354,6 +354,7 @@ pub struct PlayerTeleportMessage {
 pub struct PlayerImpulseMessage {
     pub entity: bevy_ecs::entity::Entity,
     pub velocity: Vec3,
+    pub server_tick: u64,
 }
 
 pub fn teleport(transform: &mut Transform, pending: &mut PendingTeleport, feet: Vec3, options: Option<TeleportOptions>) -> (Vec3, Vec2) {

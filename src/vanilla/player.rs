@@ -3,7 +3,6 @@ use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::player::forms::{OpenFormMessage, PendingForms};
 use crate::player::{PlayerImpulseMessage, PlayerTeleportMessage};
-use crate::server_auth::movement::AuthoritativeMovement;
 use bedrock::protocol::v662::packets::{ModalFormRequestPacket, SetActorMotionPacket};
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v2168::enums::PlayerPositionMode;
@@ -53,9 +52,9 @@ pub fn send_form_requests(mut reader: MessageReader<OpenFormMessage>, mut player
     }
 }
 
-pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, mut players: Query<(&mut Session, &ActorId, Option<&AuthoritativeMovement>)>) {
+pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, mut players: Query<(&mut Session, &ActorId)>) {
     for message in reader.read() {
-        let Ok((mut session, actor, movement)) = players.get_mut(message.entity) else {
+        let Ok((mut session, actor)) = players.get_mut(message.entity) else {
             continue;
         };
         let motion = message.velocity;
@@ -63,7 +62,7 @@ pub fn send_impulses(mut reader: MessageReader<PlayerImpulseMessage>, mut player
             SetActorMotionPacket {
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 motion: (motion.x, motion.y, motion.z),
-                server_tick: movement.map_or(0, |movement| movement.input_tick),
+                server_tick: message.server_tick,
             }
             .into(),
         ));
