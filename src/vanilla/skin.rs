@@ -22,21 +22,34 @@ pub struct PlayerAppearance {
     pub device_id: String,
 }
 
-const MAX_SKIN_SIDE: u32 = 1024;
+const MAX_SKIN_SIDE: u32 = 4096;
+const SKIN_IMAGE_SIZES: [usize; 3] = [8192, 16384, 65536];
+const MAX_ANIMATION_BYTES: usize = 64000;
+const MAX_PERSONA_PIECES: usize = 29;
+const DEFAULT_SKIN_GAME_VERSION: &str = "1.21.0";
+const DEFAULT_SKIN_ADDRESS: &str = "127.0.0.1";
 
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlayerSkinChangedMessage {
     pub entity: Entity,
 }
 
-fn image_fits(width: u32, height: u32, bytes: &[u8]) -> bool {
-    width <= MAX_SKIN_SIDE && height <= MAX_SKIN_SIDE && width as usize * height as usize * 4 == bytes.len()
+pub fn skin_is_valid(skin: &SerializedSkin<BedrockProtocol>) -> bool {
+    let sides = 1..=MAX_SKIN_SIDE;
+    let animation_bytes: usize = skin.animations.iter().map(|frame| frame.image_bytes.len()).sum();
+    (skin.is_persona_skin || SKIN_IMAGE_SIZES.contains(&skin.skin_image_bytes.len()))
+        && sides.contains(&skin.skin_image_width)
+        && sides.contains(&skin.skin_image_height)
+        && animation_bytes <= MAX_ANIMATION_BYTES
+        && skin.persona_pieces.len() <= MAX_PERSONA_PIECES
+        && skin.piece_tint_colors.len() <= skin.persona_pieces.len()
+        && skin.trusted_skin_flag == "true"
 }
 
-pub fn skin_is_sane(skin: &SerializedSkin<BedrockProtocol>) -> bool {
-    image_fits(skin.skin_image_width, skin.skin_image_height, &skin.skin_image_bytes)
-        && (skin.cape_image_bytes.is_empty() || image_fits(skin.cape_image_width, skin.cape_image_height, &skin.cape_image_bytes))
-        && skin.animations.iter().all(|frame| image_fits(frame.image_width, frame.image_height, &frame.image_bytes))
+pub fn default_skin() -> SerializedSkin<BedrockProtocol> {
+    let mut claims = ClientData::offline(DEFAULT_SKIN_GAME_VERSION, DEFAULT_SKIN_ADDRESS, "");
+    claims.trusted_skin = true;
+    PlayerAppearance::parse_skin(&claims)
 }
 
 pub fn handle_skin_changes(
@@ -48,7 +61,8 @@ pub fn handle_skin_changes(
     for ev in reader.read() {
         let BedrockProtocol::PlayerSkinPacket(packet) = &ev.packet else { continue };
         let Ok(mut appearance) = appearances.get_mut(ev.entity) else { continue };
-        if !skin_is_sane(&packet.serialized_skin) {
+        if !skin_is_valid(&packet.serialized_skin) {
+            appearance.skin = default_skin();
             continue;
         }
         let old_skin_name = std::mem::replace(&mut appearance.skin, packet.serialized_skin.clone()).skin_id;
@@ -163,9 +177,20 @@ fn tint_colours(tint: &PersonaPieceTintColour) -> PieceTintColorsEntry {
 
 impl PlayerAppearance {
     pub fn from_client_data(claims: &ClientData) -> Self {
+        let parsed = Self::parse_skin(claims);
+        let skin = if skin_is_valid(&parsed) { parsed } else { default_skin() };
+        Self {
+            uuid: Uuid::new_v4(),
+            skin,
+            play_fab_id: claims.play_fab_id.clone(),
+            device_id: claims.device_id.clone(),
+        }
+    }
+
+    fn parse_skin(claims: &ClientData) -> SerializedSkin<BedrockProtocol> {
         let skin_id = claims.skin_id.clone();
         let cape_id = claims.cape_id.clone();
-        let skin = SerializedSkin {
+        SerializedSkin {
             full_id: format!("{skin_id}{cape_id}"),
             skin_id,
             skin_resource_patch: decoded_text(&claims.skin_resource_patch),
@@ -191,12 +216,6 @@ impl PlayerAppearance {
             overrides_player_appearance: claims.override_skin,
             trusted_skin_flag: claims.trusted_skin.to_string(),
             profile_hash: claims.profile_hash.clone(),
-        };
-        Self {
-            uuid: Uuid::new_v4(),
-            skin,
-            play_fab_id: claims.play_fab_id.clone(),
-            device_id: claims.device_id.clone(),
         }
     }
 }
@@ -205,13 +224,57 @@ impl PlayerAppearance {
 mod tests {
     use super::*;
 
+    fn steve() -> SerializedSkin<BedrockProtocol> {
+        default_skin()
+    }
+
     #[test]
-    fn a_skin_whose_pixels_do_not_match_its_size_is_rejected() {
-        let claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
-        let mut skin = PlayerAppearance::from_client_data(&claims).skin;
-        assert!(skin_is_sane(&skin));
-        skin.skin_image_bytes.pop();
-        assert!(!skin_is_sane(&skin));
+    fn only_the_fixed_pixel_byte_sizes_are_valid_for_a_classic_skin() {
+        let mut skin = steve();
+        assert!(skin_is_valid(&skin));
+        for size in [8192, 16384, 65536] {
+            skin.skin_image_bytes = vec![0; size];
+            assert!(skin_is_valid(&skin));
+        }
+        skin.skin_image_bytes = vec![0; 8191];
+        assert!(!skin_is_valid(&skin));
+        skin.is_persona_skin = true;
+        assert!(skin_is_valid(&skin));
+    }
+
+    #[test]
+    fn sides_up_to_4096_pass_and_zero_or_larger_fail() {
+        let mut skin = steve();
+        skin.skin_image_width = 4096;
+        skin.skin_image_height = 4096;
+        assert!(skin_is_valid(&skin));
+        skin.skin_image_width = 4097;
+        assert!(!skin_is_valid(&skin));
+        skin.skin_image_width = 0;
+        assert!(!skin_is_valid(&skin));
+    }
+
+    #[test]
+    fn untrusted_and_oversized_persona_skins_are_invalid() {
+        let mut skin = steve();
+        skin.trusted_skin_flag = "false".into();
+        assert!(!skin_is_valid(&skin));
+        skin.trusted_skin_flag = "true".into();
+        skin.persona_pieces = (0..30).map(|_| persona_piece(&PersonaPiece::default())).collect();
+        assert!(!skin_is_valid(&skin));
+        skin.persona_pieces.truncate(1);
+        skin.piece_tint_colors = (0..2).map(|_| tint_colours(&PersonaPieceTintColour::default())).collect();
+        assert!(!skin_is_valid(&skin));
+    }
+
+    #[test]
+    fn an_invalid_login_skin_becomes_the_default_instead_of_a_kick() {
+        let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
+        claims.trusted_skin = true;
+        claims.skin_image_width = 5000;
+        let appearance = PlayerAppearance::from_client_data(&claims);
+        assert!(skin_is_valid(&appearance.skin));
+        assert_eq!(appearance.skin.skin_image_width, 64);
     }
 
     #[test]
@@ -225,9 +288,9 @@ mod tests {
     fn the_trusted_flag_is_the_one_the_client_sent() {
         let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
         claims.trusted_skin = false;
-        assert_eq!(PlayerAppearance::from_client_data(&claims).skin.trusted_skin_flag, "false");
+        assert_eq!(PlayerAppearance::parse_skin(&claims).trusted_skin_flag, "false");
         claims.trusted_skin = true;
-        assert_eq!(PlayerAppearance::from_client_data(&claims).skin.trusted_skin_flag, "true");
+        assert_eq!(PlayerAppearance::parse_skin(&claims).trusted_skin_flag, "true");
     }
 
     #[test]

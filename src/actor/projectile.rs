@@ -1,16 +1,26 @@
 use crate::Tick;
+use crate::actor::ai::AiRng;
+use crate::actor::firework::RocketDefinition;
+use crate::actor::fishing::BobberDefinition;
+use crate::actor::locomotion::MobMovement;
 use crate::actor::physics::{BlockCollision, Physics};
+use crate::actor::retrieval::Retrievable;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
+use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::tick::liquid_of;
+use crate::block::tick::vanilla::liquid;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
+use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
-use crate::level::LevelEventMessage;
 use crate::level::{DimensionId, Level};
+use crate::level::{LevelEventMessage, LevelSoundMessage};
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
+use crate::player::riptide::Riptide;
+use crate::player::shield::{Shield, ShieldRules};
 use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player, PlayerImpulseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -18,29 +28,55 @@ use crate::server::ServerState;
 use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
 use crate::server_auth::movement::AuthoritativeMovement;
 use crate::world::presentation::{Audience, PlaySoundMessage};
+use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec2, Vec3};
 use serde::Deserialize;
 use std::collections::HashMap;
 
 const TICKS_PER_SECOND: f32 = 20.0;
-const SPAWN_AHEAD: f32 = 0.4;
+const SPREAD_SCALE: f32 = 0.0075;
 const LEVEL_VERTICAL_SPEED: f32 = 0.05;
+const NO_SOUND_DATA: i32 = -1;
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectileDamage {
+    #[serde(default)]
+    pub base: f32,
+    #[serde(default)]
     pub per_speed: f32,
-    pub min: f32,
-    pub max: f32,
+    #[serde(default)]
+    pub ceil: bool,
+    #[serde(default)]
+    pub bonuses: Vec<DamageBonus>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DamageBonus {
+    pub enchantment: u16,
+    pub per_level: f32,
+    #[serde(default)]
+    pub wet: bool,
 }
 
 impl ProjectileDamage {
+    pub fn bonus(&self, item: &ItemStack, target_wet: bool) -> f32 {
+        self.bonuses
+            .iter()
+            .filter(|bonus| !bonus.wet || target_wet)
+            .map(|bonus| bonus.per_level * f32::from(item.enchantment_level(bonus.enchantment)))
+            .sum()
+    }
+
     pub fn amount(&self, velocity: Vec3) -> f32 {
-        (velocity.length() * self.per_speed).clamp(self.min, self.max)
+        let amount = self.base + velocity.length() * self.per_speed;
+        if self.ceil { amount.ceil() } else { amount }
     }
 }
 
@@ -50,21 +86,62 @@ pub struct ProjectileDefinition {
     pub gravity: f32,
     pub inertia: f32,
     pub liquid_inertia: f32,
-    pub lifetime: u32,
     #[serde(default)]
     pub stick_ticks: Option<u32>,
     #[serde(default)]
     pub damage: Option<ProjectileDamage>,
     #[serde(default)]
     pub burst: Option<ProjectileBurst>,
+    #[serde(default)]
+    pub bobber: Option<BobberDefinition>,
+    #[serde(default)]
+    pub bounce: Option<[f32; 3]>,
+    #[serde(default)]
+    pub retrieval: Option<Retrieval>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Retrieval {
+    pub size: [f32; 2],
+    pub return_enchantment: u16,
+    pub ground_ticks: u32,
+    pub height_pull: f32,
+    pub pull: f32,
+    pub drag: f32,
+    pub return_sound: SoundName,
+    pub creative_event: i32,
+}
+
+impl Retrieval {
+    pub fn return_step(&self, position: Vec3, velocity: Vec3, target: Vec3, level: u16) -> (Vec3, Vec3) {
+        let level = f32::from(level);
+        let offset = target - position;
+        let moved = Vec3::new(position.x, position.y + offset.y * self.height_pull * level, position.z);
+        let unit = if offset.length() < MIN_PULL_LENGTH { Vec3::ZERO } else { offset.normalize() };
+        (moved, velocity + unit * (self.pull * level) - velocity * self.drag)
+    }
+}
+
+const MIN_PULL_LENGTH: f32 = 1e-4;
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Spent;
+
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectileTraits {
+    #[serde(default)]
+    pub offset: Option<[f32; 3]>,
+    #[serde(default)]
+    pub persists_for_player_owner: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectileBurst {
-    pub radius: f32,
-    pub knockback: f32,
-    pub lift: f32,
+    pub power: f32,
+    pub knockback_scaling: f32,
     #[serde(default)]
     pub level_event: Option<i32>,
     #[serde(default)]
@@ -74,15 +151,16 @@ pub struct ProjectileBurst {
 }
 
 impl ProjectileBurst {
-    pub fn push(&self, center: Vec3, feet: Vec3) -> Vec3 {
-        Vec3::new((feet.x - center.x) * self.knockback, self.lift, (feet.z - center.z) * self.knockback)
+    pub fn impact(&self, distance: f32, exposure: f32) -> Option<f32> {
+        let ratio = distance / (self.power * 2.0);
+        (ratio <= 1.0).then_some((1.0 - ratio) * exposure * self.knockback_scaling)
     }
 }
 
 impl ProjectileDefinition {
     pub fn next_velocity(&self, velocity: Vec3, in_liquid: bool) -> Vec3 {
         let inertia = if in_liquid { self.liquid_inertia } else { self.inertia };
-        Vec3::new(velocity.x * inertia, (velocity.y - self.gravity) * inertia, velocity.z * inertia)
+        Vec3::new(velocity.x * inertia, velocity.y * inertia - self.gravity, velocity.z * inertia)
     }
 }
 
@@ -91,12 +169,21 @@ impl ProjectileDefinition {
 pub struct Draw {
     pub min_ticks: u32,
     pub full_ticks: u32,
+    #[serde(default = "scales_power")]
+    pub scales_power: bool,
+}
+
+fn scales_power() -> bool {
+    true
 }
 
 impl Draw {
     pub fn charge(&self, held_ticks: u32) -> Option<f32> {
         if held_ticks < self.min_ticks {
             return None;
+        }
+        if !self.scales_power {
+            return Some(1.0);
         }
         let progress = (held_ticks as f32 / self.full_ticks.max(1) as f32).min(1.0);
         Some((progress * progress + 2.0 * progress) / 3.0)
@@ -119,8 +206,43 @@ pub struct Launcher {
     #[serde(default)]
     pub pitch_offset: f32,
     #[serde(default)]
-    pub offset: Option<[f32; 3]>,
+    pub spawn_offset: [f32; 3],
+    #[serde(default = "full_uncertainty")]
+    pub uncertainty: f32,
+    #[serde(default)]
+    pub toggle: Option<Toggle>,
+    #[serde(default)]
+    pub durability: i32,
+    #[serde(default)]
+    pub melee_wear: i32,
+    #[serde(default)]
+    pub release_sound: Option<SoundName>,
+    #[serde(default)]
+    pub riptide: Option<Riptide>,
 }
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Toggle {
+    pub base_speed: f32,
+    #[serde(default)]
+    pub sound: Option<SoundName>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundName(pub &'static str);
+
+impl<'de> Deserialize<'de> for SoundName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(Box::leak(String::deserialize(deserializer)?.into_boxed_str())))
+    }
+}
+
+fn full_uncertainty() -> f32 {
+    1.0
+}
+
+const DATA_DRIVEN_SPAWN_OFFSET: [f32; 3] = [-0.1, -0.1, -0.1];
 
 impl Launcher {
     pub fn from_components(items: &ItemRegistry, id: i16) -> Option<Self> {
@@ -129,6 +251,7 @@ impl Launcher {
         let draw = throwable.scale_power_by_draw_duration.then_some(Draw {
             min_ticks: (throwable.min_draw_duration * TICKS_PER_SECOND) as u32,
             full_ticks: (throwable.max_draw_duration * TICKS_PER_SECOND) as u32,
+            scales_power: true,
         });
         Some(Self {
             projectile: projectile.entity,
@@ -138,8 +261,18 @@ impl Launcher {
             cooldown: cooldown.as_ref().map_or(0, |cooldown| (cooldown.duration * TICKS_PER_SECOND).round() as u32),
             cooldown_category: cooldown.map(|cooldown| cooldown.category).filter(|category| !category.is_empty()),
             pitch_offset: 0.0,
-            offset: None,
+            spawn_offset: DATA_DRIVEN_SPAWN_OFFSET,
+            uncertainty: 1.0,
+            toggle: None,
+            durability: 0,
+            melee_wear: 0,
+            release_sound: None,
+            riptide: None,
         })
+    }
+
+    pub fn projectile_retrieval<'a>(&self, projectiles: &'a Projectiles) -> Option<&'a Retrieval> {
+        projectiles.definitions.get(&self.projectile)?.retrieval.as_ref()
     }
 
     pub fn fires_on(&self, kind: ItemUseKind) -> bool {
@@ -156,11 +289,28 @@ impl Launcher {
         }
     }
 
-    pub fn origin(&self, eye: Vec3, direction: Vec3) -> Vec3 {
-        match self.offset {
-            Some(offset) => eye + Vec3::from_array(offset),
-            None => eye + direction * SPAWN_AHEAD,
-        }
+    pub fn origin(&self, eye: Vec3) -> Vec3 {
+        eye + Vec3::from_array(self.spawn_offset)
+    }
+
+    pub fn spread(&self, direction: Vec3, mut gaussian: impl FnMut() -> f32) -> Vec3 {
+        let direction = if direction.length() >= MIN_DIRECTION_LENGTH { direction.normalize() } else { direction };
+        let scale = SPREAD_SCALE * self.uncertainty;
+        direction + Vec3::new(gaussian() * scale, gaussian() * scale, gaussian() * scale)
+    }
+}
+
+const MIN_DIRECTION_LENGTH: f32 = 0.001;
+
+pub fn rotated_offset(offset: Vec3, yaw_degrees: f32) -> Vec3 {
+    let (sin, cos) = yaw_degrees.to_radians().sin_cos();
+    Vec3::new(offset.x * cos + offset.z * sin, offset.y, offset.z * cos - offset.x * sin)
+}
+
+pub fn offset_move(collision: &BlockCollision, from: Vec3, offset: Vec3) -> Vec3 {
+    match raycast_blocks(collision, from, from + offset) {
+        Some((fraction, ..)) => from.lerp(from + offset, fraction),
+        None => from + offset,
     }
 }
 
@@ -170,7 +320,10 @@ pub type ProjectileMotion = fn(Vec3, bool) -> Vec3;
 pub struct Projectiles {
     pub definitions: HashMap<String, ProjectileDefinition>,
     pub launchers: HashMap<String, Launcher>,
+    pub traits: HashMap<String, ProjectileTraits>,
     pub motions: HashMap<String, ProjectileMotion>,
+    pub wetness: WetnessRules,
+    pub rockets: HashMap<String, RocketDefinition>,
 }
 
 impl Projectiles {
@@ -184,6 +337,10 @@ impl Projectiles {
     pub fn launcher(&self, items: &ItemRegistry, id: i16) -> Option<Launcher> {
         let identifier = items.identifier(id)?;
         self.launchers.get(identifier).cloned().or_else(|| Launcher::from_components(items, id))
+    }
+
+    pub fn melee_wear(&self, items: &ItemRegistry, id: i16) -> i32 {
+        items.identifier(id).and_then(|identifier| self.launchers.get(identifier)).map_or(0, |launcher| launcher.melee_wear)
     }
 }
 
@@ -219,7 +376,6 @@ impl LaunchCooldowns {
 pub enum ProjectileTarget {
     Block { position: IVec3, block: i32 },
     Actor(Entity),
-    Expired,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -231,6 +387,7 @@ pub struct ProjectileHitMessage {
     pub dimension: i32,
     pub position: Vec3,
     pub velocity: Vec3,
+    pub age: u32,
     pub target: ProjectileTarget,
 }
 
@@ -328,6 +485,13 @@ fn take_ammunition(inventory: &mut PlayerInventory, id: i16, preferred: usize) -
     Some(ItemStack { count: 1, ..stack })
 }
 
+fn wear_thrown(item: &mut ItemStack, items: &ItemRegistry, amount: i32, rng: &mut AiRng) {
+    let Some(max) = items.max_durability(item.id) else { return };
+    if wear(item, max, amount, &mut |bound| rng.below(bound)) == Wear::Broken {
+        item.edit_data(|data| data.damage = max);
+    }
+}
+
 fn find_ammunition(inventory: &PlayerInventory, id: i16) -> Option<ItemStack> {
     inventory
         .main()
@@ -337,21 +501,102 @@ fn find_ammunition(inventory: &PlayerInventory, id: i16) -> Option<ItemStack> {
         .map(|stack| ItemStack { count: 1, ..stack.clone() })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(SystemParam)]
+pub struct Launching<'w, 's> {
+    pub projectiles: Res<'w, Projectiles>,
+    level: Option<Res<'w, Level>>,
+    blocks: Res<'w, BlockRegistry>,
+    rng: ResMut<'w, AiRng>,
+    pub server_state: ResMut<'w, ServerState>,
+    launched: MessageWriter<'w, ProjectileLaunchedMessage>,
+    commands: Commands<'w, 's>,
+}
+
+impl Launching<'_, '_> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_rocket(&mut self, item_id: i16, items: &ItemRegistry, item: ItemStack, position: Vec3, direction: Vec3, dimension: i32) -> bool {
+        let Some((identifier, definition)) = self
+            .projectiles
+            .rocket_for_item(items, item_id)
+            .map(|(identifier, definition)| (identifier.clone(), definition.clone()))
+        else {
+            return false;
+        };
+        crate::actor::firework::spawn_rocket(
+            &mut self.commands,
+            &mut self.server_state,
+            &mut self.rng,
+            &identifier,
+            &definition,
+            item,
+            position,
+            direction,
+            None,
+            dimension,
+        );
+        true
+    }
+
+    pub fn spawn(&mut self, launcher: &Launcher, owner: Entity, shooter: &Transform, dimension: i32, aim: Vec3, speed: f32, item: ItemStack) -> Entity {
+        let direction = launcher.spread(aim, || self.rng.gaussian());
+        let velocity = direction * speed;
+        let mut position = launcher.origin(shooter.position);
+        if let (Some(level), Some(offset)) = (self.level.as_ref(), self.projectiles.traits.get(&launcher.projectile).and_then(|traits| traits.offset)) {
+            let collision = BlockCollision {
+                level,
+                blocks: &self.blocks,
+                dimension,
+                air: self.blocks.get_block_id("minecraft:air"),
+                moving: None,
+            };
+            position = offset_move(&collision, position, rotated_offset(Vec3::from_array(offset), shooter.rotation.y));
+        }
+        let actor = ActorId {
+            unique_id: self.server_state.get_unique_id(),
+            runtime_id: self.server_state.get_runtime_id(),
+        };
+        let projectile = self
+            .commands
+            .spawn((
+                Projectile {
+                    identifier: launcher.projectile.clone(),
+                    owner: Some(owner),
+                    item,
+                    age: 0,
+                    stuck: None,
+                },
+                actor,
+                Transform {
+                    position,
+                    velocity,
+                    rotation: rotation_for_velocity(velocity, shooter.rotation.y),
+                },
+                DimensionId(dimension),
+                Viewers::default(),
+            ))
+            .id();
+        self.launched.write(ProjectileLaunchedMessage {
+            projectile,
+            identifier: launcher.projectile.clone(),
+            owner,
+        });
+        projectile
+    }
+}
+
 pub fn launch_projectiles(
     mut uses: MessageReader<ItemUseMessage>,
     mut shooters: Query<Shooter, With<Player>>,
-    projectiles: Res<Projectiles>,
     items: Res<ItemRegistry>,
-    mut server_state: ResMut<ServerState>,
+    shield_rules: Res<ShieldRules>,
     mut changed: MessageWriter<InventoryChangedMessage>,
-    mut launched: MessageWriter<ProjectileLaunchedMessage>,
-    mut commands: Commands,
+    mut sounds: MessageWriter<LevelSoundMessage>,
+    mut launching: Launching,
 ) {
-    let now = server_state.tick();
+    let now = launching.server_state.tick();
     for message in uses.read() {
-        let Some(launcher) = projectiles.launcher(&items, message.item) else { continue };
-        if !launcher.fires_on(message.kind) || !projectiles.definitions.contains_key(&launcher.projectile) {
+        let Some(launcher) = launching.projectiles.launcher(&items, message.item) else { continue };
+        if launcher.toggle.is_some() || !launcher.fires_on(message.kind) || !launching.projectiles.definitions.contains_key(&launcher.projectile) {
             continue;
         }
         let Ok((transform, dimension, gamemode, mut inventory, mut cooldowns, dead)) = shooters.get_mut(message.entity) else {
@@ -362,6 +607,9 @@ pub fn launch_projectiles(
             continue;
         }
         let Some(speed) = launcher.speed(message.held_ticks) else { continue };
+        if launcher.riptide.as_ref().is_some_and(|riptide| inventory.held_item().enchantment_level(riptide.enchantment) > 0) {
+            continue;
+        }
         let consumes = *gamemode != Gamemode::Creative;
         let ammunition = launcher.ammunition.as_deref().map(|identifier| items.get(identifier));
         let item = match ammunition {
@@ -374,43 +622,43 @@ pub fn launch_projectiles(
                 ..inventory.held_item().clone()
             }),
         };
-        let Some(item) = item else { continue };
+        let Some(mut item) = item else { continue };
+        if let Some(piercing) = shield_rules.piercing_enchantment {
+            let level = inventory.held_item().enchantment_level(piercing);
+            if level > 0 && item.enchantment_level(piercing) == 0 {
+                item.edit_data(|data| data.enchant(piercing, level));
+            }
+        }
+        if consumes && launcher.durability > 0 {
+            wear_thrown(&mut item, &items, launcher.durability, &mut launching.rng);
+        }
         if consumes {
             changed.write(InventoryChangedMessage { entity: message.entity });
         }
         cooldowns.start(&category, launcher.cooldown, now);
 
-        let aim = Vec2::new(transform.rotation.x + launcher.pitch_offset, transform.rotation.y);
-        let direction = look_direction(aim);
-        let velocity = direction * speed;
-        let actor = ActorId {
-            unique_id: server_state.get_unique_id(),
-            runtime_id: server_state.get_runtime_id(),
-        };
-        let projectile = commands
-            .spawn((
-                Projectile {
-                    identifier: launcher.projectile.clone(),
-                    owner: Some(message.entity),
-                    item,
-                    age: 0,
-                    stuck: None,
-                },
-                actor,
-                Transform {
-                    position: launcher.origin(transform.position, direction),
-                    velocity,
-                    rotation: rotation_for_velocity(velocity, transform.rotation.y),
-                },
-                DimensionId(dimension.0),
-                Viewers::default(),
-            ))
-            .id();
-        launched.write(ProjectileLaunchedMessage {
-            projectile,
-            identifier: launcher.projectile,
-            owner: message.entity,
-        });
+        let aim = look_direction(Vec2::new(transform.rotation.x + launcher.pitch_offset, transform.rotation.y));
+        let favored = launcher
+            .projectile_retrieval(&launching.projectiles)
+            .is_some_and(|retrieval| item.enchantment_level(retrieval.return_enchantment) > 0)
+            .then_some(message.slot);
+        let projectile = launching.spawn(&launcher, message.entity, transform, dimension.0, aim, speed, item);
+        if launching.projectiles.definitions.get(&launcher.projectile).is_some_and(|definition| definition.retrieval.is_some()) {
+            launching.commands.entity(projectile).insert(Retrievable {
+                player_owned: true,
+                creative: !consumes,
+                slot: favored,
+                ..Retrievable::default()
+            });
+        }
+        if let Some(sound) = launcher.release_sound {
+            sounds.write(LevelSoundMessage {
+                dimension_id: dimension.0,
+                name: sound.0,
+                position: transform.position,
+                data: NO_SOUND_DATA,
+            });
+        }
     }
 }
 
@@ -435,8 +683,11 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
 
 #[allow(clippy::type_complexity)]
 pub fn tick_projectiles(
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId), Without<Despawn>>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>), Without<Despawn>>,
     targets: Query<Target, TargetFilter>,
+    players: Query<(), With<Player>>,
+    shields: Query<&Shield>,
+    shield_rules: Res<ShieldRules>,
     definitions: Res<Projectiles>,
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
@@ -444,23 +695,34 @@ pub fn tick_projectiles(
     mut commands: Commands,
 ) {
     let Some(level) = level else { return };
-    for (entity, mut projectile, mut transform, dimension) in &mut projectiles {
+    for (entity, mut projectile, mut transform, dimension, retrievable, spent) in &mut projectiles {
         let Some(definition) = definitions.definitions.get(&projectile.identifier) else {
             commands.entity(entity).insert(Despawn);
             continue;
         };
+        if definition.bobber.is_some() {
+            continue;
+        }
+        if retrievable.is_some_and(|retrievable| retrievable.returning) {
+            continue;
+        }
+        let persists = definitions.traits.get(&projectile.identifier).is_some_and(|traits| traits.persists_for_player_owner);
+        let owned_by_player = retrievable.is_some_and(|retrievable| retrievable.player_owned) || projectile.owner.is_some_and(|owner| players.contains(owner));
+        let kept = persists && owned_by_player;
         if let Some(stuck) = projectile.stuck.as_mut() {
-            *stuck = stuck.saturating_sub(1);
-            if *stuck == 0 {
+            if stick_expired(stuck, kept) {
                 commands.entity(entity).insert(Despawn);
             }
             continue;
         }
         projectile.age += 1;
         let from = transform.position;
-        let cell = from.floor().as_ivec3();
-        let in_liquid = level.get_block(dimension.0, cell.x, cell.y, cell.z, 0).is_some_and(|block| liquid_of(&blocks, block).is_some());
-        let velocity = definitions.next_velocity(&projectile.identifier, definition, transform.velocity, in_liquid);
+        let origin_cell = from.floor().as_ivec3();
+        if level.get_block(dimension.0, origin_cell.x, origin_cell.y, origin_cell.z, 0).is_none() {
+            commands.entity(entity).insert(Despawn);
+            continue;
+        }
+        let velocity = transform.velocity;
         let to = from + velocity;
         let collision = BlockCollision {
             level: &level,
@@ -470,35 +732,52 @@ pub fn tick_projectiles(
             moving: None,
         };
         let block = raycast_blocks(&collision, from, to);
-        let actor = actor_hit(&targets, projectile.owner, dimension.0, from, to);
+        let actor = if spent { None } else { actor_hit(&targets, projectile.owner, dimension.0, from, to) };
         let hit = match (block, actor) {
             (Some((block_t, position, id)), Some((actor_t, _))) if block_t <= actor_t => Some((block_t, ProjectileTarget::Block { position, block: id })),
             (_, Some((t, target))) => Some((t, ProjectileTarget::Actor(target))),
             (Some((t, position, id)), None) => Some((t, ProjectileTarget::Block { position, block: id })),
             (None, None) => None,
         };
-        let expired = hit.is_none() && projectile.age >= definition.lifetime;
         let target = match hit {
             Some((t, target)) => {
                 transform.position = from.lerp(to, t);
-                transform.velocity = Vec3::ZERO;
-                match (target, definition.stick_ticks) {
-                    (ProjectileTarget::Block { .. }, Some(ticks)) => projectile.stuck = Some(ticks.max(1)),
-                    _ => {
-                        commands.entity(entity).insert(Despawn);
+                let deflector = match target {
+                    ProjectileTarget::Actor(actor) if shields.get(actor).is_ok_and(Shield::active) => Some(actor),
+                    _ => None,
+                };
+                if let Some(blocker) = deflector {
+                    if !shield_rules.keeps_owner(&projectile.item) {
+                        projectile.owner = Some(blocker);
+                    }
+                } else {
+                    match (target, definition.stick_ticks, definition.bounce) {
+                        (ProjectileTarget::Actor(_), _, Some(bounce)) => {
+                            transform.velocity = velocity * Vec3::from_array(bounce);
+                            commands.entity(entity).insert(Spent);
+                        }
+                        (ProjectileTarget::Block { .. }, Some(ticks), _) => {
+                            transform.velocity = Vec3::ZERO;
+                            projectile.stuck = Some(ticks.max(1));
+                        }
+                        _ => {
+                            transform.velocity = Vec3::ZERO;
+                            commands.entity(entity).insert(Despawn);
+                        }
                     }
                 }
                 target
             }
-            None if expired => {
-                transform.position = to;
-                commands.entity(entity).insert(Despawn);
-                ProjectileTarget::Expired
-            }
             None => {
+                let cell = from.floor().as_ivec3();
+                let in_water = level
+                    .get_block(dimension.0, cell.x, cell.y, cell.z, 0)
+                    .and_then(|block| liquid_of(&blocks, block))
+                    .is_some_and(|found| found.flow.liquid == liquid::WATER);
+                let next = definitions.next_velocity(&projectile.identifier, definition, velocity, in_water);
                 transform.position = to;
-                transform.velocity = velocity;
-                transform.rotation = rotation_for_velocity(velocity, transform.rotation.y);
+                transform.velocity = next;
+                transform.rotation = rotation_for_velocity(next, transform.rotation.y);
                 continue;
             }
         };
@@ -510,18 +789,41 @@ pub fn tick_projectiles(
             dimension: dimension.0,
             position: transform.position,
             velocity,
+            age: projectile.age,
             target,
         });
     }
 }
 
-pub fn damage_on_hit(mut hits: MessageReader<ProjectileHitMessage>, definitions: Res<Projectiles>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
+pub fn stick_expired(stuck: &mut u32, kept: bool) -> bool {
+    *stuck = stuck.saturating_sub(1);
+    *stuck == 0 && !kept
+}
+
+pub fn damage_on_hit(
+    mut hits: MessageReader<ProjectileHitMessage>,
+    definitions: Res<Projectiles>,
+    shield_rules: Res<ShieldRules>,
+    wetness: Wetness,
+    mut ids: ResMut<DamageIds>,
+    mut requests: MessageWriter<DamageRequest>,
+) {
     for hit in hits.read() {
         let ProjectileTarget::Actor(target) = hit.target else { continue };
         let Some(damage) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.damage.as_ref()) else {
             continue;
         };
-        requests.write(DamageRequest::new(ids.allocate(), target, damage.amount(hit.velocity), DamageSource::Projectile(hit.owner)).pushed_along(hit.velocity));
+        requests.write(
+            DamageRequest::new(
+                ids.allocate(),
+                target,
+                damage.amount(hit.velocity) + damage.bonus(&hit.item, wetness.wet(target)),
+                DamageSource::Projectile(hit.owner),
+            )
+            .pushed_along(hit.velocity)
+            .damaged_by(hit.projectile)
+            .piercing(shield_rules.pierces(&hit.item)),
+        );
     }
 }
 
@@ -532,6 +834,7 @@ type Pushed = (
     Option<&'static Physics>,
     Has<Player>,
     Option<&'static Gamemode>,
+    Option<&'static MobMovement>,
     Option<&'static mut AuthoritativeMovement>,
     Option<&'static mut FallTracker>,
 );
@@ -540,15 +843,14 @@ type Pushed = (
 pub fn burst_on_hit(
     mut hits: MessageReader<ProjectileHitMessage>,
     definitions: Res<Projectiles>,
+    level: Option<Res<Level>>,
+    blocks: Res<BlockRegistry>,
     mut pushed: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
     mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut events: MessageWriter<LevelEventMessage>,
     mut sounds: MessageWriter<PlaySoundMessage>,
 ) {
     for hit in hits.read() {
-        if hit.target == ProjectileTarget::Expired {
-            continue;
-        }
         let Some(burst) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.burst.as_ref()) else {
             continue;
         };
@@ -570,11 +872,8 @@ pub fn burst_on_hit(
                 hit.position,
             ));
         }
-        let direct = match hit.target {
-            ProjectileTarget::Actor(entity) => Some(entity),
-            _ => None,
-        };
-        for (entity, mut transform, dimension, physics, is_player, gamemode, movement, fall) in &mut pushed {
+        let center = hit.position;
+        for (entity, mut transform, dimension, physics, is_player, gamemode, mob, movement, fall) in &mut pushed {
             if dimension.0 != hit.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
@@ -583,25 +882,38 @@ pub fn burst_on_hit(
                 (false, Some(physics)) => (transform.position, physics.width, physics.height),
                 (false, None) => continue,
             };
-            let (min, max) = body_box(feet, width, height);
-            let reached = match direct {
-                Some(target) => target == entity,
-                None => hit.position.distance(hit.position.clamp(min, max)) < burst.radius,
-            };
-            if !reached {
+            let reach = Vec3::new(transform.position.x, feet.y, transform.position.z).distance(center);
+            let distance = if is_player { reach } else { (reach - width * 0.5).max(0.0) };
+            let exposure = level.as_ref().map_or(1.0, |level| seen_fraction(level, &blocks, hit.dimension, center, feet, width, height));
+            let Some(impact) = burst.impact(distance, exposure) else { continue };
+            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
+            if resistance >= 1.0 {
                 continue;
             }
-            let velocity = burst.push(hit.position, feet);
+            let aim_y = match (is_player, mob) {
+                (true, _) => transform.position.y,
+                (false, Some(mob)) => feet.y + mob.state.dimensions.eye_height,
+                (false, None) => feet.y,
+            };
+            let motion = (Vec3::new(transform.position.x, aim_y, transform.position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
+            if motion == Vec3::ZERO {
+                continue;
+            }
             if let Some(mut fall) = fall {
                 fall.reset();
             }
             if !is_player {
-                transform.velocity = velocity;
+                transform.velocity += motion;
                 continue;
             }
-            if let Some(mut movement) = movement {
-                movement.set_knockback(velocity);
-            }
+            let velocity = match movement {
+                Some(mut movement) => {
+                    let velocity = movement.state.velocity + motion;
+                    movement.set_knockback(velocity);
+                    velocity
+                }
+                None => motion,
+            };
             impulses.write(PlayerImpulseMessage { entity, velocity });
         }
     }
@@ -612,6 +924,8 @@ pub struct ProjectilePlugin;
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Projectiles>()
+            .init_resource::<ShieldRules>()
+            .init_resource::<AiRng>()
             .add_message::<ItemUseMessage>()
             .add_message::<ProjectileHitMessage>()
             .add_message::<ProjectileLaunchedMessage>()
@@ -631,23 +945,35 @@ mod tests {
             gravity: 0.05,
             inertia: 0.99,
             liquid_inertia: 0.6,
-            lifetime: 1200,
             stick_ticks: Some(20),
-            damage: Some(ProjectileDamage { per_speed: 2.0, min: 1.0, max: 10.0 }),
+            damage: Some(ProjectileDamage {
+                base: 0.0,
+                per_speed: 2.0,
+                ceil: true,
+                bonuses: Vec::new(),
+            }),
             burst: None,
+            bobber: None,
+            bounce: None,
+            retrieval: None,
         }
     }
 
     #[test]
-    fn flight_pulls_down_and_slows_harder_in_liquid() {
-        let air = arrow().next_velocity(Vec3::new(1.0, 0.0, 0.0), false);
+    fn flight_slows_then_pulls_down_and_slows_harder_in_water() {
+        let air = arrow().next_velocity(Vec3::new(1.0, 1.0, 0.0), false);
         let water = arrow().next_velocity(Vec3::new(1.0, 0.0, 0.0), true);
-        assert!(air.y < 0.0 && air.x > water.x);
+        assert!((air.y - (0.99 - 0.05)).abs() < 1e-6);
+        assert!(air.x > water.x && water.y == -0.05);
     }
 
     #[test]
     fn a_draw_must_be_long_enough_and_peaks_at_full() {
-        let draw = Draw { min_ticks: 3, full_ticks: 20 };
+        let draw = Draw {
+            min_ticks: 3,
+            full_ticks: 20,
+            scales_power: true,
+        };
         assert_eq!(draw.charge(2), None);
         assert_eq!(draw.charge(20), Some(1.0));
         assert_eq!(draw.charge(60), Some(1.0));
@@ -664,10 +990,20 @@ mod tests {
             cooldown: 0,
             cooldown_category: None,
             pitch_offset: 0.0,
-            offset: None,
+            spawn_offset: [0.0; 3],
+            uncertainty: 1.0,
+            toggle: None,
+            durability: 0,
+            melee_wear: 0,
+            release_sound: None,
+            riptide: None,
         };
         let drawn = Launcher {
-            draw: Some(Draw { min_ticks: 3, full_ticks: 20 }),
+            draw: Some(Draw {
+                min_ticks: 3,
+                full_ticks: 20,
+                scales_power: true,
+            }),
             ..thrown.clone()
         };
         assert!(thrown.fires_on(ItemUseKind::Start) && !thrown.fires_on(ItemUseKind::Release));
@@ -702,26 +1038,33 @@ mod tests {
     }
 
     #[test]
-    fn a_burst_pushes_away_and_always_lifts() {
+    fn a_burst_weakens_with_distance_up_to_twice_its_power() {
         let burst = ProjectileBurst {
-            radius: 2.0,
-            knockback: 0.2,
-            lift: 0.6,
+            power: 1.2,
+            knockback_scaling: 1.22,
             level_event: None,
             sound: None,
             sound_range: 0.0,
         };
-        assert_eq!(burst.push(Vec3::new(5.0, 64.0, 5.0), Vec3::new(5.0, 65.0, 5.0)), Vec3::new(0.0, 0.6, 0.0));
-        let away = burst.push(Vec3::ZERO, Vec3::new(2.0, 0.0, -1.0));
-        assert!(away.x > 0.0 && away.z < 0.0);
+        assert_eq!(burst.impact(0.0, 1.0), Some(1.22));
+        assert!((burst.impact(1.2, 1.0).unwrap() - 0.61).abs() < 1e-6);
+        assert_eq!(burst.impact(1.2, 0.0), Some(0.0));
+        assert_eq!(burst.impact(2.5, 1.0), None);
     }
 
     #[test]
-    fn arrow_damage_grows_with_speed_within_its_bounds() {
+    fn arrow_damage_grows_with_speed_and_rounds_up() {
         let damage = arrow().damage.unwrap();
-        assert_eq!(damage.amount(Vec3::ZERO), 1.0);
+        assert_eq!(damage.amount(Vec3::ZERO), 0.0);
         assert_eq!(damage.amount(Vec3::new(3.0, 0.0, 0.0)), 6.0);
-        assert_eq!(damage.amount(Vec3::new(30.0, 0.0, 0.0)), 10.0);
+        assert_eq!(damage.amount(Vec3::new(2.9, 0.0, 0.0)), 6.0);
+        let fixed = ProjectileDamage {
+            base: 1.0,
+            per_speed: 0.0,
+            ceil: false,
+            bonuses: Vec::new(),
+        };
+        assert_eq!(fixed.amount(Vec3::new(1.5, 0.0, 0.0)), 1.0);
     }
 
     #[test]
@@ -732,5 +1075,45 @@ mod tests {
         assert_eq!(projectiles.next_velocity("minecraft:arrow", &definition, velocity, false), definition.next_velocity(velocity, false));
         projectiles.motions.insert("minecraft:arrow".to_owned(), |velocity, _| velocity * 2.0);
         assert_eq!(projectiles.next_velocity("minecraft:arrow", &definition, velocity, false), Vec3::new(2.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn spread_adds_gaussian_noise_scaled_by_uncertainty_to_the_unit_direction() {
+        let launcher = Launcher {
+            projectile: "minecraft:arrow".into(),
+            power: 3.0,
+            draw: None,
+            ammunition: None,
+            cooldown: 0,
+            cooldown_category: None,
+            pitch_offset: 0.0,
+            spawn_offset: [0.0; 3],
+            uncertainty: 2.0,
+            toggle: None,
+            durability: 0,
+            melee_wear: 0,
+            release_sound: None,
+            riptide: None,
+        };
+        let spread = launcher.spread(Vec3::new(0.0, 0.0, 4.0), || 1.0);
+        assert!(spread.abs_diff_eq(Vec3::new(0.015, 0.015, 1.015), 1e-6));
+        assert_eq!(launcher.spread(Vec3::ZERO, || 0.0), Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_pack_offset_rotates_with_the_owner_yaw() {
+        let offset = Vec3::new(1.0, -0.1, 0.0);
+        assert!(rotated_offset(offset, 0.0).abs_diff_eq(offset, 1e-6));
+        assert!(rotated_offset(offset, 90.0).abs_diff_eq(Vec3::new(0.0, -0.1, -1.0), 1e-6));
+    }
+
+    #[test]
+    fn the_gaussian_source_is_centred_and_unit_spread() {
+        let mut rng = AiRng::new(42);
+        let samples: Vec<f32> = (0..20000).map(|_| rng.gaussian()).collect();
+        let mean = samples.iter().sum::<f32>() / samples.len() as f32;
+        let variance = samples.iter().map(|sample| (sample - mean).powi(2)).sum::<f32>() / samples.len() as f32;
+        assert!(mean.abs() < 0.05);
+        assert!((variance - 1.0).abs() < 0.08);
     }
 }

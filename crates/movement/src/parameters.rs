@@ -198,6 +198,10 @@ pub struct CollisionParameters {
     pub correction_lift: f32,
     pub closest_space_push: f32,
     pub closest_space_min_length: f32,
+    pub unloaded_margin: i32,
+    pub unloaded_extent: f32,
+    pub void_floor_drop: f32,
+    pub entity_margin: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

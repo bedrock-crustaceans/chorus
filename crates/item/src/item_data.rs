@@ -6,11 +6,24 @@ pub mod enchantment {
     pub const FEATHER_FALLING: u16 = 2;
     pub const DEPTH_STRIDER: u16 = 7;
     pub const SHARPNESS: u16 = 9;
+    pub const SMITE: u16 = 10;
+    pub const BANE_OF_ARTHROPODS: u16 = 11;
+    pub const FIRE_ASPECT: u16 = 13;
     pub const EFFICIENCY: u16 = 15;
     pub const SILK_TOUCH: u16 = 16;
     pub const UNBREAKING: u16 = 17;
+    pub const LUCK_OF_THE_SEA: u16 = 23;
+    pub const LURE: u16 = 24;
+    pub const IMPALING: u16 = 29;
+    pub const RIPTIDE: u16 = 30;
+    pub const LOYALTY: u16 = 31;
+    pub const CHANNELING: u16 = 32;
+    pub const MULTISHOT: u16 = 33;
+    pub const PIERCING: u16 = 34;
     pub const QUICK_CHARGE: u16 = 35;
     pub const SOUL_SPEED: u16 = 36;
+    pub const DENSITY: u16 = 39;
+    pub const BREACH: u16 = 40;
 }
 
 const DAMAGE: &str = "Damage";

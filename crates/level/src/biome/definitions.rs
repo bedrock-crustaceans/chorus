@@ -56,12 +56,29 @@ static DEFINITION_LIST: LazyLock<BiomeDefinitionListPacket<BedrockProtocol>> = L
     BiomeDefinitionListPacket { biomes: entries, strings }
 });
 
+static TAGS: LazyLock<HashMap<String, Vec<String>>> = LazyLock::new(|| {
+    let biomes: Vec<ClientBiome> = serde_json::from_str(BIOME_DEFINITIONS).expect("bundled biome definitions are valid json");
+    biomes.into_iter().map(|biome| (biome.name, biome.tags.unwrap_or_default())).collect()
+});
+
+pub fn has_tag(biome: &str, tag: &str) -> bool {
+    TAGS.get(biome).is_some_and(|tags| tags.iter().any(|candidate| candidate == tag))
+}
+
 pub fn definition_list() -> BiomeDefinitionListPacket<BedrockProtocol> {
     DEFINITION_LIST.clone()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tags_are_looked_up_by_biome_name() {
+        assert!(super::has_tag("minecraft:ocean", "fast_fishing"));
+        assert!(super::has_tag("minecraft:jungle", "jungle"));
+        assert!(!super::has_tag("minecraft:plains", "fast_fishing"));
+        assert!(!super::has_tag("minecraft:missing", "fast_fishing"));
+    }
+
     #[test]
     fn bundled_definitions_cover_every_biome_id() {
         let packet = super::definition_list();

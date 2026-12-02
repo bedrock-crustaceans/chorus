@@ -18,8 +18,9 @@ use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
-use crate::player::{NametagVisibility, PlayerFlags, SyncedEquipment};
+use crate::player::{NametagVisibility, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
 use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
+use crate::vanilla::effect::visible_effects_item;
 use crate::vanilla::skin::PlayerAppearance;
 use crate::world::tnt::PrimedTnt;
 use bedrock::protocol::ProtoVersionPackets;
@@ -174,11 +175,14 @@ type Spawning = (
     &'static PlayerFlags,
     Option<&'static CommandPermission>,
     Option<&'static ActorProperties>,
+    &'static SyncedVisibleEffects,
 );
 
 pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<Spawning>, mut sessions: Query<&mut Session>) {
     for shown in reader.read() {
-        let (Ok((identity, actor, transform, appearance, gamemode, inventory, flags, permission, properties)), Ok(mut session)) = (players.get(shown.actor), sessions.get_mut(shown.viewer)) else {
+        let (Ok((identity, actor, transform, appearance, gamemode, inventory, flags, permission, properties, visible_effects)), Ok(mut session)) =
+            (players.get(shown.actor), sessions.get_mut(shown.viewer))
+        else {
             continue;
         };
         let (position, rotation) = (transform.position, transform.rotation);
@@ -194,7 +198,13 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
                 y_head_rotation: rotation.y,
                 carried_item: inventory.held_item().to_actor_descriptor(),
                 player_game_type: gamemode.game_type(),
-                entity_data: flag_items(gamemode, flags),
+                entity_data: {
+                    let mut items = flag_items(gamemode, flags);
+                    if visible_effects.0 != 0 {
+                        items.push(visible_effects_item(visible_effects.0));
+                    }
+                    items
+                },
                 synced_properties: properties.map_or_else(
                     || PropertySyncData {
                         int_entries_list: vec![],
@@ -490,7 +500,7 @@ fn item_spawn_packet(entity: EntityRef) -> Option<BedrockProtocol> {
             position: (position.x, position.y + offset.0, position.z),
             velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
             entity_data: vec![],
-            from_fishing: false,
+            from_fishing: item.from_fishing,
         }
         .into(),
     ))

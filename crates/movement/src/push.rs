@@ -96,6 +96,14 @@ impl CollisionWorld for Ignoring<'_> {
     fn is_loaded(&self, block: IVec3) -> bool {
         self.world.is_loaded(block)
     }
+
+    fn min_height(&self) -> Option<f32> {
+        self.world.min_height()
+    }
+
+    fn entity_boxes(&self, area: &crate::collision::Aabb, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        self.world.entity_boxes(area, visit)
+    }
 }
 
 #[cfg(test)]

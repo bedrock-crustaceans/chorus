@@ -1,10 +1,11 @@
 use crate::actor::ai::AiRng;
+use crate::actor::fire::SetOnFireMessage;
 use crate::actor::hostile::{BurnsInDaylight, Hostile};
 use crate::actor::kind::{ActorRegistry, SpawnContext};
 use crate::actor::mob::{PIG_IDENTIFIER, Passive, ZOMBIE_IDENTIFIER};
 use crate::actor::physics::BlockCollision;
 use crate::actor::storage::ActorLoadQueue;
-use crate::actor::viewers::{ActorBurningMessage, Despawn};
+use crate::actor::viewers::Despawn;
 use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::{Difficulty, WorldState};
@@ -13,12 +14,12 @@ use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
+use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
 use crate::world::tick_area::{SimulatedChunks, simulated_chunks};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::cell::RefCell;
@@ -46,8 +47,7 @@ pub const DESPAWN_INSTANT_DISTANCE: f32 = 128.0;
 pub const DESPAWN_IDLE_DISTANCE: f32 = 32.0;
 pub const DESPAWN_IDLE_CHANCE: f32 = 1.0 / 40.0;
 pub const BURN_INTERVAL: i64 = 20;
-pub const BURN_SECONDS: u32 = 8;
-pub const BURN_DAMAGE: f32 = 1.0;
+pub const BURN_TICKS: u32 = 160;
 pub const SKY_SCAN_HEIGHT: i32 = 128;
 pub const SPAWN_DARKNESS: u8 = 8;
 pub const THUNDER_SKY_DARKEN: u8 = 10;
@@ -60,9 +60,6 @@ pub struct SpawnRng(pub AiRng);
 
 #[derive(Resource, Default)]
 pub struct PassiveSpawned(pub HashSet<(i32, (i32, i32))>);
-
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Burning(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cell {
@@ -146,31 +143,6 @@ pub fn spawn_radius(tick_distance: i32, view_distance: i32) -> Option<f32> {
 
 pub fn should_despawn(nearest_player: f32, rng: &mut AiRng) -> bool {
     nearest_player > DESPAWN_INSTANT_DISTANCE || (nearest_player > DESPAWN_IDLE_DISTANCE && rng.chance(DESPAWN_IDLE_CHANCE))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BurnStep {
-    pub remaining: Option<u32>,
-    pub damage: bool,
-}
-
-pub fn burn_step(burning: Option<u32>, sunlit: bool, in_water: bool) -> BurnStep {
-    if in_water {
-        return BurnStep { remaining: None, damage: false };
-    }
-    if sunlit {
-        return BurnStep {
-            remaining: Some(BURN_SECONDS),
-            damage: true,
-        };
-    }
-    match burning {
-        Some(seconds) if seconds > 0 => BurnStep {
-            remaining: seconds.checked_sub(1).filter(|&left| left > 0),
-            damage: true,
-        },
-        _ => BurnStep { remaining: None, damage: false },
-    }
 }
 
 pub struct Terrain<'a> {
@@ -475,19 +447,16 @@ type LivePassive = (With<Passive>, Without<Despawn>);
 
 type Removable = (With<Hostile>, Without<Dead>, Without<Despawn>);
 
-type Burner = (Entity, &'static Transform, &'static DimensionId, Option<&'static Burning>);
+type Burner = (Entity, &'static Transform, &'static DimensionId);
 
 pub fn burn_in_daylight(
     mut clock: Local<i64>,
     world_state: Res<WorldState>,
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
-    mut ids: ResMut<DamageIds>,
-    mut requests: MessageWriter<DamageRequest>,
-    mut burning_changes: MessageWriter<ActorBurningMessage>,
+    mut ignitions: MessageWriter<SetOnFireMessage>,
     burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>)>,
     simulated: Res<SimulatedChunks>,
-    mut commands: Commands,
 ) {
     if !advance(&mut clock, BURN_INTERVAL) {
         return;
@@ -496,7 +465,7 @@ pub fn burn_in_daylight(
     let daytime = !is_night(world_state.time) && !world_state.weather.is_raining();
     let air = Some(blocks.air());
     let mut terrains: HashMap<i32, Terrain> = HashMap::new();
-    for (entity, transform, dimension, burning) in &burners {
+    for (entity, transform, dimension) in &burners {
         let feet = transform.position.floor().as_ivec3();
         if !simulated.contains(dimension.0, (feet.x >> 4, feet.z >> 4)) {
             continue;
@@ -507,25 +476,8 @@ pub fn burn_in_daylight(
             continue;
         }
         let sunlit = daytime && dimension.0 == OVERWORLD && sky_open(&probe, feet + IVec3::new(0, 2, 0), SKY_SCAN_HEIGHT);
-        let in_water = probe(feet) == Cell::Water;
-        let step = burn_step(burning.map(|burning| burning.0), sunlit, in_water);
-        if step.damage {
-            requests.write(DamageRequest::new(ids.allocate(), entity, BURN_DAMAGE, DamageSource::Fire));
-        }
-        match step.remaining {
-            Some(seconds) => {
-                commands.entity(entity).insert(Burning(seconds));
-            }
-            None if burning.is_some() => {
-                commands.entity(entity).remove::<Burning>();
-            }
-            None => {}
-        }
-        if burning.is_some() != step.remaining.is_some() {
-            burning_changes.write(ActorBurningMessage {
-                actor: entity,
-                burning: step.remaining.is_some(),
-            });
+        if sunlit && probe(feet) != Cell::Water {
+            ignitions.write(SetOnFireMessage { entity, ticks: BURN_TICKS });
         }
     }
 }
@@ -602,20 +554,5 @@ mod tests {
         let zombie = world.spawn((Hostile, Transform::at(Vec3::ZERO), DimensionId(0))).id();
         world.run_system_once(despawn_distant_hostiles).unwrap();
         assert!(world.get::<Despawn>(zombie).is_some());
-    }
-
-    #[test]
-    fn burning_starts_in_sunlight_lingers_and_stops_in_water() {
-        assert_eq!(
-            burn_step(None, true, false),
-            BurnStep {
-                remaining: Some(BURN_SECONDS),
-                damage: true
-            }
-        );
-        assert_eq!(burn_step(Some(3), false, false), BurnStep { remaining: Some(2), damage: true });
-        assert_eq!(burn_step(Some(1), false, false), BurnStep { remaining: None, damage: true });
-        assert_eq!(burn_step(None, false, false), BurnStep { remaining: None, damage: false });
-        assert_eq!(burn_step(Some(5), true, true), BurnStep { remaining: None, damage: false });
     }
 }

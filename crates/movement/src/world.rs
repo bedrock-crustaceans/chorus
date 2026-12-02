@@ -112,6 +112,10 @@ pub trait CollisionWorld {
     fn is_loaded(&self, _block: IVec3) -> bool {
         true
     }
+    fn min_height(&self) -> Option<f32> {
+        None
+    }
+    fn entity_boxes(&self, _area: &crate::collision::Aabb, _visit: &mut dyn FnMut(Vec3, Vec3)) {}
 }
 
 #[cfg(test)]

@@ -162,6 +162,10 @@ impl Session {
         }
     }
 
+    pub fn queued(&self) -> &[BedrockProtocol] {
+        &self.out_q
+    }
+
     pub fn has_queued(&self) -> bool {
         !self.out_q.is_empty()
     }

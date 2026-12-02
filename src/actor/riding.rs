@@ -172,6 +172,7 @@ pub fn dismount(
                     dimension: dimension.0,
                     air: Some(blocks.air()),
                     moving: moving.as_deref(),
+                    collidables: &[],
                 };
                 let vehicle_bounds = body_bounds(vehicle_physics, vehicle_mob, false);
                 let vehicle_area = Aabb::at_feet(vehicle_transform.position, vehicle_bounds);

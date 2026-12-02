@@ -5,7 +5,7 @@ use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
-use crate::level::{DimensionId, LevelEventMessage};
+use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
 use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageSet, Dead};
@@ -22,6 +22,8 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
 use std::collections::HashMap;
+
+const NO_SOUND_DATA: i32 = -1;
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -54,11 +56,11 @@ pub struct Drinkable {
 pub struct CloudRules {
     pub actor: String,
     pub radius: f32,
+    pub radius_on_use: f32,
+    pub minimum_radius: f32,
     pub duration: u32,
-    pub wait: u32,
     pub interval: u32,
     pub reapply: u32,
-    pub height: f32,
     pub instant_scale: f32,
     pub duration_divisor: i32,
     pub radius_update_interval: u32,
@@ -68,6 +70,12 @@ pub struct CloudRules {
 #[serde(deny_unknown_fields)]
 pub struct Shattering {
     pub radius: f32,
+    #[serde(default)]
+    pub inflate_per_tick: f32,
+    #[serde(default)]
+    pub inflate_after: u32,
+    #[serde(default)]
+    pub max_inflate: f32,
     pub level_event: i32,
     pub sound: String,
     pub sound_range: f32,
@@ -82,6 +90,8 @@ pub struct Potions {
     pub colours: HashMap<String, u32>,
     pub water_colour: u32,
     pub minimum_duration: i32,
+    #[serde(skip)]
+    pub drink_sound: &'static str,
     pub drinkable: HashMap<String, Drinkable>,
     pub shattering: HashMap<String, Shattering>,
 }
@@ -145,7 +155,7 @@ impl Potions {
                 continue;
             }
             let duration = delivery.duration(effect.duration);
-            if duration >= self.minimum_duration {
+            if duration > self.minimum_duration {
                 effects.apply(kind, ActiveEffect::new(effect.amplifier, duration));
             }
         }
@@ -154,6 +164,12 @@ impl Potions {
 
 pub fn splash_scale(radius: f32, distance: f32) -> Option<f32> {
     (distance < radius).then(|| 1.0 - distance / radius)
+}
+
+impl Shattering {
+    pub fn inflate(&self, age: u32) -> f32 {
+        (age.saturating_sub(self.inflate_after) as f32 * self.inflate_per_tick).min(self.max_inflate)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +189,8 @@ pub struct PotionCloud {
     pub rules: CloudRules,
     pub age: u32,
     pub radius: f32,
-    applied: HashMap<Entity, u32>,
+    base_radius: f32,
+    victims: HashMap<Entity, u32>,
 }
 
 impl PotionCloud {
@@ -182,26 +199,38 @@ impl PotionCloud {
             meta,
             owner,
             radius: rules.radius,
+            base_radius: rules.radius,
             rules,
             age: 0,
-            applied: HashMap::new(),
+            victims: HashMap::new(),
         }
     }
 
     pub fn applies_now(&self) -> bool {
-        self.age > self.rules.wait && self.age.is_multiple_of(self.rules.interval.max(1))
+        self.age.is_multiple_of(self.rules.interval.max(1))
     }
 
     pub fn radius_at(&self, age: u32) -> f32 {
-        self.rules.radius * (1.0 - age as f32 / self.rules.duration.max(1) as f32).max(0.0)
+        self.base_radius - age as f32 * self.rules.radius_on_use / self.rules.duration.max(1) as f32
+    }
+
+    pub fn used(&mut self) {
+        self.base_radius += self.rules.radius_on_use;
+        self.radius = self.radius_at(self.age);
+    }
+
+    pub fn spent(&self) -> bool {
+        self.age > self.rules.duration || self.radius < self.rules.minimum_radius
     }
 
     pub fn may_affect(&mut self, entity: Entity) -> bool {
-        let ready = self.applied.get(&entity).is_none_or(|last| self.age.saturating_sub(*last) >= self.rules.reapply);
-        if ready {
-            self.applied.insert(entity, self.age);
+        let age = self.age;
+        self.victims.retain(|_, until| *until > age);
+        if self.victims.contains_key(&entity) {
+            return false;
         }
-        ready
+        self.victims.insert(entity, age + self.rules.reapply);
+        true
     }
 }
 
@@ -235,10 +264,25 @@ pub fn start_drinking(mut uses: MessageReader<ItemUseMessage>, potions: Res<Poti
     }
 }
 
-type Sipping = (Entity, &'static mut Drinker, &'static mut PlayerInventory, &'static mut Effects, &'static Gamemode, Has<Dead>);
+type Sipping = (
+    Entity,
+    &'static mut Drinker,
+    &'static mut PlayerInventory,
+    &'static mut Effects,
+    &'static Gamemode,
+    &'static Transform,
+    &'static DimensionId,
+    Has<Dead>,
+);
 
-pub fn tick_drinking(mut players: Query<Sipping, With<Player>>, potions: Res<Potions>, items: Res<ItemRegistry>, mut changed: MessageWriter<InventoryChangedMessage>) {
-    for (entity, mut drinker, mut inventory, mut effects, gamemode, dead) in &mut players {
+pub fn tick_drinking(
+    mut players: Query<Sipping, With<Player>>,
+    potions: Res<Potions>,
+    items: Res<ItemRegistry>,
+    mut changed: MessageWriter<InventoryChangedMessage>,
+    mut sounds: MessageWriter<LevelSoundMessage>,
+) {
+    for (entity, mut drinker, mut inventory, mut effects, gamemode, transform, dimension, dead) in &mut players {
         let Some(mut drinking) = drinker.0 else { continue };
         let held = inventory.held_item().clone();
         if dead || inventory.held_slot() != drinking.slot || held.id != drinking.item {
@@ -254,15 +298,16 @@ pub fn tick_drinking(mut players: Query<Sipping, With<Player>>, potions: Res<Pot
         if let Some(potion) = potions.get(held.meta) {
             potions.apply(potion, Delivery::Direct, &mut effects, None);
         }
-        if *gamemode == Gamemode::Creative {
-            continue;
-        }
-        let leaves = items
-            .identifier(held.id)
-            .and_then(|identifier| potions.drinkable.get(identifier))
-            .and_then(|drinkable| drinkable.leaves.as_deref())
-            .and_then(|identifier| items.get(identifier));
-        let remaining = ItemStack { count: held.count - 1, ..held };
+        let drinkable = items.identifier(held.id).and_then(|identifier| potions.drinkable.get(identifier));
+        sounds.write(LevelSoundMessage {
+            dimension_id: dimension.0,
+            name: potions.drink_sound,
+            position: transform.position,
+            data: NO_SOUND_DATA,
+        });
+        let leaves = drinkable.and_then(|drinkable| drinkable.leaves.as_deref()).and_then(|identifier| items.get(identifier));
+        let creative = *gamemode == Gamemode::Creative;
+        let remaining = if creative { held.clone() } else { ItemStack { count: held.count - 1, ..held } };
         let slot = drinking.slot as usize;
         match leaves.map(|id| ItemStack { id, count: 1, ..ItemStack::default() }) {
             Some(container) if remaining.is_empty() => {
@@ -310,9 +355,6 @@ pub fn shatter_potions(
     mut commands: Commands,
 ) {
     for hit in hits.read() {
-        if hit.target == ProjectileTarget::Expired {
-            continue;
-        }
         let Some(shattering) = potions.shattering.get(&hit.identifier) else { continue };
         let potion = potions.get(hit.item.meta);
         events.write(LevelEventMessage {
@@ -358,6 +400,8 @@ pub fn shatter_potions(
             }
             let Some((feet, width, height)) = body_of(transform, physics, is_player) else { continue };
             let (min, max) = body_box(feet, width, height);
+            let inflate = Vec3::splat(shattering.inflate(hit.age));
+            let (min, max) = (min - inflate, max + inflate);
             let scale = if direct == Some(entity) {
                 Some(1.0)
             } else {
@@ -379,11 +423,11 @@ pub fn tick_potion_clouds(
 ) {
     for (cloud_entity, mut cloud, transform, dimension) in &mut clouds {
         cloud.age += 1;
-        if cloud.age >= cloud.rules.duration {
+        cloud.radius = cloud.radius_at(cloud.age);
+        if cloud.spent() {
             commands.entity(cloud_entity).insert(Despawn);
             continue;
         }
-        cloud.radius = cloud.radius_at(cloud.age);
         if cloud.age.is_multiple_of(cloud.rules.radius_update_interval.max(1)) {
             resized.write(CloudRadiusChangedMessage { cloud: cloud_entity });
         }
@@ -400,12 +444,16 @@ pub fn tick_potion_clouds(
             if target_dimension.0 != dimension.0 || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
-            let Some((feet, ..)) = body_of(target, physics, is_player) else { continue };
-            let flat = Vec2::new(feet.x - centre.x, feet.z - centre.z).length();
-            if flat > cloud.radius || (feet.y - centre.y).abs() > cloud.rules.height || !cloud.may_affect(entity) {
+            if body_of(target, physics, is_player).is_none() || target.position.distance(centre) > cloud.radius || !cloud.may_affect(entity) {
                 continue;
             }
             potions.apply(potion, delivery, &mut effects, cloud.owner);
+            cloud.used();
+            resized.write(CloudRadiusChangedMessage { cloud: cloud_entity });
+            if cloud.spent() {
+                commands.entity(cloud_entity).insert(Despawn);
+                break;
+            }
         }
     }
 }
@@ -465,6 +513,7 @@ mod tests {
             ]),
             colours: HashMap::from([("speed".into(), 0x7CAFC6)]),
             water_colour: 0x385DC6,
+            drink_sound: "",
             minimum_duration: 20,
             ..Potions::default()
         }
@@ -497,30 +546,105 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_waits_then_applies_at_intervals_and_shrinks() {
+    fn a_cloud_applies_at_intervals_and_shrinks_with_each_use() {
         let rules = CloudRules {
             actor: "minecraft:area_effect_cloud".into(),
             radius: 3.0,
+            radius_on_use: -0.5,
+            minimum_radius: 0.5,
             duration: 600,
-            wait: 10,
-            interval: 10,
-            reapply: 20,
-            height: 1.5,
+            interval: 5,
+            reapply: 40,
             instant_scale: 0.5,
             duration_divisor: 4,
             radius_update_interval: 20,
         };
         let mut cloud = PotionCloud::new(14, None, rules);
-        cloud.age = 10;
+        cloud.age = 4;
         assert!(!cloud.applies_now());
-        cloud.age = 20;
+        cloud.age = 5;
         assert!(cloud.applies_now());
-        assert_eq!(cloud.radius_at(300), 1.5);
+        assert_eq!(cloud.radius_at(600), 3.5);
         let entity = Entity::from_raw_u32(1).unwrap();
         assert!(cloud.may_affect(entity));
-        cloud.age = 30;
+        cloud.used();
+        assert!((cloud.radius - (2.5 + 5.0 * 0.5 / 600.0)).abs() < 1e-6);
+        cloud.age = 44;
         assert!(!cloud.may_affect(entity));
-        cloud.age = 40;
+        cloud.age = 45;
         assert!(cloud.may_affect(entity));
+        for _ in 0..5 {
+            cloud.used();
+        }
+        assert!(cloud.spent());
+    }
+
+    #[test]
+    fn a_splash_reaches_further_as_the_potion_flies() {
+        let shattering = Shattering {
+            radius: 4.0,
+            inflate_per_tick: 0.05,
+            inflate_after: 2,
+            max_inflate: 0.3,
+            level_event: 2002,
+            sound: "random.glass".into(),
+            sound_range: 32.0,
+            cloud: None,
+        };
+        assert_eq!(shattering.inflate(1), 0.0);
+        assert!((shattering.inflate(4) - 0.1).abs() < 1e-6);
+        assert_eq!(shattering.inflate(100), 0.3);
+    }
+
+    #[test]
+    fn a_finished_drink_plays_the_bottle_sound_and_creative_players_still_get_the_bottle() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::prelude::{Schedule, World};
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let (potion, bottle) = {
+            let items = world.resource::<ItemRegistry>();
+            (items.get("minecraft:potion").unwrap(), items.get("minecraft:glass_bottle").unwrap())
+        };
+        let mut definitions = potions();
+        definitions.drink_sound = "bottle.empty";
+        definitions.drinkable.insert(
+            "minecraft:potion".into(),
+            Drinkable {
+                ticks: 1,
+                leaves: Some("minecraft:glass_bottle".into()),
+            },
+        );
+        world.insert_resource(definitions);
+        world.init_resource::<Messages<InventoryChangedMessage>>();
+        world.init_resource::<Messages<LevelSoundMessage>>();
+        let mut inventory = PlayerInventory::new();
+        inventory.main_mut().set(
+            0,
+            ItemStack {
+                id: potion,
+                count: 1,
+                ..ItemStack::default()
+            },
+        );
+        let player = world
+            .spawn((
+                Player,
+                Drinker(Some(Drinking { slot: 0, item: potion, remaining: 1 })),
+                inventory,
+                Gamemode::Creative,
+                Transform::default(),
+                DimensionId(0),
+            ))
+            .id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(tick_drinking);
+        schedule.run(&mut world);
+        let inventory = world.get::<PlayerInventory>(player).unwrap();
+        assert_eq!(inventory.main().get(0).unwrap().id, potion);
+        assert!(inventory.main().slots().iter().any(|stack| stack.id == bottle));
+        let sounds: Vec<_> = world.resource_mut::<Messages<LevelSoundMessage>>().drain().map(|sound| sound.name).collect();
+        assert_eq!(sounds, vec!["bottle.empty"]);
     }
 }

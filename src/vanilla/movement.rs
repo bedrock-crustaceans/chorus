@@ -95,8 +95,6 @@ pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Movement
             sprinting: has(PlayerAuthInputData::Sprinting),
             start_sprinting: has(PlayerAuthInputData::StartSprinting),
             stop_sprinting: has(PlayerAuthInputData::StopSprinting),
-            start_sneaking: has(PlayerAuthInputData::StartSneaking),
-            stop_sneaking: has(PlayerAuthInputData::StopSneaking),
             start_flying: has(PlayerAuthInputData::StartFlying),
             stop_flying: has(PlayerAuthInputData::StopFlying),
             ascend: has(PlayerAuthInputData::WantUp),

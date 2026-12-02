@@ -11,6 +11,7 @@ use crate::block::state::block_state::BlockState;
 use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
 use crate::level::Level;
+use crate::movement::collision::Aabb;
 use crate::movement::{BlockProperties, BubbleColumn, CollisionWorld, Fluid, Liquid};
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};
@@ -21,6 +22,14 @@ pub struct LevelCollision<'a> {
     pub dimension: i32,
     pub air: Option<i32>,
     pub moving: Option<&'a MovingShapes>,
+    pub collidables: &'a [CollidableBox],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CollidableBox {
+    pub dimension: i32,
+    pub min: Vec3,
+    pub max: Vec3,
 }
 
 impl LevelCollision<'_> {
@@ -138,6 +147,18 @@ impl CollisionWorld for LevelCollision<'_> {
     fn is_loaded(&self, block: IVec3) -> bool {
         !self.is_unloaded(block)
     }
+
+    fn min_height(&self) -> Option<f32> {
+        self.level.dimension(self.dimension).map(|dimension| dimension.definition().min_y as f32)
+    }
+
+    fn entity_boxes(&self, area: &Aabb, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        for collidable in self.collidables.iter().filter(|collidable| collidable.dimension == self.dimension) {
+            if Aabb::new(collidable.min, collidable.max).intersects(area) {
+                visit(collidable.min, collidable.max);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +176,7 @@ mod tests {
             dimension: 0,
             air: Some(blocks.air()),
             moving: None,
+            collidables: &[],
         };
 
         assert_eq!(world.collision_box(IVec3::new(40, 70, 4)), Some((Vec3::new(40.0, 70.0, 4.0), Vec3::new(41.0, 71.0, 5.0))));

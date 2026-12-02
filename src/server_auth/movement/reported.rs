@@ -217,7 +217,7 @@ mod tests {
         let input = MovementInput {
             eye_position: Vec3::new(0.1, 65.62, 0.0),
             flags: InputFlags {
-                start_sneaking: true,
+                sneaking: true,
                 ..InputFlags::default()
             },
             ..MovementInput::default()

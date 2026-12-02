@@ -35,6 +35,7 @@ pub struct AttackRequestMessage {
 pub struct PlayerAttackMessage {
     pub attacker: Entity,
     pub target: Entity,
+    pub spin_attack: bool,
 }
 
 #[derive(Resource, Clone, Copy, Debug)]
@@ -102,7 +103,11 @@ fn accept_attacks(mut requests: MessageReader<AttackRequestMessage>, mut writer:
     for request in requests.read() {
         match index.by_runtime_id(request.target_runtime_id) {
             Some(target) => {
-                writer.write(PlayerAttackMessage { attacker: request.entity, target });
+                writer.write(PlayerAttackMessage {
+                    attacker: request.entity,
+                    target,
+                    spin_attack: false,
+                });
             }
             None => debug!("attack dropped: attacker={:?} unknown target runtime id {}", request.entity, request.target_runtime_id),
         }
@@ -160,7 +165,11 @@ fn validate_attacks(
         };
         match validate_attack(&rules.attack, &context) {
             Ok(()) => {
-                writer.write(PlayerAttackMessage { attacker: request.entity, target });
+                writer.write(PlayerAttackMessage {
+                    attacker: request.entity,
+                    target,
+                    spin_attack: false,
+                });
             }
             Err(reason) => debug!(
                 "attack rejected ({reason:?}): attacker={:?} target={:?} distance={:.2} range={:.2} click_offset={:.2} click_range={:.2} creative={}",

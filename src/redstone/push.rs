@@ -226,6 +226,7 @@ pub fn push_entities(
             dimension: piston.dimension,
             air: Some(blocks.air()),
             moving: Some(&*moving),
+            collidables: &[],
         };
         let world = Ignoring { world: &level_world, cells: &ignored };
         if players_simulated {

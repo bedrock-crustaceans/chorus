@@ -3,11 +3,15 @@ pub mod actor_movement;
 pub mod bed;
 pub mod blob_cache;
 pub mod block;
+pub mod brush;
 pub mod camera;
 pub mod chat;
 pub mod chunks;
 pub mod commands;
+pub mod crossbow;
 pub mod effect;
+pub mod firework;
+pub mod fishing;
 pub mod gamemode;
 pub mod health;
 pub mod hud;
@@ -16,6 +20,8 @@ pub mod input_lock;
 pub mod interaction;
 pub mod inventory;
 pub mod item_use;
+pub mod loot;
+pub mod melee;
 pub mod movement;
 pub mod player;
 pub mod potion;
@@ -24,6 +30,7 @@ pub mod projectile;
 pub mod properties;
 pub mod riding;
 pub mod scoreboard;
+pub mod shield;
 pub mod skin;
 pub mod transfer;
 pub mod window;
@@ -48,7 +55,13 @@ impl Plugin for VanillaProtocolPlugin {
     fn build(&self, app: &mut App) {
         Scheduler::register::<ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
         app.insert_resource(projectile::vanilla_projectiles());
+        app.insert_resource(health::magic_enchantments());
+        app.insert_resource(melee::vanilla_melee_enchantments());
+        app.insert_resource(melee::vanilla_fire_rules());
+        app.insert_resource(shield::vanilla_shield_rules());
+        app.insert_resource(brush::vanilla_brush_rules());
         app.insert_resource(potion::vanilla_potions());
+        app.insert_resource(loot::vanilla_loot_tables());
         app.add_systems(
             Tick,
             (
@@ -68,6 +81,7 @@ impl Plugin for VanillaProtocolPlugin {
                 actor::send_player_spawns,
                 actor::send_actor_spawns.after(crate::actor::kind::sync_summon_enum),
                 projectile::send_projectile_spawns,
+                firework::send_rocket_spawns,
                 potion::send_cloud_spawns,
                 actor::send_item_taken,
                 actor::send_item_stack_sizes,
@@ -85,6 +99,10 @@ impl Plugin for VanillaProtocolPlugin {
                 actor::send_actor_swings,
                 actor::send_burning_changes,
                 actor::send_orb_value_changes,
+                fishing::send_hook_events,
+                projectile::send_return_flags,
+                firework::send_rocket_bursts,
+                fishing::send_hook_data.after(fishing::send_hook_events),
                 actor::send_experience_collected,
             )
                 .in_set(ActorSet::Notify),
@@ -92,13 +110,16 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(
             Tick,
             (
-                health::send_damage_events.in_set(DamageSet::Done).before(crate::actor::orb::spawn_mob_experience),
+                health::send_damage_events.in_set(DamageSet::Done).before(crate::actor::orb::mark_experience_owed),
                 health::send_health_changes.in_set(DamageSet::Resolve),
+                health::send_attack_effects.in_set(DamageSet::Resolve),
+                health::send_player_vanishes.in_set(DamageSet::Done).after(crate::player::health::vanish_dead_players),
                 health::send_respawns.in_set(DamageSet::Apply).after(crate::player::health::handle_respawn),
                 health::send_death_info.in_set(DamageSet::Done).after(crate::player::health::announce_death),
                 hunger::sync_hunger.in_set(DamageSet::Done),
                 hunger::sync_experience.in_set(GameSet::Chat),
                 effect::sync_effects.in_set(GameSet::Broadcast),
+                effect::broadcast_visible_effects.in_set(GameSet::Broadcast).after(effect::sync_effects),
                 inventory::send_worn_slots.in_set(GameSet::Broadcast).after(crate::player::wear::apply_item_wear),
             ),
         )
@@ -122,6 +143,13 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, chat::broadcast_message.in_set(ChatSet::Done).after(crate::chat::announce_join_quit))
         .add_systems(Startup, register_commands.after(CommandRegistry::init))
         .add_systems(Startup, item_use::register_use_rules.after(crate::registry::item_registry::ItemRegistry::init))
+        .add_systems(Startup, shield::register_shield_items.after(crate::registry::item_registry::ItemRegistry::init))
+        .add_systems(Startup, melee::register_smash_items.after(crate::registry::item_registry::ItemRegistry::init))
+        .add_systems(Startup, brush::register_brush_items.after(crate::registry::item_registry::ItemRegistry::init))
+        .add_systems(Startup, crossbow::register_chargers.after(crate::registry::item_registry::ItemRegistry::init))
+        .add_systems(Tick, crossbow::send_charge_finished.in_set(GameSet::Broadcast))
+        .add_systems(Tick, shield::decode_swings.in_set(GameSet::Input))
+        .add_systems(Tick, (shield::send_item_cooldowns, shield::send_own_shield_flags).in_set(GameSet::Broadcast))
         .insert_resource(ChunkPipeline::new(chunks::build_payload))
         .add_observer(chunks::track_world_state)
         .add_systems(Tick, blob_cache::handle_cache_status.in_set(GameSet::Connection))
@@ -130,6 +158,7 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, chunks::handle_sub_chunk_request.in_set(ChunkSet::Respond))
         .add_systems(Tick, commands::send_soft_enum_updates)
         .add_systems(Tick, item_use::decode_item_use.in_set(GameSet::Input).before(crate::command::dispatch::CommandSet::Request))
+        .add_systems(Tick, item_use::decode_item_use_on_block.in_set(GameSet::Input))
         .add_systems(Tick, (player::send_teleports, player::send_form_requests))
         .add_systems(Tick, player::send_impulses.in_set(GameSet::Broadcast))
         .add_systems(Tick, (presentation::send_sounds, presentation::send_particles, potion::send_cloud_radius).in_set(GameSet::Broadcast))

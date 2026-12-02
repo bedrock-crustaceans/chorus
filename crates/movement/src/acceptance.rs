@@ -39,7 +39,7 @@ impl ClientAcceptance {
         self.pause_requested = true;
     }
 
-    pub fn request(&mut self, parameters: AcceptanceParameters, report: ClientMove) -> Option<AcceptanceRequest> {
+    pub fn request(&mut self, parameters: AcceptanceParameters, report: Option<ClientMove>) -> Option<AcceptanceRequest> {
         if std::mem::take(&mut self.pause_requested) {
             self.cooldown = parameters.server_motion_cooldown;
         }
@@ -47,7 +47,7 @@ impl ClientAcceptance {
             self.cooldown -= 1;
             return None;
         }
-        Some(AcceptanceRequest {
+        report.map(|report| AcceptanceRequest {
             parameters,
             report,
             budget: self.budget,
@@ -103,7 +103,7 @@ fn refilled(config: &AcceptanceConfig, budget: f32) -> f32 {
 
 pub fn accept(request: &AcceptanceRequest, shapes: &Shapes, aabb: Aabb, requested: Vec3, moved: Vec3, epsilon: f32) -> Accepted {
     let parameters = &request.parameters;
-    let config = parameters.config(shapes.unloaded);
+    let config = parameters.config(shapes.has_non_block());
     let server = aabb.feet();
     let accepted = desired(config, request.report.position - server, request.budget);
     let spent = accepted.x.abs() + accepted.y.abs() + accepted.z.abs();
@@ -179,9 +179,19 @@ mod tests {
         };
         acceptance.pause();
         for _ in 0..parameters.server_motion_cooldown {
-            assert!(acceptance.request(parameters, ClientMove::default()).is_none());
+            assert!(acceptance.request(parameters, Some(ClientMove::default())).is_none());
         }
-        assert_eq!(acceptance.request(parameters, ClientMove::default()).map(|request| request.budget), Some(0.2));
+        assert_eq!(acceptance.request(parameters, Some(ClientMove::default())).map(|request| request.budget), Some(0.2));
+    }
+
+    #[test]
+    fn a_pause_is_consumed_by_a_step_without_a_client_report() {
+        let parameters = vanilla::parameters().acceptance;
+        let mut acceptance = ClientAcceptance::default();
+        acceptance.pause();
+        assert!(acceptance.request(parameters, None).is_none());
+        assert_eq!(acceptance.cooldown, parameters.server_motion_cooldown - 1);
+        assert!(!acceptance.pause_requested);
     }
 
     #[test]

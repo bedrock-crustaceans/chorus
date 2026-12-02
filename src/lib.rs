@@ -12,6 +12,7 @@ pub mod debug;
 pub mod form;
 pub mod format;
 pub mod logger;
+pub mod loot;
 pub mod network;
 pub mod player;
 pub mod redstone;

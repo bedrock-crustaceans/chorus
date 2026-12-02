@@ -1,6 +1,6 @@
 use crate::actor::ai::{Brain, GoalDef, Goals};
 use crate::actor::locomotion::{KNOCKBACK_RESISTANCE_ATTRIBUTE, MOVEMENT_ATTRIBUTE, MobMovement};
-use crate::actor::physics::{BlocksBuilding, Physics};
+use crate::actor::physics::{BlocksBuilding, Collidable, Physics};
 use crate::actor::storage::{ActorIdentifier, LoadActor, SaveActor};
 use crate::actor::viewers::Viewers;
 use crate::entity::components::actor_id::ActorId;
@@ -76,10 +76,12 @@ pub struct ActorKind {
     pub physics: Option<KindPhysics>,
     pub mob: bool,
     pub blocks_building: bool,
+    pub collidable: bool,
     pub summonable: bool,
     pub attributes: &'static [KindAttribute],
     pub goals: &'static [GoalDef],
     pub flags: &'static [ActorFlag],
+    pub families: &'static [&'static str],
     pub spawn: SpawnActor,
     pub save: SaveActor,
     pub load: LoadActor,
@@ -94,10 +96,12 @@ impl ActorKind {
             physics: None,
             mob: false,
             blocks_building: false,
+            collidable: false,
             summonable: true,
             attributes: &[],
             goals: &[],
             flags: &[],
+            families: &[],
             spawn,
             save: save_actor,
             load: load_actor,
@@ -123,6 +127,11 @@ impl ActorKind {
         self
     }
 
+    pub const fn collidable(mut self) -> Self {
+        self.collidable = true;
+        self
+    }
+
     pub const fn attributes(mut self, attributes: &'static [KindAttribute]) -> Self {
         self.attributes = attributes;
         self
@@ -136,6 +145,15 @@ impl ActorKind {
     pub const fn flags(mut self, flags: &'static [ActorFlag]) -> Self {
         self.flags = flags;
         self
+    }
+
+    pub const fn families(mut self, families: &'static [&'static str]) -> Self {
+        self.families = families;
+        self
+    }
+
+    pub fn has_family(&self, family: &str) -> bool {
+        self.families.contains(&family)
     }
 
     pub const fn storage(mut self, save: SaveActor, load: LoadActor) -> Self {
@@ -174,6 +192,12 @@ impl ActorKind {
         }
         if self.blocks_building {
             entity.insert(BlocksBuilding);
+        }
+        if self.collidable {
+            entity.insert(Collidable {
+                width: self.width,
+                height: self.height,
+            });
         }
         if !self.goals.is_empty() {
             entity.insert((Goals(self.goals), Brain::default()));
@@ -362,6 +386,13 @@ mod tests {
         assert_eq!(previous.width, 1.0);
         assert_eq!(kinds.len(), 1);
         assert_eq!(kinds.get("test:thing").map(|kind| kind.width), Some(3.0));
+    }
+
+    #[test]
+    fn kinds_carry_their_families() {
+        let spider = ActorKind::new("test:spider", 1.0, 1.0, spawn_plain).families(&["arthropod", "monster"]);
+        assert!(spider.has_family("arthropod") && spider.has_family("monster"));
+        assert!(!ActorKind::new("test:pig", 1.0, 1.0, spawn_plain).has_family("arthropod"));
     }
 
     #[test]

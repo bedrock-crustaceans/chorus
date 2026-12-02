@@ -11,6 +11,7 @@ const GAME_RULES: CommandEnum = CommandEnum::new(
         "randomtickspeed",
         "keepinventory",
         "domobspawning",
+        "domobloot",
         "pvp",
         "showcoordinates",
         "showtags",

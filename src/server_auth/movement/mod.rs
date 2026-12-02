@@ -19,10 +19,11 @@ pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
 
 use crate::Tick;
-use crate::actor::physics::MovingShapes;
+use crate::actor::physics::{Collidable, MovingShapes};
 use crate::actor::viewers::ActorSet;
 use crate::core::config::ServerConfig;
 use crate::entity::components::transform::Transform;
+use crate::level::DimensionId;
 use crate::level::Level;
 use crate::player::health::DamageSet;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
@@ -171,9 +172,17 @@ fn simulate_movement(
     level: Option<Res<Level>>,
     blocks: Option<Res<BlockRegistry>>,
     moving: Option<Res<MovingShapes>>,
+    collidables: Query<(&Transform, &Collidable, &DimensionId), Without<AuthoritativeMovement>>,
     mut subjects: Query<MovementSubject>,
     mut outputs: MovementOutputs,
 ) {
+    let collidables: Vec<world::CollidableBox> = collidables
+        .iter()
+        .map(|(transform, collidable, dimension)| {
+            let (min, max) = collidable.bounds(transform.position);
+            world::CollidableBox { dimension: dimension.0, min, max }
+        })
+        .collect();
     let strategy = strategy_for(config.movement.mode);
     let environment = StepEnvironment {
         config: &config.movement,
@@ -182,6 +191,7 @@ fn simulate_movement(
         simulator: &**simulator,
         world: level.as_deref().zip(blocks.as_deref()),
         moving: moving.as_deref(),
+        collidables: &collidables,
     };
     for mut subject in &mut subjects {
         strategy.advance(&mut subject, &environment, &mut outputs);

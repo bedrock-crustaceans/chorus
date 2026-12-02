@@ -1,29 +1,40 @@
 use crate::Tick;
+use crate::actor::ai::AiRng;
+use crate::actor::fire::SetOnFireMessage;
+use crate::actor::kind::ActorRegistry;
 use crate::actor::locomotion::MobMovement;
 use crate::actor::physics::Physics;
+use crate::actor::projectile::Projectiles;
+use crate::actor::riding::Riding;
+use crate::actor::storage::ActorIdentifier;
 use crate::entity::components::transform::Transform;
 use crate::interaction::Aabb;
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
+use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::movement::Dimensions;
-use crate::player::effect::{EffectKind, Effects};
+use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::fall::FallTracker;
+use crate::player::fall::on_climbable;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::hunger::Hunger;
+use crate::player::movement::Locomotion;
+use crate::player::smash::SmashRules;
 use crate::player::tool::{Tool, ToolKind, ToolTier};
-use crate::player::wear::{ItemWearMessage, attack_wear, held_wear};
+use crate::player::wear::{ItemWearMessage, WearTarget, attack_wear, held_wear};
 use crate::player::{Player, PlayerImpulseMessage};
+use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::interaction::{PlayerAttackMessage, body_bounds};
 use crate::server_auth::inventory::PlayerInventory;
 use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Has, Query, Res, ResMut, With, Without};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{Vec2, Vec3};
@@ -120,21 +131,136 @@ pub fn sharpness_bonus(level: u16) -> f32 {
     f32::from(level) * SHARPNESS_PER_LEVEL
 }
 
-pub fn critical_damage(damage: f32, falling: bool) -> f32 {
-    if falling { damage * CRITICAL_MULTIPLIER } else { damage }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CriticalContext {
+    pub fall_distance: f32,
+    pub on_ground: bool,
+    pub on_climbable: bool,
+    pub in_water: bool,
+    pub blind: bool,
+    pub riding: bool,
+    pub target_is_mob: bool,
+}
+
+impl CriticalContext {
+    pub fn allows(&self) -> bool {
+        self.fall_distance > 0.0 && !self.on_ground && !self.on_climbable && !self.in_water && !self.blind && !self.riding && self.target_is_mob
+    }
+}
+
+pub fn critical_damage(damage: f32, critical: bool) -> f32 {
+    if critical { damage * CRITICAL_MULTIPLIER } else { damage }
+}
+
+#[derive(Resource, Default, Clone, Debug)]
+pub struct MagicCriticalEnchantments(pub Vec<u16>);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Affliction {
+    pub enchantment: u16,
+    pub family: String,
+    pub effect: EffectKind,
+    pub amplifier: u8,
+    pub base_ticks: i32,
+    pub random_per_level: i32,
+}
+
+#[derive(Resource, Default, Clone, Debug)]
+pub struct MeleeEnchantments {
+    pub fall_damage: Vec<(u16, f32)>,
+    pub armor_breach: Vec<(u16, f32)>,
+    pub ignite: Vec<(u16, u32)>,
+    pub afflictions: Vec<Affliction>,
+}
+
+fn weighted_levels(table: &[(u16, f32)], stack: &ItemStack) -> f32 {
+    if stack.is_empty() {
+        return 0.0;
+    }
+    table.iter().map(|&(enchantment, weight)| f32::from(stack.enchantment_level(enchantment)) * weight).sum()
+}
+
+impl MeleeEnchantments {
+    pub fn fall_damage_bonus(&self, stack: &ItemStack, fall: f32) -> f32 {
+        (weighted_levels(&self.fall_damage, stack) * fall).floor()
+    }
+
+    pub fn armor_breach(&self, stack: &ItemStack) -> f32 {
+        weighted_levels(&self.armor_breach, stack)
+    }
+
+    pub fn ignite_ticks(&self, stack: &ItemStack) -> u32 {
+        if stack.is_empty() {
+            return 0;
+        }
+        self.ignite.iter().map(|&(enchantment, ticks)| u32::from(stack.enchantment_level(enchantment)) * ticks).sum()
+    }
+
+    pub fn afflictions_for<'a>(&'a self, stack: &'a ItemStack) -> impl Iterator<Item = (&'a Affliction, u16)> + 'a {
+        self.afflictions
+            .iter()
+            .map(move |affliction| (affliction, if stack.is_empty() { 0 } else { stack.enchantment_level(affliction.enchantment) }))
+            .filter(|(_, level)| *level > 0)
+    }
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct AfflictionMessage {
+    pub target: Entity,
+    pub effect: EffectKind,
+    pub amplifier: u8,
+    pub base_ticks: i32,
+    pub random_bound: i32,
+}
+
+pub fn affliction_ticks(base: i32, bound: i32, roll: u64) -> i32 {
+    if bound <= 0 { base } else { base + (roll % bound as u64) as i32 }
+}
+
+const AFFLICTION_SEED: u64 = 0x6a09e667f3bcc908;
+
+pub fn apply_afflictions(mut reader: MessageReader<AfflictionMessage>, mut rng: Local<Option<AiRng>>, mut targets: Query<&mut Effects, Without<Dead>>) {
+    for message in reader.read() {
+        let Ok(mut effects) = targets.get_mut(message.target) else { continue };
+        let rng = rng.get_or_insert_with(|| AiRng::new(AFFLICTION_SEED));
+        let ticks = affliction_ticks(message.base_ticks, message.random_bound, rng.next_u64());
+        effects.apply(message.effect, ActiveEffect::new(message.amplifier, ticks));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackOutcome {
+    Miss,
+    Hit,
+    Critical,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct AttackedMessage {
+    pub attacker: Entity,
+    pub target: Entity,
+    pub dimension: i32,
+    pub position: Vec3,
+    pub outcome: AttackOutcome,
+    pub magic_critical: bool,
 }
 
 pub fn armor_stats(items: &ItemRegistry, stack: &ItemStack) -> (u32, f32) {
     items.armor(stack.id).filter(|_| !stack.is_empty()).map_or((0, 0.0), |armor| (armor.points, armor.toughness))
 }
 
-pub fn reduce_for_armor(damage: f32, points: f32, toughness: f32) -> f32 {
+pub fn reduce_for_armor(damage: f32, points: f32, toughness: f32, breach: f32) -> f32 {
     let absorbed = (points / 5.0).max(points - damage / (2.0 + toughness / 4.0)).min(MAX_ARMOR_POINTS);
-    damage * (1.0 - absorbed / 25.0)
+    let fraction = (absorbed / 25.0 - breach).clamp(0.0, 1.0);
+    damage * (1.0 - fraction)
 }
 
 pub fn distance_to_box(point: Vec3, min: Vec3, max: Vec3) -> f32 {
     point.clamp(min, max).distance(point)
+}
+
+pub fn attack_gated(spin_attack: bool, cooldown_ready: bool, distance: f32, reach: f32) -> bool {
+    !spin_attack && (!cooldown_ready || distance > reach)
 }
 
 pub fn reach_limit(gamemode: Gamemode) -> f32 {
@@ -174,7 +300,13 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request))
+        app.init_resource::<MagicCriticalEnchantments>()
+            .init_resource::<MeleeEnchantments>()
+            .add_message::<AttackedMessage>()
+            .add_message::<AfflictionMessage>()
+            .add_message::<SetOnFireMessage>()
+            .add_systems(Tick, apply_afflictions.in_set(DamageSet::Resolve))
+            .add_systems(Tick, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request))
             .add_systems(Tick, apply_knockback.in_set(DamageSet::Done));
     }
 }
@@ -187,6 +319,9 @@ type Attacker = (
     &'static FallTracker,
     &'static mut AttackCooldown,
     &'static Effects,
+    &'static Locomotion,
+    Option<&'static AuthoritativeMovement>,
+    Has<Riding>,
 );
 type Knocked = (&'static Transform, Option<&'static mut AuthoritativeMovement>);
 type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static AuthoritativeMovement>, Has<Player>);
@@ -236,8 +371,19 @@ pub struct ResolveAttacksParams<'w, 's> {
     state: Res<'w, ServerState>,
     world_state: Res<'w, WorldState>,
     items: Res<'w, ItemRegistry>,
+    blocks: Res<'w, BlockRegistry>,
+    level: Res<'w, Level>,
+    magic: Res<'w, MagicCriticalEnchantments>,
+    smash: Res<'w, SmashRules>,
+    projectiles: Option<Res<'w, Projectiles>>,
+    melee: Res<'w, MeleeEnchantments>,
+    kinds: Res<'w, ActorRegistry>,
+    identifiers: Query<'w, 's, &'static ActorIdentifier>,
+    afflictions: MessageWriter<'w, AfflictionMessage>,
+    ignitions: MessageWriter<'w, SetOnFireMessage>,
     ids: ResMut<'w, DamageIds>,
     requests: MessageWriter<'w, DamageRequest>,
+    attacked: MessageWriter<'w, AttackedMessage>,
     wear_writer: MessageWriter<'w, ItemWearMessage>,
     attackers: Query<'w, 's, Attacker, (With<Player>, Without<Dead>)>,
     targets: Query<'w, 's, Target, (With<Health>, Without<Dead>)>,
@@ -249,23 +395,30 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         state,
         world_state,
         items,
+        blocks,
+        level,
+        magic,
+        smash,
+        projectiles,
+        melee,
+        kinds,
+        identifiers,
+        mut afflictions,
+        mut ignitions,
         mut ids,
         mut requests,
+        mut attacked,
         mut wear_writer,
         mut attackers,
         targets,
     } = params;
     let tick = state.tick();
     for attack in attacks.read() {
-        let Ok((transform, dimension, gamemode, inventory, tracker, mut cooldown, effects)) = attackers.get_mut(attack.attacker) else {
+        let Ok((transform, dimension, gamemode, inventory, tracker, mut cooldown, effects, locomotion, own_movement, riding)) = attackers.get_mut(attack.attacker) else {
             continue;
         };
         if *gamemode == Gamemode::Spectator {
             debug!("attack ignored: attacker={:?} is a spectator", attack.attacker);
-            continue;
-        }
-        if !cooldown.ready(tick) {
-            debug!("attack ignored: attacker={:?} target={:?} still on cooldown (tick {})", attack.attacker, attack.target, tick);
             continue;
         }
         let target = attack.target;
@@ -289,34 +442,101 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             Aabb::from_feet(target_transform.position, standing.half_width, standing.height)
         });
         let distance = distance_to_box(transform.position, bounds.min, bounds.max);
-        if distance > reach_limit(*gamemode) {
+        if attack_gated(attack.spin_attack, cooldown.ready(tick), distance, reach_limit(*gamemode)) {
             debug!(
-                "attack ignored: attacker={:?} target={:?} distance {:.2} beyond reach {:.2} ({:?})",
+                "attack ignored: attacker={:?} target={:?} cooldown ready {} distance {:.2} reach {:.2} ({:?}) tick {}",
                 attack.attacker,
                 target,
+                cooldown.ready(tick),
                 distance,
                 reach_limit(*gamemode),
-                gamemode
+                gamemode,
+                tick
             );
             continue;
         }
 
-        cooldown.start(tick);
-        let held = items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty());
-        let base = (attack_damage(held) + effects.attack_bonus()).max(0.0);
+        if !attack.spin_attack {
+            cooldown.start(tick);
+        }
+        let held_stack = inventory.held_item();
+        let held = items.identifier(held_stack.id).filter(|_| !held_stack.is_empty());
+        let weapon = smash.weapon(held_stack);
+        let fall_distance = own_movement.map_or(tracker.distance(), |movement| movement.state.fall_distance.max(tracker.distance()));
+        let item_damage = weapon.map_or_else(|| attack_damage(held), |weapon| FIST_DAMAGE + weapon.damage);
+        let base = (item_damage + effects.attack_bonus()).max(0.0);
         let sharpness = if inventory.held_item().is_empty() {
             0.0
         } else {
             sharpness_bonus(inventory.held_item().enchantment_level(enchantment::SHARPNESS))
         };
-        let critical = tracker.distance() > 0.0 && effects.level(EffectKind::Blindness) == 0;
-        let damage = critical_damage(base + sharpness, critical);
-        if *gamemode == Gamemode::Survival
-            && let Some(message) = held_wear(attack.attacker, inventory, &items, attack_wear)
-        {
-            wear_writer.write(message);
+        let context = CriticalContext {
+            fall_distance,
+            on_ground: own_movement.map_or(locomotion.grounded, |movement| movement.state.on_ground),
+            on_climbable: on_climbable(&level, &blocks, dimension.0, transform.position),
+            in_water: own_movement.is_some_and(|movement| movement.state.was_in_water),
+            blind: effects.level(EffectKind::Blindness) > 0,
+            riding,
+            target_is_mob: true,
+        };
+        let weapon_bonus = weapon.map_or(0.0, |weapon| weapon.fall_bonus(fall_distance));
+        let damage = base + sharpness + weapon_bonus + melee.fall_damage_bonus(held_stack, fall_distance);
+        let critical = !attack.spin_attack && damage > 0.0 && context.allows();
+        let outcome = match (damage > 0.0, critical) {
+            (false, _) => AttackOutcome::Miss,
+            (true, false) => AttackOutcome::Hit,
+            (true, true) => AttackOutcome::Critical,
+        };
+        let magic_critical = !inventory.held_item().is_empty() && magic.0.iter().any(|&enchantment| inventory.held_item().enchantment_level(enchantment) > 0);
+        let sound_position = body_bounds(transform, own_movement, None, true).map_or(transform.position, |bounds| bounds.centre());
+        attacked.write(AttackedMessage {
+            attacker: attack.attacker,
+            target,
+            dimension: dimension.0,
+            position: sound_position,
+            outcome,
+            magic_critical,
+        });
+        let damage = critical_damage(damage, critical);
+        if *gamemode == Gamemode::Survival {
+            let wear = held_wear(attack.attacker, inventory, &items, attack_wear).or_else(|| {
+                let amount = projectiles.as_ref().map_or(0, |projectiles| projectiles.melee_wear(&items, held_stack.id));
+                (damage > 0.0 && amount > 0 && !held_stack.is_empty()).then_some(ItemWearMessage {
+                    entity: attack.attacker,
+                    target: WearTarget::Main(inventory.held_slot() as usize),
+                    amount,
+                })
+            });
+            if let Some(message) = wear {
+                wear_writer.write(message);
+            }
         }
-        requests.write(DamageRequest::new(ids.allocate(), target, damage, DamageSource::Player(attack.attacker)).critical(critical));
+        let ignite_ticks = melee.ignite_ticks(held_stack);
+        if ignite_ticks > 0 {
+            ignitions.write(SetOnFireMessage { entity: target, ticks: ignite_ticks });
+        }
+        let target_kind = identifiers.get(target).ok().and_then(|identifier| kinds.get(identifier.0));
+        for (affliction, level) in melee.afflictions_for(held_stack) {
+            if target_kind.is_some_and(|kind| kind.has_family(&affliction.family)) {
+                afflictions.write(AfflictionMessage {
+                    target,
+                    effect: affliction.effect,
+                    amplifier: affliction.amplifier,
+                    base_ticks: affliction.base_ticks,
+                    random_bound: affliction.random_per_level * i32::from(level),
+                });
+            }
+        }
+        let source = if weapon.is_some_and(|weapon| weapon.smashes(fall_distance)) {
+            DamageSource::MaceSmash(attack.attacker)
+        } else {
+            DamageSource::Player(attack.attacker)
+        };
+        requests.write(
+            DamageRequest::new(ids.allocate(), target, damage, source)
+                .critical(critical)
+                .breaching_armor(melee.armor_breach(held_stack)),
+        );
     }
 }
 
@@ -335,7 +555,7 @@ pub fn apply_knockback(
         let Ok(victim) = victim else { continue };
         let (origin, extra_power) = match (dealt.push, dealt.source) {
             (Some(push), _) => (victim - push, 0.0),
-            (None, DamageSource::Player(attacker)) => {
+            (None, DamageSource::Player(attacker) | DamageSource::MaceSmash(attacker)) => {
                 let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
                 (attacker_transform.position, if hunger.is_sprinting() { SPRINT_EXTRA_KNOCKBACK } else { 0.0 })
             }
@@ -405,9 +625,25 @@ mod tests {
     }
 
     #[test]
-    fn criticals_need_a_fall_and_no_sprint() {
+    fn criticals_need_every_condition_and_ignore_sprinting() {
+        let airborne = CriticalContext {
+            fall_distance: 0.5,
+            target_is_mob: true,
+            ..CriticalContext::default()
+        };
+        assert!(airborne.allows());
         assert_eq!(critical_damage(6.0, true), 9.0);
         assert_eq!(critical_damage(6.0, false), 6.0);
+        let blocked = [
+            CriticalContext { fall_distance: 0.0, ..airborne },
+            CriticalContext { on_ground: true, ..airborne },
+            CriticalContext { on_climbable: true, ..airborne },
+            CriticalContext { in_water: true, ..airborne },
+            CriticalContext { blind: true, ..airborne },
+            CriticalContext { riding: true, ..airborne },
+            CriticalContext { target_is_mob: false, ..airborne },
+        ];
+        assert!(blocked.iter().all(|context| !context.allows()));
     }
 
     fn registry() -> ItemRegistry {
@@ -450,11 +686,11 @@ mod tests {
 
     #[test]
     fn armor_reduces_damage_like_vanilla() {
-        assert_eq!(reduce_for_armor(10.0, 0.0, 0.0), 10.0);
-        assert!((reduce_for_armor(10.0, 15.0, 0.0) - 6.0).abs() < 1e-5);
-        assert!((reduce_for_armor(10.0, 20.0, 8.0) - 3.0).abs() < 1e-5);
-        assert!((reduce_for_armor(1.0, 20.0, 0.0) - 0.22).abs() < 1e-5);
-        assert!((reduce_for_armor(100.0, 20.0, 12.0) - 84.0).abs() < 1e-3);
+        assert_eq!(reduce_for_armor(10.0, 0.0, 0.0, 0.0), 10.0);
+        assert!((reduce_for_armor(10.0, 15.0, 0.0, 0.0) - 6.0).abs() < 1e-5);
+        assert!((reduce_for_armor(10.0, 20.0, 8.0, 0.0) - 3.0).abs() < 1e-5);
+        assert!((reduce_for_armor(1.0, 20.0, 0.0, 0.0) - 0.22).abs() < 1e-5);
+        assert!((reduce_for_armor(100.0, 20.0, 12.0, 0.0) - 84.0).abs() < 1e-3);
     }
 
     #[test]
@@ -510,6 +746,14 @@ mod tests {
     }
 
     #[test]
+    fn spin_attacks_skip_the_cooldown_and_reach_gates_that_normal_attacks_obey() {
+        assert!(attack_gated(false, false, 1.0, 3.0));
+        assert!(attack_gated(false, true, 4.0, 3.0));
+        assert!(!attack_gated(false, true, 2.0, 3.0));
+        assert!(!attack_gated(true, false, 9.0, 3.0));
+    }
+
+    #[test]
     fn the_cooldown_spaces_attacks() {
         let mut cooldown = AttackCooldown::default();
         assert!(cooldown.ready(0));
@@ -530,5 +774,68 @@ mod tests {
         assert_eq!(slot("minecraft:carved_pumpkin"), Some(0));
         assert_eq!(slot("minecraft:elytra"), Some(1));
         assert_eq!(slot("minecraft:stone"), None);
+    }
+
+    #[test]
+    fn breach_subtracts_from_the_armor_fraction_and_never_below_zero() {
+        let plain = reduce_for_armor(10.0, 20.0, 0.0, 0.0);
+        let breached = reduce_for_armor(10.0, 20.0, 0.0, 0.3);
+        assert!((plain - 4.0).abs() < 1e-5);
+        assert!((breached - 7.0).abs() < 1e-5);
+        assert_eq!(reduce_for_armor(10.0, 20.0, 0.0, 5.0), 10.0);
+        assert_eq!(reduce_for_armor(10.0, 0.0, 0.0, 0.6), 10.0);
+    }
+
+    #[test]
+    fn affliction_ticks_add_a_bounded_roll_to_the_base() {
+        assert_eq!(affliction_ticks(20, 0, 99), 20);
+        assert_eq!(affliction_ticks(20, 10, 7), 27);
+        assert_eq!(affliction_ticks(20, 10, 17), 27);
+    }
+
+    #[test]
+    fn afflictions_apply_the_slowness_effect_to_players_only_when_present() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<Messages<AfflictionMessage>>();
+        let target = world.spawn(Effects::default()).id();
+        let bare = world.spawn_empty().id();
+        for entity in [target, bare] {
+            world.write_message(AfflictionMessage {
+                target: entity,
+                effect: EffectKind::Slowness,
+                amplifier: 0,
+                base_ticks: 20,
+                random_bound: 10,
+            });
+        }
+        world.run_system_once(apply_afflictions).unwrap();
+        let effect = *world.get::<Effects>(target).unwrap().get(EffectKind::Slowness).unwrap();
+        assert!((20..30).contains(&effect.remaining) && effect.amplifier == 0);
+    }
+
+    #[test]
+    fn only_a_listed_family_is_afflicted() {
+        let enchantments = MeleeEnchantments {
+            afflictions: vec![Affliction {
+                enchantment: 11,
+                family: "arthropod".to_string(),
+                effect: EffectKind::Slowness,
+                amplifier: 0,
+                base_ticks: 20,
+                random_per_level: 10,
+            }],
+            ..MeleeEnchantments::default()
+        };
+        let mut stack = ItemStack {
+            id: 3,
+            count: 1,
+            ..ItemStack::default()
+        };
+        assert_eq!(enchantments.afflictions_for(&stack).count(), 0);
+        stack.edit_data(|data| data.enchant(11, 2));
+        let (affliction, level) = enchantments.afflictions_for(&stack).next().unwrap();
+        assert_eq!((affliction.family.as_str(), level), ("arthropod", 2));
     }
 }

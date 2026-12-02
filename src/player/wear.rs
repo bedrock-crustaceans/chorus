@@ -20,6 +20,7 @@ const ARMOR_DAMAGE_DIVISOR: i32 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WearTarget {
     Main(usize),
+    Offhand(usize),
     Armor(usize),
 }
 
@@ -64,7 +65,7 @@ pub fn armor_wear(incoming: f32) -> i32 {
 }
 
 pub fn wears_armor(source: DamageSource) -> bool {
-    matches!(source, DamageSource::Generic | DamageSource::Player(_) | DamageSource::Mob(_))
+    matches!(source, DamageSource::Generic | DamageSource::Player(_) | DamageSource::Mob(_) | DamageSource::MaceSmash(_))
 }
 
 pub fn held_wear(entity: Entity, inventory: &PlayerInventory, items: &ItemRegistry, amount_for: impl Fn(ToolKind) -> i32) -> Option<ItemWearMessage> {
@@ -111,10 +112,11 @@ pub fn apply_item_wear(
         let Ok((mut inventory, transform, dimension)) = players.get_mut(message.entity) else {
             continue;
         };
-        let (WearTarget::Main(slot) | WearTarget::Armor(slot)) = message.target;
+        let (WearTarget::Main(slot) | WearTarget::Offhand(slot) | WearTarget::Armor(slot)) = message.target;
         let inventory = &mut *inventory;
         let storage = match message.target {
             WearTarget::Main(_) => inventory.main_mut(),
+            WearTarget::Offhand(_) => inventory.offhand_mut(),
             WearTarget::Armor(_) => inventory.armor_mut(),
         };
         let Some(mut stack) = storage.get(slot).cloned().filter(|stack| !stack.is_empty()) else {

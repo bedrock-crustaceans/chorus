@@ -11,7 +11,7 @@ use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerTeleportMessage, teleport};
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerFlags, PlayerTeleportMessage, teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
@@ -19,7 +19,7 @@ use crate::server::ServerState;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, EntityEvent, Local, Query, Res, ResMut, Resource, With, Without, World};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
@@ -29,6 +29,7 @@ pub const PLAYER_MAX_HEALTH: f32 = 20.0;
 pub const VOID_DAMAGE: f32 = 4.0;
 pub const VOID_DAMAGE_INTERVAL_TICKS: i64 = 10;
 pub const HURT_TICKS: i64 = 10;
+pub const DEATH_BODY_TICKS: u16 = 20;
 
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub struct HurtTime {
@@ -70,8 +71,19 @@ impl Default for Health {
     }
 }
 
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeathTime(pub u16);
+
 #[derive(Component, Default, Clone, Copy, Debug)]
+#[require(DeathTime)]
 pub struct Dead;
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayerVanishedMessage {
+    pub entity: Entity,
+    pub dimension: i32,
+    pub position: Vec3,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DamageSource {
@@ -88,6 +100,28 @@ pub enum DamageSource {
     Mob(Entity),
     Projectile(Option<Entity>),
     IndirectMagic(Entity),
+    Contact(Entity),
+    Thorns(Entity),
+    Fireworks(Entity),
+    MaceSmash(Entity),
+}
+
+pub mod cause {
+    pub const OVERRIDE: u8 = 0;
+    pub const CONTACT: u8 = 1;
+    pub const ENTITY_ATTACK: u8 = 2;
+    pub const PROJECTILE: u8 = 3;
+    pub const FALL: u8 = 5;
+    pub const FIRE_TICK: u8 = 7;
+    pub const BLOCK_EXPLOSION: u8 = 10;
+    pub const ENTITY_EXPLOSION: u8 = 11;
+    pub const VOID: u8 = 12;
+    pub const MAGIC: u8 = 14;
+    pub const WITHER: u8 = 15;
+    pub const STARVE: u8 = 16;
+    pub const THORNS: u8 = 18;
+    pub const FIREWORKS: u8 = 23;
+    pub const MACE_SMASH: u8 = 34;
 }
 
 impl DamageSource {
@@ -100,14 +134,43 @@ impl DamageSource {
     }
 
     pub fn reduced_by_armor(self) -> bool {
-        matches!(self, Self::Player(_) | Self::Mob(_) | Self::Projectile(_))
+        matches!(self, Self::Player(_) | Self::Mob(_) | Self::Projectile(_) | Self::MaceSmash(_))
     }
 
     pub fn attacker(self) -> Option<Entity> {
         match self {
-            Self::Player(attacker) | Self::Mob(attacker) | Self::IndirectMagic(attacker) | Self::Projectile(Some(attacker)) => Some(attacker),
+            Self::Player(attacker)
+            | Self::Mob(attacker)
+            | Self::IndirectMagic(attacker)
+            | Self::Projectile(Some(attacker))
+            | Self::Contact(attacker)
+            | Self::Thorns(attacker)
+            | Self::Fireworks(attacker)
+            | Self::MaceSmash(attacker) => Some(attacker),
             _ => None,
         }
+    }
+
+    pub fn cause_id(self) -> u8 {
+        match self {
+            Self::Void => cause::VOID,
+            Self::Fall => cause::FALL,
+            Self::Starvation => cause::STARVE,
+            Self::Generic | Self::Kill => cause::OVERRIDE,
+            Self::Magic | Self::Poison | Self::IndirectMagic(_) => cause::MAGIC,
+            Self::Wither => cause::WITHER,
+            Self::Fire => cause::FIRE_TICK,
+            Self::Player(_) | Self::Mob(_) => cause::ENTITY_ATTACK,
+            Self::Projectile(_) => cause::PROJECTILE,
+            Self::Contact(_) => cause::CONTACT,
+            Self::Thorns(_) => cause::THORNS,
+            Self::Fireworks(_) => cause::FIREWORKS,
+            Self::MaceSmash(_) => cause::MACE_SMASH,
+        }
+    }
+
+    pub fn is_melee(self) -> bool {
+        self.cause_id() == cause::ENTITY_ATTACK
     }
 
     pub fn is_fire(self) -> bool {
@@ -147,6 +210,10 @@ impl DamageSource {
             Self::Projectile(Some(_)) => "death.attack.arrow",
             Self::Projectile(None) => "death.attack.generic",
             Self::IndirectMagic(_) => "death.attack.indirectMagic",
+            Self::Contact(_) => "death.attack.generic",
+            Self::Thorns(_) => "death.attack.thorns",
+            Self::Fireworks(_) => "death.attack.fireworks",
+            Self::MaceSmash(_) => "death.attack.mace_smash",
         }
     }
 }
@@ -209,6 +276,11 @@ impl Health {
 
     pub fn restore(&mut self) {
         self.current = self.max;
+    }
+
+    pub fn deplete(&mut self) {
+        self.current = 0.0;
+        self.absorption = 0.0;
     }
 
     pub fn heal(&mut self, amount: f32) -> bool {
@@ -278,7 +350,11 @@ pub struct DamageRequest {
     pub amount: f32,
     pub source: DamageSource,
     pub critical: bool,
+    pub piercing: bool,
+    pub explosion: bool,
     pub push: Option<Vec3>,
+    pub damager: Option<Entity>,
+    pub armor_breach: f32,
 }
 
 impl DamageRequest {
@@ -289,8 +365,48 @@ impl DamageRequest {
             amount,
             source,
             critical: false,
+            piercing: false,
+            explosion: false,
             push: None,
+            damager: None,
+            armor_breach: 0.0,
         }
+    }
+
+    pub fn explosion(mut self, explosion: bool) -> Self {
+        self.explosion = explosion;
+        self
+    }
+
+    pub fn cause_id(&self) -> u8 {
+        match (self.explosion, self.damager) {
+            (true, Some(_)) => cause::ENTITY_EXPLOSION,
+            (true, None) => cause::BLOCK_EXPLOSION,
+            _ => self.source.cause_id(),
+        }
+    }
+
+    pub fn damaged_by(mut self, damager: Entity) -> Self {
+        self.damager = Some(damager);
+        self
+    }
+
+    pub fn breaching_armor(mut self, fraction: f32) -> Self {
+        self.armor_breach = fraction;
+        self
+    }
+
+    pub fn origin(&self) -> Option<Entity> {
+        if self.explosion {
+            self.damager.or(self.source.attacker())
+        } else {
+            self.source.attacker().or(self.damager)
+        }
+    }
+
+    pub fn piercing(mut self, piercing: bool) -> Self {
+        self.piercing = piercing;
+        self
     }
 
     pub fn critical(mut self, critical: bool) -> Self {
@@ -347,17 +463,58 @@ impl DamageDealtMessage {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DeathPolicy {
-    #[default]
-    Die,
-    Revive,
-}
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct EntityRevivedMessage {
+#[derive(EntityEvent, Clone, Debug)]
+pub struct ActorDying {
+    #[event_target]
     pub entity: Entity,
     pub source: DamageSource,
+    pub killer: Option<Entity>,
+    pub incoming: f32,
+    pub amount: f32,
+    pub critical: bool,
+    pub push: Option<Vec3>,
+    pub cancelled: bool,
+}
+
+impl ActorDying {
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+pub fn kill(world: &mut World, dying: &ActorDying) {
+    let Ok(mut entity) = world.get_entity_mut(dying.entity) else {
+        return;
+    };
+    if entity.contains::<Dead>() {
+        return;
+    }
+    let Some(mut health) = entity.get_mut::<Health>() else {
+        return;
+    };
+    health.deplete();
+    let name = entity.get::<PlayerIdentity>().map(|identity| identity.name().to_string());
+    entity.insert(Dead);
+    world.write_message(DamageDealtMessage {
+        entity: dying.entity,
+        incoming: dying.incoming,
+        amount: dying.amount,
+        source: dying.source,
+        critical: dying.critical,
+        lethal: true,
+        push: dying.push,
+    });
+    if let Some(name) = name {
+        world.write_message(PlayerDeathMessage {
+            entity: dying.entity,
+            name,
+            source: dying.source,
+        });
+    }
 }
 
 #[derive(Message, Clone, Debug)]
@@ -399,12 +556,12 @@ impl Plugin for HealthPlugin {
             .add_message::<CancelDamage>()
             .add_message::<DamageResolvedMessage>()
             .add_message::<DamageDealtMessage>()
-            .add_message::<EntityRevivedMessage>()
             .add_message::<PlayerDeathMessage>()
             .add_message::<RespawnRequestMessage>()
             .add_message::<HealthChangedMessage>()
             .add_message::<PlayerRespawnedMessage>()
             .add_message::<DeathAnnouncedMessage>()
+            .add_message::<PlayerVanishedMessage>()
             .add_message::<PlayerTeleportMessage>()
             .configure_sets(
                 Tick,
@@ -416,9 +573,17 @@ impl Plugin for HealthPlugin {
                 Tick,
                 (
                     void_damage.in_set(DamageSet::Request),
+                    tick_death_time.in_set(DamageSet::Request),
                     resolve_damage.in_set(DamageSet::Compute),
                     (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
-                    (crate::actor::orb::spawn_mob_experience, crate::actor::item::spawn_mob_drops, remove_dead_mobs, announce_death)
+                    (
+                        crate::actor::orb::mark_experience_owed,
+                        crate::actor::item::spawn_mob_drops,
+                        crate::actor::orb::spawn_death_experience,
+                        remove_dead_mobs,
+                        vanish_dead_players,
+                        announce_death,
+                    )
                         .chain()
                         .in_set(DamageSet::Done),
                 ),
@@ -433,6 +598,7 @@ type Respawning = (
     &'static mut PendingTeleport,
     &'static mut DimensionId,
     Option<&'static SpawnPoint>,
+    Option<&'static mut PlayerFlags>,
 );
 type Assessed = (
     &'static Health,
@@ -441,13 +607,7 @@ type Assessed = (
     Option<&'static Effects>,
     Option<&'static PlayerInventory>,
 );
-type Victim = (
-    &'static mut Health,
-    &'static mut HurtTime,
-    Option<&'static Gamemode>,
-    Option<&'static PlayerIdentity>,
-    Option<&'static DeathPolicy>,
-);
+type Victim = (&'static mut Health, &'static mut HurtTime, Option<&'static Gamemode>);
 type DeadMob = (With<Dead>, Without<Player>, Without<Despawn>);
 
 pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Player>, Without<Dead>)>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>) {
@@ -468,7 +628,7 @@ pub fn reduced_damage(request: &DamageRequest, items: &ItemRegistry, effects: Op
     if let Some(inventory) = inventory {
         if request.source.reduced_by_armor() {
             let (points, toughness) = armor_of(inventory, items);
-            amount = reduce_for_armor(amount, points, toughness);
+            amount = reduce_for_armor(amount, points, toughness, request.armor_breach);
         }
         amount = reduce_for_enchantments(amount, inventory.armor().slots(), request.source);
     }
@@ -542,8 +702,7 @@ pub struct ApplyDamageParams<'w, 's> {
     victims: Query<'w, 's, Victim, Without<Dead>>,
     commands: Commands<'w, 's>,
     dealt: MessageWriter<'w, DamageDealtMessage>,
-    revived: MessageWriter<'w, EntityRevivedMessage>,
-    deaths: MessageWriter<'w, PlayerDeathMessage>,
+    dying: Local<'s, HashSet<Entity>>,
 }
 
 pub fn apply_damage(params: ApplyDamageParams) {
@@ -554,18 +713,21 @@ pub fn apply_damage(params: ApplyDamageParams) {
         mut victims,
         mut commands,
         mut dealt,
-        mut revived,
-        mut deaths,
+        mut dying,
     } = params;
+    dying.clear();
     let vetoed: HashSet<DamageId> = vetoes.read().map(|veto| veto.id).collect();
 
     for hit in resolved.read() {
         if vetoed.contains(&hit.id) {
             continue;
         }
-        let Ok((mut health, mut hurt, gamemode, identity, policy)) = victims.get_mut(hit.entity) else {
+        let Ok((mut health, mut hurt, gamemode)) = victims.get_mut(hit.entity) else {
             continue;
         };
+        if dying.contains(&hit.entity) {
+            continue;
+        }
         let gamemode = gamemode.copied().unwrap_or_default();
         if !harmable(&health, gamemode, hit.source, hit.reduced) {
             continue;
@@ -583,34 +745,37 @@ pub fn apply_damage(params: ApplyDamageParams) {
             push: hit.push,
         };
 
-        match health.apply(hit.source, amount, gamemode) {
+        let mut projected = *health;
+        match projected.apply(hit.source, amount, gamemode) {
             DamageOutcome::Ignored => {}
             DamageOutcome::Hurt { dealt: amount } => {
+                *health = projected;
                 dealt.write(message(amount, false));
             }
-            DamageOutcome::Killed { dealt: amount } if policy == Some(&DeathPolicy::Revive) => {
-                health.restore();
-                health.set_absorption(0.0);
-                dealt.write(message(amount, true));
-                revived.write(EntityRevivedMessage {
+            DamageOutcome::Killed { dealt: amount } => {
+                dying.insert(hit.entity);
+                let event = ActorDying {
                     entity: hit.entity,
                     source: hit.source,
+                    killer: hit.source.attacker(),
+                    incoming: hit.incoming,
+                    amount,
+                    critical: hit.critical,
+                    push: hit.push,
+                    cancelled: false,
+                };
+                commands.queue(move |world: &mut World| {
+                    let mut dying = event;
+                    world.trigger_ref(&mut dying);
+                    if !dying.cancelled {
+                        kill(world, &dying);
+                    }
                 });
-            }
-            DamageOutcome::Killed { dealt: amount } => {
-                commands.entity(hit.entity).insert(Dead);
-                dealt.write(message(amount, true));
-                if let Some(identity) = identity {
-                    deaths.write(PlayerDeathMessage {
-                        entity: hit.entity,
-                        name: identity.name().to_string(),
-                        source: hit.source,
-                    });
-                }
             }
         }
     }
 }
+
 pub fn handle_respawn(
     mut requests: MessageReader<RespawnRequestMessage>,
     mut players: Query<Respawning, With<Dead>>,
@@ -621,12 +786,15 @@ pub fn handle_respawn(
     mut commands: Commands,
 ) {
     for request in requests.read() {
-        let Ok((mut health, mut transform, mut pending, mut dimension, spawn)) = players.get_mut(request.entity) else {
+        let Ok((mut health, mut transform, mut pending, mut dimension, spawn, flags)) = players.get_mut(request.entity) else {
             continue;
         };
 
         health.restore();
-        commands.entity(request.entity).remove::<Dead>();
+        commands.entity(request.entity).remove::<(Dead, DeathTime)>();
+        if let Some(mut flags) = flags {
+            flags.invisible = false;
+        }
 
         let target = respawn_target(spawn, &level, &registry);
         dimension.0 = target.dimension;
@@ -646,9 +814,35 @@ pub fn handle_respawn(
     }
 }
 
-pub fn remove_dead_mobs(dead: Query<Entity, DeadMob>, mut commands: Commands) {
-    for entity in &dead {
-        commands.entity(entity).insert(Despawn);
+pub fn tick_death_time(mut dead: Query<&mut DeathTime, With<Dead>>) {
+    for mut time in &mut dead {
+        time.0 = time.0.saturating_add(1);
+    }
+}
+
+pub fn body_expired(time: DeathTime) -> bool {
+    time.0 > DEATH_BODY_TICKS
+}
+
+pub fn remove_dead_mobs(dead: Query<(Entity, &DeathTime), DeadMob>, mut commands: Commands) {
+    for (entity, time) in &dead {
+        if body_expired(*time) {
+            commands.entity(entity).insert(Despawn);
+        }
+    }
+}
+
+pub fn vanish_dead_players(mut dead: Query<(Entity, &DeathTime, &Transform, &DimensionId, &mut PlayerFlags), (With<Dead>, With<Player>)>, mut vanished: MessageWriter<PlayerVanishedMessage>) {
+    for (entity, time, transform, dimension, mut flags) in &mut dead {
+        if !body_expired(*time) || flags.invisible {
+            continue;
+        }
+        flags.invisible = true;
+        vanished.write(PlayerVanishedMessage {
+            entity,
+            dimension: dimension.0,
+            position: transform.position,
+        });
     }
 }
 
@@ -688,6 +882,7 @@ pub fn announce_death(
 mod tests {
     use super::*;
     use bevy_ecs::message::Messages;
+    use bevy_ecs::prelude::On;
 
     fn veto_generic(mut requests: MessageReader<DamageRequest>, mut cancel: MessageWriter<CancelDamage>) {
         for request in requests.read().filter(|request| request.source == DamageSource::Generic) {
@@ -870,20 +1065,65 @@ mod tests {
         assert!(app.world().get::<Dead>(player).is_none());
     }
 
+    fn cancel_and_heal(mut dying: On<ActorDying>, mut healths: Query<&mut Health>) {
+        dying.event_mut().cancel();
+        healths.get_mut(dying.entity).unwrap().set_current(5.0);
+    }
+
     #[test]
-    fn a_revive_policy_restores_health_instead_of_dying() {
+    fn an_observer_can_cancel_a_death_and_nothing_death_related_is_sent() {
         let mut app = test_app();
         app.add_message::<BroadcastMessage>();
+        app.world_mut().add_observer(cancel_and_heal);
         let player = spawn_player(&mut app, Gamemode::Survival);
-        app.world_mut().entity_mut(player).insert(DeathPolicy::Revive);
         request(&mut app, player, 100.0, DamageSource::Generic);
         app.world_mut().run_schedule(Tick);
-        assert_eq!(app.world().get::<Health>(player).unwrap().current(), PLAYER_MAX_HEALTH);
+        assert_eq!(app.world().get::<Health>(player).unwrap().current(), 5.0);
         assert!(app.world().get::<Dead>(player).is_none());
-        assert_eq!(app.world().resource::<Messages<EntityRevivedMessage>>().len(), 1);
         assert_eq!(app.world().resource::<Messages<PlayerDeathMessage>>().len(), 0);
+        assert_eq!(app.world().resource::<Messages<DeathAnnouncedMessage>>().len(), 0);
+        assert_eq!(app.world().resource::<Messages<DamageDealtMessage>>().len(), 0);
+        assert_eq!(app.world().resource::<Messages<BroadcastMessage>>().len(), 0);
+    }
+
+    #[test]
+    fn an_uncancelled_death_runs_the_full_path_and_observers_see_the_context() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        let killer = app.world_mut().spawn(Player).id();
+        app.world_mut().add_observer(move |dying: On<ActorDying>| {
+            assert_eq!(dying.killer, Some(killer));
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        request(&mut app, player, 100.0, DamageSource::Player(killer));
+        request(&mut app, player, 100.0, DamageSource::Player(killer));
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(app.world().get::<Health>(player).unwrap().is_dead());
+        assert!(app.world().get::<Dead>(player).is_some());
+        assert_eq!(app.world().resource::<Messages<PlayerDeathMessage>>().len(), 1);
+        assert_eq!(app.world().resource::<Messages<DeathAnnouncedMessage>>().len(), 1);
         let dealt: Vec<_> = app.world_mut().resource_mut::<Messages<DamageDealtMessage>>().drain().collect();
+        assert_eq!(dealt.len(), 1);
         assert!(dealt[0].lethal);
+    }
+
+    #[test]
+    fn a_targeted_observer_only_sees_its_own_entity() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let watched = spawn_player(&mut app, Gamemode::Survival);
+        let other = spawn_player(&mut app, Gamemode::Survival);
+        app.world_mut().entity_mut(watched).observe(cancel_and_heal);
+        request(&mut app, watched, 100.0, DamageSource::Generic);
+        request(&mut app, other, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        assert!(app.world().get::<Dead>(watched).is_none());
+        assert_eq!(app.world().get::<Health>(watched).unwrap().current(), 5.0);
+        assert!(app.world().get::<Dead>(other).is_some());
     }
 
     #[test]
@@ -896,5 +1136,90 @@ mod tests {
         app.world_mut().run_schedule(Tick);
         assert_eq!(app.world().resource::<Messages<DamageResolvedMessage>>().len(), 1);
         assert_eq!(app.world().get::<Health>(player).unwrap().current(), 16.0);
+    }
+
+    fn spawn_mob(app: &mut App) -> Entity {
+        app.world_mut()
+            .spawn((
+                Health::new(10.0),
+                Transform::at(Vec3::new(0.0, 64.0, 0.0)),
+                DimensionId(0),
+                crate::actor::orb::ExperienceReward::new(5, 5),
+            ))
+            .id()
+    }
+
+    fn orb_value(app: &mut App) -> i32 {
+        let world = app.world_mut();
+        world.query::<&crate::actor::orb::ExperienceOrb>().iter(world).map(|orb| orb.value()).sum()
+    }
+
+    #[test]
+    fn a_dead_mob_keeps_its_body_for_twenty_ticks_then_drops_experience_and_goes() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let killer = app.world_mut().spawn(Player).id();
+        let mob = spawn_mob(&mut app);
+        request(&mut app, mob, 100.0, DamageSource::Player(killer));
+        app.world_mut().run_schedule(Tick);
+        assert!(app.world().get::<Dead>(mob).is_some());
+        assert_eq!(app.world().get::<DeathTime>(mob), Some(&DeathTime(0)));
+
+        for tick in 1..=DEATH_BODY_TICKS {
+            app.world_mut().run_schedule(Tick);
+            assert_eq!(app.world().get::<DeathTime>(mob), Some(&DeathTime(tick)));
+            assert!(app.world().get::<Despawn>(mob).is_none(), "removed at tick {tick}");
+            assert_eq!(orb_value(&mut app), 0, "experience at tick {tick}");
+        }
+
+        app.world_mut().run_schedule(Tick);
+        assert!(app.world().get::<Despawn>(mob).is_some());
+        assert_eq!(orb_value(&mut app), 5);
+    }
+
+    #[test]
+    fn a_dead_mob_cannot_be_damaged() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let mob = spawn_mob(&mut app);
+        request(&mut app, mob, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        app.world_mut().resource_mut::<Messages<DamageDealtMessage>>().drain().for_each(drop);
+        request(&mut app, mob, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(app.world().resource::<Messages<DamageDealtMessage>>().len(), 0);
+    }
+
+    #[test]
+    fn a_dead_player_turns_invisible_at_tick_twenty_one_and_respawning_clears_it() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        app.world_mut()
+            .entity_mut(player)
+            .insert((Player, PlayerFlags::default(), Transform::at(Vec3::new(0.0, 64.0, 0.0)), DimensionId(0), PendingTeleport::default()));
+        request(&mut app, player, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Tick);
+        for tick in 1..=DEATH_BODY_TICKS {
+            app.world_mut().run_schedule(Tick);
+            assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible, "invisible at tick {tick}");
+        }
+        assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 0);
+
+        app.world_mut().run_schedule(Tick);
+        assert!(app.world().get::<PlayerFlags>(player).unwrap().invisible);
+        assert!(app.world().get::<Dead>(player).is_some());
+        assert!(app.world().get::<Despawn>(player).is_none());
+        assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 1);
+
+        app.world_mut().run_schedule(Tick);
+        assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 1);
+
+        app.add_message::<PlayerTeleportMessage>();
+        app.world_mut().write_message(RespawnRequestMessage { entity: player });
+        app.world_mut().run_schedule(Tick);
+        assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible);
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert!(app.world().get::<DeathTime>(player).is_none());
     }
 }

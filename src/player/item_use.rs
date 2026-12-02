@@ -1,10 +1,21 @@
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::Entity;
+use glam::{IVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemUseKind {
     Start,
     Release,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ItemUseOnBlockMessage {
+    pub entity: Entity,
+    pub item: i16,
+    pub slot: u8,
+    pub position: IVec3,
+    pub face: i32,
+    pub click: Vec3,
 }
 
 #[derive(Message, Clone, Copy, Debug)]

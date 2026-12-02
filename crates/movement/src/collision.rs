@@ -66,7 +66,7 @@ impl Aabb {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub aabb: Aabb,
-    pub block: IVec3,
+    pub block: Option<IVec3>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -80,20 +80,60 @@ impl Shapes {
         let from = (area.min - Vec3::ONE).floor().as_ivec3();
         let to = (area.max + Vec3::ONE).floor().as_ivec3();
         let mut shapes = Vec::new();
-        let mut unloaded = false;
         for y in from.y..=to.y {
             for z in from.z..=to.z {
                 for x in from.x..=to.x {
                     let block = IVec3::new(x, y, z);
-                    let before = shapes.len();
-                    world.collision_boxes(block, &mut |min, max| shapes.push(Shape { aabb: Aabb::new(min, max), block }));
-                    if shapes.len() != before && !world.is_loaded(block) {
-                        unloaded = true;
-                    }
+                    world.collision_boxes(block, &mut |min, max| {
+                        shapes.push(Shape {
+                            aabb: Aabb::new(min, max),
+                            block: Some(block),
+                        })
+                    });
                 }
             }
         }
-        Self { shapes, unloaded }
+        Self { shapes, unloaded: false }
+    }
+
+    pub fn gather_for_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, fetch: Aabb) -> Self {
+        let mut gathered = Self::gather(world, fetch);
+        let margin = parameters.unloaded_margin;
+        let (low, high) = fetch.block_range();
+        let extent = parameters.unloaded_extent;
+        for chunk_z in ((low.z - margin) >> 4)..=((high.z + margin) >> 4) {
+            for chunk_x in ((low.x - margin) >> 4)..=((high.x + margin) >> 4) {
+                if !world.is_loaded(IVec3::new(chunk_x << 4, 0, chunk_z << 4)) {
+                    let corner = Vec3::new((chunk_x << 4) as f32, -extent, (chunk_z << 4) as f32);
+                    gathered.shapes.push(Shape {
+                        aabb: Aabb::new(corner, corner + Vec3::new(16.0, 2.0 * extent, 16.0)),
+                        block: None,
+                    });
+                    gathered.unloaded = true;
+                }
+            }
+        }
+        if let Some(min_height) = world.min_height().filter(|min_height| fetch.max.y < *min_height) {
+            gathered.shapes.push(Shape {
+                aabb: Aabb::new(
+                    Vec3::new(fetch.min.x, f32::MIN, fetch.min.z),
+                    Vec3::new(fetch.max.x, min_height - parameters.void_floor_drop, fetch.max.z),
+                ),
+                block: None,
+            });
+        }
+        let grown = Aabb::new(fetch.min - Vec3::splat(parameters.entity_margin), fetch.max + Vec3::splat(parameters.entity_margin));
+        world.entity_boxes(&grown, &mut |min, max| {
+            gathered.shapes.push(Shape {
+                aabb: Aabb::new(min, max),
+                block: None,
+            })
+        });
+        gathered
+    }
+
+    pub fn has_non_block(&self) -> bool {
+        self.shapes.iter().any(|shape| shape.block.is_none())
     }
 
     pub fn any_intersects(&self, aabb: &Aabb) -> bool {
@@ -131,13 +171,14 @@ impl Shapes {
         let feet = aabb.feet();
         self.shapes
             .iter()
-            .filter(|shape| (shape.aabb.max.y - aabb.min.y).abs() <= epsilon)
-            .filter(|shape| [0, 2].into_iter().all(|axis| shape.aabb.min[axis] < aabb.max[axis] && aabb.min[axis] < shape.aabb.max[axis]))
+            .filter_map(|shape| shape.block.map(|block| (block, shape)))
+            .filter(|(_, shape)| (shape.aabb.max.y - aabb.min.y).abs() <= epsilon)
+            .filter(|(_, shape)| [0, 2].into_iter().all(|axis| shape.aabb.min[axis] < aabb.max[axis] && aabb.min[axis] < shape.aabb.max[axis]))
             .min_by(|a, b| {
-                let distance = |shape: &Shape| (shape.block.as_vec3() + Vec3::splat(0.5) - feet).with_y(0.0).length_squared();
-                distance(a).total_cmp(&distance(b))
+                let distance = |block: IVec3| (block.as_vec3() + Vec3::splat(0.5) - feet).with_y(0.0).length_squared();
+                distance(a.0).total_cmp(&distance(b.0))
             })
-            .map(|shape| shape.block)
+            .map(|(block, _)| block)
     }
 }
 
@@ -288,7 +329,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
     ]
     .iter()
     .fold(before, |area, other| area.union(other));
-    let shapes = Shapes::gather(world, fetch);
+    let shapes = Shapes::gather_for_move(world, parameters, fetch);
 
     let mut sneak_stopped_x = false;
     let mut sneak_stopped_z = false;
@@ -391,6 +432,9 @@ mod tests {
     #[derive(Default)]
     struct TestWorld {
         boxes: HashMap<IVec3, (Vec3, Vec3)>,
+        unloaded: Vec<(i32, i32)>,
+        min_height: Option<f32>,
+        entities: Vec<(Vec3, Vec3)>,
     }
 
     impl TestWorld {
@@ -425,6 +469,85 @@ mod tests {
         fn properties(&self, _block: IVec3) -> crate::world::BlockProperties {
             crate::world::BlockProperties::with_friction(0.6)
         }
+
+        fn is_loaded(&self, block: IVec3) -> bool {
+            !self.unloaded.contains(&(block.x >> 4, block.z >> 4))
+        }
+
+        fn min_height(&self) -> Option<f32> {
+            self.min_height
+        }
+
+        fn entity_boxes(&self, area: &Aabb, visit: &mut dyn FnMut(Vec3, Vec3)) {
+            for (min, max) in &self.entities {
+                if Aabb::new(*min, *max).intersects(area) {
+                    visit(*min, *max);
+                }
+            }
+        }
+    }
+
+    fn accepted_offset(world: &TestWorld, position: Vec3) -> f32 {
+        let parameters = vanilla::parameters();
+        let request = AcceptanceRequest {
+            parameters: parameters.acceptance,
+            report: crate::acceptance::ClientMove {
+                position: position + Vec3::new(0.3, 0.0, 0.0),
+                ..crate::acceptance::ClientMove::default()
+            },
+            budget: 1.0,
+        };
+        collide(
+            world,
+            &parameters.collision,
+            MoveRequest {
+                position,
+                bounds: PLAYER,
+                delta: Vec3::ZERO,
+                on_ground: false,
+                sneak_edge: false,
+                step_height: parameters.body.step_height,
+                depenetration: Vec3::ZERO,
+                acceptance: Some(request),
+            },
+        )
+        .moved
+        .x
+    }
+
+    #[test]
+    fn only_blocks_keep_the_strict_acceptance_config() {
+        let world = TestWorld::floor(60);
+        assert_eq!(accepted_offset(&world, Vec3::new(0.0, 60.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn unloaded_chunks_within_eight_blocks_select_the_permissive_config() {
+        let mut world = TestWorld::floor(60);
+        world.unloaded.push((1, 0));
+        let near = Vec3::new(10.0, 60.0, 0.0);
+        let shapes = Shapes::gather_for_move(&world, &vanilla::parameters().collision, Aabb::at_feet(near, PLAYER));
+        assert!(shapes.has_non_block() && shapes.unloaded);
+        assert!((accepted_offset(&world, near) - 0.3).abs() < 1e-5);
+        assert_eq!(accepted_offset(&world, Vec3::new(-30.0, 60.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn a_fetch_box_below_the_world_selects_the_permissive_config() {
+        let world = TestWorld {
+            min_height: Some(-64.0),
+            ..TestWorld::default()
+        };
+        assert!((accepted_offset(&world, Vec3::new(0.0, -70.0, 0.0)) - 0.3).abs() < 1e-5);
+        assert_eq!(accepted_offset(&world, Vec3::new(0.0, 10.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn collidable_entities_select_the_permissive_config() {
+        let mut world = TestWorld::floor(60);
+        world.entities.push((Vec3::new(2.0, 60.0, -1.0), Vec3::new(3.0, 61.0, 1.0)));
+        assert_eq!(accepted_offset(&world, Vec3::new(-3.0, 60.0, 0.0)), 0.0);
+        assert!((accepted_offset(&world, Vec3::new(1.6, 60.0, 0.0)) - 0.3).abs() < 1e-5);
     }
 
     fn run(world: &TestWorld, position: Vec3, delta: Vec3, on_ground: bool, sneak_edge: bool) -> Collision {

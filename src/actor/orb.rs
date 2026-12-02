@@ -14,7 +14,7 @@ use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::experience::{Experience, split_orb_values};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealtMessage, Dead, PlayerDeathMessage};
+use crate::player::health::{DamageDealtMessage, Dead, DeathTime, PlayerDeathMessage, body_expired};
 use crate::player::tool::mining;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
@@ -160,11 +160,9 @@ pub fn spawn_orb(commands: &mut Commands, server_state: &mut ServerState, value:
 }
 
 pub fn spawn_orbs(commands: &mut Commands, server_state: &mut ServerState, total: i32, center: Vec3, dimension: i32) {
-    let jitter = || rand::random::<f32>() * 0.5 - 0.25;
     for value in split_orb_values(total) {
-        let position = center + Vec3::new(jitter(), 0.0, jitter());
-        let velocity = Vec3::new(rand::random::<f32>() * 0.2 - 0.1, 0.2, rand::random::<f32>() * 0.2 - 0.1);
-        spawn_orb(commands, server_state, value, position, velocity, dimension);
+        let velocity = Vec3::new((rand::random::<f32>() * 0.2 - 0.1) * 2.0, rand::random::<f32>() * 0.2 * 2.0, (rand::random::<f32>() * 0.2 - 0.1) * 2.0);
+        spawn_orb(commands, server_state, value, center, velocity, dimension);
     }
 }
 
@@ -340,28 +338,41 @@ pub fn spawn_earned_experience(mut reader: MessageReader<InventoryMessage>, play
 #[derive(Component, Clone, Copy, Debug)]
 pub struct LastPlayerHit(i64);
 
-type Slain = (&'static Transform, &'static DimensionId, &'static ExperienceReward, Option<&'static LastPlayerHit>, Has<Dead>);
 type SlainMob = (Without<Player>, Without<Despawn>);
 
-pub fn spawn_mob_experience(
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ExperienceOwed;
+
+pub fn mark_experience_owed(
     mut reader: MessageReader<DamageDealtMessage>,
-    mobs: Query<Slain, SlainMob>,
+    mobs: Query<(Option<&LastPlayerHit>, Has<Dead>), (With<ExperienceReward>, SlainMob)>,
     killers: Query<(), With<Player>>,
-    mut server_state: ResMut<ServerState>,
+    server_state: Res<ServerState>,
     mut commands: Commands,
 ) {
     let tick = server_state.tick();
-    let mut rewarded = HashSet::new();
     for dealt in reader.read() {
-        let Ok((transform, dimension, reward, last_hit, dead)) = mobs.get(dealt.entity) else { continue };
+        let Ok((last_hit, dead)) = mobs.get(dealt.entity) else { continue };
         let by_player = dealt.source.attacker().is_some_and(|attacker| killers.contains(attacker));
         if by_player && !dead {
             commands.entity(dealt.entity).insert(LastPlayerHit(tick));
         }
         let recently_hit = last_hit.is_some_and(|LastPlayerHit(hit)| tick - hit <= PLAYER_KILL_CREDIT_TICKS);
-        if dead && (by_player || recently_hit) && rewarded.insert(dealt.entity) {
-            spawn_orbs(&mut commands, &mut server_state, reward.roll(), transform.position + Vec3::new(0.0, ORB_SIZE, 0.0), dimension.0);
+        if dead && (by_player || recently_hit) {
+            commands.entity(dealt.entity).insert(ExperienceOwed);
         }
+    }
+}
+
+type Rewarding = (&'static Transform, &'static DimensionId, &'static ExperienceReward, &'static DeathTime);
+
+pub fn spawn_death_experience(owed: Query<(Entity, Rewarding), (With<ExperienceOwed>, With<Dead>, SlainMob)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    for (entity, (transform, dimension, reward, time)) in &owed {
+        if !body_expired(*time) {
+            continue;
+        }
+        commands.entity(entity).remove::<ExperienceOwed>();
+        spawn_orbs(&mut commands, &mut server_state, reward.roll(), transform.position + Vec3::new(0.0, ORB_SIZE, 0.0), dimension.0);
     }
 }
 
@@ -389,6 +400,7 @@ pub fn lose_experience_on_death(
 mod tests {
     use super::*;
     use crate::player::health::DamageSource;
+    use bevy_ecs::schedule::IntoScheduleConfigs;
 
     #[test]
     fn ore_rewards_follow_the_vanilla_ranges() {
@@ -455,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mob_a_player_hit_recently_gives_experience_whatever_kills_it() {
+    fn a_mob_a_player_hit_recently_gives_experience_when_its_body_expires() {
         let mut world = World::new();
         world.insert_resource(ServerState::new());
         world.init_resource::<bevy_ecs::message::Messages<DamageDealtMessage>>();
@@ -467,7 +479,7 @@ mod tests {
             world.write_message(DamageDealtMessage::new(entity, 1.0, source));
         };
         let mut schedule = bevy_ecs::schedule::Schedule::default();
-        schedule.add_systems(spawn_mob_experience);
+        schedule.add_systems((mark_experience_owed, spawn_death_experience).chain());
         let orbs = |world: &mut World| world.query::<&ExperienceOrb>().iter(world).map(|orb| orb.value()).sum::<i32>();
 
         deal(&mut world, hit, DamageSource::Player(player));
@@ -478,6 +490,17 @@ mod tests {
         world.entity_mut(untouched).insert(Dead);
         deal(&mut world, hit, DamageSource::Fall);
         deal(&mut world, untouched, DamageSource::Fall);
+        schedule.run(&mut world);
+        assert_eq!(orbs(&mut world), 0);
+
+        world.entity_mut(hit).insert(DeathTime(crate::player::health::DEATH_BODY_TICKS));
+        schedule.run(&mut world);
+        assert_eq!(orbs(&mut world), 0);
+
+        world.entity_mut(hit).insert(DeathTime(crate::player::health::DEATH_BODY_TICKS + 1));
+        world.entity_mut(untouched).insert(DeathTime(crate::player::health::DEATH_BODY_TICKS + 1));
+        schedule.run(&mut world);
+        assert_eq!(orbs(&mut world), 5);
         schedule.run(&mut world);
         assert_eq!(orbs(&mut world), 5);
     }

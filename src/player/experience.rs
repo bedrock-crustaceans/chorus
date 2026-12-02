@@ -23,8 +23,17 @@ pub fn total_points_for_level(level: i32) -> i64 {
     }
 }
 
+const SPLIT_THRESHOLD: i32 = 12001;
+const SPLIT_PIECES: i32 = 13;
+
 pub fn split_orb_values(mut total: i32) -> Vec<i32> {
     const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
+    if total >= SPLIT_THRESHOLD {
+        let piece = total / SPLIT_PIECES;
+        let mut pieces = vec![piece; SPLIT_PIECES as usize - 1];
+        pieces.push(total - piece * (SPLIT_PIECES - 1));
+        return pieces;
+    }
     let mut values = Vec::new();
     for size in SIZES {
         while total >= size {
@@ -230,6 +239,12 @@ mod tests {
         assert_eq!(split_orb_values(2), vec![1, 1]);
         assert_eq!(split_orb_values(5000), vec![2477, 2477, 37, 7, 1, 1]);
         assert!(split_orb_values(0).is_empty());
+        let big = split_orb_values(12005);
+        assert_eq!(big.len(), 13);
+        assert_eq!(big[..12], [923; 12]);
+        assert_eq!(big[12], 12005 - 923 * 12);
+        assert_eq!(split_orb_values(12000).iter().sum::<i32>(), 12000);
+        assert!(split_orb_values(12000).len() < 13);
         for total in 0..500 {
             assert_eq!(split_orb_values(total).iter().sum::<i32>(), total);
         }

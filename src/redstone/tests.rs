@@ -1440,6 +1440,7 @@ fn an_extended_arm_collides_with_the_plate_on_the_head_side_and_a_thin_rod_towar
                 dimension: DIMENSION,
                 air: Some(sim.registry.air()),
                 moving: None,
+                collidables: &[],
             };
             let mut boxes = Vec::new();
             collision.collision_boxes(origin, &mut |min, max| boxes.push((min - origin.as_vec3(), max - origin.as_vec3())));

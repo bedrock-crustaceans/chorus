@@ -1,29 +1,62 @@
 {
+  "wetness": {
+    "rain_sky_light": 15
+  },
+  "rockets": {
+    "minecraft:fireworks_rocket": {
+      "item": "minecraft:firework_rocket",
+      "compound": "Fireworks",
+      "flight": "Flight",
+      "explosions": "Explosions",
+      "lifetime": {
+        "base": 10,
+        "per_flight": 10,
+        "bare": 10,
+        "spreads": [
+          6,
+          7
+        ]
+      },
+      "acceleration": 1.05,
+      "direction_pull": 0.03,
+      "init_noise": 0.001,
+      "width": 0.25,
+      "height": 0.25,
+      "launch_sound": "firework.launch",
+      "burst": {
+        "radius": 5.0,
+        "attached_base": 5.0,
+        "per_star": 2.0
+      }
+    }
+  },
   "definitions": {
     "minecraft:arrow": {
       "gravity": 0.05,
       "inertia": 0.99,
       "liquid_inertia": 0.6,
-      "lifetime": 1200,
-      "stick_ticks": 20,
-      "damage": { "per_speed": 2.0, "min": 1.0, "max": 10.0 }
+      "stick_ticks": 1200,
+      "damage": {
+        "per_speed": 2.0,
+        "ceil": true
+      }
     },
     "minecraft:snowball": {
       "gravity": 0.03,
       "inertia": 0.99,
-      "liquid_inertia": 0.8,
-      "lifetime": 200
+      "liquid_inertia": 0.6
     },
     "minecraft:wind_charge_projectile": {
       "gravity": 0.0,
-      "inertia": 0.99,
-      "liquid_inertia": 0.8,
-      "lifetime": 200,
+      "inertia": 1.0,
+      "liquid_inertia": 1.0,
+      "damage": {
+        "base": 1.0
+      },
       "burst": {
-        "radius": 2.0,
-        "knockback": 0.2,
-        "lift": 0.6,
-        "level_event": 16467,
+        "power": 1.2,
+        "knockback_scaling": 1.22,
+        "level_event": 3614,
         "sound": "wind_charge.burst",
         "sound_range": 32.0
       }
@@ -31,40 +64,240 @@
     "minecraft:splash_potion": {
       "gravity": 0.05,
       "inertia": 0.99,
-      "liquid_inertia": 0.8,
-      "lifetime": 200
+      "liquid_inertia": 0.6
     },
     "minecraft:lingering_potion": {
       "gravity": 0.05,
       "inertia": 0.99,
-      "liquid_inertia": 0.8,
-      "lifetime": 200
+      "liquid_inertia": 0.6
+    },
+    "minecraft:thrown_trident": {
+      "gravity": 0.1,
+      "inertia": 0.99,
+      "liquid_inertia": 0.99,
+      "stick_ticks": 1200,
+      "damage": {
+        "base": 8.0,
+        "bonuses": [
+          {
+            "enchantment": 29,
+            "per_level": 2.5,
+            "wet": true
+          }
+        ]
+      },
+      "bounce": [
+        -0.01,
+        -0.1,
+        -0.01
+      ],
+      "retrieval": {
+        "size": [
+          0.25,
+          0.35
+        ],
+        "return_enchantment": 31,
+        "ground_ticks": 5,
+        "height_pull": 0.015,
+        "pull": 0.05,
+        "drag": 0.05,
+        "return_sound": "item.trident.return",
+        "creative_event": 1030
+      }
+    },
+    "minecraft:fishing_hook": {
+      "gravity": 0.04,
+      "inertia": 0.92,
+      "liquid_inertia": 0.92,
+      "damage": {
+        "base": 0.0
+      },
+      "bobber": {
+        "width": 0.5,
+        "height": 0.5,
+        "contact_inertia": 0.5,
+        "water_steps": 5,
+        "submerged_level": 1.01,
+        "bob_step": 0.1,
+        "bob_amplitude": 0.035,
+        "buoyancy": 0.15,
+        "buoyancy_cap": [
+          0.8,
+          0.05
+        ],
+        "buoyant_drag": 0.9,
+        "max_distance": 32.0,
+        "hit_margin": 0.3,
+        "hook_height": 0.8,
+        "lure_enchantment": 24,
+        "luck_enchantment": 23,
+        "pull": {
+          "factor": 0.1,
+          "head_offset": 1.0,
+          "lift": 0.08
+        },
+        "bite": {
+          "lure_base": 5,
+          "lure_per_level": 5,
+          "lure_spread": 25,
+          "animal_divisor": 4,
+          "animal_radius": 8.0,
+          "animal_family": "water_animal",
+          "tick_scale": 20,
+          "approach_base": 20,
+          "approach_spread": 60,
+          "window_base": 10,
+          "window_spread": 20,
+          "tease_floor": 0.15,
+          "tease_steps": [
+            {
+              "below": 20,
+              "per_tick": 0.05
+            },
+            {
+              "below": 40,
+              "per_tick": 0.02
+            },
+            {
+              "below": 60,
+              "per_tick": 0.01
+            }
+          ],
+          "tease_distance_base": 25.0,
+          "tease_distance_spread": 35.0,
+          "distance_scale": 0.1,
+          "angle_noise": 0.001953125,
+          "angle_degrees": 57.295776,
+          "dip": 0.5
+        },
+        "speed": {
+          "base": 1,
+          "boosted": 2,
+          "boost_chance": 0.25,
+          "dark_chance": 0.5,
+          "dark_penalty": 1,
+          "fast_biome_tag": "fast_fishing",
+          "sky_light": 15
+        },
+        "loot": {
+          "table": "loot_tables/gameplay/fishing.json",
+          "alternatives": [
+            {
+              "biome_tag": "jungle",
+              "table": "loot_tables/gameplay/jungle_fishing.json"
+            }
+          ]
+        },
+        "experience": {
+          "min": 1,
+          "spread": 5,
+          "body_center": 0.5,
+          "look_offset": 0.5
+        },
+        "wear": {
+          "nothing": 0,
+          "fish": 1,
+          "in_ground": 2,
+          "entity": 3
+        }
+      }
+    }
+  },
+  "traits": {
+    "minecraft:arrow": {
+      "offset": [
+        0.0,
+        -0.1,
+        0.0
+      ]
+    },
+    "minecraft:snowball": {
+      "offset": [
+        0.0,
+        -0.1,
+        0.0
+      ]
+    },
+    "minecraft:thrown_trident": {
+      "offset": [
+        0.0,
+        -0.1,
+        0.0
+      ],
+      "persists_for_player_owner": true
     }
   },
   "launchers": {
     "minecraft:bow": {
       "projectile": "minecraft:arrow",
-      "power": 3.5,
-      "draw": { "min_ticks": 3, "full_ticks": 20 },
-      "ammunition": "minecraft:arrow",
-      "offset": [0.0, -0.1, 0.0]
+      "power": 3.0,
+      "draw": {
+        "min_ticks": 3,
+        "full_ticks": 20
+      },
+      "ammunition": "minecraft:arrow"
     },
     "minecraft:snowball": {
       "projectile": "minecraft:snowball",
       "power": 1.5,
-      "cooldown": 4
+      "spawn_offset": [
+        -0.1,
+        -0.1,
+        -0.1
+      ]
     },
     "minecraft:splash_potion": {
       "projectile": "minecraft:splash_potion",
       "power": 0.5,
-      "pitch_offset": -20.0,
-      "cooldown": 4
+      "pitch_offset": -20.0
     },
     "minecraft:lingering_potion": {
       "projectile": "minecraft:lingering_potion",
       "power": 0.5,
-      "pitch_offset": -20.0,
-      "cooldown": 4
+      "pitch_offset": -20.0
+    },
+    "minecraft:trident": {
+      "projectile": "minecraft:thrown_trident",
+      "power": 4.0,
+      "draw": {
+        "min_ticks": 10,
+        "full_ticks": 10,
+        "scales_power": false
+      },
+      "durability": 1,
+      "melee_wear": 1,
+      "release_sound": "item.trident.throw",
+      "riptide": {
+        "enchantment": 30,
+        "scale": 0.75,
+        "ground_lift": 0.08,
+        "water_exit": {
+          "divisor": 0.8,
+          "scale": 0.98
+        },
+        "reach": 1.0,
+        "recoil": -0.2,
+        "ground_after": 5,
+        "ends_after": 18,
+        "sounds": [
+          "item.trident.riptide_1",
+          "item.trident.riptide_2",
+          "item.trident.riptide_3"
+        ]
+      }
+    },
+    "minecraft:fishing_rod": {
+      "projectile": "minecraft:fishing_hook",
+      "power": 1.5,
+      "spawn_offset": [
+        0.0,
+        -0.3,
+        0.15
+      ],
+      "toggle": {
+        "base_speed": 0.4,
+        "sound": "throw"
+      }
     }
   }
 }

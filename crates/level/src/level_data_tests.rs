@@ -17,6 +17,7 @@ fn sample() -> LevelData {
                 random_tick_speed: 7,
                 keep_inventory: true,
                 do_mob_spawning: false,
+                do_mob_loot: false,
                 pvp: false,
                 show_coordinates: true,
                 show_tags: false,

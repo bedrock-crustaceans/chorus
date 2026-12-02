@@ -135,7 +135,7 @@ impl ParametricSimulator {
                 sneak_edge,
                 step_height: parameters.body.step_height,
                 depenetration: state.depenetration.limit(&parameters.collision, parameters.body.depenetration_floor),
-                acceptance: report.and_then(|report| state.acceptance.request(parameters.acceptance, report)),
+                acceptance: state.acceptance.request(parameters.acceptance, report),
             },
         );
         if let Some(budget) = collision.acceptance_budget {

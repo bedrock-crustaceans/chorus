@@ -371,18 +371,14 @@ fn the_move_vector_keeps_the_sneak_scale_on_the_tick_sneaking_stops() {
         sneaking: true,
         ..state_at(Vec3::new(0.5, 1.0, 0.5), true)
     };
-    let input = |stop_sneaking| MovementInput {
+    let input = MovementInput {
         analog_move_vector: Vec2::new(0.0, 1.0),
-        flags: InputFlags {
-            stop_sneaking,
-            ..InputFlags::default()
-        },
         ..MovementInput::default()
     };
-    let output = simulator().step(&mut state, &input(true), &world);
+    let output = simulator().step(&mut state, &input, &world);
     assert!(!state.sneaking);
     assert!(close(output.phases.after_pre_move.z, 0.3 * 0.98 * 0.1), "{}", output.phases.after_pre_move.z);
-    let output = simulator().step(&mut state, &input(false), &world);
+    let output = simulator().step(&mut state, &input, &world);
     assert!(output.phases.after_pre_move.z > 0.098, "{}", output.phases.after_pre_move.z);
 }
 

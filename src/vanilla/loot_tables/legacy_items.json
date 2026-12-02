@@ -1,0 +1,6 @@
+{
+  "minecraft:fish": "minecraft:cod",
+  "minecraft:clownfish": "minecraft:tropical_fish",
+  "minecraft:dye:0": "minecraft:ink_sac",
+  "minecraft:dye:3": "minecraft:cocoa_beans"
+}

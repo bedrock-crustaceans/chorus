@@ -591,6 +591,7 @@ pub fn send_worn_slots(mut reader: MessageReader<ItemWornMessage>, mut players: 
         }
         let (container, slot) = match message.target {
             WearTarget::Main(slot) => (ContainerID::INVENTORY, slot),
+            WearTarget::Offhand(slot) => (ContainerID::OFFHAND, slot),
             WearTarget::Armor(slot) => (ContainerID::ARMOR, slot),
         };
         send_slot(&mut session, inventory, container, slot);

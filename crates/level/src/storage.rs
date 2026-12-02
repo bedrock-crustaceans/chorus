@@ -127,6 +127,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             random_tick_speed: int("randomtickspeed").unwrap_or(defaults.rules.random_tick_speed),
             keep_inventory: flag("keepinventory").unwrap_or(defaults.rules.keep_inventory),
             do_mob_spawning: flag("domobspawning").unwrap_or(defaults.rules.do_mob_spawning),
+            do_mob_loot: flag("domobloot").unwrap_or(defaults.rules.do_mob_loot),
             pvp: flag("pvp").unwrap_or(defaults.rules.pvp),
             show_coordinates: flag("showcoordinates").unwrap_or(defaults.rules.show_coordinates),
             show_tags: flag("showtags").unwrap_or(defaults.rules.show_tags),
@@ -186,6 +187,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("randomtickspeed".into(), nbtx::Value::Int(state.rules.random_tick_speed));
     tag.insert("keepinventory".into(), flag(state.rules.keep_inventory));
     tag.insert("domobspawning".into(), flag(state.rules.do_mob_spawning));
+    tag.insert("domobloot".into(), flag(state.rules.do_mob_loot));
     tag.insert("pvp".into(), flag(state.rules.pvp));
     tag.insert("showcoordinates".into(), flag(state.rules.show_coordinates));
     tag.insert("showtags".into(), flag(state.rules.show_tags));

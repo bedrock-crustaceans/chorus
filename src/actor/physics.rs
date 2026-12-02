@@ -24,6 +24,19 @@ pub struct Physics {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct BlocksBuilding;
 
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Collidable {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Collidable {
+    pub fn bounds(&self, feet: Vec3) -> (Vec3, Vec3) {
+        let half = Vec3::new(self.width * 0.5, 0.0, self.width * 0.5);
+        (feet - half, feet + half + Vec3::new(0.0, self.height, 0.0))
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct MovingShapes(HashMap<(i32, IVec3), Option<(Vec3, Vec3)>>);
 
@@ -176,6 +189,19 @@ impl BlockCollision<'_> {
         if gained(raised) > gained(flat) { raised } else { flat }
     }
 
+    pub fn shift(&self, physics: &Physics, position: Vec3, delta: Vec3) -> (Vec3, [bool; 3]) {
+        let half = Vec3::new(physics.width / 2.0, 0.0, physics.width / 2.0);
+        let mut moved = position;
+        let mut blocked = [false; 3];
+        for axis in [1, 0, 2] {
+            let (min, max) = (moved - half, moved + half + Vec3::new(0.0, physics.height, 0.0));
+            let allowed = self.sweep(min, max, axis, delta[axis]);
+            blocked[axis] = allowed != delta[axis];
+            moved[axis] += allowed;
+        }
+        (moved, blocked)
+    }
+
     pub fn step(&self, physics: &Physics, position: &mut Vec3, velocity: &mut Vec3) -> bool {
         velocity.y -= physics.gravity;
 
@@ -243,12 +269,12 @@ pub fn apply_physics(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
 
-    fn flat_level(blocks: &BlockRegistry, top: &str) -> Level {
+    pub(crate) fn flat_level(blocks: &BlockRegistry, top: &str) -> Level {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
         let id = |name: &str| blocks.get_block_id(name).expect(name);
         let mut level = Level::in_memory("test", 0);

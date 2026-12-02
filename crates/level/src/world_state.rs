@@ -59,6 +59,7 @@ pub struct GameRules {
     pub random_tick_speed: i32,
     pub keep_inventory: bool,
     pub do_mob_spawning: bool,
+    pub do_mob_loot: bool,
     pub pvp: bool,
     pub show_coordinates: bool,
     pub show_tags: bool,
@@ -72,6 +73,7 @@ impl Default for GameRules {
             random_tick_speed: 1,
             keep_inventory: false,
             do_mob_spawning: true,
+            do_mob_loot: true,
             pvp: true,
             show_coordinates: false,
             show_tags: true,
@@ -81,11 +83,12 @@ impl Default for GameRules {
     }
 }
 
-pub const RULE_NAMES: [&str; 9] = [
+pub const RULE_NAMES: [&str; 10] = [
     "dodaylightcycle",
     "randomtickspeed",
     "keepinventory",
     "domobspawning",
+    "domobloot",
     "pvp",
     "showcoordinates",
     "showtags",
@@ -267,6 +270,7 @@ impl WorldState {
             "randomtickspeed" => RuleValue::Int(self.rules.random_tick_speed),
             "keepinventory" => RuleValue::Bool(self.rules.keep_inventory),
             "domobspawning" => RuleValue::Bool(self.rules.do_mob_spawning),
+            "domobloot" => RuleValue::Bool(self.rules.do_mob_loot),
             "pvp" => RuleValue::Bool(self.rules.pvp),
             "showcoordinates" => RuleValue::Bool(self.rules.show_coordinates),
             "showtags" => RuleValue::Bool(self.rules.show_tags),
@@ -286,6 +290,7 @@ impl WorldState {
             "randomtickspeed" => self.rules.random_tick_speed = parse_count(raw)?,
             "keepinventory" => self.rules.keep_inventory = parse_bool(raw)?,
             "domobspawning" => self.rules.do_mob_spawning = parse_bool(raw)?,
+            "domobloot" => self.rules.do_mob_loot = parse_bool(raw)?,
             "pvp" => self.rules.pvp = parse_bool(raw)?,
             "showcoordinates" => self.rules.show_coordinates = parse_bool(raw)?,
             "showtags" => self.rules.show_tags = parse_bool(raw)?,

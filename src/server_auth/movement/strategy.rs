@@ -62,6 +62,7 @@ pub struct StepEnvironment<'a> {
     pub simulator: &'a dyn MovementSimulator,
     pub world: Option<(&'a Level, &'a BlockRegistry)>,
     pub moving: Option<&'a MovingShapes>,
+    pub collidables: &'a [super::world::CollidableBox],
 }
 
 pub trait MovementStrategy: Send + Sync {

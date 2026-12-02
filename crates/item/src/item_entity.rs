@@ -13,6 +13,7 @@ pub struct ItemEntity {
     pickup_delay: u32,
     age: u32,
     pub on_ground: bool,
+    pub from_fishing: bool,
 }
 
 impl ItemEntity {
@@ -22,6 +23,7 @@ impl ItemEntity {
             pickup_delay: PICKUP_DELAY_TICKS,
             age: 0,
             on_ground: false,
+            from_fishing: false,
         }
     }
 
@@ -30,6 +32,13 @@ impl ItemEntity {
     pub fn thrown(stack: ItemStack) -> Self {
         Self {
             pickup_delay: THROWN_PICKUP_DELAY_TICKS,
+            ..Self::new(stack)
+        }
+    }
+
+    pub fn fished(stack: ItemStack) -> Self {
+        Self {
+            from_fishing: true,
             ..Self::new(stack)
         }
     }
@@ -55,6 +64,7 @@ impl ItemEntity {
             pickup_delay,
             age,
             on_ground: false,
+            from_fishing: false,
         }
     }
 

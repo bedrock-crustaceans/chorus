@@ -48,7 +48,8 @@ const EFFECTS: CommandEnum = CommandEnum::new(
         "weaving",
         "oozing",
         "infested",
-        "raid_omen"
+        "raid_omen",
+        "freezing"
     ],
 );
 const BOOLEAN: CommandEnum = CommandEnum::new("Boolean", values!["true", "false"]);

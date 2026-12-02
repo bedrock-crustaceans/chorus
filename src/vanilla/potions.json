@@ -209,7 +209,7 @@
       "effects": [
         {
           "effect": "poison",
-          "duration": 1800
+          "duration": 2400
         }
       ]
     },
@@ -219,7 +219,7 @@
         {
           "effect": "poison",
           "amplifier": 1,
-          "duration": 432
+          "duration": 450
         }
       ]
     },
@@ -237,7 +237,7 @@
       "effects": [
         {
           "effect": "regeneration",
-          "duration": 1800
+          "duration": 2400
         }
       ]
     },
@@ -247,7 +247,7 @@
         {
           "effect": "regeneration",
           "amplifier": 1,
-          "duration": 440
+          "duration": 450
         }
       ]
     },
@@ -379,26 +379,99 @@
           "duration": 400
         }
       ]
+    },
+    "43": {
+      "name": "wind_charged",
+      "effects": [
+        {
+          "effect": "wind_charged",
+          "duration": 3600
+        }
+      ]
+    },
+    "44": {
+      "name": "weaving",
+      "effects": [
+        {
+          "effect": "weaving",
+          "duration": 3600
+        }
+      ]
+    },
+    "45": {
+      "name": "oozing",
+      "effects": [
+        {
+          "effect": "oozing",
+          "duration": 3600
+        }
+      ]
+    },
+    "46": {
+      "name": "infested",
+      "effects": [
+        {
+          "effect": "infested",
+          "duration": 3600
+        }
+      ]
+    },
+    "47": {
+      "name": "freezing",
+      "effects": [
+        {
+          "effect": "freezing",
+          "duration": 900
+        }
+      ]
+    },
+    "48": {
+      "name": "long_freezing",
+      "effects": [
+        {
+          "effect": "freezing",
+          "duration": 1800
+        }
+      ]
     }
   },
   "colours": {
-    "speed": 8171462,
-    "slowness": 5926017,
-    "strength": 9643043,
+    "speed": 3402751,
+    "slowness": 9154528,
+    "haste": 14270531,
+    "mining_fatigue": 4866583,
+    "strength": 16762624,
     "instant_health": 16262179,
-    "instant_damage": 4393481,
-    "jump_boost": 2293580,
+    "instant_damage": 11101546,
+    "jump_boost": 16646020,
+    "nausea": 5578058,
     "regeneration": 13458603,
-    "resistance": 10044730,
-    "fire_resistance": 14981690,
-    "water_breathing": 3035801,
-    "invisibility": 8356754,
-    "night_vision": 2039713,
+    "resistance": 9520880,
+    "fire_resistance": 16750848,
+    "water_breathing": 10017472,
+    "invisibility": 16185078,
+    "blindness": 2039587,
+    "night_vision": 12779366,
+    "hunger": 5797459,
     "weakness": 4738376,
-    "poison": 5149489,
-    "wither": 3484199,
+    "poison": 8889187,
+    "wither": 7561558,
+    "health_boost": 16284963,
+    "absorption": 2445989,
+    "saturation": 16262179,
     "levitation": 13565951,
-    "slow_falling": 16251104
+    "fatal_poison": 5149489,
+    "conduit_power": 1950417,
+    "slow_falling": 15978425,
+    "bad_omen": 745784,
+    "village_hero": 4521796,
+    "trial_omen": 1484454,
+    "wind_charged": 12438015,
+    "weaving": 7891290,
+    "oozing": 10092451,
+    "infested": 9214860,
+    "raid_omen": 14565464,
+    "freezing": 10485759
   },
   "water_colour": 3694022,
   "minimum_duration": 20,
@@ -411,6 +484,9 @@
   "shattering": {
     "minecraft:splash_potion": {
       "radius": 4.0,
+      "inflate_per_tick": 0.05,
+      "inflate_after": 2,
+      "max_inflate": 0.3,
       "level_event": 2002,
       "sound": "random.glass",
       "sound_range": 32.0
@@ -423,11 +499,11 @@
       "cloud": {
         "actor": "minecraft:area_effect_cloud",
         "radius": 3.0,
+        "radius_on_use": -0.5,
+        "minimum_radius": 0.5,
         "duration": 600,
-        "wait": 10,
-        "interval": 10,
-        "reapply": 20,
-        "height": 1.5,
+        "interval": 5,
+        "reapply": 40,
         "instant_scale": 0.5,
         "duration_divisor": 4,
         "radius_update_interval": 20

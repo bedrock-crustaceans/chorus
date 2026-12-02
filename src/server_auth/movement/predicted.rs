@@ -65,11 +65,16 @@ impl MovementStrategy for PredictedMovement {
             movement.state.flying = true;
         }
 
+        if subject.pending.take_teleported() {
+            movement.state.acceptance.pause();
+            movement.state.position = movement.state.feet_from_eye(transform.position);
+            movement.state.velocity = Vec3::ZERO;
+            movement.state.on_ground = false;
+        }
         if let Some(destination) = subject.pending.destination() {
             movement.state.position = movement.state.feet_from_eye(destination);
             movement.state.velocity = Vec3::ZERO;
             movement.state.on_ground = false;
-            movement.state.acceptance.pause();
             movement.queue.clear();
             transform.position = destination;
             return;
@@ -81,6 +86,7 @@ impl MovementStrategy for PredictedMovement {
             dimension: subject.dimension.0,
             air,
             moving: environment.moving,
+            collidables: environment.collidables,
         };
 
         let soul_speed_before = movement.state.soul_speed_boost;

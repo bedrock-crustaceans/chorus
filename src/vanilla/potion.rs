@@ -11,15 +11,18 @@ use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, DataItem, Pr
 use bedrock::protocol::v924::enums::ActorDataIDs;
 use bedrock::protocol::v2168::enums::DataItemType;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Query, Res};
+use bevy_ecs::prelude::Query;
 
 type AddActorPacket = <BedrockProtocol as ProtoVersionPackets>::AddActorPacket;
 type SetActorDataPacket = <BedrockProtocol as ProtoVersionPackets>::SetActorDataPacket;
 
 const POTION_FILE: &str = include_str!("potions.json");
 
+const DRINK_SOUND: &str = "bottle.empty";
+
 pub fn vanilla_potions() -> Potions {
-    serde_json::from_str(POTION_FILE).expect("potions.json is valid")
+    let potions: Potions = serde_json::from_str(POTION_FILE).expect("potions.json is valid");
+    Potions { drink_sound: DRINK_SOUND, ..potions }
 }
 
 fn radius_item(cloud: &PotionCloud) -> DataItem<BedrockProtocol> {
@@ -36,7 +39,7 @@ fn no_properties() -> PropertySyncData {
     }
 }
 
-pub fn send_cloud_spawns(mut reader: MessageReader<ActorShown>, clouds: Query<(&PotionCloud, &ActorId, &Transform)>, potions: Res<Potions>, mut sessions: Query<&mut Session>) {
+pub fn send_cloud_spawns(mut reader: MessageReader<ActorShown>, clouds: Query<(&PotionCloud, &ActorId, &Transform)>, mut sessions: Query<&mut Session>) {
     for shown in reader.read() {
         let (Ok((cloud, actor, transform)), Ok(mut session)) = (clouds.get(shown.actor), sessions.get_mut(shown.viewer)) else {
             continue;
@@ -58,10 +61,6 @@ pub fn send_cloud_spawns(mut reader: MessageReader<ActorShown>, clouds: Query<(&
                 attributes: Vec::new(),
                 actor_data: vec![
                     radius_item(cloud),
-                    DataItem {
-                        data_item_id: ActorDataIDs::EffectColor,
-                        data_item_type: DataItemType::Int(potions.colour(potions.get(cloud.meta))),
-                    },
                     DataItem {
                         data_item_id: ActorDataIDs::AuxValueData,
                         data_item_type: DataItemType::Short(cloud.meta as i16),
@@ -101,9 +100,30 @@ mod tests {
     fn every_vanilla_potion_names_known_effects() {
         let potions = vanilla_potions();
         assert_eq!(potions.meta_of("strong_turtle_master"), Some(39));
+        assert_eq!(potions.meta_of("freezing"), Some(47));
+        assert_eq!(potions.meta_of("long_freezing"), Some(48));
+        assert_eq!(potions.get(47).map(|potion| potion.effects[0].duration), Some(900));
+        assert_eq!(potions.get(48).map(|potion| potion.effects[0].duration), Some(1800));
         for potion in potions.potions.values() {
             for effect in &potion.effects {
                 assert!(EffectKind::from_name(&effect.effect).is_some(), "{}", effect.effect);
+            }
+        }
+    }
+
+    #[test]
+    fn drinking_a_potion_plays_the_empty_bottle_sound() {
+        assert_eq!(vanilla_potions().drink_sound, "bottle.empty");
+    }
+
+    #[test]
+    fn every_potion_effect_has_a_colour_from_the_new_palette() {
+        let potions = vanilla_potions();
+        assert_eq!(potions.colours["speed"], 0x33EBFF);
+        assert_eq!(potions.colours["freezing"], 0x9FFFFF);
+        for potion in potions.potions.values() {
+            for effect in &potion.effects {
+                assert!(potions.colours.contains_key(&effect.effect), "{}", effect.effect);
             }
         }
     }

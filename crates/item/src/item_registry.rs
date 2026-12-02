@@ -112,6 +112,8 @@ pub struct FoodEffect {
     pub chance: f32,
 }
 
+const TICKS_PER_SECOND: f32 = 20.0;
+
 fn nbt_number(compound: &nbtx::Compound, key: &str) -> Option<f32> {
     match compound.get(key.as_bytes())? {
         nbtx::Value::Byte(value) => Some(f32::from(*value)),
@@ -382,6 +384,12 @@ impl ItemRegistry {
         self.tags.get(tag).map(|items| &**items)
     }
 
+    pub fn insert_tag(&mut self, tag: impl Into<String>, mut items: Vec<i16>) {
+        items.sort_unstable();
+        items.dedup();
+        self.tags.insert(tag.into(), items.into_boxed_slice());
+    }
+
     pub fn has_tag(&self, id: i16, tag: &str) -> bool {
         self.tag_items(tag).is_some_and(|items| items.binary_search(&id).is_ok())
     }
@@ -516,6 +524,11 @@ impl ItemRegistry {
             category: nbt_string(cooldown, "category").unwrap_or_default(),
             duration: nbt_number(cooldown, "duration")?,
         })
+    }
+
+    pub fn swing_ticks(&self, runtime_id: i16) -> Option<i64> {
+        let swing = self.component(runtime_id, "minecraft:swing_duration")?;
+        nbt_number(swing, "value").map(|seconds| (seconds * TICKS_PER_SECOND).round() as i64)
     }
 
     pub fn food(&self, runtime_id: i16) -> Option<ItemFood> {
@@ -655,6 +668,13 @@ mod tests {
     }
 
     #[test]
+    fn swing_duration_comes_from_item_data() {
+        let registry = registry();
+        assert_eq!(registry.swing_ticks(registry.get("minecraft:diamond_spear").unwrap()), Some(21));
+        assert_eq!(registry.swing_ticks(registry.get("minecraft:stone").unwrap()), None);
+    }
+
+    #[test]
     fn known_items_resolve_by_identifier() {
         let registry = registry();
         for identifier in ["minecraft:stone", "minecraft:apple", "minecraft:diamond"] {
@@ -759,6 +779,15 @@ mod tests {
         assert!(registry.items().is_empty());
         assert_eq!(registry.get("minecraft:stone"), None);
         assert!(registry.to_creative_packet().contents.is_empty());
+    }
+
+    #[test]
+    fn exactly_the_seven_axes_carry_the_axe_tag() {
+        let registry = registry();
+        let mut tagged: Vec<&str> = registry.tag_items("minecraft:is_axe").unwrap().iter().map(|id| registry.identifier(*id).unwrap()).collect();
+        tagged.sort_unstable();
+        let expected = ["copper", "diamond", "golden", "iron", "netherite", "stone", "wooden"].map(|material| format!("minecraft:{material}_axe"));
+        assert_eq!(tagged, expected.iter().map(String::as_str).collect::<Vec<_>>());
     }
 
     #[test]

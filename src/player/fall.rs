@@ -13,11 +13,12 @@ use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Component, Entity, Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{IVec3, Vec3};
 
 pub const SAFE_FALL_DISTANCE: f32 = 3.0;
+pub const FALL_PROTECTION_TICKS: u32 = 40;
 
 const PLAYER_HALF_WIDTH: f32 = 0.3;
 const GROUND_TOLERANCE: f32 = 0.05;
@@ -42,6 +43,29 @@ pub enum Footing {
     Cushioned,
 }
 
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct FallProtection {
+    pub y: f32,
+    pub ticks: u32,
+}
+
+impl FallProtection {
+    pub fn starting_at(y: f32, existing: Option<&Self>) -> Self {
+        Self {
+            y: existing.map_or(y, |existing| existing.y.min(y)),
+            ticks: 0,
+        }
+    }
+
+    pub fn effective_distance(&self, feet_y: f32, distance: f32) -> f32 {
+        if self.y < feet_y { 0.0 } else { (self.y - feet_y).min(distance) }
+    }
+
+    pub fn expired(&self, grounded: bool, teleporting: bool) -> bool {
+        self.ticks > FALL_PROTECTION_TICKS || grounded || teleporting
+    }
+}
+
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct FallTracker {
     distance: f32,
@@ -55,6 +79,10 @@ impl FallTracker {
 
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn cap_distance(&mut self, limit: f32) {
+        self.distance = self.distance.min(limit);
     }
 
     pub fn update(&mut self, feet_y: f32, footing: Footing) -> f32 {
@@ -91,11 +119,23 @@ pub fn is_standing(level: &Level, blocks: &BlockRegistry, dimension: i32, eye: V
     is_supported(&collision, eye - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0))
 }
 
+pub fn on_climbable(level: &Level, blocks: &BlockRegistry, dimension: i32, eye: Vec3) -> bool {
+    let collision = BlockCollision {
+        level,
+        blocks,
+        dimension,
+        air: Some(blocks.air()),
+        moving: None,
+    };
+    let feet = eye - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+    is_climbable(&collision, IVec3::new(feet.x.floor() as i32, feet.y.floor() as i32, feet.z.floor() as i32))
+}
+
 pub struct FallPlugin;
 
 impl Plugin for FallPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, track_falls.in_set(DamageSet::Request));
+        app.add_systems(Tick, (track_falls, tick_fall_protection).chain().in_set(DamageSet::Request));
     }
 }
 
@@ -174,7 +214,19 @@ type Falling = (
     &'static Effects,
     &'static mut Locomotion,
     Option<&'static PlayerFlags>,
+    Option<&'static FallProtection>,
 );
+
+type Protected = (Entity, &'static mut FallProtection, &'static Locomotion, &'static PendingTeleport);
+
+pub fn tick_fall_protection(mut protected: Query<Protected, With<Player>>, mut commands: Commands) {
+    for (entity, mut protection, locomotion, pending) in &mut protected {
+        protection.ticks += 1;
+        if protection.expired(locomotion.grounded, pending.is_pending()) {
+            commands.entity(entity).remove::<FallProtection>();
+        }
+    }
+}
 
 pub fn track_falls(
     level: Res<Level>,
@@ -185,7 +237,7 @@ pub fn track_falls(
     mut requests: MessageWriter<DamageRequest>,
 ) {
     let air = Some(blocks.air());
-    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, mut locomotion, flags) in &mut players {
+    for (entity, transform, dimension, gamemode, pending, mut tracker, effects, mut locomotion, flags, protection) in &mut players {
         let landing = locomotion.take_landing();
         if pending.is_pending() || gamemode.invulnerable() || (!locomotion.simulated && flags.is_some_and(|flags| flags.gliding)) {
             tracker.reset();
@@ -203,12 +255,18 @@ pub fn track_falls(
             tracker.reset();
             landing.map_or(0.0, |landing| {
                 let multiplier = landing.block.and_then(|block| fall_multiplier(&collision, block)).unwrap_or(1.0);
-                scaled_fall_damage(landing.distance, effects.jump_boost_level(), multiplier)
+                let feet_y = transform.position.y - PLAYER_EYE_HEIGHT;
+                let distance = protection.map_or(landing.distance, |protection| protection.effective_distance(feet_y, landing.distance));
+                scaled_fall_damage(distance, effects.jump_boost_level(), multiplier)
             })
         } else {
             let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
             let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
             let multiplier = if footing == Footing::Grounded { landing_multiplier(&collision, feet) } else { 1.0 };
+            if let (Some(protection), Footing::Grounded) = (protection, footing) {
+                let limit = protection.effective_distance(feet.y, tracker.distance());
+                tracker.cap_distance(limit);
+            }
             tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier)
         };
         if damage > 0.0 {

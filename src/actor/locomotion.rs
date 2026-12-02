@@ -205,6 +205,7 @@ pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Res<Level>>, blocks
             dimension: dimension.0,
             air,
             moving: moving.as_deref(),
+            collidables: &[],
         };
         let mob = &mut *mob;
         mob.state.position = transform.position;

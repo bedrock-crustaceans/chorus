@@ -24,8 +24,10 @@ use bedrock::protocol::v662::enums::{ActorFlags, PlayerActionType};
 use bevy_ecs::prelude::*;
 use glam::{IVec3, Vec2, Vec3};
 
+pub mod brush;
 pub mod chunk_view;
 pub mod combat;
+pub mod crossbow;
 pub mod effect;
 pub mod experience;
 pub mod fall;
@@ -40,6 +42,9 @@ pub mod item_use;
 pub mod movement;
 pub mod persistence;
 pub mod potion;
+pub mod riptide;
+pub mod shield;
+pub mod smash;
 pub mod spawn;
 pub mod tool;
 pub mod using;
@@ -72,7 +77,9 @@ const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
     using::ItemInUse,
     InputLocks,
     PlayerFlags,
+    shield::Shield,
     SyncedEquipment,
+    SyncedVisibleEffects,
     AttackCooldown,
     LaunchCooldowns,
     Experience,
@@ -87,8 +94,12 @@ pub struct PlayerFlags {
     pub swimming: bool,
     pub crawling: bool,
     pub gliding: bool,
+    pub spinning: bool,
     pub using_item: bool,
     pub sleeping: Option<IVec3>,
+    pub invisible: bool,
+    pub on_fire: bool,
+    pub shield: shield::ShieldFlags,
     pub nametag: NametagVisibility,
 }
 
@@ -127,7 +138,7 @@ impl PlayerFlags {
                 current
             }
         };
-        self.sneaking = toggled(self.sneaking, input.start_sneaking || input.sneaking, input.stop_sneaking);
+        self.sneaking = input.sneaking || input.sneak_down;
         self.sprinting = toggled(self.sprinting, input.start_sprinting || input.sprinting, input.stop_sprinting);
         self.swimming = toggled(self.swimming, input.start_swimming, input.stop_swimming);
         self.gliding = toggled(self.gliding, input.start_gliding, input.stop_gliding);
@@ -153,15 +164,39 @@ impl PlayerFlags {
         if self.swimming {
             low |= bit(ActorFlags::Swimming);
         }
+        if self.spinning {
+            low |= bit(ActorFlags::DamageNearbyMobs);
+        }
         if self.crawling {
             high |= bit(ActorFlags::Crawling);
         }
         if self.sleeping.is_some() {
             high |= bit(ActorFlags::Sleeping);
         }
+        if self.invisible {
+            low |= bit(ActorFlags::Invisible);
+        }
+        if self.on_fire {
+            low |= bit(ActorFlags::OnFire);
+        }
+        if self.shield.blocking {
+            high |= bit(ActorFlags::Blocking);
+        }
+        if self.shield.transition {
+            high |= bit(ActorFlags::TransitionBlocking);
+        }
+        if self.shield.blocked {
+            high |= bit(ActorFlags::BlockedUsingShield);
+        }
+        if self.shield.damaged {
+            high |= bit(ActorFlags::BlockedUsingDamagedShield);
+        }
         (low, high)
     }
 }
+
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SyncedVisibleEffects(pub i64);
 
 #[derive(Component, Default, Clone, Debug, PartialEq)]
 pub struct SyncedEquipment {
@@ -190,6 +225,7 @@ const TELEPORT_RESEND_INPUTS: u32 = 40;
 pub struct PendingTeleport {
     destination: Option<Vec3>,
     waited: u32,
+    teleported: bool,
 }
 
 impl PendingTeleport {
@@ -197,6 +233,7 @@ impl PendingTeleport {
         Self {
             destination: Some(destination),
             waited: 0,
+            teleported: true,
         }
     }
 
@@ -219,11 +256,18 @@ impl PendingTeleport {
                 false
             }
             Some(_) => {
-                *self = Self::default();
+                *self = Self {
+                    teleported: self.teleported,
+                    ..Self::default()
+                };
                 true
             }
             None => true,
         }
+    }
+
+    pub(crate) fn take_teleported(&mut self) -> bool {
+        std::mem::take(&mut self.teleported)
     }
 
     pub(crate) fn take_resend(&mut self) -> bool {
@@ -373,6 +417,16 @@ mod tests {
     }
 
     #[test]
+    fn a_teleport_stays_marked_for_the_next_step_after_its_ack_is_read() {
+        let destination = Vec3::new(0.0, 80.0, 0.0);
+        let mut pending = PendingTeleport::to(destination);
+        assert!(pending.accepts(destination));
+        assert!(!pending.is_pending());
+        assert!(pending.take_teleported());
+        assert!(!pending.take_teleported());
+    }
+
+    #[test]
     fn an_unacknowledged_teleport_is_sent_again() {
         let destination = Vec3::new(0.0, 80.0, 0.0);
         let mut pending = PendingTeleport::to(destination);
@@ -388,21 +442,23 @@ mod tests {
     }
 
     #[test]
-    fn input_flags_start_and_stop_states_and_stop_wins() {
+    fn input_flags_set_the_states_and_stop_wins() {
         let mut flags = PlayerFlags::default();
         flags.apply_input(&InputFlags {
-            start_sneaking: true,
+            sneaking: true,
             start_swimming: true,
             ..InputFlags::default()
         });
         assert!(flags.sneaking && flags.swimming && !flags.sprinting);
 
-        flags.apply_input(&InputFlags::default());
+        flags.apply_input(&InputFlags {
+            sneak_down: true,
+            ..InputFlags::default()
+        });
         assert!(flags.sneaking && flags.swimming);
 
         flags.apply_input(&InputFlags {
-            start_sneaking: true,
-            stop_sneaking: true,
+            start_swimming: true,
             stop_swimming: true,
             ..InputFlags::default()
         });

@@ -16,8 +16,6 @@ pub struct InputFlags {
     pub sprinting: bool,
     pub start_sprinting: bool,
     pub stop_sprinting: bool,
-    pub start_sneaking: bool,
-    pub stop_sneaking: bool,
     pub start_flying: bool,
     pub stop_flying: bool,
     pub ascend: bool,
@@ -270,12 +268,7 @@ impl MovementState {
         if flags.stop_sprinting {
             self.sprinting = false;
         }
-        if flags.start_sneaking {
-            self.sneaking = true;
-        }
-        if flags.stop_sneaking {
-            self.sneaking = false;
-        }
+        self.sneaking = flags.sneaking || flags.sneak_down;
         if !self.may_fly {
             self.flying = false;
         } else if flags.start_flying || flags.stop_flying {

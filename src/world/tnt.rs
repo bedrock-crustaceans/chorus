@@ -276,7 +276,7 @@ fn blocks_sight(level: &Level, blocks: &BlockRegistry, dimension: i32, cell: IVe
         .is_some_and(|block| blocks.component::<SolidComponent>(block).is_some_and(|solid| solid.solid) && !is_liquid(blocks, block))
 }
 
-fn seen_fraction(level: &Level, blocks: &BlockRegistry, dimension: i32, center: Vec3, feet: Vec3, width: f32, height: f32) -> f32 {
+pub(crate) fn seen_fraction(level: &Level, blocks: &BlockRegistry, dimension: i32, center: Vec3, feet: Vec3, width: f32, height: f32) -> f32 {
     let steps = |extent: f32| (1.0 / (extent * 2.0 + 1.0)).max(0.05);
     let (step_x, step_y) = (steps(width), steps(height));
     let (mut open, mut total) = (0u32, 0u32);
@@ -390,12 +390,15 @@ pub fn explode(
                 continue;
             }
             if living && damage_scaling.abs() > DAMAGE_SCALING_EPSILON {
-                requests.write(DamageRequest::new(
-                    ids.allocate(),
-                    entity,
-                    (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
-                    DamageSource::Generic,
-                ));
+                requests.write(
+                    DamageRequest::new(
+                        ids.allocate(),
+                        entity,
+                        (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
+                        DamageSource::Generic,
+                    )
+                    .explosion(true),
+                );
             }
             let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
             if resistance >= 1.0 {

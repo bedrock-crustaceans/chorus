@@ -73,10 +73,11 @@ pub enum EffectKind {
     Oozing,
     Infested,
     RaidOmen,
+    Freezing = 38,
 }
 
 impl EffectKind {
-    pub const ALL: [EffectKind; 36] = [
+    pub const ALL: [EffectKind; 37] = [
         Self::Speed,
         Self::Slowness,
         Self::Haste,
@@ -113,6 +114,7 @@ impl EffectKind {
         Self::Oozing,
         Self::Infested,
         Self::RaidOmen,
+        Self::Freezing,
     ];
 
     pub const fn id(self) -> u8 {
@@ -166,6 +168,7 @@ impl EffectKind {
             Self::Oozing => "oozing",
             Self::Infested => "infested",
             Self::RaidOmen => "raid_omen",
+            Self::Freezing => "freezing",
         }
     }
 
@@ -371,21 +374,6 @@ impl Effects {
         if kind.is_instant() {
             self.instants.push(InstantEffect { kind, amplifier, scale, owner });
         }
-    }
-
-    pub fn refresh(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
-        if kind.is_instant() {
-            return false;
-        }
-        let fresh = self
-            .active
-            .get(&kind)
-            .is_some_and(|current| current.amplifier == effect.amplifier && current.remaining >= effect.remaining / 2);
-        if fresh {
-            return false;
-        }
-        self.set(kind, effect);
-        true
     }
 
     pub fn apply(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
@@ -698,7 +686,8 @@ mod tests {
     #[test]
     fn the_table_has_unique_sequential_ids_and_names() {
         for (index, kind) in EffectKind::ALL.iter().enumerate() {
-            assert_eq!(usize::from(kind.id()), index + 1);
+            let expected = if *kind == EffectKind::Freezing { 38 } else { index + 1 };
+            assert_eq!(usize::from(kind.id()), expected);
             assert_eq!(EffectKind::from_id(i32::from(kind.id())), Some(*kind));
             assert_eq!(EffectKind::from_name(kind.name()), Some(*kind));
         }
@@ -789,18 +778,6 @@ mod tests {
         assert_eq!(effects.take_changes(), vec![(EffectKind::Speed, EffectChange::Removed), (EffectKind::Haste, EffectChange::Removed)]);
         effects.set(EffectKind::Haste, ActiveEffect::new(0, 0));
         assert!(effects.is_empty());
-    }
-
-    #[test]
-    fn refresh_keeps_an_effect_with_more_than_half_its_duration_left() {
-        let mut effects = Effects::default();
-        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(0, 100)));
-        effects.take_changes();
-        assert!(!effects.refresh(EffectKind::Speed, ActiveEffect::new(0, 200)));
-        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(1, 100)));
-        assert!(effects.refresh(EffectKind::Speed, ActiveEffect::new(1, 300)));
-        assert_eq!(effects.get(EffectKind::Speed).unwrap().remaining, 300);
-        assert!(!effects.refresh(EffectKind::InstantDamage, ActiveEffect::new(0, 1)));
     }
 
     #[test]

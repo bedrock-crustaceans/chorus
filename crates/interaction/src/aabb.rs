@@ -18,6 +18,14 @@ impl Aabb {
         }
     }
 
+    pub fn centre(&self) -> Vec3 {
+        (self.min + self.max) * 0.5
+    }
+
+    pub fn intersects(&self, other: &Self) -> bool {
+        self.min.cmple(other.max).all() && self.max.cmpge(other.min).all()
+    }
+
     pub fn grow(self, amount: f32) -> Self {
         Self {
             min: self.min - Vec3::splat(amount),
@@ -77,6 +85,14 @@ mod tests {
         assert_eq!(unit().distance_to(Vec3::splat(0.5)), 0.0);
         assert!((unit().distance_to(Vec3::new(4.0, 0.5, 0.5)) - 3.0).abs() < 1e-6);
         assert!((unit().distance_to(Vec3::new(4.0, 5.0, 0.5)) - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_centre_is_halfway_up_the_body_and_overlapping_boxes_intersect() {
+        let body = Aabb::from_feet(Vec3::new(1.0, 64.0, 1.0), 0.3, 1.8);
+        assert!((body.centre() - Vec3::new(1.0, 64.9, 1.0)).length() < 1e-5);
+        assert!(body.intersects(&body.grow(1.0)));
+        assert!(!body.intersects(&Aabb::from_feet(Vec3::new(5.0, 64.0, 1.0), 0.3, 1.8)));
     }
 
     #[test]

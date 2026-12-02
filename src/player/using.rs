@@ -1,13 +1,20 @@
 use crate::Tick;
+use crate::actor::wetness::Wetness;
+use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
+use crate::level::{DimensionId, LevelSoundMessage};
+use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
+use crate::player::shield::ItemCooldownStartedMessage;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::server_auth::inventory::PlayerInventory;
+use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::MessageReader;
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
+
+const NO_SOUND_DATA: i32 = -1;
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +23,8 @@ pub enum UseRequirement {
     Ammo(Vec<i16>),
     UnchargedWithAmmo { ammo: Vec<i16>, charge_key: &'static str },
     Undamaged,
+    WetWhenEnchanted { enchantment: u16 },
+    All(Vec<UseRequirement>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,9 +45,97 @@ impl UseDuration {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum UseAction {
+    Sound(&'static str),
+    VariantSound(&'static [&'static str]),
+    Cooldown { category: &'static str, ticks: u32 },
+    ClearEffects,
+    ConsumeInto { item: &'static str },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnchantedSound {
+    pub enchantment: u16,
+    pub sound: &'static str,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressSound {
+    pub remaining_percent: u32,
+    pub sound: &'static str,
+    pub enchanted: Option<EnchantedSound>,
+}
+
+impl ProgressSound {
+    pub fn due(&self, total: u32, remaining: u32) -> bool {
+        remaining == (total as f32 * self.remaining_percent as f32 / 100.0) as u32
+    }
+
+    pub fn sound_for(&self, stack: &ItemStack) -> &'static str {
+        match self.enchanted {
+            Some(enchanted) if stack.enchantment_level(enchanted.enchantment) > 0 => enchanted.sound,
+            _ => self.sound,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct UseRule {
     pub requirement: UseRequirement,
     pub duration: UseDuration,
+    pub on_start: Vec<UseAction>,
+    pub on_release: Vec<UseAction>,
+    pub on_complete: Vec<UseAction>,
+    pub progress: Vec<ProgressSound>,
+}
+
+impl UseRule {
+    pub fn new(requirement: UseRequirement, duration: UseDuration) -> Self {
+        Self {
+            requirement,
+            duration,
+            on_start: Vec::new(),
+            on_release: Vec::new(),
+            on_complete: Vec::new(),
+            progress: Vec::new(),
+        }
+    }
+
+    pub fn on_start(mut self, actions: impl IntoIterator<Item = UseAction>) -> Self {
+        self.on_start.extend(actions);
+        self
+    }
+
+    pub fn on_release(mut self, actions: impl IntoIterator<Item = UseAction>) -> Self {
+        self.on_release.extend(actions);
+        self
+    }
+
+    pub fn on_complete(mut self, actions: impl IntoIterator<Item = UseAction>) -> Self {
+        self.on_complete.extend(actions);
+        self
+    }
+
+    pub fn with_progress(mut self, progress: impl IntoIterator<Item = ProgressSound>) -> Self {
+        self.progress.extend(progress);
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UseStage {
+    Start,
+    Release,
+    Complete,
+    Tick { remaining: u32 },
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ItemUseStageMessage {
+    pub entity: Entity,
+    pub item: i16,
+    pub slot: u8,
+    pub stage: UseStage,
 }
 
 #[derive(Resource, Default, Debug)]
@@ -63,8 +160,8 @@ impl ItemInUse {
     }
 }
 
-impl UseRule {
-    fn allows(&self, stack: &ItemStack, inventory: &PlayerInventory, items: &ItemRegistry, creative: bool) -> bool {
+impl UseRequirement {
+    fn met(&self, stack: &ItemStack, inventory: &PlayerInventory, items: &ItemRegistry, creative: bool, wet: bool) -> bool {
         let has_ammo = |ammo: &[i16]| {
             creative
                 || inventory
@@ -74,11 +171,13 @@ impl UseRule {
                     .chain(inventory.main().slots())
                     .any(|candidate| !candidate.is_empty() && ammo.contains(&candidate.id))
         };
-        match &self.requirement {
+        match self {
             UseRequirement::Always => true,
             UseRequirement::Ammo(ammo) => has_ammo(ammo),
             UseRequirement::UnchargedWithAmmo { ammo, charge_key } => !charged(stack, charge_key) && has_ammo(ammo),
             UseRequirement::Undamaged => items.max_durability(stack.id).is_none_or(|max| stack.data.as_ref().map_or(0, |data| data.damage) < max),
+            UseRequirement::WetWhenEnchanted { enchantment } => wet || stack.enchantment_level(*enchantment) == 0,
+            UseRequirement::All(requirements) => requirements.iter().all(|requirement| requirement.met(stack, inventory, items, creative, wet)),
         }
     }
 }
@@ -92,7 +191,15 @@ fn charged(stack: &ItemStack, key: &str) -> bool {
 
 type Using = (&'static mut ItemInUse, &'static PlayerInventory, &'static Gamemode);
 
-pub fn start_item_use(mut reader: MessageReader<ItemUseMessage>, rules: Res<ItemUseRules>, items: Res<ItemRegistry>, server: Res<ServerState>, mut players: Query<Using>) {
+pub fn start_item_use(
+    mut reader: MessageReader<ItemUseMessage>,
+    rules: Res<ItemUseRules>,
+    items: Res<ItemRegistry>,
+    server: Res<ServerState>,
+    wetness: Wetness,
+    mut players: Query<Using>,
+    mut stages: MessageWriter<ItemUseStageMessage>,
+) {
     let now = server.tick();
     for message in reader.read() {
         let Ok((mut using, inventory, gamemode)) = players.get_mut(message.entity) else {
@@ -100,8 +207,13 @@ pub fn start_item_use(mut reader: MessageReader<ItemUseMessage>, rules: Res<Item
         };
         match message.kind {
             ItemUseKind::Release => {
-                if using.0.is_some() {
-                    using.0 = None;
+                if let Some(active) = using.0.take() {
+                    stages.write(ItemUseStageMessage {
+                        entity: message.entity,
+                        item: active.item,
+                        slot: active.slot,
+                        stage: UseStage::Release,
+                    });
                 }
             }
             ItemUseKind::Start => {
@@ -111,12 +223,18 @@ pub fn start_item_use(mut reader: MessageReader<ItemUseMessage>, rules: Res<Item
                     continue;
                 }
                 let Some(rule) = rules.0.get(&held.id) else { continue };
-                if rule.allows(held, inventory, &items, *gamemode == Gamemode::Creative) {
+                if rule.requirement.met(held, inventory, &items, *gamemode == Gamemode::Creative, wetness.wet(message.entity)) {
                     using.0 = Some(ActiveUse {
                         item: held.id,
                         slot,
                         remaining: rule.duration.ticks(held),
                         since: now,
+                    });
+                    stages.write(ItemUseStageMessage {
+                        entity: message.entity,
+                        item: held.id,
+                        slot,
+                        stage: UseStage::Start,
                     });
                 }
             }
@@ -124,18 +242,115 @@ pub fn start_item_use(mut reader: MessageReader<ItemUseMessage>, rules: Res<Item
     }
 }
 
-pub fn tick_item_use(mut players: Query<(&mut ItemInUse, &PlayerInventory)>) {
-    for (mut using, inventory) in &mut players {
+pub fn tick_item_use(mut players: Query<(Entity, &mut ItemInUse, &PlayerInventory)>, mut stages: MessageWriter<ItemUseStageMessage>) {
+    for (entity, mut using, inventory) in &mut players {
         let Some(active) = using.0 else { continue };
         let held = inventory.held_item();
         if held.is_empty() || held.id != active.item || inventory.held_slot() != active.slot {
             using.0 = None;
             continue;
         }
+        let stage = |stage| ItemUseStageMessage {
+            entity,
+            item: active.item,
+            slot: active.slot,
+            stage,
+        };
         match active.remaining.map(|ticks| ticks.saturating_sub(1)) {
-            Some(0) => using.0 = None,
-            remaining @ Some(_) => using.0 = Some(ActiveUse { remaining, ..active }),
+            Some(0) => {
+                using.0 = None;
+                stages.write(stage(UseStage::Complete));
+            }
+            remaining @ Some(left) => {
+                using.0 = Some(ActiveUse { remaining, ..active });
+                stages.write(stage(UseStage::Tick { remaining: left }));
+            }
             None => {}
+        }
+    }
+}
+
+type Acting = (&'static Transform, &'static DimensionId, &'static mut PlayerInventory, &'static mut Effects, &'static Gamemode);
+
+#[allow(clippy::too_many_arguments)]
+pub fn apply_use_actions(
+    mut stages: MessageReader<ItemUseStageMessage>,
+    rules: Res<ItemUseRules>,
+    items: Res<ItemRegistry>,
+    mut players: Query<Acting>,
+    mut sounds: MessageWriter<LevelSoundMessage>,
+    mut cooldowns: MessageWriter<ItemCooldownStartedMessage>,
+    mut changed: MessageWriter<InventoryChangedMessage>,
+) {
+    for message in stages.read() {
+        let Some(rule) = rules.0.get(&message.item) else { continue };
+        let Ok((transform, dimension, mut inventory, mut effects, gamemode)) = players.get_mut(message.entity) else {
+            continue;
+        };
+        let stack = inventory.main().get(message.slot as usize).cloned().unwrap_or_else(ItemStack::air);
+        let mut play = |name: &'static str| {
+            sounds.write(LevelSoundMessage {
+                dimension_id: dimension.0,
+                name,
+                position: transform.position,
+                data: NO_SOUND_DATA,
+            });
+        };
+        let actions = match message.stage {
+            UseStage::Start => &rule.on_start,
+            UseStage::Release => &rule.on_release,
+            UseStage::Complete => &rule.on_complete,
+            UseStage::Tick { remaining } => {
+                let total = rule.duration.ticks(&stack).unwrap_or(0);
+                for progress in rule.progress.iter().filter(|progress| progress.due(total, remaining)) {
+                    play(progress.sound_for(&stack));
+                }
+                continue;
+            }
+        };
+        for action in actions {
+            match action {
+                UseAction::Sound(name) => play(name),
+                UseAction::VariantSound(names) => {
+                    if let Some(name) = names.get((stack.meta as usize).min(names.len().saturating_sub(1))) {
+                        play(name);
+                    }
+                }
+                UseAction::Cooldown { category, ticks } => {
+                    cooldowns.write(ItemCooldownStartedMessage {
+                        entity: message.entity,
+                        category: (*category).to_owned(),
+                        ticks: *ticks,
+                    });
+                }
+                UseAction::ClearEffects => {
+                    effects.clear();
+                }
+                UseAction::ConsumeInto { item } => {
+                    if *gamemode == Gamemode::Creative && stack.data.is_none() {
+                        continue;
+                    }
+                    let Some(replacement) = items.get(item) else { continue };
+                    let replacement = ItemStack {
+                        id: replacement,
+                        count: 1,
+                        ..ItemStack::default()
+                    };
+                    let remaining = ItemStack {
+                        count: stack.count.saturating_sub(1),
+                        ..stack.clone()
+                    };
+                    let slot = message.slot as usize;
+                    if remaining.is_empty() {
+                        inventory.main_mut().set(slot, replacement);
+                    } else {
+                        inventory.main_mut().set(slot, remaining);
+                        let max = items.max_stack_size(replacement.id);
+                        inventory.main_mut().add(replacement, max);
+                    }
+                    changed.write(InventoryChangedMessage { entity: message.entity });
+                }
+            }
         }
     }
 }
@@ -146,7 +361,11 @@ impl Plugin for ItemUsePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ItemUseRules>()
             .add_message::<ItemUseMessage>()
-            .add_systems(Tick, (tick_item_use, start_item_use).chain().in_set(crate::schedule::GameSet::Actors));
+            .add_message::<ItemUseStageMessage>()
+            .add_message::<LevelSoundMessage>()
+            .add_message::<ItemCooldownStartedMessage>()
+            .add_message::<InventoryChangedMessage>()
+            .add_systems(Tick, (tick_item_use, start_item_use, apply_use_actions).chain().in_set(crate::schedule::GameSet::Actors));
     }
 }
 
@@ -154,6 +373,7 @@ impl Plugin for ItemUsePlugin {
 mod tests {
     use super::*;
     use crate::item::item_data::enchantment;
+    use bevy_ecs::system::RunSystemOnce;
 
     fn stack(id: i16) -> ItemStack {
         ItemStack { id, count: 1, ..ItemStack::default() }
@@ -181,6 +401,7 @@ mod tests {
     #[test]
     fn use_ends_when_the_held_item_or_slot_changes_or_the_time_runs_out() {
         let mut world = World::new();
+        world.init_resource::<bevy_ecs::message::Messages<ItemUseStageMessage>>();
         let mut inventory = PlayerInventory::new();
         inventory.main_mut().set(0, stack(7));
         let player = world
@@ -235,5 +456,163 @@ mod tests {
             since: 100,
         }));
         assert_eq!(using.held_ticks(1, 0, 90), Some(0));
+    }
+
+    #[test]
+    fn a_finished_use_reports_completion_and_each_tick_reports_what_is_left() {
+        let mut world = World::new();
+        world.init_resource::<bevy_ecs::message::Messages<ItemUseStageMessage>>();
+        let mut inventory = PlayerInventory::new();
+        inventory.main_mut().set(0, stack(7));
+        let player = world
+            .spawn((
+                inventory,
+                ItemInUse(Some(ActiveUse {
+                    item: 7,
+                    slot: 0,
+                    remaining: Some(2),
+                    since: 0,
+                })),
+            ))
+            .id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(tick_item_use);
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        let stages: Vec<UseStage> = world.resource_mut::<bevy_ecs::message::Messages<ItemUseStageMessage>>().drain().map(|message| message.stage).collect();
+        assert_eq!(stages, vec![UseStage::Tick { remaining: 1 }, UseStage::Complete]);
+        assert_eq!(world.get::<ItemInUse>(player).unwrap().0, None);
+    }
+
+    #[test]
+    fn progress_sounds_fire_at_a_share_of_the_total_and_follow_the_enchantment() {
+        let progress = ProgressSound {
+            remaining_percent: 90,
+            sound: "plain",
+            enchanted: Some(EnchantedSound {
+                enchantment: crate::item::item_data::enchantment::QUICK_CHARGE,
+                sound: "quick",
+            }),
+        };
+        assert!(progress.due(25, 22));
+        assert!(!progress.due(25, 23));
+        assert!(progress.due(10, 9));
+        let mut quick = stack(1);
+        assert_eq!(progress.sound_for(&quick), "plain");
+        quick.edit_data(|data| data.enchant(crate::item::item_data::enchantment::QUICK_CHARGE, 2));
+        assert_eq!(progress.sound_for(&quick), "quick");
+    }
+
+    #[test]
+    fn a_completed_use_applies_its_actions_to_the_player() {
+        let mut world = World::new();
+        let mut items_world = World::new();
+        items_world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let items = items_world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+        let (milk, bucket) = (items.get("minecraft:milk_bucket").unwrap(), items.get("minecraft:bucket").unwrap());
+        world.insert_resource(items);
+        let mut rules = ItemUseRules::default();
+        rules.0.insert(
+            milk,
+            UseRule::new(UseRequirement::Always, UseDuration::Ticks(32)).on_complete([
+                UseAction::ClearEffects,
+                UseAction::Cooldown { category: "milk", ticks: 5 },
+                UseAction::ConsumeInto { item: "minecraft:bucket" },
+            ]),
+        );
+        world.insert_resource(rules);
+        world.init_resource::<bevy_ecs::message::Messages<ItemUseStageMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<LevelSoundMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<ItemCooldownStartedMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<InventoryChangedMessage>>();
+        let mut inventory = PlayerInventory::new();
+        inventory.main_mut().set(
+            0,
+            ItemStack {
+                id: milk,
+                count: 1,
+                ..ItemStack::default()
+            },
+        );
+        let mut effects = Effects::default();
+        effects.apply(crate::player::effect::EffectKind::Speed, crate::player::effect::ActiveEffect::new(0, 100));
+        let player = world.spawn((inventory, effects, Gamemode::Survival, Transform::default(), DimensionId(0))).id();
+        world.resource_mut::<bevy_ecs::message::Messages<ItemUseStageMessage>>().write(ItemUseStageMessage {
+            entity: player,
+            item: milk,
+            slot: 0,
+            stage: UseStage::Complete,
+        });
+        let mut schedule = Schedule::default();
+        schedule.add_systems(apply_use_actions);
+        schedule.run(&mut world);
+        assert!(world.get::<Effects>(player).unwrap().is_empty());
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(0).unwrap().id, bucket);
+        assert_eq!(
+            world
+                .resource_mut::<bevy_ecs::message::Messages<ItemCooldownStartedMessage>>()
+                .drain()
+                .next()
+                .map(|started| started.ticks),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn creative_players_keep_their_milk() {
+        let mut world = World::new();
+        let mut items_world = World::new();
+        items_world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let items = items_world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+        let milk = items.get("minecraft:milk_bucket").unwrap();
+        world.insert_resource(items);
+        let mut rules = ItemUseRules::default();
+        rules.0.insert(
+            milk,
+            UseRule::new(UseRequirement::Always, UseDuration::Ticks(32)).on_complete([UseAction::ConsumeInto { item: "minecraft:bucket" }]),
+        );
+        world.insert_resource(rules);
+        world.init_resource::<bevy_ecs::message::Messages<ItemUseStageMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<LevelSoundMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<ItemCooldownStartedMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<InventoryChangedMessage>>();
+        let mut inventory = PlayerInventory::new();
+        inventory.main_mut().set(
+            0,
+            ItemStack {
+                id: milk,
+                count: 1,
+                ..ItemStack::default()
+            },
+        );
+        let player = world.spawn((inventory, Effects::default(), Gamemode::Creative, Transform::default(), DimensionId(0))).id();
+        world.resource_mut::<bevy_ecs::message::Messages<ItemUseStageMessage>>().write(ItemUseStageMessage {
+            entity: player,
+            item: milk,
+            slot: 0,
+            stage: UseStage::Complete,
+        });
+        let mut schedule = Schedule::default();
+        schedule.add_systems(apply_use_actions);
+        schedule.run(&mut world);
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(0).unwrap().id, milk);
+    }
+
+    #[test]
+    fn riptide_use_needs_water_or_rain_but_a_plain_trident_does_not() {
+        let mut items_world = World::new();
+        items_world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let items = items_world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+        let inventory = PlayerInventory::new();
+        let requirement = UseRequirement::WetWhenEnchanted {
+            enchantment: crate::item::item_data::enchantment::RIPTIDE,
+        };
+        let mut trident = stack(1);
+        assert!(requirement.met(&trident, &inventory, &items, false, false));
+        trident.edit_data(|data| data.enchant(crate::item::item_data::enchantment::RIPTIDE, 1));
+        assert!(!requirement.met(&trident, &inventory, &items, false, false));
+        assert!(requirement.met(&trident, &inventory, &items, false, true));
+        let both = UseRequirement::All(vec![requirement, UseRequirement::Always]);
+        assert!(!both.met(&trident, &inventory, &items, true, false));
     }
 }

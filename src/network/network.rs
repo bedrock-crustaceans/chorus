@@ -51,7 +51,10 @@ impl Network {
             crate::player::potion::PotionPlugin,
             crate::player::effect::EffectPlugin,
             crate::player::wear::WearPlugin,
+            crate::player::shield::ShieldPlugin,
+            crate::player::smash::SmashPlugin,
         ))
+        .add_plugins((crate::player::crossbow::CrossbowPlugin, crate::player::brush::BrushPlugin, crate::player::riptide::RiptidePlugin))
         .add_message::<PlayerInputMessage>()
         .add_message::<PlayerConnectionMessage>()
         .add_message::<ResourcePackResponseMessage>()

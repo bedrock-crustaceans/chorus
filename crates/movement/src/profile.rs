@@ -154,6 +154,10 @@ pub mod vanilla {
                 correction_lift: 0.05,
                 closest_space_push: 0.1,
                 closest_space_min_length: 1e-4,
+                unloaded_margin: 8,
+                unloaded_extent: 100000.0,
+                void_floor_drop: 40.0,
+                entity_margin: 0.25,
             },
             acceptance: AcceptanceParameters {
                 strict: AcceptanceConfig {

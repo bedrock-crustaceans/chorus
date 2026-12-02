@@ -8,6 +8,9 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub mod ai;
 pub mod crowding;
+pub mod fire;
+pub mod firework;
+pub mod fishing;
 pub mod hostile;
 pub mod item;
 pub mod kind;
@@ -18,11 +21,13 @@ pub mod physics;
 pub mod player;
 pub mod projectile;
 pub mod properties;
+pub mod retrieval;
 pub mod riding;
 pub mod spatial;
 pub mod spawning;
 pub mod storage;
 pub mod viewers;
+pub mod wetness;
 
 pub struct ActorPlugin;
 
@@ -30,12 +35,16 @@ impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut().get_resource_or_insert_with(kind::ActorRegistry::vanilla);
         app.add_plugins(projectile::ProjectilePlugin);
+        app.add_plugins(fishing::FishingPlugin);
+        app.add_plugins(retrieval::RetrievalPlugin);
+        app.add_plugins(firework::FireworkPlugin);
         app.init_resource::<ActorIndex>()
             .init_resource::<properties::ActorPropertyRegistry>()
             .init_resource::<ai::AiRng>()
             .init_resource::<ai::BrainBudget>()
             .init_resource::<locomotion::MobSimulator>()
             .init_resource::<spawning::SpawnRng>()
+            .init_resource::<fire::FireRules>()
             .init_resource::<spawning::PassiveSpawned>()
             .init_resource::<storage::ActorLoadQueue>()
             .add_observer(ActorIndex::track_actor_added)
@@ -51,6 +60,7 @@ impl Plugin for ActorPlugin {
             .add_message::<crate::player::PlayerTeleportMessage>()
             .add_message::<viewers::ActorSwingMessage>()
             .add_message::<viewers::ActorBurningMessage>()
+            .add_message::<fire::SetOnFireMessage>()
             .add_message::<orb::ExperienceOrbChangedMessage>()
             .add_message::<orb::ExperienceCollectedMessage>()
             .configure_sets(Tick, DamageSet::Request.before(ActorSet::Notify))
@@ -111,6 +121,7 @@ impl Plugin for ActorPlugin {
                     .chain()
                     .in_set(ActorSet::Simulate),
             )
+            .add_systems(Tick, (fire::ignite, fire::tick_burning, fire::sync_player_fire).chain().in_set(DamageSet::Resolve))
             .add_systems(Tick, kind::sync_summon_enum.in_set(ActorSet::Show))
             .add_systems(Tick, player::sync_using_item.in_set(ActorSet::Notify).before(crate::vanilla::actor::broadcast_player_flags))
             .add_systems(Tick, viewers::despawn_actors.in_set(ActorSet::Despawn))
