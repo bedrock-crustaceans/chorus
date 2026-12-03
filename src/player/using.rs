@@ -4,7 +4,7 @@ use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundMessage};
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
-use crate::player::item_use::{ItemUseKind, ItemUseMessage};
+use crate::player::item_use::{ConsumingReportedMessage, ItemConsumingMessage, ItemUseKind, ItemUseMessage};
 use crate::player::shield::ItemCooldownStartedMessage;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -356,6 +356,26 @@ pub fn apply_use_actions(
 
 pub struct ItemUsePlugin;
 
+pub fn show_reported_consumption(
+    mut reported: MessageReader<ConsumingReportedMessage>,
+    players: Query<(&PlayerInventory, Has<crate::player::health::Dead>)>,
+    mut consuming: MessageWriter<ItemConsumingMessage>,
+) {
+    for report in reported.read() {
+        let Ok((inventory, dead)) = players.get(report.entity) else { continue };
+        let held = inventory.held_item();
+        if dead || held.is_empty() {
+            continue;
+        }
+        consuming.write(ItemConsumingMessage {
+            entity: report.entity,
+            item: held.id,
+            meta: held.meta,
+            audience: crate::actor::viewers::Audience::ViewersAndSelf,
+        });
+    }
+}
+
 impl Plugin for ItemUsePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ItemUseRules>()
@@ -364,9 +384,13 @@ impl Plugin for ItemUsePlugin {
             .add_message::<LevelSoundMessage>()
             .add_message::<ItemCooldownStartedMessage>()
             .add_message::<InventoryChangedMessage>()
+            .add_message::<ConsumingReportedMessage>()
+            .add_message::<ItemConsumingMessage>()
             .add_systems(
                 crate::schedule::Players,
-                (tick_item_use, start_item_use, apply_use_actions).chain().in_set(crate::schedule::PlayerStage::Act),
+                (tick_item_use, start_item_use, apply_use_actions, show_reported_consumption)
+                    .chain()
+                    .in_set(crate::schedule::PlayerStage::Act),
             );
     }
 }

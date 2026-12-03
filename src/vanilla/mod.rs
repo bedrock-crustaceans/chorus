@@ -65,6 +65,7 @@ impl Plugin for VanillaProtocolPlugin {
             .insert_resource(ChunkPipeline::new(chunks::build_payload))
             .add_observer(chunks::track_world_state)
             .add_message::<skin::PlayerSkinChangedMessage>()
+            .add_message::<actor::EchoedActorEventMessage>()
             .add_systems(Startup, register_commands.after(CommandRegistry::init))
             .add_systems(Startup, item_use::register_use_rules.after(crate::registry::item_registry::ItemRegistry::init))
             .add_systems(Startup, shield::register_shield_items.after(crate::registry::item_registry::ItemRegistry::init))
@@ -82,6 +83,7 @@ impl Plugin for VanillaProtocolPlugin {
                     item_use::decode_item_use,
                     item_use::decode_item_use_on_block,
                     shield::decode_swings,
+                    actor::decode_reported_actor_events,
                     riding::decode_stop_riding,
                     interaction::decode_attack_requests,
                 )
@@ -177,6 +179,8 @@ impl Plugin for VanillaProtocolPlugin {
                             inventory::send_worn_slots.after(crate::player::wear::apply_item_wear),
                             riding::send_links,
                             movement::send_forced_moves,
+                            actor::send_item_consuming,
+                            actor::send_echoed_actor_events,
                         ),
                     ),
                     player::send_motion,

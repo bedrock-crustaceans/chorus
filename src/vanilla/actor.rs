@@ -3,7 +3,7 @@ use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry};
 use crate::actor::orb::{ExperienceCollectedMessage, ExperienceOrb, ExperienceOrbChangedMessage};
 use crate::actor::properties::ActorProperties;
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::viewers::{ActorBurningMessage, ActorHidden, ActorRemoved, ActorShown, ActorSwingMessage, NetworkOffset, Viewers};
+use crate::actor::viewers::{ActorBurningMessage, ActorHidden, ActorRemoved, ActorShown, ActorSwingMessage, Audience, NetworkOffset, Viewers};
 use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -18,6 +18,7 @@ use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
+use crate::player::item_use::{ConsumingReportedMessage, ItemConsumingMessage};
 use crate::player::{NametagVisibility, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
 use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
 use crate::vanilla::effect::visible_effects_item;
@@ -41,7 +42,7 @@ use bedrock::protocol::v1001::packets::MobArmorEquipmentPacket;
 use bedrock::protocol::v2168::enums::DataItemType;
 use bedrock::protocol::v2225::packets::{AddActorPacket, AnimatePacket};
 use bedrock::protocol::v2225::packets::{AddPlayerListEntry, AddPlayerPacket, PlayerListEntry, PlayerListPacket};
-use bevy_ecs::message::MessageReader;
+use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Changed, Entity, EntityRef, Has, Query, Res, With, Without};
 
 type ActorEventPacket = <BedrockProtocol as ProtoVersionPackets>::ActorEventPacket;
@@ -537,6 +538,82 @@ pub fn send_actor_spawns(mut reader: MessageReader<ActorShown>, actors: Query<En
     }
 }
 
+pub fn send_to_audience(audience: Audience, source: Entity, viewers: &Viewers, sessions: &mut Query<&mut Session>, packet: &BedrockProtocol) {
+    if audience == Audience::ViewersAndSelf
+        && let Ok(mut session) = sessions.get_mut(source)
+    {
+        session.send(packet.clone());
+    }
+    send_to_viewers(viewers, sessions, packet);
+}
+
+#[derive(bevy_ecs::message::Message, Clone, Debug)]
+pub struct EchoedActorEventMessage {
+    pub entity: Entity,
+    pub event: ActorEvent,
+    pub data: i32,
+}
+
+pub fn decode_reported_actor_events(
+    mut reader: MessageReader<PacketReceivedMessage>,
+    players: Query<(&ActorId, Has<Dead>)>,
+    mut consuming: MessageWriter<ConsumingReportedMessage>,
+    mut echoed: MessageWriter<EchoedActorEventMessage>,
+) {
+    for message in reader.read() {
+        let BedrockProtocol::ActorEventPacket(packet) = &message.packet else { continue };
+        let Ok((actor, dead)) = players.get(message.entity) else { continue };
+        if packet.target_runtime_id.0 != actor.runtime_id {
+            continue;
+        }
+        match packet.event_id {
+            ActorEvent::Feed => {
+                consuming.write(ConsumingReportedMessage { entity: message.entity });
+            }
+            ActorEvent::NotifyTrade | ActorEvent::SummonAgent if !dead => {
+                echoed.write(EchoedActorEventMessage {
+                    entity: message.entity,
+                    event: packet.event_id.clone(),
+                    data: packet.data,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn send_echoed_actor_events(mut reader: MessageReader<EchoedActorEventMessage>, actors: Query<(&ActorId, &Viewers)>, mut sessions: Query<&mut Session>) {
+    for echoed in reader.read() {
+        let Ok((actor, viewers)) = actors.get(echoed.entity) else { continue };
+        let packet = BedrockProtocol::ActorEventPacket(
+            ActorEventPacket {
+                target_runtime_id: ActorRuntimeID(actor.runtime_id),
+                event_id: echoed.event.clone(),
+                data: echoed.data,
+                fire_at_position: None,
+            }
+            .into(),
+        );
+        send_to_audience(Audience::ViewersAndSelf, echoed.entity, viewers, &mut sessions, &packet);
+    }
+}
+
+pub fn send_item_consuming(mut reader: MessageReader<ItemConsumingMessage>, actors: Query<(&ActorId, &Viewers)>, mut sessions: Query<&mut Session>) {
+    for consuming in reader.read() {
+        let Ok((actor, viewers)) = actors.get(consuming.entity) else { continue };
+        let packet = BedrockProtocol::ActorEventPacket(
+            ActorEventPacket {
+                target_runtime_id: ActorRuntimeID(actor.runtime_id),
+                event_id: ActorEvent::Feed,
+                data: (i32::from(consuming.item) << 16) | (consuming.meta & 0xffff) as i32,
+                fire_at_position: None,
+            }
+            .into(),
+        );
+        send_to_audience(consuming.audience, consuming.entity, viewers, &mut sessions, &packet);
+    }
+}
+
 pub fn send_actor_swings(mut reader: MessageReader<ActorSwingMessage>, actors: Query<(&ActorId, &Viewers)>, mut sessions: Query<&mut Session>) {
     for swing in reader.read() {
         let Ok((actor, viewers)) = actors.get(swing.actor) else {
@@ -639,5 +716,95 @@ mod tests {
             ..PlayerFlags::default()
         };
         assert_eq!(always_show(hover), Some(0));
+    }
+
+    fn session(key: &str) -> Session {
+        Session::new(
+            bevy_ecs::prelude::Entity::PLACEHOLDER,
+            crate::network::transport::SessionId {
+                transport: "test",
+                key: std::sync::Arc::from(key),
+                encryption: false,
+            },
+            crate::network::session::login::LoginConfig {
+                options: bedrock::network::login::LoginOptions::default(),
+                settings: bedrock::network::login::NetworkSettings::default(),
+                encryption: false,
+            },
+            &crate::core::config::NetworkLimitsConfig::default(),
+        )
+    }
+
+    fn event(runtime_id: u64, event_id: ActorEvent) -> PacketReceivedMessage {
+        PacketReceivedMessage {
+            entity: bevy_ecs::prelude::Entity::PLACEHOLDER,
+            packet: BedrockProtocol::ActorEventPacket(
+                ActorEventPacket {
+                    target_runtime_id: ActorRuntimeID(runtime_id),
+                    event_id,
+                    data: 0,
+                    fire_at_position: None,
+                }
+                .into(),
+            ),
+        }
+    }
+
+    #[test]
+    fn only_events_for_the_players_own_actor_are_reported_or_echoed() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<PacketReceivedMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<ConsumingReportedMessage>>();
+        world.init_resource::<bevy_ecs::message::Messages<EchoedActorEventMessage>>();
+        let eater = world.spawn(ActorId { unique_id: 1, runtime_id: 1 }).id();
+        for (runtime_id, event_id) in [
+            (1, ActorEvent::Feed),
+            (2, ActorEvent::Feed),
+            (1, ActorEvent::Hurt),
+            (1, ActorEvent::NotifyTrade),
+            (2, ActorEvent::SummonAgent),
+        ] {
+            world.write_message(PacketReceivedMessage {
+                entity: eater,
+                ..event(runtime_id, event_id)
+            });
+        }
+        world.run_system_once(decode_reported_actor_events).unwrap();
+
+        let reported: Vec<_> = world
+            .resource_mut::<bevy_ecs::message::Messages<ConsumingReportedMessage>>()
+            .drain()
+            .map(|report| report.entity)
+            .collect();
+        assert_eq!(reported, vec![eater]);
+        let echoed: Vec<_> = world
+            .resource_mut::<bevy_ecs::message::Messages<EchoedActorEventMessage>>()
+            .drain()
+            .map(|echoed| (echoed.entity, matches!(echoed.event, ActorEvent::NotifyTrade)))
+            .collect();
+        assert_eq!(echoed, vec![(eater, true)]);
+    }
+
+    #[test]
+    fn the_audience_decides_whether_the_source_gets_the_event() {
+        use bevy_ecs::system::RunSystemOnce;
+        for (audience, source_count) in [(Audience::ViewersAndSelf, 1), (Audience::Viewers, 0)] {
+            let mut world = bevy_ecs::world::World::new();
+            world.init_resource::<bevy_ecs::message::Messages<ItemConsumingMessage>>();
+            let viewer = world.spawn(session("viewer")).id();
+            let eater = world.spawn((session("eater"), ActorId { unique_id: 1, runtime_id: 1 }, Viewers([viewer].into_iter().collect()))).id();
+            world.write_message(ItemConsumingMessage {
+                entity: eater,
+                item: 258,
+                meta: 0,
+                audience,
+            });
+            world.run_system_once(send_item_consuming).unwrap();
+
+            assert_eq!(world.get::<Session>(eater).unwrap().queued().len(), source_count);
+            let queued = world.get::<Session>(viewer).unwrap().queued();
+            assert!(matches!(queued, [BedrockProtocol::ActorEventPacket(packet)] if matches!(packet.event_id, ActorEvent::Feed) && packet.data == 258 << 16));
+        }
     }
 }

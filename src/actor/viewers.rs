@@ -15,6 +15,12 @@ pub struct Viewers(pub HashSet<Entity>);
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct NetworkOffset(pub f32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    Viewers,
+    ViewersAndSelf,
+}
+
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ActorSwingMessage {
     pub actor: Entity,

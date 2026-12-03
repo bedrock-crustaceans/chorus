@@ -19,6 +19,19 @@ pub struct ItemUseOnBlockMessage {
 }
 
 #[derive(Message, Clone, Copy, Debug)]
+pub struct ConsumingReportedMessage {
+    pub entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ItemConsumingMessage {
+    pub entity: Entity,
+    pub item: i16,
+    pub meta: u32,
+    pub audience: crate::actor::viewers::Audience,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
 pub struct ItemUseMessage {
     pub entity: Entity,
     pub kind: ItemUseKind,
