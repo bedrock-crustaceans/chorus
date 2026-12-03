@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use bevy_nethernet::prelude::*;
 use chorus_core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfig, ServerConfig};
-use chorus_core::schedule::Finish;
+use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
@@ -22,6 +22,8 @@ const IDENTITY_PATH: &str = "nethernet.pem";
 const IDENTITY_RENEWAL: Duration = Duration::from_secs(12 * 60 * 60);
 const LAN: &str = "nethernet-lan";
 const HTTP: &str = "nethernet-http";
+
+struct NetherNetTask;
 
 pub struct NetherNetPlugin;
 
@@ -59,6 +61,8 @@ struct NetherIdentity(IdentityStore);
 
 impl Plugin for NetherNetPlugin {
     fn build(&self, app: &mut App) {
+        Scheduler::register::<NetherNetTask, _>(app.world_mut(), Priority::Io, pump);
+
         if !app.is_plugin_added::<NetworkPlugin>() {
             app.add_plugins(NetworkPlugin);
         }
@@ -66,10 +70,26 @@ impl Plugin for NetherNetPlugin {
         app.init_config::<NetherNetConfig>()
             .add_plugins((NetherServerPlugin, NetherHttpServerPlugin))
             .add_systems(Startup, bind)
-            .add_systems(PreUpdate, (accept, receive).chain().after(NetherServerSet).after(NetherHttpServerSet))
+            .add_systems(PreUpdate, (accept, receive, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet))
             .add_systems(PostUpdate, send.after(NetworkSet::Flush))
             .add_systems(Finish, renew_identity);
     }
+}
+
+fn wake_pump(mut scheduler: ResMut<Scheduler>) {
+    scheduler.wake::<NetherNetTask>();
+}
+
+fn pump(_budget: In<Budget>, lan: Option<ResMut<NetherServer>>, http: Option<ResMut<NetherHttpServer>>) -> Wake {
+    let lan = lan.and_then(|mut lan| {
+        lan.update();
+        lan.next_timeout()
+    });
+    let http = http.and_then(|mut http| {
+        http.update();
+        http.next_timeout()
+    });
+    lan.into_iter().chain(http).min().map_or(Wake::Done, Wake::after)
 }
 
 fn session_id(transport: &'static str, id: &NetherSessionId) -> SessionId {

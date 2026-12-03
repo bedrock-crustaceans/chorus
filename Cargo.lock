@@ -1125,9 +1125,8 @@ dependencies = [
 [[package]]
 name = "bevy-nethernet"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/nethernet?branch=main#ed552b0b60dc6f8d54e0d7d42a9c66a9b9bdfb99"
+source = "git+https://github.com/bedrock-crustaceans/nethernet?branch=main#64719188e69098543d59997c76b5847147850c0a"
 dependencies = [
- "async-channel",
  "bevy_app",
  "bevy_ecs",
  "bevy_platform",
@@ -3289,7 +3288,7 @@ dependencies = [
 [[package]]
 name = "nethernet"
 version = "0.0.1"
-source = "git+https://github.com/bedrock-crustaceans/nethernet?branch=main#ed552b0b60dc6f8d54e0d7d42a9c66a9b9bdfb99"
+source = "git+https://github.com/bedrock-crustaceans/nethernet?branch=main#64719188e69098543d59997c76b5847147850c0a"
 dependencies = [
  "aes 0.9.4",
  "base64 0.23.1",
