@@ -6,7 +6,9 @@ use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
 use crate::network::session::Session;
+use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::chunk_view::ChunkView;
+use crate::server_auth::movement::AuthoritativeMovement;
 use crate::vanilla::blob_cache::{ClientBlobCache, blob_id};
 use crate::world::chunks::{ChunkPayload, ChunkPipeline, DimensionSwitchMessage, SharedPayload, ViewChangedMessage, chunk_allowance};
 use bedrock::protocol::v662::enums::{PlayStatus, PlayerActionType};
@@ -23,6 +25,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::In;
 use chorus_core::schedule::{Budget, Wake};
 use chorus_level::chunk::Chunk;
+use glam::Vec3;
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -111,12 +114,12 @@ fn detour_dimension(network_id: i32) -> i32 {
     (network_id + 1) % 3
 }
 
-fn send_change_dimension(session: &mut Session, transform: &Transform, state: &mut ClientWorldState, network_id: i32) {
+fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldState, network_id: i32) {
     state.loading_screens += 1;
     session.send(BedrockProtocol::ChangeDimensionPacket(
         ChangeDimensionPacket {
             dimension_id: network_id,
-            position: (transform.position.x, transform.position.y, transform.position.z),
+            position: (feet.x, feet.y, feet.z),
             respawn: false,
             loading_screen_id: Some(state.loading_screens),
         }
@@ -124,16 +127,18 @@ fn send_change_dimension(session: &mut Session, transform: &Transform, state: &m
     ));
 }
 
-pub fn send_dimension_switches(mut reader: MessageReader<DimensionSwitchMessage>, mut players: Query<(&mut Session, &Transform, &ActorId, &mut ClientWorldState)>) {
+pub fn send_dimension_switches(mut reader: MessageReader<DimensionSwitchMessage>, mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState)>) {
     for message in reader.read() {
-        let Ok((mut session, transform, actor, mut state)) = players.get_mut(message.entity) else {
+        let Ok((mut session, transform, movement, actor, mut state)) = players.get_mut(message.entity) else {
             continue;
         };
+        let eye_height = movement.map_or(PLAYER_EYE_HEIGHT, |movement| movement.state.dimensions.eye_height);
+        let feet = transform.position - Vec3::Y * eye_height;
         if state.network_dimension == message.network_id {
-            send_change_dimension(&mut session, transform, &mut state, detour_dimension(message.network_id));
+            send_change_dimension(&mut session, feet, &mut state, detour_dimension(message.network_id));
         }
         state.network_dimension = message.network_id;
-        send_change_dimension(&mut session, transform, &mut state, message.network_id);
+        send_change_dimension(&mut session, feet, &mut state, message.network_id);
         session.send_play_status(PlayStatus::PlayerSpawn, false);
 
         let origin = || NetworkBlockPosition { x: 0, y: 0, z: 0 };
