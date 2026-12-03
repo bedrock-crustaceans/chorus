@@ -1,4 +1,5 @@
 use crate::actor::locomotion::MobMovement;
+use crate::actor::ticking::Ticking;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
@@ -6,7 +7,7 @@ use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::Level;
 use crate::registry::block_registry::BlockRegistry;
-use bevy_ecs::prelude::{Component, Query, Res, Resource, Without};
+use bevy_ecs::prelude::{Component, Query, Res, Resource, With, Without};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 
@@ -254,7 +255,7 @@ impl BlockCollision<'_> {
 }
 
 pub fn apply_physics(
-    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), Without<MobMovement>>,
+    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, With<Ticking>)>,
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,

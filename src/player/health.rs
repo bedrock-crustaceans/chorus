@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Despawn;
 use crate::chat::BroadcastMessage;
 use crate::entity::components::transform::Transform;
@@ -801,7 +802,7 @@ pub fn handle_respawn(
     }
 }
 
-pub fn tick_death_time(mut dead: Query<&mut DeathTime, With<Dead>>) {
+pub fn tick_death_time(mut dead: Query<&mut DeathTime, (With<Dead>, With<Ticking>)>) {
     for mut time in &mut dead {
         time.0 = time.0.saturating_add(1);
     }
@@ -1133,6 +1134,7 @@ mod tests {
                 Transform::at(Vec3::new(0.0, 64.0, 0.0)),
                 DimensionId(0),
                 crate::actor::orb::ExperienceReward::new(5, 5),
+                crate::actor::ticking::Ticking,
             ))
             .id()
     }
@@ -1183,9 +1185,14 @@ mod tests {
         let mut app = test_app();
         app.add_message::<BroadcastMessage>();
         let player = spawn_player(&mut app, Gamemode::Survival);
-        app.world_mut()
-            .entity_mut(player)
-            .insert((Player, PlayerFlags::default(), Transform::at(Vec3::new(0.0, 64.0, 0.0)), DimensionId(0), PendingTeleport::default()));
+        app.world_mut().entity_mut(player).insert((
+            Player,
+            PlayerFlags::default(),
+            Transform::at(Vec3::new(0.0, 64.0, 0.0)),
+            DimensionId(0),
+            PendingTeleport::default(),
+            crate::actor::ticking::Ticking,
+        ));
         request(&mut app, player, 100.0, DamageSource::Generic);
         app.world_mut().run_schedule(Tick);
         for tick in 1..=DEATH_BODY_TICKS {

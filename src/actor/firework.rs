@@ -3,6 +3,7 @@ use crate::actor::ai::AiRng;
 use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
 use crate::actor::query::ActorView;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -182,7 +183,7 @@ pub fn spawn_rocket(
 type Flying = (Entity, &'static mut Rocket, &'static mut Transform, &'static DimensionId);
 
 pub fn tick_rockets(
-    mut rockets: Query<Flying, Without<Despawn>>,
+    mut rockets: Query<Flying, (Without<Despawn>, With<Ticking>)>,
     owners: Query<(&Transform, Option<&AuthoritativeMovement>), Without<Rocket>>,
     definitions: Res<Projectiles>,
     level: Option<Res<Level>>,
@@ -601,10 +602,13 @@ mod tests {
                         rotation: glam::Vec2::ZERO,
                     },
                     DimensionId(0),
+                    crate::actor::ticking::Ticking,
                 ))
                 .id();
+            let mut schedule = Schedule::default();
+            schedule.add_systems(tick_rockets);
             for _ in 0..20 {
-                world.run_system_once(tick_rockets).expect("rockets tick");
+                schedule.run(&mut world);
             }
             let transform = world.get::<Transform>(rocket).unwrap();
             assert!((transform.position.y - 4.0).abs() < 1e-3, "rocket at {}", transform.position);

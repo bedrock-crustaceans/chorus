@@ -10,6 +10,7 @@ use crate::actor::projectile::{
 };
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{ActorSet, ActorSwingMessage, Despawn, Viewers, update_viewers};
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::tick::liquid_of;
@@ -600,7 +601,7 @@ pub fn use_rod(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn tick_hooks(
-    mut hooks: Query<(Entity, &mut FishingHook, &mut Projectile, &mut Transform, &DimensionId), Without<Despawn>>,
+    mut hooks: Query<(Entity, &mut FishingHook, &mut Projectile, &mut Transform, &DimensionId), (Without<Despawn>, With<Ticking>)>,
     victims: Query<Victim, VictimFilter>,
     owners: Query<OwnerState, (With<Player>, Without<Projectile>)>,
     animals: Query<(&ActorIdentifier, &Transform, &DimensionId), Without<Projectile>>,

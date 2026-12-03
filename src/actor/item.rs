@@ -2,6 +2,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::loot_component::LootComponent;
 use crate::entity::components::actor_id::ActorId;
@@ -305,7 +306,7 @@ pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: i32) -
     })
 }
 
-pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), Without<Despawn>>, mut commands: Commands) {
+pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
     for (entity, mut item) in &mut items {
         item.tick_pickup_delay();
         if item.tick_age() {
@@ -318,7 +319,7 @@ type MergeItem<'a> = (Entity, &'a mut ItemEntity, &'a ActorId, &'a Transform, &'
 type MergingItem<'a> = (Entity, Mut<'a, ItemEntity>, &'a ActorId, &'a Transform, &'a DimensionId);
 
 pub fn merge_item_entities(
-    mut items: Query<MergeItem, Without<Despawn>>,
+    mut items: Query<MergeItem, (Without<Despawn>, With<Ticking>)>,
     registry: Res<ItemRegistry>,
     mut changed: MessageWriter<ItemStackChangedMessage>,
     mut commands: Commands,
@@ -508,7 +509,13 @@ mod tests {
     fn dropped(world: &mut World, id: i16, count: u16, position: Vec3, dimension: i32) -> Entity {
         let stack = ItemStack { id, count, ..ItemStack::default() };
         world
-            .spawn((ItemEntity::new(stack), ActorId { unique_id: 0, runtime_id: 0 }, Transform::at(position), DimensionId(dimension)))
+            .spawn((
+                ItemEntity::new(stack),
+                ActorId { unique_id: 0, runtime_id: 0 },
+                Transform::at(position),
+                DimensionId(dimension),
+                crate::actor::ticking::Ticking,
+            ))
             .id()
     }
 

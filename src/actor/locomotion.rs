@@ -1,4 +1,5 @@
 use crate::actor::physics::{MovingShapes, Physics};
+use crate::actor::ticking::Ticking;
 use crate::entity::components::transform::Transform;
 use crate::level::{DimensionId, Level};
 use crate::movement::parameters::Dimensions;
@@ -7,7 +8,7 @@ use crate::movement::{Driver, MobControl, MovementState, ParametricSimulator, Tr
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::movement::world::LevelCollision;
-use bevy_ecs::prelude::{Component, Query, Res, Resource, Without};
+use bevy_ecs::prelude::{Component, Query, Res, Resource, With, Without};
 use glam::Vec3;
 
 pub const MOVEMENT_ATTRIBUTE: &str = "minecraft:movement";
@@ -198,7 +199,7 @@ impl MobMovement {
 
 type MovingMob = (&'static mut MobMovement, &'static mut Transform, &'static DimensionId, Option<&'static mut Physics>);
 
-pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Res<Level>>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, Without<Dead>>) {
+pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Res<Level>>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, (Without<Dead>, With<Ticking>)>) {
     let Some(level) = level else { return };
     let air = Some(blocks.air());
     for (mut mob, mut transform, dimension, physics) in &mut mobs {
@@ -229,7 +230,7 @@ pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Res<Level>>, blocks
     }
 }
 
-pub fn control_mobs(simulator: Res<MobSimulator>, mut mobs: Query<(&mut MobMovement, &mut Transform), Without<Dead>>) {
+pub fn control_mobs(simulator: Res<MobSimulator>, mut mobs: Query<(&mut MobMovement, &mut Transform), (Without<Dead>, With<Ticking>)>) {
     for (mut mob, mut transform) in &mut mobs {
         let mob = &mut *mob;
         let body = mob.body(&simulator.0, transform.rotation.y);

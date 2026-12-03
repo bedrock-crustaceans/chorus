@@ -1,5 +1,6 @@
 use crate::actor::locomotion::MobMovement;
 use crate::actor::query::ActorView;
+use crate::actor::ticking::Ticking;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::movement::{Aabb, Bounds};
@@ -38,7 +39,7 @@ impl Body {
 
 pub fn push_crowds(
     players: Query<(Entity, ActorView, &DimensionId), (With<Player>, Without<Dead>)>,
-    mut mobs: Query<(Entity, &MobMovement, &mut Transform, &DimensionId), (Without<Player>, Without<Dead>)>,
+    mut mobs: Query<(Entity, &MobMovement, &mut Transform, &DimensionId), (Without<Player>, Without<Dead>, With<Ticking>)>,
 ) {
     let mut bodies: Vec<Body> = players
         .iter()

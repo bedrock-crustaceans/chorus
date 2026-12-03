@@ -64,14 +64,15 @@ impl Plugin for WorldPlugin {
                 .chain()
                 .in_set(GameSet::Chunks),
         )
-        .init_resource::<tick_area::SimulatedChunks>()
+        .init_resource::<tick_area::TickingChunks>()
         .add_systems(
             Tick,
             (
                 tick_area::update_tick_areas,
-                tick_area::update_simulated_chunks,
+                tick_area::update_ticking_chunks,
                 tick_area::apply_light_changes,
                 behavior::run_scheduled_ticks,
+                crate::actor::ticking::update_ticking,
             )
                 .chain()
                 .in_set(GameSet::Ticks),

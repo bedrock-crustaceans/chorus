@@ -27,6 +27,7 @@ pub mod riding;
 pub mod spatial;
 pub mod spawning;
 pub mod storage;
+pub mod ticking;
 pub mod viewers;
 pub mod wetness;
 

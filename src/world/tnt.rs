@@ -4,6 +4,7 @@ use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spaw
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::Physics;
 use crate::actor::query::Actor;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Despawn;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::interactable_component::InteractableComponent;
@@ -31,7 +32,7 @@ use crate::world::block_entity::BlockEntitySystems;
 use crate::world::interaction::BlockUseMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, Has, Query, Res, ResMut, World};
+use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, Has, Query, Res, ResMut, With, World};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
@@ -207,7 +208,7 @@ pub fn light_ignitions(mut ignitions: MessageReader<Ignition>, mut server_state:
     }
 }
 
-pub fn burn_fuses(mut primed: Query<(Entity, &mut PrimedTnt, &Transform, &DimensionId)>, mut explosions: MessageWriter<ExplosionMessage>, mut commands: Commands) {
+pub fn burn_fuses(mut primed: Query<(Entity, &mut PrimedTnt, &Transform, &DimensionId), With<Ticking>>, mut explosions: MessageWriter<ExplosionMessage>, mut commands: Commands) {
     for (entity, mut tnt, transform, dimension) in &mut primed {
         if tnt.fuse > 0 {
             tnt.fuse -= 1;

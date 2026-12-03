@@ -1,5 +1,6 @@
 use crate::actor::query::ActorView;
 use crate::actor::spawning::{Cell, Terrain};
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::ActorBurningMessage;
 use crate::level::{DimensionId, Level};
 use crate::player::gamemode::Gamemode;
@@ -112,7 +113,7 @@ pub fn tick_burning(
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut changes: MessageWriter<ActorBurningMessage>,
-    burning: Query<(Entity, ActorView, &DimensionId, &Burning), Without<Dead>>,
+    burning: Query<(Entity, ActorView, &DimensionId, &Burning), (Without<Dead>, With<Ticking>)>,
     dead: Query<Entity, (With<Burning>, With<Dead>)>,
     mut commands: Commands,
 ) {

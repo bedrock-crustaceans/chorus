@@ -5,9 +5,10 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
 use crate::player::hunger::Hunger;
 
+use crate::actor::ticking::Ticking;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Component, Entity, Has, Query, ResMut, Without};
+use bevy_ecs::prelude::{Added, Component, Entity, Has, Query, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -618,9 +619,14 @@ pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: 
     }
 }
 
-type Ticking = (Entity, &'static mut Effects, &'static mut Health, Option<&'static Gamemode>, Option<&'static mut Hunger>);
+type EffectHolder = (Entity, &'static mut Effects, &'static mut Health, Option<&'static Gamemode>, Option<&'static mut Hunger>);
 
-pub fn tick_effects(mut targets: Query<Ticking, Without<Dead>>, mut ids: ResMut<DamageIds>, mut requests: MessageWriter<DamageRequest>, mut healed: MessageWriter<HealthChangedMessage>) {
+pub fn tick_effects(
+    mut targets: Query<EffectHolder, (Without<Dead>, With<Ticking>)>,
+    mut ids: ResMut<DamageIds>,
+    mut requests: MessageWriter<DamageRequest>,
+    mut healed: MessageWriter<HealthChangedMessage>,
+) {
     for (entity, mut effects, mut health, gamemode, mut hunger) in &mut targets {
         if effects.is_empty() {
             continue;

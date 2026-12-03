@@ -6,6 +6,7 @@ use crate::actor::mob::{PIG_IDENTIFIER, Passive, ZOMBIE_IDENTIFIER};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
 use crate::actor::storage::ActorLoadQueue;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Despawn;
 use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
@@ -18,7 +19,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
-use crate::world::tick_area::{SimulatedChunks, simulated_chunks};
+use crate::world::tick_area::ticking_chunks;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Commands, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
@@ -137,8 +138,8 @@ pub fn far_enough(candidate: Vec3, players: impl IntoIterator<Item = Vec3>, mini
     players.into_iter().all(|player| player.distance(candidate) >= minimum)
 }
 
-pub fn spawn_radius(tick_distance: i32, view_distance: i32) -> Option<f32> {
-    let radius = (tick_distance.min(view_distance).max(0) * 16) as f32 - EDGE_MARGIN;
+pub fn spawn_radius(tick_distance: i32) -> Option<f32> {
+    let radius = (tick_distance.max(0) * 16) as f32 - EDGE_MARGIN;
     (radius > MIN_PLAYER_DISTANCE).then_some(radius)
 }
 
@@ -268,7 +269,7 @@ pub fn spawn_hostiles(
         return;
     }
     let Some(level) = level else { return };
-    let Some(radius) = spawn_radius(config.tick_distance, config.view_distance) else {
+    let Some(radius) = spawn_radius(config.tick_distance) else {
         return;
     };
     let players = observers(&views);
@@ -278,7 +279,7 @@ pub fn spawn_hostiles(
         .filter(|(_, dimension, dead)| !dead && dimension.0 == OVERWORLD)
         .map(|(transform, ..)| transform.position)
         .collect();
-    let range = config.tick_distance.min(config.view_distance).max(0) as f32 * 16.0;
+    let range = config.tick_distance.max(0) as f32 * 16.0;
     let terrain = Terrain::new(&level, &blocks, OVERWORLD, Some(blocks.air()));
     let probe = |position: IVec3| terrain.cell(position);
     let thundering = world_state.weather.is_thundering();
@@ -355,9 +356,9 @@ pub fn spawn_passives(
     if !world_state.rules.do_mob_spawning || world_state.difficulty == Difficulty::Peaceful {
         return;
     }
-    let distance = config.tick_distance.min(config.view_distance).max(0);
+    let distance = config.tick_distance;
     let players = observers(&views);
-    let chunks = simulated_chunks(players.iter().map(|(dimension, _, center)| (*dimension, *center)), distance);
+    let chunks = ticking_chunks(players.iter().map(|(dimension, _, center)| (*dimension, *center)), distance);
     let day = !is_night(world_state.time);
     let terrain = Terrain::new(&level, &blocks, OVERWORLD, Some(blocks.air()));
     let probe = |position: IVec3| terrain.cell(position);
@@ -453,8 +454,7 @@ pub fn burn_in_daylight(
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
     mut ignitions: MessageWriter<SetOnFireMessage>,
-    burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>)>,
-    simulated: Res<SimulatedChunks>,
+    burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>, With<Ticking>)>,
 ) {
     if !advance(&mut clock, BURN_INTERVAL) {
         return;
@@ -465,9 +465,6 @@ pub fn burn_in_daylight(
     let mut terrains: HashMap<i32, Terrain> = HashMap::new();
     for (entity, transform, dimension) in &burners {
         let feet = transform.position.floor().as_ivec3();
-        if !simulated.contains(dimension.0, (feet.x >> 4, feet.z >> 4)) {
-            continue;
-        }
         let terrain = terrains.entry(dimension.0).or_insert_with(|| Terrain::new(&level, &blocks, dimension.0, air));
         let probe = |position: IVec3| terrain.cell(position);
         if probe(feet) == Cell::Unloaded {
@@ -525,10 +522,9 @@ mod tests {
 
     #[test]
     fn the_spawn_radius_needs_room_beyond_the_minimum_distance() {
-        assert_eq!(spawn_radius(4, 12), Some(56.0));
-        assert_eq!(spawn_radius(4, 2), None);
-        assert_eq!(spawn_radius(1, 12), None);
-        assert_eq!(spawn_radius(-3, 12), None);
+        assert_eq!(spawn_radius(4), Some(56.0));
+        assert_eq!(spawn_radius(1), None);
+        assert_eq!(spawn_radius(-3), None);
     }
 
     #[test]

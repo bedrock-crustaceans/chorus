@@ -1,6 +1,7 @@
 use crate::Tick;
 use crate::actor::projectile::{ProjectileHitMessage, ProjectileTarget, tick_projectiles};
 use crate::actor::query::ActorView;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -398,7 +399,7 @@ pub fn shatter_potions(
 }
 
 pub fn tick_potion_clouds(
-    mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), Without<Despawn>>,
+    mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Ticking>)>,
     mut targets: Query<Splashed, SplashedFilter>,
     potions: Res<Potions>,
     mut resized: MessageWriter<CloudRadiusChangedMessage>,

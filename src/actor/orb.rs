@@ -2,6 +2,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, bucket, for_each_nearby_pair};
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Despawn;
 use crate::block::component::experience_drop_component::ExperienceDropComponent;
 use crate::entity::components::actor_id::ActorId;
@@ -188,7 +189,7 @@ pub fn load_orb(world: &mut World, nbt: &nbtx::Value, dimension: i32) -> Option<
     Some(entity)
 }
 
-pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), Without<Despawn>>, mut commands: Commands) {
+pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
     for (entity, mut orb) in &mut orbs {
         if orb.tick() {
             commands.entity(entity).insert(Despawn);
@@ -198,7 +199,7 @@ pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), Without<Despawn>>
 
 type Attracting = (ActorView, &'static ChunkView, &'static Gamemode);
 type Drifting = (&'static mut Transform, &'static DimensionId);
-type Attractable = (With<ExperienceOrb>, Without<Despawn>);
+type Attractable = (With<ExperienceOrb>, Without<Despawn>, With<Ticking>);
 type Attractor = (With<Player>, Without<Dead>, Without<ExperienceOrb>);
 
 pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attracting, Attractor>) {
@@ -222,7 +223,7 @@ pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attra
 
 type MergeOrb<'a> = (Entity, &'a mut ExperienceOrb, &'a Transform, &'a DimensionId);
 
-pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut changes: MessageWriter<ExperienceOrbChangedMessage>, mut commands: Commands, mut ticks: Local<u32>) {
+pub fn merge_orbs(mut orbs: Query<MergeOrb, (Without<Despawn>, With<Ticking>)>, mut changes: MessageWriter<ExperienceOrbChangedMessage>, mut commands: Commands, mut ticks: Local<u32>) {
     *ticks += 1;
     if *ticks < MERGE_INTERVAL_TICKS {
         return;
@@ -448,10 +449,19 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<bevy_ecs::message::Messages<ExperienceOrbChangedMessage>>();
         for index in 0..200 {
-            world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(index as f32 * 4.0, 64.0, 0.0)), DimensionId(0)));
+            world.spawn((
+                ExperienceOrb::new(1),
+                Transform::at(Vec3::new(index as f32 * 4.0, 64.0, 0.0)),
+                DimensionId(0),
+                crate::actor::ticking::Ticking,
+            ));
         }
-        let first = world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.0, 64.0, 0.0)), DimensionId(0))).id();
-        let second = world.spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.2, 64.0, 0.0)), DimensionId(0))).id();
+        let first = world
+            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.0, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Ticking))
+            .id();
+        let second = world
+            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.2, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Ticking))
+            .id();
 
         let mut schedule = bevy_ecs::schedule::Schedule::default();
         schedule.add_systems(merge_orbs);

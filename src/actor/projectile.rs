@@ -5,6 +5,7 @@ use crate::actor::fishing::BobberDefinition;
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
+use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::tick::liquid_of;
@@ -678,7 +679,7 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
 
 #[allow(clippy::type_complexity)]
 pub fn tick_projectiles(
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>), Without<Despawn>>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>), (Without<Despawn>, With<Ticking>)>,
     targets: Query<Target, TargetFilter>,
     players: Query<(), With<Player>>,
     shields: Query<&Shield>,

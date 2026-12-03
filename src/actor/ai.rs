@@ -2,6 +2,7 @@ use crate::actor::hostile::{AttackDamage, MobAttackMessage, Target, TargetCandid
 use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
+use crate::actor::ticking::Ticking;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
@@ -14,7 +15,6 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
-use crate::world::tick_area::SimulatedChunks;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
@@ -375,7 +375,6 @@ type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
 #[derive(SystemParam)]
 pub struct BrainEnvironment<'w> {
-    simulated: Res<'w, SimulatedChunks>,
     budget: Res<'w, BrainBudget>,
     level: Option<Res<'w, Level>>,
     blocks: Res<'w, BlockRegistry>,
@@ -385,9 +384,8 @@ pub struct BrainEnvironment<'w> {
     attacks: MessageWriter<'w, MobAttackMessage>,
 }
 
-pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, Without<Dead>>, mut cursor: Local<usize>) {
+pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, (Without<Dead>, With<Ticking>)>, mut cursor: Local<usize>) {
     let BrainEnvironment {
-        simulated,
         budget,
         level,
         blocks,
@@ -397,14 +395,11 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         mut attacks,
     } = environment;
     let Some(level) = level else { return };
-    if simulated.is_empty() {
-        return;
-    }
     let eligible: Vec<Entity> = mobs
         .iter()
         .filter(|(_, _, _, transform, _, dimension, ..)| {
             let block = transform.position.floor().as_ivec3();
-            level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some() && simulated.contains(dimension.0, (block.x >> 4, block.z >> 4))
+            level.get_block(dimension.0, block.x, block.y, block.z, 0).is_some()
         })
         .map(|(entity, ..)| entity)
         .collect();
@@ -672,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn mobs_outside_simulated_chunks_do_not_use_the_brain_budget() {
+    fn mobs_that_are_not_ticking_do_not_use_the_brain_budget() {
         use crate::core::config::NetworkLimitsConfig;
         use crate::network::session::login::LoginConfig;
         use crate::network::transport::SessionId;
@@ -688,7 +683,6 @@ mod tests {
         world.insert_resource(level);
         world.insert_resource(crate::core::config::LevelConfig::default());
         world.insert_resource(BrainBudget(1));
-        world.init_resource::<SimulatedChunks>();
         world.insert_resource(ServerState::new());
         world.insert_resource(WorldState::default());
         world.insert_resource(AiRng::new(1));
@@ -723,9 +717,9 @@ mod tests {
                 .spawn((Brain::default(), Goals(&[]), Transform::at(position), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0)))
                 .id()
         };
-        world.run_system_once(crate::world::tick_area::update_simulated_chunks).expect("simulated chunks update");
-        mob(&mut world, Vec3::new(4000.5, 4.0, 4.5));
+        mob(&mut world, Vec3::new(4.5, 4.0, 4.5));
         let near = mob(&mut world, Vec3::new(4.5, 4.0, 4.5));
+        world.entity_mut(near).insert(Ticking);
         for _ in 0..4 {
             world.run_system_once(run_brains).expect("brains run");
         }
@@ -744,7 +738,9 @@ mod tests {
         world.insert_resource(level);
         world.insert_resource(blocks);
         world.init_resource::<crate::actor::locomotion::MobSimulator>();
-        let mob = world.spawn((Transform::at(Vec3::new(1.5, 4.0, 8.5)), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0))).id();
+        let mob = world
+            .spawn((Transform::at(Vec3::new(1.5, 4.0, 8.5)), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0), Ticking))
+            .id();
         (world, mob)
     }
 
