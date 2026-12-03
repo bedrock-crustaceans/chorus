@@ -1,15 +1,14 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::light_emission_component::LightEmissionComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
+use crate::permutation_tables;
 use crate::state::common::HANGING;
-use crate::{const_block, const_permutation};
-use glam::Vec3;
 
 pub static OXIDIZED_COPPER_LANTERN: BlockDefinition = const_block! {
     identifier: block_id::OXIDIZED_COPPER_LANTERN,
@@ -21,12 +20,6 @@ pub static OXIDIZED_COPPER_LANTERN: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.3125, 0.0, 0.3125), Vec3::new(0.375, 0.5, 0.375)),
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["hanging"] == true,
-            components: [CollisionBoxComponent::new(Vec3::new(0.3125, 0.125, 0.3125), Vec3::new(0.375, 0.5, 0.375))]
-        },
-    ],
+    permutations: permutation_tables::lantern::PERMUTATIONS,
 };

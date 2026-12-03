@@ -11,10 +11,11 @@ use crate::component::moveable_component::{MoveableComponent, Movement};
 use crate::component::replaceable_component::ReplaceableComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
+use crate::permutation_tables;
 use crate::state::common::LIQUID_DEPTH;
 use crate::tick::vanilla::liquid;
 use crate::tick::{TickComponent, WATER_FLOW};
-use crate::{const_block, const_permutation};
 use glam::Vec3;
 
 pub static WATER: BlockDefinition = const_block! {
@@ -40,34 +41,5 @@ pub static WATER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.888_888_9, 1.0), enabled: false },
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 1,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.777_777_8, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 2,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.666_666_6, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 3,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.555_555_5, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 4,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.444_444_42, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 5,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.333_333_3, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 6,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.222_222_21, 1.0), enabled: false }]
-        },
-        const_permutation! {
-            condition: |it| it["liquid_depth"] == 7,
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.111_111_104, 1.0), enabled: false }]
-        },
-    ],
+    permutations: permutation_tables::liquid::PERMUTATIONS,
 };

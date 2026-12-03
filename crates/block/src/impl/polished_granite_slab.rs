@@ -1,13 +1,12 @@
 use crate::block_definition::BlockDefinition;
 use crate::block_id;
-use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::light_dampening_component::LightDampeningComponent;
 use crate::component::map_color_component::MapColorComponent;
 use crate::component::mineable_component::MineableComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::const_block;
+use crate::permutation_tables;
 use crate::state::common::MINECRAFT_VERTICAL_HALF;
-use crate::{const_block, const_permutation};
-use glam::Vec3;
 
 pub static POLISHED_GRANITE_SLAB: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_GRANITE_SLAB,
@@ -17,12 +16,6 @@ pub static POLISHED_GRANITE_SLAB: BlockDefinition = const_block! {
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.5),
-        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0)),
     ],
-    permutations: [
-        const_permutation! {
-            condition: |it| it["minecraft:vertical_half"] == "top",
-            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 1.0))]
-        },
-    ],
+    permutations: permutation_tables::slab::PERMUTATIONS,
 };

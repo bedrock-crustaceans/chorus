@@ -1,0 +1,20 @@
+use crate::block_definition::BlockPermutationDefinition;
+use crate::component::collision_box_component::CollisionBoxComponent;
+use crate::const_permutation;
+use atomicow::CowArc;
+use glam::Vec3;
+
+pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
+    CowArc::Static(&const_permutation! {
+        condition: |_| true,
+        components: [CollisionBoxComponent::new(Vec3::new(0.40625, 0.0, 0.40625), Vec3::new(0.1875, 1.0, 0.1875))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| it["pillar_axis"] == "z",
+        components: [CollisionBoxComponent::new(Vec3::new(0.40625, 0.40625, 0.0), Vec3::new(0.1875, 0.1875, 1.0))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| it["pillar_axis"] == "x",
+        components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.40625, 0.40625), Vec3::new(1.0, 0.1875, 0.1875))]
+    }),
+];

@@ -11,6 +11,7 @@ mod collision_tests;
 pub mod component;
 pub mod hash_utils;
 pub mod r#impl;
+pub mod permutation_tables;
 pub mod placement;
 pub mod state;
 pub mod tick;

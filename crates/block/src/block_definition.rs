@@ -39,6 +39,26 @@ macro_rules! const_block {
             ]),
         }
     }};
+    (
+        identifier: $identifier:expr,
+        states: [$($state:expr),* $(,)?],
+        components: [$($component:expr),* $(,)?],
+        permutations: $shared:expr$(,)?
+    ) => {{
+        $crate::block_definition::BlockDefinition {
+            identifier: atomicow::CowArc::Static($identifier),
+
+            states: atomicow::CowArc::Static(&[
+                $(atomicow::CowArc::Static(&$state)),*
+            ]),
+
+            components: atomicow::CowArc::Static(&[
+                $(atomicow::CowArc::Static(&$component)),*
+            ]),
+
+            permutations: atomicow::CowArc::Static($shared),
+        }
+    }};
 }
 
 impl BlockDefinition {
