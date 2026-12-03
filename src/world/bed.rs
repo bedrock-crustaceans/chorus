@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::query::ActorView;
 use crate::block::block_id;
 use crate::block::component::bed_component::BedComponent;
@@ -17,7 +16,7 @@ use crate::player::spawn::{SpawnPoint, SpawnPointChangedMessage};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players};
 use crate::server_auth::block::{BlockPlaceMessage, placement_free, resync_block};
 use crate::world::behavior::{BlockBehaviors, BlockUpdates, NeighborContext};
 use crate::world::tnt::ExplosionMessage;
@@ -25,7 +24,7 @@ use crate::world::tnt::ExplosionMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With};
-use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
+use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
@@ -459,12 +458,6 @@ pub struct SleepStateChangedMessage {
     pub entity: Entity,
 }
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BedSet {
-    Update,
-    Notify,
-}
-
 pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
@@ -474,12 +467,11 @@ impl Plugin for BedPlugin {
             .add_message::<SleepRequest>()
             .add_message::<SleepStateChangedMessage>()
             .add_message::<ExplosionMessage>()
-            .configure_sets(Tick, (BedSet::Update, BedSet::Notify).chain().in_set(GameSet::Actors))
             .add_systems(
-                Tick,
+                Players,
                 (
-                    complete_bed_placement.in_set(GameSet::World).after(crate::server_auth::block::handle_block_actions),
-                    (start_sleeping, update_sleepers).chain().in_set(BedSet::Update),
+                    complete_bed_placement.in_set(PlayerStage::Edit).after(crate::server_auth::block::handle_block_actions),
+                    (start_sleeping, update_sleepers).chain().in_set(PlayerStage::Act),
                 ),
             );
     }

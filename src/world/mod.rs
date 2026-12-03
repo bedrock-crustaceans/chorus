@@ -1,6 +1,5 @@
-use crate::schedule::GameSet;
+use crate::schedule::{BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players};
 use crate::server_auth::block;
-use crate::{Tick, TickSet};
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
@@ -52,54 +51,60 @@ impl Plugin for WorldPlugin {
         .add_message::<chunks::ViewChangedMessage>()
         .add_message::<chunks::DimensionSwitchMessage>()
         .configure_sets(
-            Tick,
+            Dimensions,
             (
-                chunks::ChunkSet::Decode,
-                chunks::ChunkSet::Order,
-                chunks::ChunkSet::Notify,
-                chunks::ChunkSet::Request,
-                chunks::ChunkSet::Unload,
-                chunks::ChunkSet::Respond,
+                chunks::ChunkStage::Order,
+                chunks::ChunkStage::Notify,
+                chunks::ChunkStage::Request,
+                chunks::ChunkStage::Unload,
+                chunks::ChunkStage::Respond,
             )
                 .chain()
-                .in_set(GameSet::Chunks),
+                .in_set(DimensionStage::Stream),
         )
         .init_resource::<tick_area::TickingChunks>()
         .add_systems(
-            Tick,
+            Blocks,
             (
-                tick_area::update_tick_areas,
-                tick_area::update_ticking_chunks,
-                tick_area::apply_light_changes,
-                behavior::run_scheduled_ticks,
-                crate::actor::ticking::update_ticking,
-            )
-                .chain()
-                .in_set(GameSet::Ticks),
-        )
-        .add_systems(
-            Tick,
-            (
-                (time::advance_world_time, weather::advance_weather).chain().in_set(GameSet::World),
-                (block::handle_block_actions, block::consume_placed_items, block::wear_tools_on_break, block::update_block_breaking)
+                (tick_area::update_tick_areas, tick_area::update_ticking_chunks, tick_area::apply_light_changes)
                     .chain()
-                    .in_set(GameSet::World),
-                chunks::update_chunk_order.in_set(chunks::ChunkSet::Order),
-                chunks::request_view_chunks.in_set(chunks::ChunkSet::Request),
-                chunks::unload_distant_chunks.in_set(chunks::ChunkSet::Unload),
+                    .in_set(BlockStage::Load),
+                behavior::run_scheduled_ticks.in_set(BlockStage::Tick),
+                crate::actor::ticking::update_ticking.in_set(BlockStage::Flag),
             ),
         )
         .add_systems(
-            Tick,
+            Dimensions,
             (
+                (time::advance_world_time, weather::advance_weather, crate::vanilla::block::broadcast_block_updates)
+                    .chain()
+                    .in_set(DimensionStage::World),
+                chunks::update_chunk_order.in_set(chunks::ChunkStage::Order),
+                chunks::request_view_chunks.in_set(chunks::ChunkStage::Request),
+                chunks::unload_distant_chunks.in_set(chunks::ChunkStage::Unload),
+            ),
+        )
+        .add_systems(
+            Players,
+            (
+                block::handle_block_actions,
+                block::consume_placed_items,
+                block::wear_tools_on_break,
+                block::update_block_breaking,
                 crate::vanilla::block::resync_rejected_edits,
-                crate::vanilla::block::broadcast_block_updates,
+            )
+                .chain()
+                .in_set(PlayerStage::Edit),
+        )
+        .add_systems(
+            Finish,
+            (
                 crate::vanilla::block::translate_block_effects,
                 crate::vanilla::block::broadcast_level_events,
                 crate::vanilla::block::broadcast_level_sounds,
             )
                 .chain()
-                .in_set(TickSet::Last),
+                .in_set(FinishStage::Send),
         );
     }
 }

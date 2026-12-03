@@ -118,8 +118,9 @@ mod tests {
                 ..ServerConfig::default()
             })
             .insert_resource(ServerState::default())
-            .add_message::<PlayerInputMessage>()
-            .add_plugins(MovementPlugin);
+            .add_message::<PlayerInputMessage>();
+        crate::schedule::configure_phases(&mut app);
+        app.add_plugins(MovementPlugin);
         app
     }
 

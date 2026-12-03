@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::fire::SetOnFireMessage;
 use crate::actor::kind::ActorRegistry;
@@ -19,7 +18,7 @@ use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::fall::FallTracker;
 use crate::player::fall::on_climbable;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealtMessage, DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
+use crate::player::health::{DamageDealtMessage, DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::hunger::Hunger;
 use crate::player::movement::Locomotion;
 use crate::player::smash::SmashRules;
@@ -304,10 +303,13 @@ impl Plugin for CombatPlugin {
             .add_message::<AttackedMessage>()
             .add_message::<AfflictionMessage>()
             .add_message::<SetOnFireMessage>()
-            .add_systems(Tick, apply_afflictions.in_set(DamageSet::Resolve))
-            .add_systems(Tick, update_armor_knockback_resistance.before(DamageSet::Request))
-            .add_systems(Tick, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request))
-            .add_systems(Tick, apply_knockback.in_set(DamageSet::Done));
+            .add_systems(crate::schedule::Actors, apply_afflictions.in_set(DamageStage::Resolve))
+            .add_systems(
+                crate::schedule::Actors,
+                update_armor_knockback_resistance.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request),
+            )
+            .add_systems(crate::schedule::Actors, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, apply_knockback.in_set(DamageStage::Done));
     }
 }
 

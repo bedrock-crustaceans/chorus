@@ -90,11 +90,14 @@ fn flying_player_under_constant_corrections() {
         .insert_resource(ServerState::default())
         .insert_resource(blocks)
         .insert_resource(level)
-        .add_message::<PlayerInputMessage>()
-        .add_plugins(MovementPlugin);
-    app.edit_schedule(Tick, |schedule| {
-        schedule.set_executor(SingleThreadedExecutor::new());
-    });
+        .add_message::<PlayerInputMessage>();
+    crate::schedule::configure_phases(&mut app);
+    app.add_plugins(MovementPlugin);
+    for phase in crate::schedule::TickOrder::default().phases().to_vec() {
+        app.edit_schedule(phase, |schedule| {
+            schedule.set_executor(SingleThreadedExecutor::new());
+        });
+    }
 
     let survival = std::env::var_os("BENCH_SURVIVAL").is_some();
     let start = Vec3::new(8.5, if survival { 4.0 } else { 20.0 }, 8.5);

@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::wetness::Wetness;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -365,7 +364,10 @@ impl Plugin for ItemUsePlugin {
             .add_message::<LevelSoundMessage>()
             .add_message::<ItemCooldownStartedMessage>()
             .add_message::<InventoryChangedMessage>()
-            .add_systems(Tick, (tick_item_use, start_item_use, apply_use_actions).chain().in_set(crate::schedule::GameSet::Actors));
+            .add_systems(
+                crate::schedule::Players,
+                (tick_item_use, start_item_use, apply_use_actions).chain().in_set(crate::schedule::PlayerStage::Act),
+            );
     }
 }
 

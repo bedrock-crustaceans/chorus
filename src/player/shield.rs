@@ -1,17 +1,14 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
-use crate::actor::projectile::tick_projectiles;
 use crate::actor::query::Actor;
 use crate::actor::riding::Riding;
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::viewers::ActorSet;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundMessage};
 use crate::player::combat::{KnockbackParameters, knockback};
 use crate::player::effect::{EffectKind, Effects};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{CancelDamage, DamageRequest, DamageSet, DamageSource, Dead};
+use crate::player::health::{CancelDamage, DamageRequest, DamageSource, DamageStage, Dead};
 use crate::player::wear::{ItemWearMessage, WearTarget};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::item_registry::ItemRegistry;
@@ -516,14 +513,18 @@ impl Plugin for ShieldPlugin {
             .add_message::<BlockedReactionMessage>()
             .init_resource::<AiRng>()
             .add_systems(
-                Tick,
-                (track_swings, update_shield).chain().in_set(ActorSet::Simulate).before(tick_projectiles).before(DamageSet::Resolve),
+                crate::schedule::Actors,
+                (track_swings, update_shield)
+                    .chain()
+                    .in_set(crate::schedule::ActorStage::Tick)
+                    .before(crate::actor::projectile::ProjectileSystems)
+                    .before(DamageStage::Resolve),
             )
             .add_systems(
-                Tick,
+                crate::schedule::Actors,
                 (resolve_shield_blocks, punish_attackers, knock_blockers)
                     .chain()
-                    .in_set(DamageSet::Resolve)
+                    .in_set(DamageStage::Resolve)
                     .before(crate::vanilla::actor::broadcast_player_flags),
             );
     }

@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::projectile::{Launcher, Launching, look_direction, rotated_offset};
 use crate::entity::components::transform::Transform;
@@ -290,15 +289,10 @@ impl Plugin for CrossbowPlugin {
             .init_resource::<AiRng>()
             .add_message::<ChargeFinishedMessage>()
             .add_message::<ItemWearMessage>()
+            .add_systems(crate::schedule::Players, finish_charge.after(start_item_use).in_set(crate::schedule::PlayerStage::Act))
             .add_systems(
-                Tick,
-                (
-                    finish_charge.after(start_item_use).in_set(crate::schedule::GameSet::Actors),
-                    fire_charged
-                        .after(start_item_use)
-                        .before(crate::actor::projectile::tick_projectiles)
-                        .in_set(crate::actor::viewers::ActorSet::Simulate),
-                ),
+                crate::schedule::Actors,
+                fire_charged.before(crate::actor::projectile::ProjectileSystems).in_set(crate::schedule::ActorStage::Tick),
             );
     }
 }

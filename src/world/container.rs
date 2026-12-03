@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::item::spawn_item;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
@@ -15,7 +14,7 @@ use crate::network::BedrockProtocol;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
 use crate::server_auth::inventory::Inventory;
@@ -605,13 +604,13 @@ impl Plugin for ContainerPlugin {
         windows.register(WindowKind::Hopper, Arc::new(TypedWindow::new(ContainerType::Hopper)));
         windows.register(WindowKind::Dropper, Arc::new(TypedWindow::new(ContainerType::Dropper)));
         windows.register(WindowKind::Dispenser, Arc::new(TypedWindow::new(ContainerType::Dispenser)));
-        app.add_systems(
-            Tick,
+        app.add_systems(Blocks, unpair_broken_chests.in_set(BlockStage::Entities).before(BlockEntitySystems)).add_systems(
+            Players,
             (
-                orient_placed_containers.in_set(GameSet::World).after(crate::server_auth::block::handle_block_actions),
-                unpair_broken_chests.in_set(GameSet::Actors).before(BlockEntitySystems),
-                pair_placed_containers.in_set(GameSet::Actors).after(BlockEntitySystems).before(relay_window_updates),
-            ),
+                orient_placed_containers.after(crate::server_auth::block::handle_block_actions),
+                pair_placed_containers.after(crate::server_auth::block::handle_block_actions).before(relay_window_updates),
+            )
+                .in_set(PlayerStage::Edit),
         );
     }
 }

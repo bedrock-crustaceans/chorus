@@ -33,7 +33,7 @@ impl CommandIds {
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CommandSet {
+pub enum CommandStage {
     Request,
     Resolve,
     Apply,

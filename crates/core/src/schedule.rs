@@ -1,8 +1,9 @@
+use bevy_app::App;
 use bevy_ecs::message::{MessageRegistry, ShouldUpdateMessages};
 use bevy_ecs::resource::Resource;
-use bevy_ecs::schedule::{ScheduleLabel, SystemSet};
+use bevy_ecs::schedule::{InternedScheduleLabel, ScheduleLabel};
 use bevy_ecs::system::{In, IntoSystem, SystemId};
-use bevy_ecs::world::World;
+use bevy_ecs::world::{Mut, World};
 use std::any::TypeId;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -16,11 +17,72 @@ const OVERLOAD_WARN_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tick;
 
-#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum TickSet {
-    First,
-    Update,
-    Last,
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Receive;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Dimensions;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Blocks;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Players;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Actors;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Finish;
+
+#[derive(Resource, Debug)]
+pub struct TickOrder {
+    phases: Vec<InternedScheduleLabel>,
+}
+
+impl Default for TickOrder {
+    fn default() -> Self {
+        Self {
+            phases: vec![Receive.intern(), Dimensions.intern(), Blocks.intern(), Players.intern(), Actors.intern(), Finish.intern()],
+        }
+    }
+}
+
+impl TickOrder {
+    pub fn phases(&self) -> &[InternedScheduleLabel] {
+        &self.phases
+    }
+
+    pub fn insert_after(&mut self, after: impl ScheduleLabel, phase: impl ScheduleLabel) {
+        let after = after.intern();
+        let index = self.phases.iter().position(|existing| *existing == after).map_or(self.phases.len(), |index| index + 1);
+        self.phases.insert(index, phase.intern());
+    }
+}
+
+#[derive(Resource, Debug, Default)]
+pub struct TickTimes {
+    pub phases: Vec<(InternedScheduleLabel, Duration)>,
+}
+
+pub fn run_tick_order(world: &mut World) {
+    world.resource_scope(|world, order: Mut<TickOrder>| {
+        let mut phases = Vec::with_capacity(order.phases.len());
+        for &phase in &order.phases {
+            let started = Instant::now();
+            let _ = world.try_run_schedule(phase);
+            phases.push((phase, started.elapsed()));
+        }
+        world.resource_mut::<TickTimes>().phases = phases;
+    });
+}
+
+pub fn configure_tick(app: &mut App) {
+    app.init_resource::<TickOrder>().init_resource::<TickTimes>();
+    for phase in TickOrder::default().phases {
+        app.init_schedule(phase);
+    }
+    app.add_systems(Tick, run_tick_order);
 }
 
 #[derive(Resource, Debug)]

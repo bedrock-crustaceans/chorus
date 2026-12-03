@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::physics::{BlockCollision, MovingShapes};
 use crate::actor::query::ActorView;
 use crate::block::component::climbable_component::ClimbableComponent;
@@ -7,7 +6,7 @@ use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead};
+use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead};
 use crate::player::movement::Locomotion;
 use crate::player::{PendingTeleport, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
@@ -134,7 +133,7 @@ pub struct FallPlugin;
 
 impl Plugin for FallPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, (track_falls, tick_fall_protection).chain().in_set(DamageSet::Request));
+        app.add_systems(crate::schedule::Actors, (track_falls, tick_fall_protection).chain().in_set(DamageStage::Request));
     }
 }
 

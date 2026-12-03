@@ -18,17 +18,14 @@ pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
 
-use crate::Tick;
 use crate::actor::physics::{Collidable, MovingShapes};
-use crate::actor::viewers::ActorSet;
 use crate::core::config::ServerConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::Level;
-use crate::player::health::DamageSet;
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players, Receive, ReceiveStage};
 use crate::server::ServerState;
 use crate::server_auth::config::{MovementMode, ServerAuthConfig};
 use bevy_app::{App, Plugin};
@@ -42,7 +39,7 @@ use tracing::debug;
 const MAX_QUEUED_INPUTS: usize = 40;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MovementSet {
+pub enum MovementStage {
     Decode,
     Simulate,
     Encode,
@@ -137,22 +134,16 @@ impl Plugin for MovementPlugin {
             .add_message::<ForcedMoveMessage>()
             .add_message::<MovementKickMessage>()
             .add_message::<crate::player::wear::ItemWearMessage>()
-            .configure_sets(Tick, (MovementSet::Decode, MovementSet::Simulate, MovementSet::Encode).chain())
-            .configure_sets(Tick, MovementSet::Decode.in_set(GameSet::Input))
-            .configure_sets(Tick, (MovementSet::Simulate, MovementSet::Encode).in_set(GameSet::Actors))
-            .configure_sets(Tick, MovementSet::Simulate.before(DamageSet::Request))
+            .configure_sets(Receive, MovementStage::Decode.in_set(ReceiveStage::Decode))
+            .configure_sets(Players, (MovementStage::Simulate, MovementStage::Encode).chain().in_set(PlayerStage::Move))
             .add_observer(init_authoritative_movement)
             .add_systems(
-                Tick,
-                (
-                    ingest_input.after(MovementSet::Decode).in_set(GameSet::Input),
-                    sync::record_client_reports.after(MovementSet::Decode).in_set(GameSet::Input).run_if(movement_enabled),
-                ),
+                Receive,
+                (ingest_input, sync::record_client_reports.run_if(movement_enabled))
+                    .after(MovementStage::Decode)
+                    .in_set(ReceiveStage::Decode),
             )
-            .add_systems(
-                Tick,
-                (simulate_movement.before(ActorSet::Move), sync::detect_resyncs.after(simulate_movement).run_if(movement_enabled)).in_set(MovementSet::Simulate),
-            );
+            .add_systems(Players, (simulate_movement, sync::detect_resyncs.run_if(movement_enabled)).chain().in_set(MovementStage::Simulate));
     }
 }
 

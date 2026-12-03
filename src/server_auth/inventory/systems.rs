@@ -23,8 +23,7 @@ use bevy_ecs::system::SystemParam;
 use tracing::debug;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InventorySet {
-    Decode,
+pub enum InventoryStage {
     Handle,
     Encode,
 }

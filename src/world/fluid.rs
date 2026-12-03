@@ -1,10 +1,9 @@
-use crate::Tick;
 use crate::block::tick::{Liquid, liquid_of};
 use crate::level::BlockUpdatedMessage;
 use crate::level::generator::dimension::Dimension;
 use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{BlockStage, Blocks};
 use crate::world::behavior::{self, BlockBehaviors, NEIGHBOR_OFFSETS, NeighborContext};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
@@ -18,7 +17,7 @@ impl Plugin for FluidPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockBehaviors>()
             .add_systems(bevy_app::Startup, install_hooks)
-            .add_systems(Tick, wake_drained_fluids.in_set(GameSet::Ticks).after(behavior::run_scheduled_ticks));
+            .add_systems(Blocks, wake_drained_fluids.in_set(BlockStage::Tick).after(behavior::run_scheduled_ticks));
     }
 }
 

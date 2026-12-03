@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::physics::Physics;
 use crate::entity::components::actor_id::ActorIndex;
 use crate::entity::components::transform::Transform;
@@ -8,7 +7,7 @@ use crate::level::DimensionId;
 use crate::movement::Dimensions;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players};
 use crate::server_auth::config::ServerAuthConfig;
 use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
@@ -19,8 +18,7 @@ use glam::Vec3;
 use tracing::debug;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum InteractionSet {
-    Decode,
+pub enum InteractionStage {
     Validate,
 }
 
@@ -60,11 +58,10 @@ impl Plugin for InteractionPlugin {
         app.init_resource::<InteractionRules>()
             .add_message::<AttackRequestMessage>()
             .add_message::<PlayerAttackMessage>()
-            .configure_sets(Tick, InteractionSet::Decode.before(InteractionSet::Validate))
-            .configure_sets(Tick, (InteractionSet::Decode, InteractionSet::Validate).in_set(GameSet::Input))
+            .configure_sets(Players, InteractionStage::Validate.in_set(PlayerStage::Request))
             .add_systems(
-                Tick,
-                (validate_attacks.run_if(interaction_enabled), accept_attacks.run_if(|config: Res<ServerAuthConfig>| !config.interaction)).in_set(InteractionSet::Validate),
+                Players,
+                (validate_attacks.run_if(interaction_enabled), accept_attacks.run_if(|config: Res<ServerAuthConfig>| !config.interaction)).in_set(InteractionStage::Validate),
             );
     }
 }

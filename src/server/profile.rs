@@ -4,10 +4,10 @@ use crate::command::style::CommandStyle;
 use crate::format::{Tone, decimal, megabytes_parts, percent, thousands, usage_tone};
 use crate::level::generator::dimension::GenerationStats;
 use crate::level::level::Level;
-use crate::schedule::GameSet;
+use crate::schedule::{Receive, ReceiveStage, TickTimes};
 use crate::server::{Server, ServerState};
 use crate::utils::process::process_stats;
-use crate::{Scheduler, Tick, TickClock, TickSet};
+use crate::{Scheduler, TickClock};
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
 use chorus_core::schedule::{TICK_RATE, TaskInfo};
@@ -18,28 +18,15 @@ pub const MAX_PROFILE_SECONDS: u32 = 600;
 
 const MAX_PROFILE_SAMPLES: usize = TICK_RATE as usize * MAX_PROFILE_SECONDS as usize;
 const SLOW_PERCENTILES: [(f64, &str); 2] = [(0.95, "95th percentile"), (0.99, "99th percentile")];
-const GAME_SETS: [GameSet; 8] = [
-    GameSet::Connection,
-    GameSet::Input,
-    GameSet::World,
-    GameSet::Ticks,
-    GameSet::Actors,
-    GameSet::Chat,
-    GameSet::Chunks,
-    GameSet::Broadcast,
-];
-const PHASE_COUNT: usize = GAME_SETS.len() + 2;
-const PHASE_NAMES: [&str; PHASE_COUNT] = ["Start", "Connection", "Input", "World", "Ticks", "Actors", "Chat", "Chunks", "Broadcast", "Finish"];
-const MARK_COUNT: usize = PHASE_COUNT - 1;
 
 pub fn profile_seconds(seconds: u32) -> u32 {
     seconds.clamp(1, MAX_PROFILE_SECONDS)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct TickSample {
     pub total: Duration,
-    pub phases: [Duration; PHASE_COUNT],
+    pub phases: Vec<(String, Duration)>,
     pub gap_busy: Duration,
     pub gap_slept: Duration,
 }
@@ -73,19 +60,9 @@ impl Snapshot {
     }
 }
 
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub struct TickProfile {
-    marks: [Instant; MARK_COUNT],
     session: Option<ProfileSession>,
-}
-
-impl Default for TickProfile {
-    fn default() -> Self {
-        Self {
-            marks: [Instant::now(); MARK_COUNT],
-            session: None,
-        }
-    }
 }
 
 impl TickProfile {
@@ -105,32 +82,19 @@ impl TickProfile {
         });
     }
 
-    fn mark(index: usize) -> impl FnMut(ResMut<TickProfile>) {
-        move |mut profile| profile.marks[index] = Instant::now()
-    }
-
-    fn record(mut profile: ResMut<TickProfile>, state: Res<ServerState>, scheduler: Res<Scheduler>) {
-        let end = Instant::now();
-        let marks = profile.marks;
+    fn record(mut profile: ResMut<TickProfile>, state: Res<ServerState>, times: Res<TickTimes>, scheduler: Res<Scheduler>) {
         let Some(session) = profile
             .session
             .as_mut()
-            .filter(|session| state.tick > session.first_tick && session.samples.len() < MAX_PROFILE_SAMPLES)
+            .filter(|session| state.tick > session.first_tick + 1 && session.samples.len() < MAX_PROFILE_SAMPLES)
         else {
             return;
         };
 
-        let mut phases = [Duration::ZERO; PHASE_COUNT];
-        let mut previous = state.tick_instant;
-        for (phase, mark) in phases.iter_mut().zip(marks) {
-            *phase = mark.saturating_duration_since(previous);
-            previous = mark.max(previous);
-        }
-        phases[PHASE_COUNT - 1] = end.saturating_duration_since(previous);
-
+        let phases: Vec<(String, Duration)> = times.phases.iter().map(|(phase, duration)| (format!("{phase:?}"), *duration)).collect();
         let gap = scheduler.last_gap();
         session.samples.push(TickSample {
-            total: end.saturating_duration_since(state.tick_instant),
+            total: phases.iter().map(|(_, duration)| *duration).sum(),
             phases,
             gap_busy: gap.duration.saturating_sub(gap.slept),
             gap_slept: gap.slept,
@@ -190,8 +154,8 @@ fn write_samples(report: &mut Report, samples: &[TickSample], interval: Duration
 
     report.section("Phases", |report| {
         let average_total = average.max(Duration::from_nanos(1));
-        for (index, name) in PHASE_NAMES.iter().enumerate() {
-            let phases: Vec<Duration> = samples.iter().map(|sample| sample.phases[index]).collect();
+        for (index, (name, _)) in samples[0].phases.iter().enumerate() {
+            let phases: Vec<Duration> = samples.iter().map(|sample| sample.phases.get(index).map_or(Duration::ZERO, |(_, duration)| *duration)).collect();
             let phase_average = mean(&phases);
             let phase_max = phases.iter().copied().max().unwrap_or_default();
             report.row(
@@ -312,23 +276,20 @@ pub struct ProfilePlugin;
 impl Plugin for ProfilePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TickProfile>();
-        app.add_systems(Tick, TickProfile::mark(0).after(TickSet::First).before(GameSet::Connection).run_if(TickProfile::active));
-        for (index, set) in GAME_SETS.iter().enumerate() {
-            let mark = TickProfile::mark(index + 1).after(*set).run_if(TickProfile::active);
-            match GAME_SETS.get(index + 1) {
-                Some(next) => app.add_systems(Tick, mark.before(*next)),
-                None => app.add_systems(Tick, mark.before(TickSet::Last)),
-            };
-        }
-        app.add_systems(Tick, TickProfile::record.in_set(TickSet::Last).after(Server::end_tick).run_if(TickProfile::active));
-        app.add_systems(Tick, finish_session.run_if(TickProfile::due).in_set(TickSet::Last).after(TickProfile::record));
+        app.add_systems(
+            Receive,
+            (TickProfile::record.run_if(TickProfile::active), finish_session.run_if(TickProfile::due))
+                .chain()
+                .in_set(ReceiveStage::Start)
+                .after(Server::start_tick),
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy_ecs::schedule::Schedule;
+    use crate::schedule::{Dimensions, Tick, configure_phases};
 
     impl Snapshot {
         fn empty() -> Self {
@@ -345,7 +306,7 @@ mod tests {
     fn sample(total_ms: u64) -> TickSample {
         TickSample {
             total: Duration::from_millis(total_ms),
-            phases: [Duration::from_millis(total_ms) / PHASE_COUNT as u32; PHASE_COUNT],
+            phases: vec![("Receive".into(), Duration::from_millis(total_ms))],
             gap_busy: Duration::from_millis(1),
             gap_slept: Duration::from_millis(10),
         }
@@ -353,36 +314,21 @@ mod tests {
 
     fn profiling_app() -> App {
         let mut app = App::new();
-        app.add_schedule(Schedule::new(Tick));
-        app.configure_sets(Tick, (TickSet::First, TickSet::Update, TickSet::Last).chain());
-        app.configure_sets(
-            Tick,
-            (
-                GameSet::Connection,
-                GameSet::Input,
-                GameSet::World,
-                GameSet::Ticks,
-                GameSet::Actors,
-                GameSet::Chat,
-                GameSet::Chunks,
-                GameSet::Broadcast,
-            )
-                .chain()
-                .in_set(TickSet::Update),
-        );
+        configure_phases(&mut app);
         app.insert_resource(ServerState::new())
             .init_resource::<Scheduler>()
             .init_resource::<TickClock>()
             .add_plugins(ProfilePlugin);
         app.add_systems(
-            Tick,
+            Receive,
             (|mut state: ResMut<ServerState>| {
                 state.tick += 1;
                 state.tick_instant = Instant::now();
             })
-            .in_set(TickSet::First),
+            .in_set(ReceiveStage::Start)
+            .before(TickProfile::record),
         );
-        app.add_systems(Tick, (|| std::thread::sleep(Duration::from_millis(5))).in_set(GameSet::World));
+        app.add_systems(Dimensions, || std::thread::sleep(Duration::from_millis(5)));
         app
     }
 
@@ -414,13 +360,14 @@ mod tests {
         app.world_mut().resource_mut::<TickProfile>().start(Entity::PLACEHOLDER, 60, Snapshot::empty(), 0);
 
         app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Tick);
 
         let session = app.world().resource::<TickProfile>().session.as_ref().unwrap();
         assert_eq!(session.samples.len(), 1);
-        let sample = session.samples[0];
-        let world_phase = sample.phases[PHASE_NAMES.iter().position(|name| *name == "World").unwrap()];
-        assert!(world_phase >= Duration::from_millis(5), "{world_phase:?}");
-        assert_eq!(sample.phases.iter().sum::<Duration>(), sample.total);
+        let sample = &session.samples[0];
+        let (_, dimensions) = sample.phases.iter().find(|(name, _)| name == "Dimensions").unwrap();
+        assert!(*dimensions >= Duration::from_millis(5), "{dimensions:?}");
+        assert_eq!(sample.phases.iter().map(|(_, duration)| *duration).sum::<Duration>(), sample.total);
     }
 
     #[test]
@@ -428,6 +375,7 @@ mod tests {
         let mut app = profiling_app();
         app.world_mut().resource_mut::<TickProfile>().start(Entity::PLACEHOLDER, 60, Snapshot::empty(), 1);
 
+        app.world_mut().run_schedule(Tick);
         app.world_mut().run_schedule(Tick);
 
         assert!(app.world().resource::<TickProfile>().session.as_ref().unwrap().samples.is_empty());

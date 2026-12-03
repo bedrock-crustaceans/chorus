@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::block::component::bucket_component::BucketComponent;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
@@ -13,7 +12,7 @@ use crate::player::health::Dead;
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players};
 use crate::server_auth::block::is_replaceable;
 use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockPlaceMessage, placement_free, resync_block};
 use crate::server_auth::interaction::InteractionRules;
@@ -380,10 +379,10 @@ impl Plugin for BucketPlugin {
             .add_message::<ItemUseMessage>()
             .add_systems(bevy_app::Startup, Buckets::init.after(BlockRegistry::init).after(ItemRegistry::init))
             .add_systems(
-                Tick,
+                Players,
                 (request_bucket_use, apply_bucket_requests)
                     .chain()
-                    .in_set(GameSet::World)
+                    .in_set(PlayerStage::Edit)
                     .after(crate::server_auth::block::consume_placed_items),
             );
     }

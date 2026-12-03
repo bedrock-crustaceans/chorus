@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::orb::ExperienceOrb;
@@ -19,21 +18,20 @@ use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::DamageSet;
+use crate::player::health::DamageStage;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
 use crate::player::wear::{ItemWearMessage, WearTarget};
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{ActorStage, Actors, PlayerStage, Players};
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
-use crate::world::block_entity::BlockEntitySystems;
 use crate::world::interaction::BlockUseMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component as EcsComponent, Entity, Has, Query, Res, ResMut, With, World};
-use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
+use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashSet;
@@ -54,9 +52,6 @@ pub struct Ignition {
     pub explosive: ExplosiveComponent,
 }
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct TntSystems;
-
 pub struct TntPlugin;
 
 impl Plugin for TntPlugin {
@@ -67,15 +62,8 @@ impl Plugin for TntPlugin {
             .add_message::<BlockUpdatedMessage>()
             .add_message::<LevelSoundMessage>()
             .add_message::<ItemWearMessage>()
-            .add_systems(
-                Tick,
-                (light_with_items, light_ignitions, burn_fuses)
-                    .chain()
-                    .in_set(TntSystems)
-                    .in_set(GameSet::Actors)
-                    .after(BlockEntitySystems),
-            )
-            .add_systems(Tick, explode.in_set(DamageSet::Request).after(burn_fuses));
+            .add_systems(Players, (light_with_items, light_ignitions).chain().in_set(PlayerStage::Act))
+            .add_systems(Actors, (burn_fuses.in_set(ActorStage::Tick), explode.in_set(DamageStage::Request)).chain());
     }
 }
 

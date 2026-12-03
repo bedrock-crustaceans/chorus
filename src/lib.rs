@@ -1,6 +1,5 @@
 use crate::core::config::{AppConfigExt, ConfigPlugin, LevelConfig, LogConfig, NetworkConfig, PackConfig, PermissionConfig, RedstoneConfig, ServerConfig};
 use bevy_app::{App, AppExit, Plugin, PluginsState, PreStartup, RunFixedMainLoop, TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy};
-use bevy_ecs::schedule::{IntoScheduleConfigs, Schedule};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
@@ -280,26 +279,6 @@ impl ChorusPlugin {
     }
 }
 
-pub(crate) fn configure_tick_schedule(app: &mut App) {
-    app.add_schedule(Schedule::new(Tick));
-    app.configure_sets(Tick, (TickSet::First, TickSet::Update, TickSet::Last).chain());
-    app.configure_sets(
-        Tick,
-        (
-            schedule::GameSet::Connection,
-            schedule::GameSet::Input,
-            schedule::GameSet::World,
-            schedule::GameSet::Ticks,
-            schedule::GameSet::Actors,
-            schedule::GameSet::Chat,
-            schedule::GameSet::Chunks,
-            schedule::GameSet::Broadcast,
-        )
-            .chain()
-            .in_set(TickSet::Update),
-    );
-}
-
 impl Plugin for ChorusPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(ConfigPlugin { config: self.config.clone() })
@@ -320,7 +299,7 @@ impl Plugin for ChorusPlugin {
             app.insert_resource(Embedded);
         }
 
-        configure_tick_schedule(app);
+        schedule::configure_phases(app);
 
         app.init_resource::<TickClock>().init_resource::<Scheduler>().add_systems(RunFixedMainLoop, run_fixed_tick);
 
@@ -378,5 +357,44 @@ impl Chorus {
         let mut app = App::new();
         app.add_plugins(ChorusPlugin::headless()).set_runner(LoopRunner::run);
         app
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::core::config::Config;
+    use bevy_ecs::schedule::Schedules;
+
+    #[test]
+    fn every_system_of_the_server_initialises_without_a_param_conflict() {
+        let mut app = App::new();
+        app.add_plugins(ChorusPlugin::headless().with_config(Config::default()));
+        app.finish();
+        app.cleanup();
+        let labels: Vec<_> = app.world().resource::<Schedules>().iter().map(|(_, schedule)| schedule.label()).collect();
+        assert!(!labels.is_empty());
+        for label in labels {
+            app.world_mut().schedule_scope(label, |world, schedule| {
+                schedule.initialize(world).unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn the_tick_runs_the_phases_in_vanilla_order_with_circuits_after_actors() {
+        use bevy_ecs::schedule::ScheduleLabel;
+        let mut app = App::new();
+        app.add_plugins(ChorusPlugin::headless().with_config(Config::default()));
+        let expected = [
+            schedule::Receive.intern(),
+            schedule::Dimensions.intern(),
+            schedule::Blocks.intern(),
+            schedule::Players.intern(),
+            schedule::Actors.intern(),
+            redstone::plugin::Circuits.intern(),
+            schedule::Finish.intern(),
+        ];
+        assert_eq!(app.world().resource::<TickOrder>().phases(), expected);
     }
 }

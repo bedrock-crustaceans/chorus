@@ -1,16 +1,15 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
+use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, Level, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
+use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage, ItemUseOnBlockMessage};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
@@ -414,8 +413,11 @@ impl Plugin for FireworkPlugin {
             .add_message::<ItemUseOnBlockMessage>()
             .add_message::<LevelSoundMessage>()
             .add_message::<InventoryChangedMessage>()
-            .add_systems(Tick, (use_rockets, tick_rockets).chain().in_set(ActorSet::Simulate).before(update_viewers))
-            .add_systems(Tick, burst_rockets.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request).after(tick_rockets));
+            .add_systems(crate::schedule::Actors, (use_rockets, tick_rockets).chain().in_set(crate::schedule::ActorStage::Tick))
+            .add_systems(
+                crate::schedule::Actors,
+                burst_rockets.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request).after(tick_rockets),
+            );
     }
 }
 

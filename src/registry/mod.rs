@@ -6,10 +6,11 @@ use crate::level::level::{LightTask, PollGenerationTask, ReleaseGenerationTask};
 use crate::level::world_state::WorldState;
 use crate::registry::block_registry::BlockRegistry;
 use crate::resource::ResourcePacks;
+use crate::schedule::FinishStage;
 use bevy_app::{App, Plugin, Startup, Update};
 use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::prelude::{Commands, IntoScheduleConfigs, Local, Res, ResMut, SystemSet, World};
-use chorus_core::schedule::{Priority, Scheduler, Tick, TickSet};
+use chorus_core::schedule::{Finish, Priority, Scheduler};
 use chorus_level::generator::dimension::Dimension;
 use chorus_level::storage::UNSET_SPAWN_Y;
 use chorus_worldgen::OverworldSettings;
@@ -65,7 +66,7 @@ impl Plugin for Registry {
         )
         .configure_sets(Startup, (LevelStartup::Open, LevelStartup::Dimensions, LevelStartup::Defaults).chain().after(BlockRegistry::init))
         .add_systems(Update, Level::queue_poll_generation)
-        .add_systems(Tick, (sync_world_state, autosave, compact_level).chain().in_set(TickSet::Last));
+        .add_systems(Finish, (sync_world_state, autosave, compact_level).chain().in_set(FinishStage::End));
     }
 }
 

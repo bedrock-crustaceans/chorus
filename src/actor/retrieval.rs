@@ -1,9 +1,8 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::item::spawn_item_at;
-use crate::actor::projectile::{Projectile, Projectiles, body_box, rotation_for_velocity, tick_projectiles};
+use crate::actor::projectile::{Projectile, ProjectileSystems, Projectiles, body_box, rotation_for_velocity};
 use crate::actor::query::ActorView;
-use crate::actor::viewers::{ActorSet, Despawn, update_viewers};
+use crate::actor::viewers::Despawn;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::ItemTakenMessage;
@@ -184,10 +183,8 @@ impl Plugin for RetrievalPlugin {
             .add_message::<LevelSoundMessage>()
             .add_message::<InventoryChangedMessage>()
             .add_systems(
-                Tick,
-                (return_to_owner.before(tick_projectiles), pick_up_retrievables.after(tick_projectiles))
-                    .in_set(ActorSet::Simulate)
-                    .before(update_viewers),
+                crate::schedule::Actors,
+                (return_to_owner.before(ProjectileSystems), pick_up_retrievables.after(ProjectileSystems)).in_set(crate::schedule::ActorStage::Tick),
             );
     }
 }

@@ -44,7 +44,7 @@ impl ChatIds {
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ChatSet {
+pub enum ChatStage {
     Request,
     Resolve,
     Apply,
@@ -172,10 +172,12 @@ impl bevy_app::Plugin for ChatPlugin {
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.init_resource::<ConnectionAnnouncements>()
             .configure_sets(
-                crate::Tick,
-                (ChatSet::Request, ChatSet::Resolve, ChatSet::Apply, ChatSet::Done).chain().in_set(crate::schedule::GameSet::Chat),
+                crate::schedule::Players,
+                (ChatStage::Request, ChatStage::Resolve, ChatStage::Apply, ChatStage::Done)
+                    .chain()
+                    .in_set(crate::schedule::PlayerStage::Request),
             )
-            .add_systems(crate::Tick, (apply_chat.in_set(ChatSet::Apply), announce_join_quit.in_set(ChatSet::Done)));
+            .add_systems(crate::schedule::Players, (apply_chat.in_set(ChatStage::Apply), announce_join_quit.in_set(ChatStage::Done)));
     }
 }
 

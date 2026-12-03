@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::block::component::crafting_table_component::CraftingTableComponent;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -9,9 +8,10 @@ use crate::player::chunk_view::ChunkView;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::schedule::Players;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
-use crate::world::window::{CraftingGridChangedMessage, WindowForceClosedMessage, WindowSet, WindowTarget};
+use crate::world::window::{CraftingGridChangedMessage, WindowForceClosedMessage, WindowStage, WindowTarget};
 use crate::world::window::{OpenWindow, within_reach};
 use bedrock::protocol::v662::enums::ContainerID;
 use bevy_app::{App, Plugin};
@@ -162,6 +162,6 @@ impl Plugin for WorkbenchPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<OpenWorkbenchRequest>()
             .add_message::<WorkbenchOpenedMessage>()
-            .add_systems(Tick, (close_unreachable_workbenches, open_workbenches).chain().in_set(WindowSet::Update));
+            .add_systems(Players, (close_unreachable_workbenches, open_workbenches).chain().in_set(WindowStage::Update));
     }
 }

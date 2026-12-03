@@ -9,7 +9,7 @@ pub use container::{ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory,
 pub use messages::{InventoryChangedMessage, InventoryMessage};
 pub use pick::picked_item;
 pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequestMessage, InventoryResultMessage, RequestTag};
-pub use systems::InventorySet;
+pub use systems::InventoryStage;
 
 pub struct InventoryPlugin;
 
@@ -19,9 +19,9 @@ impl bevy_app::Plugin for InventoryPlugin {
         app.add_message::<InventoryRequestMessage>()
             .add_message::<InventoryResultMessage>()
             .configure_sets(
-                crate::Tick,
-                (InventorySet::Decode, InventorySet::Handle, InventorySet::Encode).chain().in_set(crate::schedule::GameSet::Input),
+                crate::schedule::Players,
+                (InventoryStage::Handle, InventoryStage::Encode).chain().in_set(crate::schedule::PlayerStage::Request),
             )
-            .add_systems(crate::Tick, systems::handle_inventory_requests.in_set(InventorySet::Handle));
+            .add_systems(crate::schedule::Players, systems::handle_inventory_requests.in_set(InventoryStage::Handle));
     }
 }

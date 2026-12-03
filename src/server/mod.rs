@@ -1,8 +1,9 @@
+use crate::TickClock;
 use crate::core::config::NetworkConfig;
 use crate::network::network::Network;
 use crate::registry::Registry;
+use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
 use crate::utils::rolling_avg::RollingAvg;
-use crate::{Tick, TickClock, TickSet};
 use bevy_app::{App, Plugin, PostStartup};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, Resource};
 use bevy_ecs::system::ResMut;
@@ -128,9 +129,8 @@ impl Plugin for Server {
                 mspt_avg: RollingAvg::new(20),
             })
             .add_systems(PostStartup, (Server::start, Server::restart_clock).chain())
-            .add_systems(Tick, Server::start_tick.in_set(TickSet::First))
-            .add_systems(Tick, pregen::Pregen::run.in_set(TickSet::First).after(Server::start_tick))
-            .add_systems(Tick, Server::end_tick.in_set(TickSet::Last))
+            .add_systems(Receive, (Server::start_tick, pregen::Pregen::run).chain().in_set(ReceiveStage::Start))
+            .add_systems(Finish, Server::end_tick.in_set(FinishStage::End))
             .add_plugins(Registry)
             .add_plugins(profile::ProfilePlugin)
             .add_plugins(crate::debug::DebugPlugin)

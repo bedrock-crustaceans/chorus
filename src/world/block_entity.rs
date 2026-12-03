@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::item::spawn_item;
 use crate::actor::orb::spawn_orbs;
 use crate::block::component::block_entity_component::BlockEntityComponent;
@@ -10,7 +9,7 @@ use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{BlockStage, Blocks};
 use crate::server::ServerState;
 use crate::server_auth::block::BlockBreakMessage;
 use crate::server_auth::inventory::Inventory;
@@ -531,12 +530,10 @@ impl Plugin for BlockEntityPlugin {
         app.init_resource::<ActiveBlockEntities>()
             .init_resource::<BlockEntityBehaviors>()
             .add_message::<BlockEntityUpdated>()
+            .configure_sets(Blocks, BlockEntitySystems.in_set(BlockStage::Entities))
             .add_systems(
-                Tick,
-                (drop_broken_block_entities, track_loaded_block_entities, tick_block_entities)
-                    .chain()
-                    .in_set(BlockEntitySystems)
-                    .in_set(GameSet::Actors),
+                Blocks,
+                (drop_broken_block_entities, track_loaded_block_entities, tick_block_entities).chain().in_set(BlockEntitySystems),
             );
     }
 }

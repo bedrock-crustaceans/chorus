@@ -6,20 +6,8 @@ use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, SystemSet, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, With, Without};
 use std::collections::HashSet;
-
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ActorSet {
-    Load,
-    Join,
-    Simulate,
-    Show,
-    Notify,
-    Move,
-    Despawn,
-    Remove,
-}
 
 #[derive(Component, Default, Debug)]
 pub struct Viewers(pub HashSet<Entity>);

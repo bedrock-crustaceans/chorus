@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::item::spawn_item;
 use crate::block::component::redstone_component::{RedstoneComponent, RedstoneDevice};
 use crate::item::item_entity::ItemEntity;
@@ -10,11 +9,10 @@ use crate::level::level::Level;
 use crate::player::gamemode::Gamemode;
 use crate::redstone::inventory::ContainerChangedMessage;
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players};
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::world::block_entity::BlockEntitySystems;
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
 use bevy_app::{App, Plugin};
@@ -37,7 +35,7 @@ impl Plugin for JukeboxPlugin {
             .add_message::<ContainerChangedMessage>()
             .add_message::<BlockEntityChangedMessage>()
             .add_message::<BlockUpdatedMessage>()
-            .add_systems(Tick, use_jukebox.in_set(GameSet::Actors).after(BlockEntitySystems));
+            .add_systems(Players, use_jukebox.in_set(PlayerStage::Act));
     }
 }
 

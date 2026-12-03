@@ -1,6 +1,5 @@
-use crate::Tick;
 use crate::level::{BlockUpdatedMessage, Level};
-use crate::schedule::GameSet;
+use crate::schedule::{PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::ResMut;
@@ -137,7 +136,7 @@ impl Plugin for StructurePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<PasteStructureMessage>()
             .add_message::<BlockUpdatedMessage>()
-            .add_systems(Tick, paste_requested_structures.in_set(GameSet::World));
+            .add_systems(Players, paste_requested_structures.in_set(PlayerStage::Edit));
     }
 }
 

@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::item::spawn_item_at;
 use crate::actor::kind::ActorRegistry;
@@ -11,7 +10,7 @@ use crate::actor::projectile::{
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::{ActorSet, ActorSwingMessage, Despawn, Viewers, update_viewers};
+use crate::actor::viewers::{ActorSwingMessage, Despawn, Viewers};
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
@@ -932,12 +931,11 @@ impl Plugin for FishingPlugin {
             .add_message::<LevelSoundMessage>()
             .add_message::<ActorSwingMessage>()
             .add_systems(
-                Tick,
+                crate::schedule::Actors,
                 (use_rod, tick_hooks, retrieve_hooks, clear_owner_links)
                     .chain()
-                    .after(crate::actor::projectile::tick_projectiles)
-                    .in_set(ActorSet::Simulate)
-                    .before(update_viewers),
+                    .after(crate::actor::projectile::ProjectileSystems)
+                    .in_set(crate::schedule::ActorStage::Tick),
             );
     }
 }

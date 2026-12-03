@@ -1,8 +1,6 @@
-use crate::Tick;
 use crate::actor::projectile::{Projectiles, SoundName, look_direction};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
-use crate::actor::viewers::ActorSet;
 use crate::actor::wetness::Climate;
 use crate::level::{DimensionId, LevelSoundMessage};
 use crate::player::fall::FallTracker;
@@ -222,10 +220,13 @@ pub struct RiptidePlugin;
 
 impl Plugin for RiptidePlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<PlayerAttackMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ItemUseMessage>()
-            .add_systems(Tick, (start_spin, tick_spin).chain().in_set(ActorSet::Simulate));
+        app.add_message::<PlayerAttackMessage>().add_message::<LevelSoundMessage>().add_message::<ItemUseMessage>().add_systems(
+            crate::schedule::Players,
+            (start_spin, tick_spin)
+                .chain()
+                .in_set(crate::schedule::PlayerStage::Move)
+                .before(crate::server_auth::movement::MovementStage::Simulate),
+        );
     }
 }
 

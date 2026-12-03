@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use bevy_nethernet::prelude::*;
 use chorus_core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfig, ServerConfig};
-use chorus_core::schedule::{Tick, TickSet};
+use chorus_core::schedule::Finish;
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
@@ -68,7 +68,7 @@ impl Plugin for NetherNetPlugin {
             .add_systems(Startup, bind)
             .add_systems(PreUpdate, (accept, receive).chain().after(NetherServerSet).after(NetherHttpServerSet))
             .add_systems(PostUpdate, send.after(NetworkSet::Flush))
-            .add_systems(Tick, renew_identity.in_set(TickSet::Last));
+            .add_systems(Finish, renew_identity);
     }
 }
 

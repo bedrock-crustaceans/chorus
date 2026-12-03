@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -13,8 +12,8 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
-use crate::server_auth::inventory::{EnderChest, Inventory, InventoryChangedMessage, InventoryMessage, InventorySet, PlayerInventory};
+use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
+use crate::server_auth::inventory::{EnderChest, Inventory, InventoryChangedMessage, InventoryMessage, InventoryStage, PlayerInventory};
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityEnv, BlockEntityKey, BlockEntityState, BlockEntitySystems, BlockEntityUpdated, group_by_key};
 use crate::world::workbench::{OpenWorkbench, settle_grid};
 use bedrock::protocol::v662::enums::ContainerID;
@@ -270,7 +269,7 @@ pub struct CraftingGridChangedMessage {
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WindowSet {
+pub enum WindowStage {
     Review,
     Update,
     Notify,
@@ -632,18 +631,15 @@ impl Plugin for WindowPlugin {
             .add_message::<WindowRefreshMessage>()
             .add_message::<WindowCloseRequested>()
             .add_message::<CraftingGridChangedMessage>()
-            .configure_sets(Tick, (WindowSet::Review, WindowSet::Update, WindowSet::Notify).chain().in_set(GameSet::Actors))
+            .configure_sets(Players, (WindowStage::Review, WindowStage::Update, WindowStage::Notify).chain().in_set(PlayerStage::Act))
+            .add_systems(Blocks, pin_open_windows.before(BlockEntitySystems).in_set(BlockStage::Entities))
             .add_systems(
-                Tick,
-                (
-                    pin_open_windows.before(BlockEntitySystems).in_set(GameSet::Actors),
-                    (relay_window_updates, close_leaving_windows, close_unreachable_windows, open_windows, settle_closed_windows)
-                        .chain()
-                        .after(BlockEntitySystems)
-                        .in_set(WindowSet::Update),
-                ),
+                Players,
+                (relay_window_updates, close_leaving_windows, close_unreachable_windows, open_windows, settle_closed_windows)
+                    .chain()
+                    .in_set(WindowStage::Update),
             )
-            .add_systems(Tick, handle_window_close_requests.after(InventorySet::Decode).before(InventorySet::Handle).in_set(GameSet::Input));
+            .add_systems(Players, handle_window_close_requests.before(InventoryStage::Handle).in_set(PlayerStage::Request));
     }
 }
 

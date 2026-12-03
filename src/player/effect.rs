@@ -1,8 +1,7 @@
-use crate::Tick;
 use crate::level::player_data::StoredEffect;
 use crate::movement::MovementEffects;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
+use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health, HealthChangedMessage};
 use crate::player::hunger::Hunger;
 
 use crate::actor::ticking::Ticking;
@@ -572,10 +571,10 @@ pub struct EffectPlugin;
 impl Plugin for EffectPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
-            Tick,
+            crate::schedule::Actors,
             (
-                (apply_instant_effects, tick_effects, apply_health_effects).chain().in_set(DamageSet::Request),
-                clear_on_death.in_set(DamageSet::Done),
+                (apply_instant_effects, tick_effects, apply_health_effects).chain().in_set(DamageStage::Request),
+                clear_on_death.in_set(DamageStage::Done),
             ),
         );
     }

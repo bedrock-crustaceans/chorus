@@ -32,8 +32,7 @@ pub type ChunkBuilder = fn(Arc<Chunk>) -> SharedPayload;
 pub type ChunkKey = (i32, i32, i32);
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ChunkSet {
-    Decode,
+pub enum ChunkStage {
     Order,
     Notify,
     Request,

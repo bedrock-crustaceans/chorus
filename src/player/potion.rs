@@ -1,8 +1,7 @@
-use crate::Tick;
-use crate::actor::projectile::{ProjectileHitMessage, ProjectileTarget, tick_projectiles};
+use crate::actor::projectile::{ProjectileHitMessage, ProjectileTarget};
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
+use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -10,7 +9,7 @@ use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
 use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageSet, Dead};
+use crate::player::health::{DamageStage, Dead};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -450,10 +449,12 @@ impl Plugin for PotionPlugin {
             .add_message::<ItemUseMessage>()
             .add_message::<CloudRadiusChangedMessage>()
             .add_message::<InventoryChangedMessage>()
-            .add_systems(Tick, (start_drinking, tick_drinking).chain().in_set(DamageSet::Request))
+            .add_systems(crate::schedule::Actors, (start_drinking, tick_drinking).chain().in_set(DamageStage::Request))
             .add_systems(
-                Tick,
-                (shatter_potions.after(tick_projectiles), tick_potion_clouds).chain().in_set(ActorSet::Simulate).before(update_viewers),
+                crate::schedule::Actors,
+                (shatter_potions.after(crate::actor::projectile::ProjectileSystems), tick_potion_clouds)
+                    .chain()
+                    .in_set(crate::schedule::ActorStage::Tick),
             );
     }
 }

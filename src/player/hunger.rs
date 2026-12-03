@@ -1,9 +1,8 @@
-use crate::Tick;
 use crate::level::world_state::{Difficulty, WorldState};
 use crate::network::handler::play::PlayerInputMessage;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health, HealthChangedMessage};
+use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health, HealthChangedMessage};
 use crate::player::movement::Locomotion;
 use crate::server_auth::block::BlockBreakMessage;
 use bevy_app::{App, Plugin};
@@ -195,10 +194,10 @@ pub struct HungerPlugin;
 impl Plugin for HungerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
-            Tick,
+            crate::schedule::Actors,
             ((reset_on_respawn, (exert_from_activity, tick_hunger).run_if(crate::GameFeatures::hunger))
                 .chain()
-                .in_set(DamageSet::Request),),
+                .in_set(DamageStage::Request),),
         );
     }
 }

@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::block::state::block_state::BlockState;
 use crate::entity::components::transform::Transform;
 use crate::level::{BlockUpdatedMessage, DimensionId, Level, LevelEventMessage, LevelSoundMessage};
@@ -302,7 +301,10 @@ impl Plugin for BrushPlugin {
             .add_message::<LevelEventMessage>()
             .add_message::<BlockUpdatedMessage>()
             .add_message::<ItemWearMessage>()
-            .add_systems(Tick, (brush_blocks, decay_brushed_blocks, forget_replaced_blocks).chain().in_set(crate::schedule::GameSet::Actors));
+            .add_systems(
+                crate::schedule::Players,
+                (brush_blocks, decay_brushed_blocks, forget_replaced_blocks).chain().in_set(crate::schedule::PlayerStage::Act),
+            );
     }
 }
 

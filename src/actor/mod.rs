@@ -1,8 +1,6 @@
-use crate::Tick;
-use crate::actor::viewers::ActorSet;
 use crate::entity::components::actor_id::ActorIndex;
-use crate::player::health::DamageSet;
-use crate::schedule::GameSet;
+use crate::player::health::DamageStage;
+use crate::schedule::{ActorStage, Actors, BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage};
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
@@ -64,36 +62,21 @@ impl Plugin for ActorPlugin {
             .add_message::<fire::SetOnFireMessage>()
             .add_message::<orb::ExperienceOrbChangedMessage>()
             .add_message::<orb::ExperienceCollectedMessage>()
-            .configure_sets(Tick, DamageSet::Request.before(ActorSet::Notify))
-            .configure_sets(
-                Tick,
-                (
-                    ActorSet::Load,
-                    ActorSet::Join,
-                    ActorSet::Simulate,
-                    ActorSet::Show,
-                    ActorSet::Notify,
-                    ActorSet::Move,
-                    ActorSet::Despawn,
-                    ActorSet::Remove,
-                )
+            .add_systems(
+                Dimensions,
+                (viewers::update_viewers, player::track_joined_players, kind::sync_summon_enum)
                     .chain()
-                    .in_set(GameSet::Actors),
+                    .in_set(DimensionStage::Replicate),
             )
             .add_systems(
-                Tick,
+                Blocks,
                 (
-                    storage::chunk_actor_systems(),
-                    player::track_joined_players,
-                    item::drop_inventory_on_death,
-                    orb::lose_experience_on_death,
-                    crate::player::persistence::save_quitting_players,
-                )
-                    .chain()
-                    .in_set(ActorSet::Load),
+                    storage::chunk_actor_systems().in_set(BlockStage::Load).after(crate::world::tick_area::update_ticking_chunks),
+                    (spawning::spawn_hostiles, spawning::spawn_passives).run_if(crate::GameFeatures::mob_spawning).in_set(BlockStage::Spawn),
+                ),
             )
             .add_systems(
-                Tick,
+                Actors,
                 (
                     (
                         item::spawn_block_drops,
@@ -107,28 +90,24 @@ impl Plugin for ActorPlugin {
                     (orb::tick_orbs, orb::attract_orbs).chain(),
                     (crowding::push_crowds, locomotion::move_mobs, ai::run_brains, locomotion::control_mobs)
                         .chain()
-                        .before(DamageSet::Request),
+                        .before(DamageStage::Request),
                     physics::apply_physics,
                     item::merge_item_entities,
                     item::handle_item_pickup,
                     (orb::merge_orbs, orb::handle_orb_pickup).chain(),
-                    (
-                        (spawning::spawn_hostiles, spawning::spawn_passives).run_if(crate::GameFeatures::mob_spawning),
-                        spawning::despawn_distant_hostiles,
-                        viewers::update_viewers,
-                    )
-                        .chain(),
+                    spawning::despawn_distant_hostiles,
                 )
                     .chain()
-                    .in_set(ActorSet::Simulate),
+                    .in_set(ActorStage::Tick),
             )
-            .add_systems(Tick, (fire::ignite, fire::tick_burning, fire::sync_player_fire).chain().in_set(DamageSet::Resolve))
-            .add_systems(Tick, kind::sync_summon_enum.in_set(ActorSet::Show))
-            .add_systems(Tick, player::sync_using_item.in_set(ActorSet::Notify).before(crate::vanilla::actor::broadcast_player_flags))
-            .add_systems(Tick, viewers::despawn_actors.in_set(ActorSet::Despawn))
+            .add_systems(Actors, (item::drop_inventory_on_death, orb::lose_experience_on_death).chain().in_set(DamageStage::Done))
+            .add_systems(Actors, (fire::ignite, fire::tick_burning, fire::sync_player_fire).chain().in_set(DamageStage::Resolve))
             .add_systems(
-                Tick,
-                (hostile::resolve_mob_attacks.run_if(crate::GameFeatures::combat), spawning::burn_in_daylight).in_set(DamageSet::Request),
-            );
+                Actors,
+                (hostile::resolve_mob_attacks.run_if(crate::GameFeatures::combat), spawning::burn_in_daylight).in_set(DamageStage::Request),
+            )
+            .add_systems(Actors, player::sync_using_item.in_set(ActorStage::Sync).before(crate::vanilla::actor::broadcast_player_flags))
+            .add_systems(Actors, viewers::despawn_actors.in_set(ActorStage::Remove))
+            .add_systems(Finish, crate::player::persistence::save_quitting_players.in_set(FinishStage::Cleanup));
     }
 }

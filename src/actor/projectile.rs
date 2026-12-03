@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::BobberDefinition;
@@ -6,7 +5,7 @@ use crate::actor::physics::BlockCollision;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
+use crate::actor::viewers::{Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
@@ -19,7 +18,7 @@ use crate::level::{LevelEventMessage, LevelSoundMessage};
 use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
+use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::player::riptide::Riptide;
 use crate::player::shield::{Shield, ShieldRules};
@@ -32,7 +31,7 @@ use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
-use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec2, Vec3};
 use serde::Deserialize;
@@ -887,6 +886,9 @@ pub fn burst_on_hit(
     }
 }
 
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ProjectileSystems;
+
 pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
@@ -898,9 +900,10 @@ impl Plugin for ProjectilePlugin {
             .add_message::<ProjectileHitMessage>()
             .add_message::<ProjectileLaunchedMessage>()
             .add_message::<InventoryChangedMessage>()
-            .add_systems(Tick, (launch_projectiles, tick_projectiles).chain().in_set(ActorSet::Simulate).before(update_viewers))
-            .add_systems(Tick, damage_on_hit.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request).after(tick_projectiles))
-            .add_systems(Tick, burst_on_hit.after(tick_projectiles).in_set(ActorSet::Simulate).before(update_viewers));
+            .configure_sets(crate::schedule::Actors, ProjectileSystems.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
+            .add_systems(crate::schedule::Actors, damage_on_hit.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick));
     }
 }
 

@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::locomotion::MobMovement;
 use crate::actor::query::Actor;
 use crate::actor::storage::ActorIdentifier;
@@ -8,7 +7,7 @@ use crate::level::level::Level;
 use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
 use crate::player::fall::{FallProtection, FallTracker};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealtMessage, DamageSet, DamageSource, Dead, Health};
+use crate::player::health::{DamageDealtMessage, DamageSource, DamageStage, Dead, Health};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::inventory::PlayerInventory;
@@ -210,7 +209,7 @@ impl Plugin for SmashPlugin {
         app.init_resource::<SmashRules>()
             .add_message::<LevelSoundMessage>()
             .add_message::<LevelEventMessage>()
-            .add_systems(Tick, smash_effects.in_set(DamageSet::Done));
+            .add_systems(crate::schedule::Actors, smash_effects.in_set(DamageStage::Done));
     }
 }
 

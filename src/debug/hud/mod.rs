@@ -9,13 +9,13 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
-use crate::schedule::GameSet;
+use crate::schedule::{Finish, FinishStage};
 use crate::server::{ServerMetrics, ServerState};
 use crate::utils::process::process_stats;
 use crate::world::chunks::ChunkPipeline;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
-use chorus_core::schedule::{TICK_RATE, Tick};
+use chorus_core::schedule::TICK_RATE;
 
 pub mod command;
 pub mod page;
@@ -270,7 +270,7 @@ pub struct DebugHudPlugin;
 
 impl Plugin for DebugHudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Tick, update_huds.in_set(GameSet::Broadcast));
+        app.add_systems(Finish, update_huds.in_set(FinishStage::Send));
     }
 }
 

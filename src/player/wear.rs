@@ -1,13 +1,11 @@
-use crate::Tick;
 use crate::entity::components::transform::Transform;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundMessage};
 use crate::player::combat::armor_stats;
-use crate::player::health::{DamageDealtMessage, DamageSet, DamageSource};
+use crate::player::health::{DamageDealtMessage, DamageSource, DamageStage};
 use crate::player::tool::{Tool, ToolKind};
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -41,10 +39,10 @@ pub struct WearPlugin;
 
 impl Plugin for WearPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ItemWearMessage>()
-            .add_message::<ItemWornMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_systems(Tick, (wear_armor.in_set(DamageSet::Done), apply_item_wear.in_set(GameSet::Broadcast)));
+        app.add_message::<ItemWearMessage>().add_message::<ItemWornMessage>().add_message::<LevelSoundMessage>().add_systems(
+            crate::schedule::Actors,
+            (wear_armor.in_set(DamageStage::Done), apply_item_wear.in_set(crate::schedule::ActorStage::Sync)),
+        );
     }
 }
 

@@ -11,10 +11,10 @@ use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
 use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
 use crate::player::forms::FormResponseMessage;
+use crate::schedule::{Finish, FinishStage};
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
 use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
-use crate::{Tick, TickSet};
 use bevy_app::{App, Plugin, PostUpdate};
 use bevy_ecs::prelude::*;
 use bevy_tasks::ComputeTaskPool;
@@ -31,7 +31,7 @@ impl Plugin for Network {
         Network::add_game(app);
 
         app.add_systems(PostUpdate, Network::flush.in_set(NetworkSet::Flush))
-            .add_systems(Tick, Network::sample_bandwidth.in_set(TickSet::Last));
+            .add_systems(Finish, Network::sample_bandwidth.in_set(FinishStage::End));
     }
 }
 

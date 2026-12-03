@@ -2,10 +2,9 @@ pub mod command;
 pub mod hud;
 pub mod profile;
 
-use crate::Tick;
 use crate::player::forms::FormResponseMessage;
 use crate::registry::command_registry::CommandRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{Finish, FinishStage};
 use bevy_app::{App, Plugin, Startup};
 use bevy_ecs::prelude::{IntoScheduleConfigs, ResMut};
 
@@ -18,7 +17,7 @@ impl Plugin for DebugPlugin {
         app.add_plugins(hud::DebugHudPlugin)
             .add_message::<FormResponseMessage>()
             .add_systems(Startup, DebugPlugin::register_command.after(CommandRegistry::init))
-            .add_systems(Tick, command::log_debug_form_responses.in_set(GameSet::Chat));
+            .add_systems(Finish, command::log_debug_form_responses.in_set(FinishStage::Send));
     }
 }
 

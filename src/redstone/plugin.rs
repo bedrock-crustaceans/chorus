@@ -6,7 +6,6 @@ use super::inventory::{ContainerChangedMessage, sync_active_containers};
 use super::pistons;
 use super::power::Grid;
 use super::table::RedstoneBlocks;
-use crate::Tick;
 use crate::actor::item::spawn_item_at;
 use crate::actor::query::{ActorView, ActorViewItem};
 use crate::core::config::RedstoneConfig;
@@ -20,19 +19,20 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::persistence::item_stack;
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{Actors, TickOrder};
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockActionKind, BlockBreakMessage, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
 use crate::server_auth::movement::ForcedMoveMessage;
 use crate::world::behavior::BlockUpdates;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey, BlockEntitySystems};
+use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use crate::world::container::BlockEntityChangedMessage;
 use crate::world::interaction::BlockUseMessage;
-use crate::world::tnt::{Ignition, TntSystems};
+use crate::world::tnt::Ignition;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
 use bevy_ecs::prelude::{Commands, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut};
+use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -40,6 +40,9 @@ use rustc_hash::FxHashMap;
 const PLATE_INSET: f32 = 0.125;
 const PLATE_REACH: f32 = 0.25;
 const STRING_HEIGHT: f32 = 0.15625;
+
+#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Circuits;
 
 pub struct RedstonePlugin;
 
@@ -73,14 +76,13 @@ impl Plugin for RedstonePlugin {
                 ),
             )
             .add_systems(
-                Tick,
+                Circuits,
                 (sense_contacts, break_piston_base, run_redstone, collect_dropped_items, spawn_ejections, super::push::push_entities)
                     .chain()
-                    .run_if(redstone_enabled)
-                    .in_set(GameSet::Actors)
-                    .after(BlockEntitySystems)
-                    .before(TntSystems),
+                    .run_if(redstone_enabled),
             );
+        app.init_schedule(Circuits);
+        app.world_mut().get_resource_or_init::<TickOrder>().insert_after(Actors, Circuits);
     }
 }
 

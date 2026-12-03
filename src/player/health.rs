@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::ticking::Ticking;
@@ -16,7 +15,7 @@ use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::player::{Player, PlayerFlags, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{ActorStage, Actors};
 use crate::server::ServerState;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
@@ -336,7 +335,7 @@ impl DamageIds {
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DamageSet {
+pub enum DamageStage {
     Request,
     Resolve,
     Compute,
@@ -565,18 +564,25 @@ impl Plugin for HealthPlugin {
             .add_message::<DeathAnnouncedMessage>()
             .add_message::<PlayerVanishedMessage>()
             .configure_sets(
-                Tick,
-                (DamageSet::Request, DamageSet::Resolve, DamageSet::Compute, DamageSet::Review, DamageSet::Apply, DamageSet::Done)
+                Actors,
+                (
+                    DamageStage::Request,
+                    DamageStage::Resolve,
+                    DamageStage::Compute,
+                    DamageStage::Review,
+                    DamageStage::Apply,
+                    DamageStage::Done,
+                )
                     .chain()
-                    .in_set(GameSet::Actors),
+                    .in_set(ActorStage::Tick),
             )
             .add_systems(
-                Tick,
+                Actors,
                 (
-                    void_damage.in_set(DamageSet::Request),
-                    tick_death_time.in_set(DamageSet::Request),
-                    resolve_damage.in_set(DamageSet::Compute),
-                    (apply_damage, handle_respawn).chain().in_set(DamageSet::Apply),
+                    void_damage.in_set(DamageStage::Request),
+                    tick_death_time.in_set(DamageStage::Request),
+                    resolve_damage.in_set(DamageStage::Compute),
+                    (apply_damage, handle_respawn).chain().in_set(DamageStage::Apply),
                     (
                         crate::actor::orb::mark_experience_owed,
                         crate::actor::item::spawn_mob_drops,
@@ -586,7 +592,7 @@ impl Plugin for HealthPlugin {
                         announce_death,
                     )
                         .chain()
-                        .in_set(DamageSet::Done),
+                        .in_set(DamageStage::Done),
                 ),
             );
     }
@@ -1000,7 +1006,7 @@ mod tests {
     #[test]
     fn plugins_can_veto_damage_in_the_resolve_set() {
         let mut app = test_app();
-        app.add_message::<BroadcastMessage>().add_systems(Tick, veto_generic.in_set(DamageSet::Resolve));
+        app.add_message::<BroadcastMessage>().add_systems(Actors, veto_generic.in_set(DamageStage::Resolve));
         let vetoed = spawn_player(&mut app, Gamemode::Survival);
         let hurt = spawn_player(&mut app, Gamemode::Survival);
         let doomed = spawn_player(&mut app, Gamemode::Survival);
@@ -1008,7 +1014,7 @@ mod tests {
         request(&mut app, vetoed, 5.0, DamageSource::Generic);
         request(&mut app, hurt, 5.0, DamageSource::Fall);
         request(&mut app, doomed, 0.0, DamageSource::Kill);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
 
         assert_eq!(app.world().get::<Health>(vetoed).unwrap().current(), PLAYER_MAX_HEALTH);
         assert_eq!(app.world().get::<Health>(hurt).unwrap().current(), 15.0);
@@ -1031,14 +1037,14 @@ mod tests {
         app.add_message::<BroadcastMessage>();
         let player = spawn_player(&mut app, Gamemode::Survival);
         request(&mut app, player, 6.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         let resolved: Vec<_> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().collect();
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].amount, 6.0);
         assert!(!resolved[0].lethal);
 
         request(&mut app, player, 100.0, DamageSource::Kill);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         let resolved: Vec<_> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().collect();
         assert!(resolved[0].lethal);
     }
@@ -1046,10 +1052,10 @@ mod tests {
     #[test]
     fn plugins_can_cancel_a_resolved_lethal_hit_in_the_review_set() {
         let mut app = test_app();
-        app.add_message::<BroadcastMessage>().add_systems(Tick, veto_reviewed_lethal.in_set(DamageSet::Review));
+        app.add_message::<BroadcastMessage>().add_systems(Actors, veto_reviewed_lethal.in_set(DamageStage::Review));
         let player = spawn_player(&mut app, Gamemode::Survival);
         request(&mut app, player, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(app.world().get::<Health>(player).unwrap().current(), PLAYER_MAX_HEALTH);
         assert!(app.world().get::<Dead>(player).is_none());
     }
@@ -1066,7 +1072,7 @@ mod tests {
         app.world_mut().add_observer(cancel_and_heal);
         let player = spawn_player(&mut app, Gamemode::Survival);
         request(&mut app, player, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(app.world().get::<Health>(player).unwrap().current(), 5.0);
         assert!(app.world().get::<Dead>(player).is_none());
         assert_eq!(app.world().resource::<Messages<PlayerDeathMessage>>().len(), 0);
@@ -1089,7 +1095,7 @@ mod tests {
         let player = spawn_player(&mut app, Gamemode::Survival);
         request(&mut app, player, 100.0, DamageSource::Player(killer));
         request(&mut app, player, 100.0, DamageSource::Player(killer));
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert!(app.world().get::<Health>(player).unwrap().is_dead());
         assert!(app.world().get::<Dead>(player).is_some());
@@ -1109,7 +1115,7 @@ mod tests {
         app.world_mut().entity_mut(watched).observe(cancel_and_heal);
         request(&mut app, watched, 100.0, DamageSource::Generic);
         request(&mut app, other, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert!(app.world().get::<Dead>(watched).is_none());
         assert_eq!(app.world().get::<Health>(watched).unwrap().current(), 5.0);
         assert!(app.world().get::<Dead>(other).is_some());
@@ -1122,7 +1128,7 @@ mod tests {
         let player = spawn_player(&mut app, Gamemode::Survival);
         request(&mut app, player, 4.0, DamageSource::Generic);
         request(&mut app, player, 3.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(app.world().resource::<Messages<DamageResolvedMessage>>().len(), 1);
         assert_eq!(app.world().get::<Health>(player).unwrap().current(), 16.0);
     }
@@ -1151,18 +1157,18 @@ mod tests {
         let killer = app.world_mut().spawn(Player).id();
         let mob = spawn_mob(&mut app);
         request(&mut app, mob, 100.0, DamageSource::Player(killer));
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert!(app.world().get::<Dead>(mob).is_some());
         assert_eq!(app.world().get::<DeathTime>(mob), Some(&DeathTime(0)));
 
         for tick in 1..=DEATH_BODY_TICKS {
-            app.world_mut().run_schedule(Tick);
+            app.world_mut().run_schedule(Actors);
             assert_eq!(app.world().get::<DeathTime>(mob), Some(&DeathTime(tick)));
             assert!(app.world().get::<Despawn>(mob).is_none(), "removed at tick {tick}");
             assert_eq!(orb_value(&mut app), 0, "experience at tick {tick}");
         }
 
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert!(app.world().get::<Despawn>(mob).is_some());
         assert_eq!(orb_value(&mut app), 5);
     }
@@ -1173,10 +1179,10 @@ mod tests {
         app.add_message::<BroadcastMessage>();
         let mob = spawn_mob(&mut app);
         request(&mut app, mob, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         app.world_mut().resource_mut::<Messages<DamageDealtMessage>>().drain().for_each(drop);
         request(&mut app, mob, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(app.world().resource::<Messages<DamageDealtMessage>>().len(), 0);
     }
 
@@ -1194,24 +1200,24 @@ mod tests {
             crate::actor::ticking::Ticking,
         ));
         request(&mut app, player, 100.0, DamageSource::Generic);
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         for tick in 1..=DEATH_BODY_TICKS {
-            app.world_mut().run_schedule(Tick);
+            app.world_mut().run_schedule(Actors);
             assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible, "invisible at tick {tick}");
         }
         assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 0);
 
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert!(app.world().get::<PlayerFlags>(player).unwrap().invisible);
         assert!(app.world().get::<Dead>(player).is_some());
         assert!(app.world().get::<Despawn>(player).is_none());
         assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 1);
 
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 1);
 
         app.world_mut().write_message(RespawnRequestMessage { entity: player });
-        app.world_mut().run_schedule(Tick);
+        app.world_mut().run_schedule(Actors);
         assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible);
         assert!(app.world().get::<Dead>(player).is_none());
         assert!(app.world().get::<DeathTime>(player).is_none());

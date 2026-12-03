@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::block::component::gravity_component::GravityComponent;
 use crate::block::component::placement_filter_component::PlacementFilterComponent;
 use crate::block::tick::TickComponent;
@@ -8,7 +7,7 @@ use crate::level::level::Level;
 use crate::level::tick_world::TickChange;
 use crate::level::world_state::WorldState;
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::GameSet;
+use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Res, ResMut, Resource};
@@ -302,13 +301,11 @@ pub struct BlockBehaviorPlugin;
 
 impl Plugin for BlockBehaviorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockUpdates>().init_resource::<RandomTickRng>().init_resource::<BlockBehaviors>().add_systems(
-            Tick,
-            (run_random_ticks, run_block_behaviors)
-                .chain()
-                .in_set(GameSet::World)
-                .after(crate::server_auth::block::handle_block_actions),
-        );
+        app.init_resource::<BlockUpdates>()
+            .init_resource::<RandomTickRng>()
+            .init_resource::<BlockBehaviors>()
+            .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).before(run_scheduled_ticks))
+            .add_systems(Players, run_block_behaviors.in_set(PlayerStage::Move).before(crate::server_auth::movement::MovementStage::Simulate));
     }
 }
 

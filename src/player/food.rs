@@ -1,4 +1,3 @@
-use crate::Tick;
 use crate::actor::item::spawn_item;
 use crate::entity::components::transform::Transform;
 use crate::item::item_entity::ItemEntity;
@@ -8,7 +7,7 @@ use crate::level::DimensionId;
 use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects, seconds_to_ticks};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageSet, Dead};
+use crate::player::health::{DamageStage, Dead};
 use crate::player::hunger::{Hunger, MAX_FOOD, drains_hunger};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::item_registry::ItemRegistry;
@@ -70,7 +69,8 @@ pub struct FoodPlugin;
 
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ItemUseMessage>().add_systems(Tick, (start_eating, tick_eating).chain().in_set(DamageSet::Request));
+        app.add_message::<ItemUseMessage>()
+            .add_systems(crate::schedule::Actors, (start_eating, tick_eating).chain().in_set(DamageStage::Request));
     }
 }
 
