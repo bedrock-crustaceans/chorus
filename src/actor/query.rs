@@ -1,4 +1,4 @@
-use crate::actor::locomotion::MobMovement;
+use crate::actor::locomotion::{ArmorKnockbackResistance, MobMovement};
 use crate::actor::physics::Physics;
 use crate::entity::components::transform::Transform;
 use crate::interaction::Aabb;
@@ -16,6 +16,7 @@ pub struct Actor {
     pub transform: &'static mut Transform,
     pub movement: Option<&'static mut AuthoritativeMovement>,
     pub mob: Option<&'static MobMovement>,
+    pub armor: Option<&'static ArmorKnockbackResistance>,
     pub physics: Option<&'static Physics>,
     pub pending: Option<&'static mut PendingTeleport>,
     pub player: Has<Player>,
@@ -27,6 +28,7 @@ pub struct ActorView {
     pub transform: &'static Transform,
     pub movement: Option<&'static AuthoritativeMovement>,
     pub mob: Option<&'static MobMovement>,
+    pub armor: Option<&'static ArmorKnockbackResistance>,
     pub physics: Option<&'static Physics>,
     pub player: Has<Player>,
 }
@@ -88,7 +90,7 @@ impl ActorViewItem<'_, '_> {
     }
 
     pub fn resistance(&self) -> f32 {
-        self.mob.map_or(0.0, |mob| mob.knockback_resistance)
+        self.mob.map(|mob| mob.knockback_resistance).or(self.armor.map(|armor| armor.0)).unwrap_or(0.0)
     }
 }
 
@@ -99,6 +101,7 @@ impl ActorReadOnlyItem<'_, '_> {
             transform: self.transform,
             movement: self.movement,
             mob: self.mob,
+            armor: self.armor,
             physics: self.physics,
             player: self.player,
         }
@@ -112,6 +115,7 @@ impl ActorItem<'_, '_> {
             transform: &self.transform,
             movement: self.movement.as_deref(),
             mob: self.mob,
+            armor: self.armor,
             physics: self.physics,
             player: self.player,
         }
@@ -219,13 +223,15 @@ mod tests {
     }
 
     #[test]
-    fn mob_resistance_is_read_from_the_mob_movement() {
+    fn resistance_comes_from_the_mob_or_the_worn_armor() {
         let mut world = World::new();
         let mob = world.spawn((Transform::default(), MobMovement::new(0.6, 1.8, 0.2, 0.4))).id();
-        let player = world.spawn((Transform::default(), player())).id();
+        let armored = world.spawn((Transform::default(), player(), ArmorKnockbackResistance(0.3))).id();
+        let bare = world.spawn((Transform::default(), player())).id();
         let read = |world: &mut World, entity| world.run_system_once(move |bodies: Query<Actor>| bodies.get(entity).unwrap().view().resistance()).unwrap();
         assert_eq!(read(&mut world, mob), 0.4);
-        assert_eq!(read(&mut world, player), 0.0);
+        assert_eq!(read(&mut world, bare), 0.0);
+        assert_eq!(read(&mut world, armored), 0.3);
     }
 
     fn read<T: Send + 'static>(world: &mut World, entity: Entity, read: impl Fn(&ActorViewItem) -> T + Send + Sync + 'static) -> T {

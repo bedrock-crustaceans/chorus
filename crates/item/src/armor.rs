@@ -8,6 +8,8 @@ pub struct Armor {
     pub points: u32,
     #[serde(default)]
     pub toughness: f32,
+    #[serde(default)]
+    pub knockback_resistance: f32,
 }
 
 pub(crate) fn parse_armor(source: &str, resolve: &dyn Fn(&str) -> Option<i16>) -> Result<HashMap<i16, Armor>, serde_json::Error> {

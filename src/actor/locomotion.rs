@@ -141,6 +141,9 @@ fn wrap_degrees(angle: f32) -> f32 {
     (angle + 180.0).rem_euclid(360.0) - 180.0
 }
 
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ArmorKnockbackResistance(pub f32);
+
 #[derive(Component, Clone, Debug)]
 pub struct MobMovement {
     pub state: MovementState,

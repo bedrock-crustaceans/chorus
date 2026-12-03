@@ -2,6 +2,7 @@ use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::fire::SetOnFireMessage;
 use crate::actor::kind::ActorRegistry;
+use crate::actor::locomotion::ArmorKnockbackResistance;
 use crate::actor::projectile::Projectiles;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
@@ -30,8 +31,9 @@ use crate::server::ServerState;
 use crate::server_auth::interaction::PlayerAttackMessage;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_app::{App, Plugin};
+use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Changed, Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{Vec2, Vec3};
@@ -303,6 +305,7 @@ impl Plugin for CombatPlugin {
             .add_message::<AfflictionMessage>()
             .add_message::<SetOnFireMessage>()
             .add_systems(Tick, apply_afflictions.in_set(DamageSet::Resolve))
+            .add_systems(Tick, update_armor_knockback_resistance.before(DamageSet::Request))
             .add_systems(Tick, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageSet::Request))
             .add_systems(Tick, apply_knockback.in_set(DamageSet::Done));
     }
@@ -323,6 +326,24 @@ type Target = (ActorView, &'static DimensionId);
 
 pub fn armor_slot(items: &ItemRegistry, stack: &ItemStack) -> Option<usize> {
     items.armor(stack.id).filter(|_| !stack.is_empty()).map(|armor| armor.slot)
+}
+
+pub fn armor_knockback_resistance(inventory: &PlayerInventory, items: &ItemRegistry) -> f32 {
+    inventory
+        .armor()
+        .slots()
+        .iter()
+        .enumerate()
+        .filter(|(slot, stack)| armor_slot(items, stack) == Some(*slot))
+        .filter_map(|(_, stack)| items.armor(stack.id))
+        .map(|armor| armor.knockback_resistance)
+        .sum()
+}
+
+pub fn update_armor_knockback_resistance(mut players: Query<(&PlayerInventory, &mut ArmorKnockbackResistance), Changed<PlayerInventory>>, items: Res<ItemRegistry>) {
+    for (inventory, mut resistance) in &mut players {
+        resistance.set_if_neq(ArmorKnockbackResistance(armor_knockback_resistance(inventory, &items)));
+    }
 }
 
 pub fn armor_of(inventory: &PlayerInventory, items: &ItemRegistry) -> (f32, f32) {
@@ -662,6 +683,21 @@ mod tests {
         assert_eq!(stats("minecraft:turtle_helmet"), (2, 0.0));
         assert_eq!(stats("minecraft:iron_sword"), (0, 0.0));
         assert_eq!(stats("minecraft:elytra"), (0, 0.0));
+    }
+
+    #[test]
+    fn worn_netherite_adds_a_tenth_of_knockback_resistance_per_piece() {
+        let items = registry();
+        let mut inventory = PlayerInventory::new();
+        assert_eq!(armor_knockback_resistance(&inventory, &items), 0.0);
+        for (slot, name) in ["helmet", "chestplate", "leggings", "boots"].iter().enumerate() {
+            inventory.armor_mut().set(slot, piece(&items, &format!("minecraft:netherite_{name}")));
+        }
+        assert!((armor_knockback_resistance(&inventory, &items) - 0.4).abs() < 1e-6);
+        inventory.armor_mut().set(0, piece(&items, "minecraft:diamond_helmet"));
+        assert!((armor_knockback_resistance(&inventory, &items) - 0.3).abs() < 1e-6);
+        inventory.armor_mut().set(1, piece(&items, "minecraft:netherite_helmet"));
+        assert!((armor_knockback_resistance(&inventory, &items) - 0.2).abs() < 1e-6);
     }
 
     #[test]

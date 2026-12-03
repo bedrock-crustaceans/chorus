@@ -84,6 +84,7 @@ const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
     AttackCooldown,
     LaunchCooldowns,
     Experience,
+    crate::actor::locomotion::ArmorKnockbackResistance,
     DebugHud
 )]
 pub struct Player;
