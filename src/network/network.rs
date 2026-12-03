@@ -81,8 +81,6 @@ impl Network {
         .add_message::<InventoryMessage>()
         .add_message::<InventoryChangedMessage>()
         .add_message::<crate::registry::command_registry::SoftEnumChangedMessage>()
-        .add_message::<crate::player::PlayerTeleportMessage>()
-        .add_message::<crate::player::PlayerImpulseMessage>()
         .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
         .add_message::<crate::player::forms::OpenFormMessage>()
         .add_message::<crate::player::item_use::ItemUseMessage>()

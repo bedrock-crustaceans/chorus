@@ -1,6 +1,5 @@
 use crate::debug::hud::sample::Sample;
 use crate::format::{decimal, megabytes, milliseconds, thousands, tps, usage};
-use crate::player::PLAYER_EYE_HEIGHT;
 
 const DEGREES_PER_TURN: f32 = 360.0;
 const DEGREES_PER_COMPASS_STEP: f32 = 45.0;
@@ -97,8 +96,12 @@ impl Widget {
                 decimal(player.view.sent_radius as f64, 1)
             ),
             Self::Position => {
-                let feet = player.position.y - PLAYER_EYE_HEIGHT;
-                format!("§7XYZ §f{} {} {}", decimal(player.position.x as f64, 1), decimal(feet as f64, 1), decimal(player.position.z as f64, 1))
+                format!(
+                    "§7XYZ §f{} {} {}",
+                    decimal(player.position.x as f64, 1),
+                    decimal(player.position.y as f64, 1),
+                    decimal(player.position.z as f64, 1)
+                )
             }
             Self::Chunk => format!("§7Chunk §f{} {}", player.chunk().0, player.chunk().1),
             Self::Facing => format!(
@@ -141,7 +144,7 @@ mod tests {
                 players: 3,
             },
             player: PlayerSample {
-                position: Vec3::new(10.5, 64.0 + PLAYER_EYE_HEIGHT, -3.5),
+                position: Vec3::new(10.5, 64.0, -3.5),
                 rotation: Vec2::new(0.0, 90.0),
                 view: ViewStats {
                     radius: 24.0,

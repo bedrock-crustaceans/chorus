@@ -1,12 +1,10 @@
-use crate::actor::physics::Physics;
+use crate::actor::query::ActorView;
 use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
-use crate::entity::components::transform::Transform;
 use crate::level::world_state::WorldState;
 use crate::level::{DimensionId, Level};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
-use bevy_ecs::prelude::{Entity, Has, Query, Res};
+use bevy_ecs::prelude::{Entity, Query, Res};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
 use serde::Deserialize;
@@ -22,15 +20,29 @@ pub fn is_wet(in_water: bool, raining: bool, rain_exposed: bool) -> bool {
 }
 
 #[derive(SystemParam)]
-pub struct Wetness<'w, 's> {
+pub struct Climate<'w> {
     level: Option<Res<'w, Level>>,
     blocks: Res<'w, BlockRegistry>,
     state: Option<Res<'w, WorldState>>,
     rules: Res<'w, crate::actor::projectile::Projectiles>,
-    bodies: Query<'w, 's, (&'static Transform, &'static DimensionId, Has<Player>, Option<&'static Physics>)>,
+}
+
+#[derive(SystemParam)]
+pub struct Wetness<'w, 's> {
+    climate: Climate<'w>,
+    bodies: Query<'w, 's, (ActorView, &'static DimensionId)>,
 }
 
 impl Wetness<'_, '_> {
+    pub fn wet(&self, entity: Entity) -> bool {
+        let Ok((actor, dimension)) = self.bodies.get(entity) else {
+            return false;
+        };
+        actor.dimensions().is_some_and(|dimensions| self.climate.at(dimension.0, actor.feet(), dimensions.height))
+    }
+}
+
+impl Climate<'_> {
     pub fn in_water(&self, dimension: i32, feet: Vec3, height: f32) -> bool {
         let Some(level) = self.level.as_ref() else { return false };
         [feet, feet + Vec3::Y * height].into_iter().any(|point| {
@@ -56,17 +68,6 @@ impl Wetness<'_, '_> {
             self.state.as_ref().is_some_and(|state| state.weather.is_raining()),
             self.rain_exposed(dimension, feet, height),
         )
-    }
-
-    pub fn wet(&self, entity: Entity) -> bool {
-        let Ok((transform, dimension, is_player, physics)) = self.bodies.get(entity) else {
-            return false;
-        };
-        match (is_player, physics) {
-            (true, _) => self.at(dimension.0, transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_HEIGHT),
-            (false, Some(physics)) => self.at(dimension.0, transform.position, physics.height),
-            (false, None) => false,
-        }
     }
 }
 

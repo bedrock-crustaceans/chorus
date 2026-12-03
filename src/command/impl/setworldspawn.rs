@@ -1,9 +1,8 @@
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::entity::components::transform::Transform;
+use crate::actor::query::ActorView;
 use crate::level::DimensionId;
 use crate::level::level::Level;
-use crate::player::PLAYER_EYE_HEIGHT;
 use crate::world::announce::{broadcast, world_spawn_changed};
 use chorus_core::permission::PermissionLevel;
 use glam::{Vec2, Vec3};
@@ -11,13 +10,12 @@ use glam::{Vec2, Vec3};
 const OVERWORLD: i32 = 0;
 
 pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("setworldspawn", "Sets the world spawn", |context, args| {
-    let (feet, rotation) = context
-        .get::<Transform>()
-        .map_or((Vec3::ZERO, Vec2::ZERO), |transform| (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), transform.rotation));
+    let sender = context.components::<ActorView>().map(|actor| (actor.feet(), actor.transform.rotation));
+    let (feet, rotation) = sender.unwrap_or((Vec3::ZERO, Vec2::ZERO));
 
     let spawn = match args.position("spawnPoint") {
         Some(position) => position.resolve_block_checked(feet.as_dvec3(), rotation)?,
-        None if context.get::<Transform>().is_some() => feet.as_dvec3().floor().as_ivec3(),
+        None if sender.is_some() => feet.as_dvec3().floor().as_ivec3(),
         None => return Err("A position is required when running from the console.".to_owned()),
     };
 

@@ -2,15 +2,16 @@ use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::item::spawn_item_at;
 use crate::actor::projectile::{Projectile, Projectiles, body_box, rotation_for_velocity, tick_projectiles};
+use crate::actor::query::ActorView;
 use crate::actor::viewers::{ActorSet, Despawn, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::ItemTakenMessage;
 use crate::item::item_entity::ItemEntity;
 use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
+use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, below_world};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
@@ -102,7 +103,7 @@ pub fn return_to_owner(
     }
 }
 
-type Picker = (Entity, &'static Transform, &'static DimensionId, &'static ActorId, &'static Gamemode, &'static mut PlayerInventory);
+type Picker = (Entity, ActorView, &'static DimensionId, &'static ActorId, &'static Gamemode, &'static mut PlayerInventory);
 
 #[allow(clippy::too_many_arguments)]
 pub fn pick_up_retrievables(
@@ -118,12 +119,12 @@ pub fn pick_up_retrievables(
     mut commands: Commands,
 ) {
     let mut claimed = Vec::new();
-    for (player, transform, dimension, player_actor, gamemode, mut inventory) in &mut players {
+    for (player, body, dimension, player_actor, gamemode, mut inventory) in &mut players {
         if !gamemode.allows_interaction() {
             continue;
         }
-        let feet = transform.position - Vec3::Y * PLAYER_EYE_HEIGHT;
-        let (low, high) = body_box(feet, PLAYER_WIDTH, PLAYER_HEIGHT);
+        let Some(area) = body.aabb() else { continue };
+        let (low, high) = (area.min, area.max);
         for (entity, projectile, retrievable, projectile_transform, projectile_dimension) in &retrievables {
             if projectile_dimension.0 != dimension.0 || claimed.contains(&entity) {
                 continue;

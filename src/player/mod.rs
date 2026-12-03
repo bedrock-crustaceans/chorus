@@ -1,4 +1,5 @@
 use crate::actor::projectile::LaunchCooldowns;
+use crate::actor::query::Actor;
 use crate::debug::hud::DebugHud;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -226,6 +227,13 @@ pub struct PendingTeleport {
     destination: Option<Vec3>,
     waited: u32,
     teleported: bool,
+    outgoing: Vec<OutgoingTeleport>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OutgoingTeleport {
+    pub eye: Vec3,
+    pub rotation: Vec2,
 }
 
 impl PendingTeleport {
@@ -234,11 +242,23 @@ impl PendingTeleport {
             destination: Some(destination),
             waited: 0,
             teleported: true,
+            outgoing: Vec::new(),
         }
     }
 
-    fn set(&mut self, destination: Vec3) {
-        *self = Self::to(destination);
+    pub(crate) fn announce(&mut self, eye: Vec3, rotation: Vec2) {
+        self.destination = Some(eye);
+        self.waited = 0;
+        self.teleported = true;
+        self.outgoing.push(OutgoingTeleport { eye, rotation });
+    }
+
+    pub(crate) fn resync(&mut self, transform: &Transform) {
+        self.announce(transform.position, transform.rotation);
+    }
+
+    pub fn drain_outgoing(&mut self) -> impl Iterator<Item = OutgoingTeleport> + '_ {
+        self.outgoing.drain(..)
     }
 
     pub fn is_pending(&self) -> bool {
@@ -258,6 +278,7 @@ impl PendingTeleport {
             Some(_) => {
                 *self = Self {
                     teleported: self.teleported,
+                    outgoing: std::mem::take(&mut self.outgoing),
                     ..Self::default()
                 };
                 true
@@ -328,58 +349,21 @@ impl EntityCommand for Teleport {
 
     fn apply(self, mut entity: EntityWorldMut) {
         let id = entity.id();
-        let Some(mut transform) = entity.get_mut::<Transform>().map(|transform| *transform) else {
-            return;
-        };
-        let Some(mut pending) = entity.get_mut::<PendingTeleport>() else {
-            return;
-        };
-        let (eye, rotation) = teleport(&mut transform, &mut pending, self.feet, Some(self.options));
-        let rotation = self.options.rotation.map_or(transform.rotation, |_| rotation);
-        entity.insert(transform);
         entity.world_scope(|world| {
-            world.write_message(PlayerTeleportMessage { entity: id, eye, rotation });
+            let mut query = world.query::<Actor>();
+            let Ok(mut actor) = query.get_mut(world, id) else {
+                return;
+            };
+            let rotation = self.options.rotation.unwrap_or(actor.transform.rotation);
+            actor.teleport(self.feet, TeleportOptions { rotation: Some(rotation) });
         });
-    }
-}
-
-#[derive(bevy_ecs::message::Message, Clone, Copy, Debug)]
-pub struct PlayerTeleportMessage {
-    pub entity: bevy_ecs::entity::Entity,
-    pub eye: Vec3,
-    pub rotation: Vec2,
-}
-
-#[derive(bevy_ecs::message::Message, Clone, Copy, Debug)]
-pub struct PlayerImpulseMessage {
-    pub entity: bevy_ecs::entity::Entity,
-    pub velocity: Vec3,
-    pub server_tick: u64,
-}
-
-pub fn teleport(transform: &mut Transform, pending: &mut PendingTeleport, feet: Vec3, options: Option<TeleportOptions>) -> (Vec3, Vec2) {
-    let options = options.unwrap_or_default();
-    let eye = feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
-    transform.position = eye;
-    if let Some(rotation) = options.rotation {
-        transform.rotation = rotation;
-    }
-    pending.set(eye);
-    (eye, options.rotation.unwrap_or_default())
-}
-
-pub fn resync(entity: Entity, transform: &Transform, pending: &mut PendingTeleport) -> PlayerTeleportMessage {
-    pending.set(transform.position);
-    PlayerTeleportMessage {
-        entity,
-        eye: transform.position,
-        rotation: transform.rotation,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::Dimensions;
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
@@ -405,16 +389,15 @@ mod tests {
     #[test]
     fn the_teleport_command_moves_the_player_and_queues_the_packet() {
         let mut world = World::new();
-        world.init_resource::<bevy_ecs::message::Messages<PlayerTeleportMessage>>();
-        let player = world.spawn((Transform::at(Vec3::ZERO), PendingTeleport::default())).id();
+        let player = world.spawn((Player, Transform::at(Vec3::ZERO), PendingTeleport::default())).id();
         world.commands().entity(player).queue(Teleport::to(Vec3::new(1.0, 70.0, 2.0)).with(TeleportOptions::face_yaw(45.0)));
         world.flush();
-        let eye = Vec3::new(1.0, 70.0 + PLAYER_EYE_HEIGHT, 2.0);
+        let eye = Vec3::new(1.0, 70.0 + Dimensions::default().eye_height, 2.0);
         assert_eq!(world.get::<Transform>(player).unwrap().position, eye);
-        assert!(world.get::<PendingTeleport>(player).unwrap().is_pending());
-        let sent: Vec<_> = world.resource_mut::<bevy_ecs::message::Messages<PlayerTeleportMessage>>().drain().collect();
-        assert_eq!(sent[0].eye, eye);
-        assert_eq!(sent[0].rotation, Vec2::new(0.0, 45.0));
+        let mut pending = world.get_mut::<PendingTeleport>(player).unwrap();
+        assert!(pending.is_pending());
+        let sent: Vec<_> = pending.drain_outgoing().collect();
+        assert_eq!(sent, vec![OutgoingTeleport { eye, rotation: Vec2::new(0.0, 45.0) }]);
     }
 
     #[test]

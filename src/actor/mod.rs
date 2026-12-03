@@ -21,6 +21,7 @@ pub mod physics;
 pub mod player;
 pub mod projectile;
 pub mod properties;
+pub mod query;
 pub mod retrieval;
 pub mod riding;
 pub mod spatial;
@@ -57,7 +58,6 @@ impl Plugin for ActorPlugin {
             .add_message::<riding::MountRequest>()
             .add_message::<riding::DismountRequest>()
             .add_message::<riding::RideLinkMessage>()
-            .add_message::<crate::player::PlayerTeleportMessage>()
             .add_message::<viewers::ActorSwingMessage>()
             .add_message::<viewers::ActorBurningMessage>()
             .add_message::<fire::SetOnFireMessage>()

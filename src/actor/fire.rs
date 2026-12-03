@@ -1,15 +1,15 @@
+use crate::actor::query::ActorView;
 use crate::actor::spawning::{Cell, Terrain};
 use crate::actor::viewers::ActorBurningMessage;
-use crate::entity::components::transform::Transform;
 use crate::level::{DimensionId, Level};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
-use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::inventory::PlayerInventory;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 use std::collections::HashMap;
 
 pub const BURN_DAMAGE: f32 = 1.0;
@@ -65,23 +65,7 @@ pub fn burn_step(ticks: u32, in_water: bool) -> BurnStep {
     }
 }
 
-type Ignitable = (
-    &'static Transform,
-    &'static DimensionId,
-    Option<&'static Burning>,
-    Option<&'static PlayerInventory>,
-    Option<&'static Gamemode>,
-    Has<Player>,
-);
-
-fn feet_of(transform: &Transform, player: bool) -> IVec3 {
-    let feet = if player {
-        transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)
-    } else {
-        transform.position
-    };
-    feet.floor().as_ivec3()
-}
+type Ignitable = (ActorView, &'static DimensionId, Option<&'static Burning>, Option<&'static PlayerInventory>, Option<&'static Gamemode>);
 
 fn in_water<'a>(terrains: &mut HashMap<i32, Terrain<'a>>, level: Option<&'a Level>, blocks: &'a BlockRegistry, dimension: i32, feet: IVec3) -> bool {
     let Some(level) = level else { return false };
@@ -101,13 +85,13 @@ pub fn ignite(
 ) {
     let mut terrains = HashMap::new();
     for message in messages.read() {
-        let Ok((transform, dimension, burning, inventory, gamemode, player)) = targets.get(message.entity) else {
+        let Ok((actor, dimension, burning, inventory, gamemode)) = targets.get(message.entity) else {
             continue;
         };
         if gamemode.is_some_and(|gamemode| *gamemode == Gamemode::Creative) {
             continue;
         }
-        if in_water(&mut terrains, level.as_deref(), &blocks, dimension.0, feet_of(transform, player)) {
+        if in_water(&mut terrains, level.as_deref(), &blocks, dimension.0, actor.feet().floor().as_ivec3()) {
             continue;
         }
         let ticks = rules.scaled_ticks(message.ticks, inventory.map_or(0, |inventory| rules.protection_levels(inventory)));
@@ -128,7 +112,7 @@ pub fn tick_burning(
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut changes: MessageWriter<ActorBurningMessage>,
-    burning: Query<(Entity, &Transform, &DimensionId, &Burning, Has<Player>), Without<Dead>>,
+    burning: Query<(Entity, ActorView, &DimensionId, &Burning), Without<Dead>>,
     dead: Query<Entity, (With<Burning>, With<Dead>)>,
     mut commands: Commands,
 ) {
@@ -137,8 +121,8 @@ pub fn tick_burning(
         changes.write(ActorBurningMessage { actor: entity, burning: false });
     }
     let mut terrains = HashMap::new();
-    for (entity, transform, dimension, burning, player) in &burning {
-        let wet = in_water(&mut terrains, level.as_deref(), &blocks, dimension.0, feet_of(transform, player));
+    for (entity, actor, dimension, burning) in &burning {
+        let wet = in_water(&mut terrains, level.as_deref(), &blocks, dimension.0, actor.feet().floor().as_ivec3());
         let step = burn_step(burning.0, wet);
         if step.damage {
             requests.write(DamageRequest::new(ids.allocate(), entity, BURN_DAMAGE, DamageSource::Fire));
@@ -166,6 +150,8 @@ pub fn sync_player_fire(mut players: Query<(&mut PlayerFlags, Has<Burning>), Wit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::components::transform::Transform;
+    use glam::Vec3;
 
     #[test]
     fn burning_counts_down_and_hurts_every_second() {

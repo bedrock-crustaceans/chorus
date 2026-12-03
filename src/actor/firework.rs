@@ -1,7 +1,8 @@
 use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::physics::{BlockCollision, Physics};
-use crate::actor::projectile::{Projectile, Projectiles, SoundName, body_box, rotation_for_velocity};
+use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
+use crate::actor::query::ActorView;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -10,7 +11,7 @@ use crate::level::{DimensionId, Level, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage, ItemUseOnBlockMessage};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player, PlayerFlags};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -250,7 +251,7 @@ pub fn tick_rockets(
     }
 }
 
-type Victim = (Entity, &'static Transform, &'static DimensionId, Option<&'static Physics>, Has<Player>, Option<&'static Gamemode>);
+type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn burst_rockets(
@@ -273,22 +274,18 @@ pub fn burst_rockets(
                 DamageSource::Fireworks(burst.rocket),
             ));
         }
-        for (entity, transform, dimension, physics, is_player, gamemode) in &victims {
+        for (entity, actor, dimension, gamemode) in &victims {
             if Some(entity) == burst.attached || dimension.0 != burst.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
-            let (feet, width, height) = match (is_player, physics) {
-                (true, _) => (transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT),
-                (false, Some(physics)) => (transform.position, physics.width, physics.height),
-                (false, None) => continue,
-            };
-            let (low, high) = body_box(feet, width, height);
-            let distance = burst.position.distance((low + high) / 2.0);
+            let Some(dimensions) = actor.dimensions() else { continue };
+            let feet = actor.feet();
+            let distance = burst.position.distance(actor.centre());
             let Some(amount) = burst.burst.bystander_damage(burst.stars, distance) else { continue };
             let visible = level
                 .as_ref()
                 .zip(blocks.as_ref())
-                .is_none_or(|(level, blocks)| seen_fraction(level, blocks, burst.dimension, burst.position, feet, width, height) > 0.0);
+                .is_none_or(|(level, blocks)| seen_fraction(level, blocks, burst.dimension, burst.position, feet, dimensions.width(), dimensions.height) > 0.0);
             if visible {
                 requests.write(DamageRequest::new(ids.allocate(), entity, amount, DamageSource::Fireworks(burst.rocket)));
             }

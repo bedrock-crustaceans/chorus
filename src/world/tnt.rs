@@ -1,9 +1,9 @@
 use crate::Tick;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
-use crate::actor::locomotion::MobMovement;
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::Physics;
+use crate::actor::query::Actor;
 use crate::actor::viewers::Despawn;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::interactable_component::InteractableComponent;
@@ -17,18 +17,15 @@ use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
 use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
-use crate::player::PlayerImpulseMessage;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::DamageSet;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
 use crate::player::wear::{ItemWearMessage, WearTarget};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
 use crate::server_auth::block::consume_held_item;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::server_auth::movement::AuthoritativeMovement;
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::BlockEntitySystems;
 use crate::world::interaction::BlockUseMessage;
@@ -255,20 +252,7 @@ pub(crate) fn reached_blocks(level: &Level, blocks: &BlockRegistry, air: i32, di
     reached.into_iter().collect()
 }
 
-type Victim<'a> = (
-    Entity,
-    &'a mut Transform,
-    &'a DimensionId,
-    Option<&'a Physics>,
-    Option<&'a Gamemode>,
-    Has<Player>,
-    Has<Health>,
-    Has<ItemEntity>,
-    Has<ExperienceOrb>,
-    Has<PrimedTnt>,
-    Option<&'a MobMovement>,
-    Option<&'a mut AuthoritativeMovement>,
-);
+type Victim<'a> = (Actor, &'a DimensionId, Option<&'a Gamemode>, Has<Health>, Has<ItemEntity>, Has<ExperienceOrb>, Has<PrimedTnt>);
 
 fn blocks_sight(level: &Level, blocks: &BlockRegistry, dimension: i32, cell: IVec3) -> bool {
     level
@@ -324,7 +308,6 @@ pub fn explode(
     mut changes: MessageWriter<BlockUpdatedMessage>,
     mut sounds: MessageWriter<LevelSoundMessage>,
     mut server_state: ResMut<ServerState>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut victims: Query<Victim>,
@@ -369,13 +352,17 @@ pub fn explode(
                 spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), cell.as_vec3() + Vec3::splat(0.5), dimension);
             }
         }
-        for (entity, mut transform, victim_dimension, physics, gamemode, is_player, living, is_item, is_orb, is_tnt, mob, movement) in &mut victims {
+        for (mut body, victim_dimension, gamemode, living, is_item, is_orb, is_tnt) in &mut victims {
+            let entity = body.entity;
+            let position = body.view().position();
             if victim_dimension.0 != dimension || gamemode.is_some_and(|mode| *mode == Gamemode::Spectator) {
                 continue;
             }
-            let (width, height) = physics.map_or((PLAYER_WIDTH, PLAYER_HEIGHT), |physics| (physics.width, physics.height));
-            let feet = if is_player { transform.position - Vec3::Y * PLAYER_EYE_HEIGHT } else { transform.position };
-            let reach = Vec3::new(transform.position.x, feet.y, transform.position.z).distance(center);
+            let dimensions = body.view().dimensions().unwrap_or_default();
+            let (width, height) = (dimensions.width(), dimensions.height);
+            let feet = body.view().feet();
+            let is_player = body.view().is_player();
+            let reach = Vec3::new(position.x, feet.y, position.z).distance(center);
             let distance = if is_player { reach } else { (reach - width * 0.5).max(0.0) };
             let ratio = distance / (radius * 2.0);
             if ratio > 1.0 {
@@ -400,26 +387,16 @@ pub fn explode(
                     .explosion(true),
                 );
             }
-            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
+            let resistance = body.view().resistance();
             if resistance >= 1.0 {
                 continue;
             }
-            let aim_y = match (is_player, mob) {
-                (true, _) => transform.position.y,
-                (false, Some(mob)) if !is_tnt => feet.y + mob.state.dimensions.eye_height,
-                _ => feet.y,
-            };
-            let motion = (Vec3::new(transform.position.x, aim_y, transform.position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
+            let aim_y = if is_tnt { feet.y } else { body.view().eye().y };
+            let motion = (Vec3::new(position.x, aim_y, position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
             if motion == Vec3::ZERO {
                 continue;
             }
-            match movement {
-                Some(mut movement) => {
-                    let velocity = movement.state.velocity + motion;
-                    impulses.write(movement.knockback(entity, velocity));
-                }
-                None => transform.velocity += motion,
-            }
+            body.push(motion);
         }
     }
 }

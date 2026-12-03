@@ -1,9 +1,8 @@
 use crate::actor::kind::{ActorRegistry, SUMMON_ENUM, SpawnContext};
+use crate::actor::query::ActorView;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::entity::components::transform::Transform;
 use crate::level::level::Level;
-use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::chunk_view::ChunkView;
 use crate::server::ServerState;
 use chorus_core::permission::PermissionLevel;
@@ -13,7 +12,7 @@ pub const SUMMON_COMMAND: CommandDefinition = CommandDefinition::new("summon", "
     let name = args.string("entityType").unwrap_or_default();
     let kind = *context.resource::<ActorRegistry>().resolve(name).filter(|kind| kind.summonable).ok_or_else(|| format!("Unknown entity type \"{name}\"."))?;
 
-    let sender = context.get::<Transform>().map(|transform| (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), transform.rotation));
+    let sender = context.components::<ActorView>().map(|actor| (actor.feet(), actor.transform.rotation));
     let position = match (args.position("spawnPos"), sender) {
         (Some(position), sender) => {
             let (feet, rotation) = sender.unwrap_or((Vec3::ZERO, Vec2::ZERO));

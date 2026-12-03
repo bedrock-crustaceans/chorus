@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::Despawn;
 use crate::chat::BroadcastMessage;
@@ -11,7 +12,7 @@ use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, PlayerFlags, PlayerTeleportMessage, teleport};
+use crate::player::{Player, PlayerFlags, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
@@ -562,7 +563,6 @@ impl Plugin for HealthPlugin {
             .add_message::<PlayerRespawnedMessage>()
             .add_message::<DeathAnnouncedMessage>()
             .add_message::<PlayerVanishedMessage>()
-            .add_message::<PlayerTeleportMessage>()
             .configure_sets(
                 Tick,
                 (DamageSet::Request, DamageSet::Resolve, DamageSet::Compute, DamageSet::Review, DamageSet::Apply, DamageSet::Done)
@@ -591,15 +591,8 @@ impl Plugin for HealthPlugin {
     }
 }
 
-type VoidTarget = (Entity, &'static Transform, &'static DimensionId, &'static Gamemode);
-type Respawning = (
-    &'static mut Health,
-    &'static mut Transform,
-    &'static mut PendingTeleport,
-    &'static mut DimensionId,
-    Option<&'static SpawnPoint>,
-    Option<&'static mut PlayerFlags>,
-);
+type VoidTarget = (Entity, ActorView, &'static DimensionId, &'static Gamemode);
+type Respawning = (&'static mut Health, Actor, &'static mut DimensionId, Option<&'static SpawnPoint>, Option<&'static mut PlayerFlags>);
 type Assessed = (
     &'static Health,
     &'static HurtTime,
@@ -615,8 +608,8 @@ pub fn void_damage(state: Res<ServerState>, players: Query<VoidTarget, (With<Pla
         return;
     }
 
-    for (entity, transform, dimension, gamemode) in &players {
-        if *gamemode == Gamemode::Spectator || !below_world(dimension.0, transform.position.y - PLAYER_EYE_HEIGHT) {
+    for (entity, actor, dimension, gamemode) in &players {
+        if *gamemode == Gamemode::Spectator || !below_world(dimension.0, actor.feet().y) {
             continue;
         }
         requests.write(DamageRequest::new(ids.allocate(), entity, VOID_DAMAGE, DamageSource::Void));
@@ -781,12 +774,11 @@ pub fn handle_respawn(
     mut players: Query<Respawning, With<Dead>>,
     level: Res<Level>,
     registry: Res<BlockRegistry>,
-    mut teleports: MessageWriter<PlayerTeleportMessage>,
     mut respawned: MessageWriter<PlayerRespawnedMessage>,
     mut commands: Commands,
 ) {
     for request in requests.read() {
-        let Ok((mut health, mut transform, mut pending, mut dimension, spawn, flags)) = players.get_mut(request.entity) else {
+        let Ok((mut health, mut actor, mut dimension, spawn, flags)) = players.get_mut(request.entity) else {
             continue;
         };
 
@@ -798,12 +790,7 @@ pub fn handle_respawn(
 
         let target = respawn_target(spawn, &level, &registry);
         dimension.0 = target.dimension;
-        let (eye, rotation) = teleport(&mut transform, &mut pending, target.feet, None);
-        teleports.write(PlayerTeleportMessage {
-            entity: request.entity,
-            eye,
-            rotation,
-        });
+        actor.teleport(target.feet, TeleportOptions::default());
         if target.bed_missing {
             commands.entity(request.entity).remove::<SpawnPoint>();
         }
@@ -881,6 +868,7 @@ pub fn announce_death(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::PendingTeleport;
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::On;
 
@@ -1215,7 +1203,6 @@ mod tests {
         app.world_mut().run_schedule(Tick);
         assert_eq!(app.world().resource::<Messages<PlayerVanishedMessage>>().len(), 1);
 
-        app.add_message::<PlayerTeleportMessage>();
         app.world_mut().write_message(RespawnRequestMessage { entity: player });
         app.world_mut().run_schedule(Tick);
         assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible);

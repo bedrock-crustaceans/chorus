@@ -160,7 +160,7 @@ impl Plugin for VanillaProtocolPlugin {
         .add_systems(Tick, item_use::decode_item_use.in_set(GameSet::Input).before(crate::command::dispatch::CommandSet::Request))
         .add_systems(Tick, item_use::decode_item_use_on_block.in_set(GameSet::Input))
         .add_systems(Tick, (player::send_teleports, player::send_form_requests))
-        .add_systems(Tick, player::send_impulses.in_set(GameSet::Broadcast))
+        .add_systems(Tick, player::send_motion.in_set(GameSet::Broadcast))
         .add_systems(Tick, (presentation::send_sounds, presentation::send_particles, potion::send_cloud_radius).in_set(GameSet::Broadcast))
         .add_systems(Tick, crate::world::announce::broadcast_rule_changes.in_set(GameSet::Broadcast))
         .add_systems(Tick, riding::decode_stop_riding.in_set(GameSet::Input))

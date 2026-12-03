@@ -13,7 +13,7 @@ use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::{Locomotion, MovementState as ReviewState};
 use crate::player::wear::ItemWearMessage;
-use crate::player::{PendingTeleport, PlayerFlags, PlayerTeleportMessage};
+use crate::player::{PendingTeleport, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::config::MovementConfig;
 use bevy_ecs::change_detection::{DetectChangesMut, Mut};
@@ -49,7 +49,6 @@ pub struct MovementSubject {
 pub struct MovementOutputs<'w> {
     pub corrections: MessageWriter<'w, MovementCorrectionMessage>,
     pub activity: MessageWriter<'w, PlayerInputMessage>,
-    pub teleports: MessageWriter<'w, PlayerTeleportMessage>,
     pub kicks: MessageWriter<'w, MovementKickMessage>,
     pub resyncs: MessageWriter<'w, ClientResyncMessage>,
     pub wear: MessageWriter<'w, ItemWearMessage>,

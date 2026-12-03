@@ -1,19 +1,18 @@
 use crate::actor::locomotion::MobMovement;
-use crate::actor::physics::{MovingShapes, Physics};
+use crate::actor::physics::MovingShapes;
+use crate::actor::query::{Actor, ActorView};
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::movement::vehicle::{STEERING, Seat, VehicleInputIntent, dismount_by_look, eject_position, passenger_position, ridden_travel, seat_for};
-use crate::movement::{Aabb, Bounds, Driver};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PendingTeleport, Player, PlayerTeleportMessage, teleport};
+use crate::movement::{Aabb, Driver};
+use crate::player::{Player, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::movement::AuthoritativeMovement;
 use crate::server_auth::movement::world::LevelCollision;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, With, Without};
 use glam::{Vec2, Vec3};
-
-const PLAYER_HEIGHT: f32 = 1.8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DismountStyle {
@@ -123,16 +122,8 @@ pub fn mount(
     }
 }
 
-type Dismounting = (
-    Entity,
-    &'static Riding,
-    &'static mut Transform,
-    &'static DimensionId,
-    Option<&'static Physics>,
-    Option<&'static MobMovement>,
-    Has<Player>,
-);
-type VehicleBody = (&'static Transform, Option<&'static Physics>, Option<&'static MobMovement>, Option<&'static Rideable>);
+type Dismounting = (Entity, &'static Riding, Actor, &'static DimensionId);
+type VehicleBody = (ActorView, Option<&'static Rideable>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn dismount(
@@ -143,13 +134,11 @@ pub fn dismount(
     mut riders: Query<Dismounting, Without<Passengers>>,
     vehicles: Query<VehicleBody, Without<Riding>>,
     mut passenger_lists: Query<&mut Passengers>,
-    mut players: Query<(&mut PendingTeleport, Option<&mut AuthoritativeMovement>)>,
     mut links: MessageWriter<RideLinkMessage>,
-    mut teleports: MessageWriter<PlayerTeleportMessage>,
     mut commands: Commands,
 ) {
     for request in requests.read() {
-        let Ok((rider, riding, mut transform, dimension, physics, mob, is_player)) = riders.get_mut(request.rider) else {
+        let Ok((rider, riding, mut actor, dimension)) = riders.get_mut(request.rider) else {
             continue;
         };
         let vehicle = riding.vehicle;
@@ -162,10 +151,10 @@ pub fn dismount(
             passenger: rider,
             kind: LinkKind::Removed,
         });
-        let bounds = body_bounds(physics, mob, is_player);
-        let feet = if is_player { transform.position - Vec3::Y * PLAYER_EYE_HEIGHT } else { transform.position };
+        let bounds = actor.view().dimensions().unwrap_or_default().bounds();
+        let feet = actor.view().feet();
         let destination = match (level.as_deref(), vehicles.get(vehicle)) {
-            (Some(level), Ok((vehicle_transform, vehicle_physics, vehicle_mob, rideable))) => {
+            (Some(level), Ok((vehicle, rideable))) => {
                 let world = LevelCollision {
                     level,
                     blocks: &blocks,
@@ -174,39 +163,21 @@ pub fn dismount(
                     moving: moving.as_deref(),
                     collidables: &[],
                 };
-                let vehicle_bounds = body_bounds(vehicle_physics, vehicle_mob, false);
-                let vehicle_area = Aabb::at_feet(vehicle_transform.position, vehicle_bounds);
+                let vehicle_area = Aabb::at_feet(vehicle.feet(), vehicle.dimensions().unwrap_or_default().bounds());
                 match rideable.map_or(DismountStyle::Eject, |rideable| rideable.dismount) {
-                    DismountStyle::LookDirection => dismount_by_look(&world, &vehicle_area, vehicle_transform.position, bounds, transform.rotation.y),
-                    DismountStyle::Eject => eject_position(&world, vehicle_transform.position, feet, bounds),
+                    DismountStyle::LookDirection => dismount_by_look(&world, &vehicle_area, vehicle.feet(), bounds, actor.transform.rotation.y),
+                    DismountStyle::Eject => eject_position(&world, vehicle.feet(), feet, bounds),
                 }
             }
             _ => None,
         }
         .unwrap_or(feet);
-        if !is_player {
-            transform.position = destination;
-            continue;
+        if let Some(movement) = actor.movement.as_deref_mut() {
+            movement.riding = false;
+            movement.rider_input = None;
         }
-        if let Ok((mut pending, movement)) = players.get_mut(rider) {
-            if let Some(mut movement) = movement {
-                movement.riding = false;
-                movement.rider_input = None;
-            }
-            let (eye, rotation) = teleport(&mut transform, &mut pending, destination, None);
-            teleports.write(PlayerTeleportMessage { entity: rider, eye, rotation });
-        }
+        actor.teleport(destination, TeleportOptions::default());
     }
-}
-
-fn body_bounds(physics: Option<&Physics>, mob: Option<&MobMovement>, is_player: bool) -> Bounds {
-    let (width, height) = match (mob, physics) {
-        _ if is_player => (PLAYER_WIDTH, PLAYER_HEIGHT),
-        (Some(mob), _) => (mob.width, mob.height),
-        (None, Some(physics)) => (physics.width, physics.height),
-        (None, None) => (PLAYER_WIDTH, PLAYER_HEIGHT),
-    };
-    Bounds { half_width: width * 0.5, height }
 }
 
 pub fn position_passengers(vehicles: Query<(&Passengers, &Rideable, &Transform), Without<Riding>>, mut passengers: Query<&mut Transform, With<Riding>>) {

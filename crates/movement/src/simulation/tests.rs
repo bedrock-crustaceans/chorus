@@ -678,13 +678,12 @@ fn levitation_rises_without_gravity() {
 }
 
 #[test]
-fn knockback_replaces_the_velocity_once() {
+fn a_velocity_set_before_the_step_is_the_one_it_starts_from() {
     let world = TestWorld::default();
     let mut state = state_at(Vec3::new(0.5, 50.0, 0.5), false);
-    state.knockback = Some(Vec3::new(0.4, 0.4, 0.0));
+    state.velocity = Vec3::new(0.4, 0.4, 0.0);
     simulator().step(&mut state, &idle(), &world);
     assert!(close(state.position.x, 0.9));
-    assert!(state.knockback.is_none());
 }
 
 #[test]

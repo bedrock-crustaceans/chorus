@@ -1,14 +1,13 @@
 use crate::command::command_definition::CommandDefinition;
 use crate::command::r#impl::kill::resolve_player;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::entity::components::transform::Transform;
+use crate::actor::query::ActorView;
 use crate::level::DimensionId;
 use crate::player::spawn::SpawnPoint;
 use crate::player::identity::PlayerIdentity;
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::player::Player;
 use crate::player::spawn::SpawnPointChangedMessage;
 use chorus_core::permission::PermissionLevel;
-use glam::Vec3;
 
 pub const SPAWNPOINT_COMMAND: CommandDefinition = CommandDefinition::new("spawnpoint", "Sets the spawn point of a player", |context, args| {
     let sender_is_player = context.get::<Player>().is_some();
@@ -20,10 +19,10 @@ pub const SPAWNPOINT_COMMAND: CommandDefinition = CommandDefinition::new("spawnp
 
     let origin = if sender_is_player { context.sender() } else { target };
     let (feet, rotation) = {
-        let Some(transform) = context.world().get::<Transform>(origin) else {
+        let Some(actor) = context.world().get_entity(origin).ok().and_then(|entity| entity.get_components::<ActorView>().ok()) else {
             return Err("must be sent by player!".to_owned());
         };
-        (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), transform.rotation)
+        (actor.feet(), actor.transform.rotation)
     };
     let dimension = context.world().get::<DimensionId>(target).map_or(0, |dimension| dimension.0);
 

@@ -1,3 +1,4 @@
+use crate::actor::query::ActorView;
 use crate::command::args::CommandArgs;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
@@ -6,8 +7,8 @@ use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
+use crate::player::Player;
 use crate::player::identity::PlayerIdentity;
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::vanilla::camera::{preset_has_offsets, preset_index};
 use crate::{overloads, values};
 use atomicow::CowArc;
@@ -205,14 +206,14 @@ struct Origin {
 }
 
 fn origin(context: &CommandContext) -> Origin {
-    context.get::<Transform>().map_or(
+    context.components::<ActorView>().map_or(
         Origin {
             feet: DVec3::ZERO,
             rotation: Vec2::ZERO,
         },
-        |transform| Origin {
-            feet: (transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)).as_dvec3(),
-            rotation: transform.rotation,
+        |actor| Origin {
+            feet: actor.feet().as_dvec3(),
+            rotation: actor.transform.rotation,
         },
     )
 }

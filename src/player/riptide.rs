@@ -1,23 +1,21 @@
 use crate::Tick;
-use crate::actor::physics::Physics;
-use crate::actor::projectile::{Projectiles, SoundName, body_box, look_direction};
+use crate::actor::projectile::{Projectiles, SoundName, look_direction};
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
 use crate::actor::viewers::ActorSet;
-use crate::actor::wetness::Wetness;
-use crate::entity::components::transform::Transform;
+use crate::actor::wetness::Climate;
 use crate::level::{DimensionId, LevelSoundMessage};
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player, PlayerFlags, PlayerImpulseMessage};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server_auth::interaction::PlayerAttackMessage;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, ParamSet, Query, Res, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
 use serde::Deserialize;
@@ -78,11 +76,10 @@ pub struct SpinAttack {
 }
 
 type Spinner = (
-    &'static Transform,
+    Actor,
     &'static DimensionId,
     &'static Gamemode,
     &'static PlayerInventory,
-    &'static mut AuthoritativeMovement,
     &'static mut PlayerFlags,
     Has<Riding>,
     Has<Dead>,
@@ -93,9 +90,8 @@ pub fn start_spin(
     mut uses: MessageReader<ItemUseMessage>,
     projectiles: Res<Projectiles>,
     items: Res<ItemRegistry>,
-    wetness: Wetness,
+    climate: Climate,
     mut players: Query<Spinner, (With<Player>, Without<SpinAttack>)>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut sounds: MessageWriter<LevelSoundMessage>,
     mut commands: Commands,
 ) {
@@ -105,23 +101,29 @@ pub fn start_spin(
         }
         let Some(launcher) = projectiles.launcher(&items, message.item) else { continue };
         let Some(riptide) = launcher.riptide.as_ref() else { continue };
-        let Ok((transform, dimension, gamemode, inventory, mut movement, mut flags, riding, dead)) = players.get_mut(message.entity) else {
+        let Ok((mut body, dimension, gamemode, inventory, mut flags, riding, dead)) = players.get_mut(message.entity) else {
             continue;
         };
         let level = inventory.held_item().enchantment_level(riptide.enchantment);
         let held_enough = launcher.speed(message.held_ticks).is_some();
-        if level == 0 || dead || riding || !held_enough || !gamemode.allows_interaction() || !wetness.wet(message.entity) {
+        let wet = body.view().dimensions().is_some_and(|dimensions| climate.at(dimension.0, body.view().feet(), dimensions.height));
+        if level == 0 || dead || riding || !held_enough || !gamemode.allows_interaction() || !wet {
             continue;
         }
-        let (on_ground, in_water, head_in_water) = (movement.state.on_ground, movement.state.was_in_water, movement.state.head_in_water);
-        let impulse = riptide.impulse(transform.rotation, level, on_ground, in_water, head_in_water);
-        let velocity = movement.state.velocity + impulse;
-        impulses.write(movement.knockback(message.entity, velocity));
+        let Some((on_ground, in_water, head_in_water)) = body
+            .movement
+            .as_deref()
+            .map(|movement| (movement.state.on_ground, movement.state.was_in_water, movement.state.head_in_water))
+        else {
+            continue;
+        };
+        let impulse = riptide.impulse(body.transform.rotation, level, on_ground, in_water, head_in_water);
+        body.push(impulse);
         if let Some(sound) = riptide.sound(level) {
             sounds.write(LevelSoundMessage {
                 dimension_id: dimension.0,
                 name: sound.0,
-                position: transform.position,
+                position: body.view().position(),
                 data: NO_SOUND_DATA,
             });
         }
@@ -130,55 +132,52 @@ pub fn start_spin(
     }
 }
 
-type Victim = (Entity, &'static Transform, &'static DimensionId, Option<&'static Physics>, Has<Player>, Option<&'static Gamemode>);
+type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
 
 type Spinning = (
     Entity,
     &'static mut SpinAttack,
-    &'static Transform,
+    Actor,
     &'static DimensionId,
     &'static PlayerInventory,
     &'static mut PlayerFlags,
-    &'static mut AuthoritativeMovement,
     Option<&'static mut FallTracker>,
     Has<Dead>,
 );
 
-#[allow(clippy::too_many_arguments)]
 pub fn tick_spin(
-    mut spinners: Query<Spinning>,
-    victims: Query<Victim, (With<Health>, Without<Dead>)>,
+    mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dead>)>, Query<Spinning>)>,
     projectiles: Res<Projectiles>,
     items: Res<ItemRegistry>,
     mut attacks: MessageWriter<PlayerAttackMessage>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut commands: Commands,
 ) {
-    for (entity, mut spin, transform, dimension, inventory, mut flags, mut movement, fall, dead) in &mut spinners {
-        let held = inventory.held_item();
-        let Some(riptide) = projectiles.launcher(&items, held.id).and_then(|launcher| launcher.riptide) else {
-            stop(&mut commands, entity, &mut flags);
-            continue;
-        };
-        if dead {
-            stop(&mut commands, entity, &mut flags);
-            continue;
-        }
-        let feet = transform.position - Vec3::Y * PLAYER_EYE_HEIGHT;
-        let (low, high) = body_box(feet, PLAYER_WIDTH, PLAYER_HEIGHT);
-        let (low, high) = (low - Vec3::splat(riptide.reach), high + Vec3::splat(riptide.reach));
-        let mut hits = 0;
-        for (victim, victim_transform, victim_dimension, physics, is_player, gamemode) in &victims {
-            if victim == entity || victim_dimension.0 != dimension.0 || gamemode.is_some_and(|mode| !mode.visible()) {
+    let spinning: Vec<Entity> = queries.p1().iter().map(|spinner| spinner.0).collect();
+    for entity in spinning {
+        let (riptide, area, dimension) = {
+            let mut spinners = queries.p1();
+            let Ok((_, _, body, dimension, inventory, mut flags, _, dead)) = spinners.get_mut(entity) else {
+                continue;
+            };
+            let Some(riptide) = projectiles.launcher(&items, inventory.held_item().id).and_then(|launcher| launcher.riptide) else {
+                stop(&mut commands, entity, &mut flags);
+                continue;
+            };
+            if dead {
+                stop(&mut commands, entity, &mut flags);
                 continue;
             }
-            let (victim_feet, width, height) = match (is_player, physics) {
-                (true, _) => (victim_transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT),
-                (false, Some(physics)) => (victim_transform.position, physics.width, physics.height),
-                (false, None) => continue,
-            };
-            let (victim_low, victim_high) = body_box(victim_feet, width, height);
-            if victim_low.cmple(high).all() && victim_high.cmpge(low).all() {
+            let Some(area) = body.view().aabb() else { continue };
+            (riptide, area, dimension.0)
+        };
+        let (low, high) = (area.min - Vec3::splat(riptide.reach), area.max + Vec3::splat(riptide.reach));
+        let mut hits = 0;
+        for (victim, victim_actor, victim_dimension, gamemode) in &queries.p0() {
+            if victim == entity || victim_dimension.0 != dimension || gamemode.is_some_and(|mode| !mode.visible()) {
+                continue;
+            }
+            let Some(victim_area) = victim_actor.aabb() else { continue };
+            if victim_area.min.cmple(high).all() && victim_area.max.cmpge(low).all() {
                 attacks.write(PlayerAttackMessage {
                     attacker: entity,
                     target: victim,
@@ -187,11 +186,16 @@ pub fn tick_spin(
                 hits += 1;
             }
         }
-        let on_ground = movement.state.on_ground;
-        let collided = movement.state.horizontal_collision;
+        let mut spinners = queries.p1();
+        let Ok((_, mut spin, mut body, _, _, mut flags, fall, _)) = spinners.get_mut(entity) else {
+            continue;
+        };
+        let Some((on_ground, collided)) = body.movement.as_deref().map(|movement| (movement.state.on_ground, movement.state.horizontal_collision)) else {
+            continue;
+        };
         let finished = if hits > 0 {
-            let velocity = movement.state.velocity * riptide.recoil.powi(hits);
-            impulses.write(movement.knockback(entity, velocity));
+            let velocity = body.view().velocity() * riptide.recoil.powi(hits);
+            body.knockback(velocity);
             if let Some(mut fall) = fall {
                 fall.reset();
             }
@@ -219,7 +223,6 @@ pub struct RiptidePlugin;
 impl Plugin for RiptidePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<PlayerAttackMessage>()
-            .add_message::<PlayerImpulseMessage>()
             .add_message::<LevelSoundMessage>()
             .add_message::<ItemUseMessage>()
             .add_systems(Tick, (start_spin, tick_spin).chain().in_set(ActorSet::Simulate));

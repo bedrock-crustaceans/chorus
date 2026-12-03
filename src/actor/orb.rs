@@ -1,5 +1,6 @@
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
+use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, bucket, for_each_nearby_pair};
 use crate::actor::viewers::Despawn;
 use crate::block::component::experience_drop_component::ExperienceDropComponent;
@@ -11,12 +12,12 @@ use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::experience::{Experience, split_orb_values};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead, DeathTime, PlayerDeathMessage, body_expired};
 use crate::player::tool::mining;
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -56,7 +57,6 @@ pub const DEATH_EXPERIENCE_PER_LEVEL: i32 = 7;
 
 const ATTRACTION_STRENGTH: f32 = 0.1;
 const MERGE_INTERVAL_TICKS: u32 = 10;
-const BODY_CENTER_BELOW_EYES: f32 = PLAYER_EYE_HEIGHT - 0.9;
 const DEATH_DROP_BELOW_EYES: f32 = 0.3;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,11 +196,7 @@ pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), Without<Despawn>>
     }
 }
 
-fn body_center(eye: Vec3) -> Vec3 {
-    eye - Vec3::new(0.0, BODY_CENTER_BELOW_EYES, 0.0)
-}
-
-type Attracting = (&'static Transform, &'static ChunkView, &'static Gamemode);
+type Attracting = (ActorView, &'static ChunkView, &'static Gamemode);
 type Drifting = (&'static mut Transform, &'static DimensionId);
 type Attractable = (With<ExperienceOrb>, Without<Despawn>);
 type Attractor = (With<Player>, Without<Dead>, Without<ExperienceOrb>);
@@ -210,7 +206,7 @@ pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attra
         let nearest = players
             .iter()
             .filter(|(_, view, gamemode)| view.dimension == dimension.0 && gamemode.allows_interaction())
-            .map(|(player, ..)| body_center(player.position) - transform.position)
+            .map(|(player, ..)| player.centre() - transform.position)
             .filter(|delta| delta.length() < ORB_ATTRACTION_RANGE)
             .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()));
         let Some(delta) = nearest else { continue };
@@ -264,7 +260,7 @@ pub fn merge_orbs(mut orbs: Query<MergeOrb, Without<Despawn>>, mut changes: Mess
 }
 
 type Collectable<'a> = (Entity, &'a ExperienceOrb, &'a ActorId, &'a Transform, &'a DimensionId);
-type Collecting = (Entity, &'static mut Experience, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
+type Collecting = (Entity, &'static mut Experience, &'static ActorId, ActorView, &'static ChunkView, &'static Gamemode);
 
 pub fn handle_orb_pickup(
     mut players: Query<Collecting, (With<Player>, Without<Dead>)>,
@@ -283,7 +279,7 @@ pub fn handle_orb_pickup(
             .filter(|(player, _, _, _, view, gamemode)| {
                 view.dimension == dimension.0 && gamemode.allows_interaction() && sessions.get(*player).is_ok_and(|session| session.get_state() == SessionState::Play)
             })
-            .map(|(player, _, _, transform, ..)| (player, body_center(transform.position).distance(orb_transform.position)))
+            .map(|(player, _, _, actor, ..)| (player, actor.centre().distance(orb_transform.position)))
             .filter(|(_, distance)| *distance <= ORB_PICKUP_RADIUS)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((player, _)) = nearest else { continue };
@@ -327,11 +323,11 @@ pub fn spawn_block_experience(
     }
 }
 
-pub fn spawn_earned_experience(mut reader: MessageReader<InventoryMessage>, players: Query<(&Transform, &ChunkView)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+pub fn spawn_earned_experience(mut reader: MessageReader<InventoryMessage>, players: Query<(ActorView, &ChunkView)>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for message in reader.read() {
         let InventoryMessage::ExperienceEarned { entity, amount } = message else { continue };
-        let Ok((transform, view)) = players.get(*entity) else { continue };
-        spawn_orbs(&mut commands, &mut server_state, *amount, transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), view.dimension);
+        let Ok((actor, view)) = players.get(*entity) else { continue };
+        spawn_orbs(&mut commands, &mut server_state, *amount, actor.feet(), view.dimension);
     }
 }
 

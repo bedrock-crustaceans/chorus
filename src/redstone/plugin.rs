@@ -8,10 +8,9 @@ use super::power::Grid;
 use super::table::RedstoneBlocks;
 use crate::Tick;
 use crate::actor::item::spawn_item_at;
-use crate::actor::physics::Physics;
+use crate::actor::query::{ActorView, ActorViewItem};
 use crate::core::config::RedstoneConfig;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::entity::components::transform::Transform;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
@@ -20,7 +19,6 @@ use crate::level::{BlockUpdatedMessage, DimensionId, LevelSoundMessage};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::persistence::item_stack;
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player, PlayerTeleportMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::GameSet;
 use crate::server::ServerState;
@@ -56,7 +54,6 @@ impl Plugin for RedstonePlugin {
             .init_resource::<ActiveBlockEntities>()
             .add_message::<BlockUpdatedMessage>()
             .add_message::<BlockUseMessage>()
-            .add_message::<PlayerTeleportMessage>()
             .add_message::<BlockPlaceMessage>()
             .add_message::<BlockDestroyedMessage>()
             .add_message::<BlockEntityChangedMessage>()
@@ -91,8 +88,6 @@ fn redstone_enabled(config: Res<RedstoneConfig>) -> bool {
     config.enabled
 }
 
-const PLAYER_HEIGHT: f32 = 1.8;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Vertical {
     Level,
@@ -107,20 +102,23 @@ struct Stance {
 }
 
 impl Stance {
-    fn new(transform: &Transform, position: IVec3) -> Stance {
-        let feet = transform.position.y - PLAYER_EYE_HEIGHT;
-        let near = (transform.position.x.floor() as i32 - position.x).abs() < 2 && (transform.position.z.floor() as i32 - position.z).abs() < 2;
+    fn of(actor: &ActorViewItem, position: IVec3) -> Stance {
+        Stance::new(actor.feet(), actor.dimensions().unwrap_or_default().height, actor.transform.rotation.y, position)
+    }
+
+    fn new(feet: Vec3, height: f32, yaw: f32, position: IVec3) -> Stance {
+        let near = (feet.x.floor() as i32 - position.x).abs() < 2 && (feet.z.floor() as i32 - position.z).abs() < 2;
         let vertical = if !near {
             Vertical::Level
-        } else if (position.y as f32) < feet {
+        } else if (position.y as f32) < feet.y {
             Vertical::Below
-        } else if feet + PLAYER_HEIGHT < position.y as f32 {
+        } else if feet.y + height < position.y as f32 {
             Vertical::Above
         } else {
             Vertical::Level
         };
         Stance {
-            player: BlockFace::from_yaw(transform.rotation.y),
+            player: BlockFace::from_yaw(yaw),
             vertical,
         }
     }
@@ -184,14 +182,14 @@ fn oriented(component: Component, face: BlockFace, stance: Stance) -> Component 
     }
 }
 
-pub(crate) fn veto_unsupported_placement(mut edit: On<BlockEdit>, level: Res<Level>, blocks: Res<RedstoneBlocks>, players: Query<&Transform>) {
+pub(crate) fn veto_unsupported_placement(mut edit: On<BlockEdit>, level: Res<Level>, blocks: Res<RedstoneBlocks>, players: Query<ActorView>) {
     if edit.kind != BlockActionKind::Place {
         return;
     }
-    let (Some(component), Ok(transform), Ok(face)) = (blocks.component(edit.block_id), players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
+    let (Some(component), Ok(actor), Ok(face)) = (blocks.component(edit.block_id), players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
         return;
     };
-    let desired = oriented(component, face, Stance::new(transform, edit.position));
+    let desired = oriented(component, face, Stance::of(&actor, edit.position));
     if !super::devices::is_supported(&Grid::new(&level, &blocks, edit.dimension), edit.position, desired) {
         edit.reject(RejectReason::Unsupported);
     }
@@ -202,7 +200,7 @@ pub(crate) struct Inputs<'w, 's> {
     uses: MessageReader<'w, 's, BlockUseMessage>,
     containers: MessageReader<'w, 's, ContainerChangedMessage>,
     placed: MessageReader<'w, 's, BlockPlaceMessage>,
-    players: Query<'w, 's, (&'static Transform, &'static DimensionId)>,
+    players: Query<'w, 's, (ActorView, &'static DimensionId)>,
 }
 
 impl Inputs<'_, '_> {
@@ -212,10 +210,10 @@ impl Inputs<'_, '_> {
             let Some(component) = blocks.component(message.block_id) else {
                 continue;
             };
-            let (Ok((transform, dimension)), Ok(face)) = (self.players.get(message.entity), BlockFace::from_index(message.face as usize)) else {
+            let (Ok((actor, dimension)), Ok(face)) = (self.players.get(message.entity), BlockFace::from_index(message.face as usize)) else {
                 continue;
             };
-            let desired = oriented(component, face, Stance::new(transform, message.position));
+            let desired = oriented(component, face, Stance::of(&actor, message.position));
             if desired != component {
                 placements.push(((dimension.0, message.position), desired));
             }
@@ -243,11 +241,7 @@ pub(crate) struct Storage<'w> {
     registry: Res<'w, BlockRegistry>,
 }
 
-type Sensed<'a> = (&'a Transform, &'a DimensionId, Option<&'a Physics>, Has<Health>, Has<Player>);
-
-fn width_of(physics: Option<&Physics>) -> f32 {
-    physics.map_or(PLAYER_WIDTH, |physics| physics.width)
-}
+type Sensed = (ActorView, &'static DimensionId, Has<Health>);
 
 fn overlaps_plate(cell: IVec3, feet: Vec3, half_width: f32) -> bool {
     let low = cell.as_vec3() + Vec3::new(PLATE_INSET, 0.0, PLATE_INSET);
@@ -263,14 +257,10 @@ fn overlaps_string(cell: IVec3, feet: Vec3, half_width: f32) -> bool {
 fn sense_contacts(mut state: ResMut<RedstoneState>, level: Res<Level>, blocks: Res<RedstoneBlocks>, entities: Query<Sensed>) {
     state.clear_contacts();
     let mut found: FxHashMap<Cell, Contacts> = FxHashMap::default();
-    for (transform, dimension, physics, living, is_player) in &entities {
+    for (actor, dimension, living) in &entities {
         let grid = Grid::new(&level, &blocks, dimension.0);
-        let half = width_of(physics) / 2.0;
-        let feet = if is_player {
-            transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)
-        } else {
-            transform.position
-        };
+        let half = actor.dimensions().unwrap_or_default().half_width;
+        let feet = actor.feet();
         let cell_y = feet.y.floor() as i32;
         for x in (feet.x - half).floor() as i32..=(feet.x + half).floor() as i32 {
             for z in (feet.z - half).floor() as i32..=(feet.z + half).floor() as i32 {
@@ -431,15 +421,7 @@ fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegist
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::Vec2;
-
-    fn player_at(feet: Vec3, yaw: f32) -> Transform {
-        Transform {
-            position: feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0),
-            rotation: Vec2::new(0.0, yaw),
-            ..Transform::default()
-        }
-    }
+    use crate::player::PLAYER_HEIGHT;
 
     fn piston() -> Component {
         Component::Piston(Piston {
@@ -466,7 +448,7 @@ mod tests {
     }
 
     fn place(component: Component, face: BlockFace, feet: Vec3, yaw: f32, position: IVec3) -> BlockFace {
-        facing_of(oriented(component, face, Stance::new(&player_at(feet, yaw), position)))
+        facing_of(oriented(component, face, Stance::new(feet, PLAYER_HEIGHT, yaw, position)))
     }
 
     #[test]
@@ -502,7 +484,7 @@ mod tests {
 
     #[test]
     fn hopper_points_away_from_the_clicked_face() {
-        let stance = Stance::new(&player_at(Vec3::new(0.5, 64.0, 0.5), 0.0), IVec3::new(0, 64, 3));
+        let stance = Stance::new(Vec3::new(0.5, 64.0, 0.5), PLAYER_HEIGHT, 0.0, IVec3::new(0, 64, 3));
         for (face, expected) in [
             (BlockFace::Down, BlockFace::Down),
             (BlockFace::Up, BlockFace::Down),

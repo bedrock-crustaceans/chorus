@@ -8,7 +8,7 @@ use crate::player::identity::PlayerIdentity;
 use crate::registry::command_registry::CommandRegistry;
 use bevy_ecs::component::Mutable;
 use bevy_ecs::prelude::{Component, Entity, Mut, Resource, World};
-use bevy_ecs::query::{ReleaseStateQueryData, SingleEntityQueryData};
+use bevy_ecs::query::{ReadOnlyQueryData, ReleaseStateQueryData, SingleEntityQueryData};
 use chorus_core::permission::PermissionLevel;
 use chorus_core::permission_nodes::Permissions;
 
@@ -78,6 +78,10 @@ impl<'w> CommandContext<'w> {
 
     pub fn get_mut<C: Component<Mutability = Mutable>>(&mut self) -> Option<Mut<'_, C>> {
         self.world.get_mut::<C>(self.sender)
+    }
+
+    pub fn components<Q: ReadOnlyQueryData + ReleaseStateQueryData + SingleEntityQueryData>(&self) -> Option<Q::Item<'_, 'static>> {
+        self.world.get_entity(self.sender).ok()?.get_components::<Q>().ok()
     }
 
     pub fn components_mut<Q: ReleaseStateQueryData + SingleEntityQueryData>(&mut self) -> Option<Q::Item<'_, 'static>> {

@@ -1,4 +1,5 @@
 use crate::Tick;
+use crate::actor::query::ActorView;
 use crate::block::block_id;
 use crate::block::component::bed_component::BedComponent;
 use crate::block::state::block_state::BlockState;
@@ -13,7 +14,7 @@ use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, Dead};
 use crate::player::spawn::{SpawnPoint, SpawnPointChangedMessage};
-use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::GameSet;
@@ -288,15 +289,7 @@ fn bed_intact(level: &Level, registry: &BlockRegistry, sleeper: &Sleeper) -> boo
     half(sleeper.foot, false) && half(sleeper.head, true)
 }
 
-type Sleepable = (
-    &'static Session,
-    &'static Transform,
-    &'static DimensionId,
-    &'static Gamemode,
-    &'static mut PlayerFlags,
-    Has<Dead>,
-    Has<Sleeper>,
-);
+type Sleepable = (&'static Session, ActorView, &'static DimensionId, &'static Gamemode, &'static mut PlayerFlags, Has<Dead>, Has<Sleeper>);
 
 #[derive(SystemParam)]
 pub struct StartSleepingParams<'w, 's> {
@@ -330,7 +323,7 @@ pub fn start_sleeping(params: StartSleepingParams) {
         mut commands,
     } = params;
     for request in requests.read() {
-        let Ok((session, transform, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
+        let Ok((session, actor, dimension, gamemode, mut flags, dead, sleeping)) = players.get_mut(request.entity) else {
             continue;
         };
         if dead || sleeping || session.get_state() != SessionState::Play || dimension.0 != request.dimension || !gamemode.allows_interaction() {
@@ -350,8 +343,7 @@ pub fn start_sleeping(params: StartSleepingParams) {
         }
         let occupied = sleepers.iter().any(|other| other.dimension == request.dimension && other.head == head);
         let obstructed = [foot, head].into_iter().any(|half| !is_passable(&level, &registry, request.dimension, half + IVec3::Y));
-        let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
-        if let Err(error) = bed_check(feet, position, occupied, obstructed) {
+        if let Err(error) = bed_check(actor.feet(), position, occupied, obstructed) {
             rejections.write(rejection(request.entity, error));
             continue;
         }

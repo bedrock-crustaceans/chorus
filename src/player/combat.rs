@@ -2,12 +2,10 @@ use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::fire::SetOnFireMessage;
 use crate::actor::kind::ActorRegistry;
-use crate::actor::locomotion::MobMovement;
-use crate::actor::physics::Physics;
 use crate::actor::projectile::Projectiles;
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
 use crate::actor::storage::ActorIdentifier;
-use crate::entity::components::transform::Transform;
 use crate::interaction::Aabb;
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
@@ -15,6 +13,7 @@ use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::movement::Dimensions;
+use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::fall::FallTracker;
 use crate::player::fall::on_climbable;
@@ -25,13 +24,11 @@ use crate::player::movement::Locomotion;
 use crate::player::smash::SmashRules;
 use crate::player::tool::{Tool, ToolKind, ToolTier};
 use crate::player::wear::{ItemWearMessage, WearTarget, attack_wear, held_wear};
-use crate::player::{Player, PlayerImpulseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
-use crate::server_auth::interaction::{PlayerAttackMessage, body_bounds};
+use crate::server_auth::interaction::PlayerAttackMessage;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
@@ -312,7 +309,7 @@ impl Plugin for CombatPlugin {
 }
 
 type Attacker = (
-    &'static Transform,
+    ActorView,
     &'static DimensionId,
     &'static Gamemode,
     &'static PlayerInventory,
@@ -320,11 +317,9 @@ type Attacker = (
     &'static mut AttackCooldown,
     &'static Effects,
     &'static Locomotion,
-    Option<&'static AuthoritativeMovement>,
     Has<Riding>,
 );
-type Knocked = (&'static Transform, &'static mut AuthoritativeMovement);
-type Target = (&'static Transform, &'static DimensionId, Option<&'static Physics>, Option<&'static AuthoritativeMovement>, Has<Player>);
+type Target = (ActorView, &'static DimensionId);
 
 pub fn armor_slot(items: &ItemRegistry, stack: &ItemStack) -> Option<usize> {
     items.armor(stack.id).filter(|_| !stack.is_empty()).map(|armor| armor.slot)
@@ -414,9 +409,10 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
     } = params;
     let tick = state.tick();
     for attack in attacks.read() {
-        let Ok((transform, dimension, gamemode, inventory, tracker, mut cooldown, effects, locomotion, own_movement, riding)) = attackers.get_mut(attack.attacker) else {
+        let Ok((attacker, dimension, gamemode, inventory, tracker, mut cooldown, effects, locomotion, riding)) = attackers.get_mut(attack.attacker) else {
             continue;
         };
+        let (transform, own_movement) = (attacker.transform, attacker.movement);
         if *gamemode == Gamemode::Spectator {
             debug!("attack ignored: attacker={:?} is a spectator", attack.attacker);
             continue;
@@ -425,10 +421,11 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         if target == attack.attacker {
             continue;
         }
-        let Ok((target_transform, target_dimension, physics, movement, is_player)) = targets.get(target) else {
+        let Ok((victim, target_dimension)) = targets.get(target) else {
             debug!("attack ignored: attacker={:?} target={:?} cannot be damaged (dead or no health)", attack.attacker, target);
             continue;
         };
+        let is_player = victim.is_player();
         if target_dimension.0 != dimension.0 || (is_player && !world_state.rules.pvp) {
             debug!(
                 "attack ignored: attacker={:?} target={:?} dimensions {}/{} pvp={} target_is_player={}",
@@ -437,9 +434,9 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             continue;
         }
 
-        let bounds = body_bounds(target_transform, movement, physics, is_player).unwrap_or_else(|| {
+        let bounds = victim.aabb().unwrap_or_else(|| {
             let standing = Dimensions::default();
-            Aabb::from_feet(target_transform.position, standing.half_width, standing.height)
+            Aabb::from_feet(victim.position(), standing.half_width, standing.height)
         });
         let distance = distance_to_box(transform.position, bounds.min, bounds.max);
         if attack_gated(attack.spin_attack, cooldown.ready(tick), distance, reach_limit(*gamemode)) {
@@ -473,7 +470,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         let context = CriticalContext {
             fall_distance,
             on_ground: own_movement.map_or(locomotion.grounded, |movement| movement.state.on_ground),
-            on_climbable: on_climbable(&level, &blocks, dimension.0, transform.position),
+            on_climbable: on_climbable(&level, &blocks, dimension.0, attacker.feet()),
             in_water: own_movement.is_some_and(|movement| movement.state.was_in_water),
             blind: effects.level(EffectKind::Blindness) > 0,
             riding,
@@ -488,7 +485,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             (true, true) => AttackOutcome::Critical,
         };
         let magic_critical = !inventory.held_item().is_empty() && magic.0.iter().any(|&enchantment| inventory.held_item().enchantment_level(enchantment) > 0);
-        let sound_position = body_bounds(transform, own_movement, None, true).map_or(transform.position, |bounds| bounds.centre());
+        let sound_position = attacker.centre();
         attacked.write(AttackedMessage {
             attacker: attack.attacker,
             target,
@@ -540,42 +537,32 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
     }
 }
 
-pub fn apply_knockback(
-    mut reader: MessageReader<DamageDealtMessage>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
-    attackers: Query<(&Transform, &Hunger), With<Player>>,
-    mut players: Query<Knocked, (With<Player>, Without<Dead>)>,
-    mut mobs: Query<(&mut Transform, Option<&MobMovement>), (Without<Player>, Without<Dead>)>,
-) {
+pub fn apply_knockback(mut reader: MessageReader<DamageDealtMessage>, sprinters: Query<&Hunger, With<Player>>, dead: Query<(), With<Dead>>, mut bodies: Query<Actor>) {
     for dealt in reader.read() {
-        let victim = players
-            .get(dealt.entity)
-            .map(|(transform, _)| transform.position)
-            .or_else(|_| mobs.get(dealt.entity).map(|(transform, _)| transform.position));
-        let Ok(victim) = victim else { continue };
+        if dead.contains(dealt.entity) {
+            continue;
+        }
+        let Ok(victim) = bodies.get(dealt.entity).map(|body| body.view().position()) else { continue };
         let (origin, extra_power) = match (dealt.push, dealt.source) {
             (Some(push), _) => (victim - push, 0.0),
             (None, DamageSource::Player(attacker) | DamageSource::MaceSmash(attacker)) => {
-                let Ok((attacker_transform, hunger)) = attackers.get(attacker) else { continue };
-                (attacker_transform.position, if hunger.is_sprinting() { SPRINT_EXTRA_KNOCKBACK } else { 0.0 })
+                let Ok(hunger) = sprinters.get(attacker) else { continue };
+                let Ok(position) = bodies.get(attacker).map(|body| body.view().position()) else { continue };
+                (position, if hunger.is_sprinting() { SPRINT_EXTRA_KNOCKBACK } else { 0.0 })
             }
             (None, DamageSource::Mob(attacker)) => {
-                let Ok(position) = mobs.get(attacker).map(|(transform, _)| transform.position) else { continue };
+                if dead.contains(attacker) {
+                    continue;
+                }
+                let Ok(position) = bodies.get(attacker).map(|body| body.view().position()) else { continue };
                 (position, 0.0)
             }
             _ => continue,
         };
 
-        if let Ok((transform, mut movement)) = players.get_mut(dealt.entity) {
-            let motion = hit_knockback(movement.state.velocity, origin, transform.position, 0.0, extra_power);
-            impulses.write(movement.knockback(dealt.entity, motion));
-        } else if let Ok((mut transform, mob)) = mobs.get_mut(dealt.entity) {
-            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
-            let motion = hit_knockback(transform.velocity, origin, transform.position, resistance, extra_power);
-            if motion != transform.velocity {
-                transform.velocity = motion;
-            }
-        }
+        let Ok(mut victim) = bodies.get_mut(dealt.entity) else { continue };
+        let motion = hit_knockback(victim.view().velocity(), origin, victim.view().position(), victim.view().resistance(), extra_power);
+        victim.knockback(motion);
     }
 }
 

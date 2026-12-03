@@ -12,6 +12,10 @@ pub struct Dimensions {
 }
 
 impl Dimensions {
+    pub fn width(&self) -> f32 {
+        self.half_width * 2.0
+    }
+
     pub fn bounds(&self) -> Bounds {
         Bounds {
             half_width: self.half_width,

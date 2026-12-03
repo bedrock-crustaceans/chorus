@@ -4,6 +4,7 @@ use crate::actor::hostile::{BurnsInDaylight, Hostile};
 use crate::actor::kind::{ActorRegistry, SpawnContext};
 use crate::actor::mob::{PIG_IDENTIFIER, Passive, ZOMBIE_IDENTIFIER};
 use crate::actor::physics::BlockCollision;
+use crate::actor::query::ActorView;
 use crate::actor::storage::ActorLoadQueue;
 use crate::actor::viewers::Despawn;
 use crate::core::config::LevelConfig;
@@ -207,17 +208,14 @@ impl<'a> Terrain<'a> {
     }
 }
 
-type Observer = (&'static ChunkView, &'static Transform, &'static Gamemode);
+type Observer = (&'static ChunkView, ActorView, &'static Gamemode);
 type ObserverFilter = (With<Player>, With<Session>, Without<Dead>);
 
 fn observers(views: &Query<Observer, ObserverFilter>) -> Vec<(i32, Vec3, (i32, i32))> {
     views
         .iter()
         .filter(|(_, _, gamemode)| gamemode.visible())
-        .filter_map(|(view, transform, _)| {
-            let feet = transform.position - Vec3::new(0.0, crate::player::PLAYER_EYE_HEIGHT, 0.0);
-            Some((view.dimension, feet, view.center?))
-        })
+        .filter_map(|(view, actor, _)| Some((view.dimension, actor.feet(), view.center?)))
         .collect()
 }
 

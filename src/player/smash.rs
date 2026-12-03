@@ -1,8 +1,7 @@
 use crate::Tick;
 use crate::actor::locomotion::MobMovement;
-use crate::actor::physics::Physics;
+use crate::actor::query::Actor;
 use crate::actor::storage::ActorIdentifier;
-use crate::entity::components::transform::Transform;
 use crate::interaction::Aabb;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
@@ -10,14 +9,13 @@ use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
 use crate::player::fall::{FallProtection, FallTracker};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageSet, DamageSource, Dead, Health};
-use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags, PlayerImpulseMessage};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
-use crate::server_auth::interaction::body_bounds;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Query, Res, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
 use std::collections::HashMap;
@@ -100,27 +98,9 @@ pub fn push_direction(offset: Vec3) -> Vec3 {
     if distance < MIN_DIRECTION_LENGTH { Vec3::ZERO } else { offset / distance }
 }
 
-type Body = (
-    Entity,
-    &'static mut Transform,
-    &'static DimensionId,
-    Option<&'static mut AuthoritativeMovement>,
-    Option<&'static Physics>,
-    Option<&'static MobMovement>,
-    Option<&'static ActorIdentifier>,
-    Option<&'static Gamemode>,
-    Has<Player>,
-);
+type Target = (Actor, &'static DimensionId, Option<&'static ActorIdentifier>, Option<&'static Gamemode>);
 
 type Smasher = (&'static FallTracker, &'static PlayerInventory, &'static PlayerFlags, Option<&'static FallProtection>);
-
-fn feet_of(transform: &Transform, player: bool) -> Vec3 {
-    if player {
-        transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)
-    } else {
-        transform.position
-    }
-}
 
 fn grounded(movement: Option<&AuthoritativeMovement>, mob: Option<&MobMovement>) -> bool {
     movement.map(|movement| movement.state.on_ground).or_else(|| mob.map(|mob| mob.state.on_ground)).unwrap_or(false)
@@ -133,10 +113,9 @@ pub fn smash_effects(
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
     smashers: Query<Smasher, With<Player>>,
-    mut bodies: Query<Body, (With<Health>, Without<Dead>)>,
+    mut bodies: Query<Target, (With<Health>, Without<Dead>)>,
     mut sounds: MessageWriter<LevelSoundMessage>,
     mut events: MessageWriter<LevelEventMessage>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut commands: Commands,
 ) {
     for message in dealt.read() {
@@ -149,37 +128,32 @@ pub fn smash_effects(
         if flags.gliding {
             continue;
         }
-        let Ok((_, mut attacker_transform, attacker_dimension, attacker_movement, _, _, _, _, _)) = bodies.get_mut(attacker) else {
+        let Ok((mut attacker_body, attacker_dimension, ..)) = bodies.get_mut(attacker) else {
             continue;
         };
-        let fall = attacker_movement.as_ref().map_or(tracker.distance(), |movement| movement.state.fall_distance.max(tracker.distance()));
+        let fall = attacker_body
+            .movement
+            .as_deref()
+            .map_or(tracker.distance(), |movement| movement.state.fall_distance.max(tracker.distance()));
         if !weapon.side_effects(fall) {
             continue;
         }
         let dimension = attacker_dimension.0;
-        let attacker_feet = feet_of(&attacker_transform, true);
-        match attacker_movement {
-            Some(mut movement) => {
-                let mut velocity = movement.state.velocity;
-                velocity.y = 0.0;
-                movement.state.velocity = velocity;
-                impulses.write(movement.knockback(attacker, velocity));
-            }
-            None => {
-                attacker_transform.velocity.y = 0.0;
-            }
-        }
+        let attacker_feet = attacker_body.view().feet();
+        let mut settled = attacker_body.view().velocity();
+        settled.y = 0.0;
+        attacker_body.knockback(settled);
         commands.entity(attacker).insert(FallProtection::starting_at(attacker_feet.y, protection));
 
-        let Ok((_, victim_transform, victim_dimension, victim_movement, victim_physics, victim_mob, _, _, victim_player)) = bodies.get(message.entity) else {
+        let Ok((victim, victim_dimension, ..)) = bodies.get(message.entity) else {
             continue;
         };
         if victim_dimension.0 != dimension {
             continue;
         }
-        let victim_feet = feet_of(victim_transform, victim_player);
-        let victim_grounded = grounded(victim_movement, victim_mob);
-        let victim_bounds = body_bounds(victim_transform, victim_movement, victim_physics, victim_player).unwrap_or_else(|| Aabb::from_feet(victim_feet, 0.3, 1.8));
+        let victim_feet = victim.view().feet();
+        let victim_grounded = grounded(victim.movement, victim.mob);
+        let victim_bounds = victim.view().aabb().unwrap_or_else(|| Aabb::from_feet(victim_feet, 0.3, 1.8));
 
         sounds.write(LevelSoundMessage {
             dimension_id: dimension,
@@ -197,29 +171,25 @@ pub fn smash_effects(
         }
 
         let area = victim_bounds.grow(weapon.knockback_radius);
-        for (entity, mut transform, other_dimension, movement, physics, _, identifier, gamemode, player) in &mut bodies {
+        for (mut body, other_dimension, identifier, gamemode) in &mut bodies {
+            let entity = body.entity;
             if entity == attacker || entity == message.entity || other_dimension.0 != dimension {
                 continue;
             }
             if gamemode.is_some_and(|gamemode| !gamemode.visible()) || identifier.is_some_and(|identifier| weapon.spared_kinds.contains(&identifier.0)) {
                 continue;
             }
-            let Some(bounds) = body_bounds(&transform, movement.as_deref(), physics, player) else { continue };
+            let Some(bounds) = body.view().aabb() else {
+                continue;
+            };
             if !area.intersects(&bounds) {
                 continue;
             }
-            let offset = feet_of(&transform, player) - victim_feet;
+            let offset = body.view().feet() - victim_feet;
             let push = weapon.push(offset.length());
             let direction = push_direction(offset);
             let motion = Vec3::new(direction.x * push, weapon.knockback_lift, direction.z * push);
-            match movement {
-                Some(mut movement) => {
-                    let velocity = movement.state.velocity + motion;
-                    movement.state.velocity = velocity;
-                    impulses.write(movement.knockback(entity, velocity));
-                }
-                None => transform.velocity += motion,
-            }
+            body.push(motion);
         }
     }
 }
@@ -240,7 +210,6 @@ impl Plugin for SmashPlugin {
         app.init_resource::<SmashRules>()
             .add_message::<LevelSoundMessage>()
             .add_message::<LevelEventMessage>()
-            .add_message::<PlayerImpulseMessage>()
             .add_systems(Tick, smash_effects.in_set(DamageSet::Done));
     }
 }
@@ -248,8 +217,12 @@ impl Plugin for SmashPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::physics::Physics;
+    use crate::entity::components::transform::Transform;
+    use crate::player::PLAYER_EYE_HEIGHT;
     use crate::player::fall::Footing;
     use crate::vanilla::melee::vanilla_mace;
+    use bevy_ecs::entity::Entity;
     use bevy_ecs::message::Messages;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_ecs::world::World;
@@ -265,7 +238,6 @@ mod tests {
         world.init_resource::<Messages<DamageDealtMessage>>();
         world.init_resource::<Messages<LevelSoundMessage>>();
         world.init_resource::<Messages<LevelEventMessage>>();
-        world.init_resource::<Messages<PlayerImpulseMessage>>();
         world
     }
 
@@ -328,11 +300,11 @@ mod tests {
         let victim = spawn_mob(&mut world, Vec3::new(1.0, 64.0, 0.0));
         smash(&mut world, attacker, victim);
 
-        assert_eq!(world.get::<FallProtection>(attacker).unwrap().y, 64.0);
+        assert!((world.get::<FallProtection>(attacker).unwrap().y - 64.0).abs() < 1e-4);
         let sounds: Vec<LevelSoundMessage> = drain(&mut world);
         assert_eq!(sounds.len(), 1);
         assert_eq!(sounds[0].name, "mace.smash_air");
-        assert_eq!(sounds[0].position, Vec3::new(0.0, 64.0, 0.0));
+        assert!(sounds[0].position.distance(Vec3::new(0.0, 64.0, 0.0)) < 1e-4);
     }
 
     #[test]

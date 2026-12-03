@@ -1,8 +1,8 @@
+use crate::actor::query::ActorView;
 use crate::debug::hud::page::{BossFrame, Page, rotation_index};
 use crate::debug::hud::sample::{Memory, PlayerSample, Sample, ServerSample};
 use crate::debug::hud::widget::{Widget, render_line};
 use crate::entity::components::actor_id::ActorId;
-use crate::entity::components::transform::Transform;
 use crate::level::generator::dimension::Dimension;
 use crate::level::level::Level;
 use crate::network::session::Session;
@@ -184,13 +184,13 @@ fn update_huds(
     level: Res<Level>,
     serializer: Res<ChunkPipeline>,
     players: Query<(), With<Player>>,
-    mut huds: Query<(&mut DebugHud, &mut Session, &Transform, &ChunkView, &ActorId)>,
+    mut huds: Query<(&mut DebugHud, &mut Session, ActorView, &ChunkView, &ActorId)>,
     mut memory_cache: Local<MemoryCache>,
 ) {
     let now = state.tick();
     let mut server_sample = None;
 
-    for (mut hud, mut session, transform, view, actor) in &mut huds {
+    for (mut hud, mut session, body, view, actor) in &mut huds {
         let hud = &mut *hud;
         if session.get_state() != SessionState::Play {
             continue;
@@ -228,8 +228,8 @@ fn update_huds(
                 ..server
             },
             player: PlayerSample {
-                position: transform.position,
-                rotation: transform.rotation,
+                position: body.feet(),
+                rotation: body.transform.rotation,
                 view: serializer.view_stats(view, dimension),
                 loaded_chunks: dimension.map_or(0, Dimension::chunk_count),
             },

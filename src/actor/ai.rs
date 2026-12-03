@@ -1,13 +1,13 @@
 use crate::actor::hostile::{AttackDamage, MobAttackMessage, Target, TargetCandidate};
 use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
 use crate::actor::physics::BlockCollision;
+use crate::actor::query::ActorView;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::{Difficulty, WorldState};
 use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
-use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
@@ -370,7 +370,7 @@ type Mob = (
     Option<&'static mut Target>,
     Option<&'static AttackDamage>,
 );
-type Observer = (&'static ChunkView, &'static Transform, &'static DimensionId, &'static Gamemode, Entity, Has<Dead>);
+type Observer = (&'static ChunkView, ActorView, &'static DimensionId, &'static Gamemode, Entity, Has<Dead>);
 type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
 #[derive(SystemParam)]
@@ -415,15 +415,12 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
     let players: Vec<(i32, Vec3)> = views
         .iter()
         .filter(|(_, _, _, gamemode, ..)| gamemode.visible())
-        .map(|(_, transform, dimension, ..)| (dimension.0, transform.position))
+        .map(|(_, actor, dimension, ..)| (dimension.0, actor.position()))
         .collect();
     let mut candidates: HashMap<i32, Vec<TargetCandidate>> = HashMap::new();
-    for (_, transform, dimension, gamemode, entity, dead) in &views {
+    for (_, actor, dimension, gamemode, entity, dead) in &views {
         if !dead && !gamemode.invulnerable() {
-            candidates.entry(dimension.0).or_default().push(TargetCandidate {
-                entity,
-                position: transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0),
-            });
+            candidates.entry(dimension.0).or_default().push(TargetCandidate { entity, position: actor.feet() });
         }
     }
     let air = Some(blocks.air());

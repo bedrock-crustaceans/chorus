@@ -1,5 +1,6 @@
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
+use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
 use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::loot_component::LootComponent;
@@ -14,7 +15,6 @@ use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
-use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
@@ -377,7 +377,7 @@ fn merge_pair(first: MergingItem, second: MergingItem, registry: &ItemRegistry, 
     None
 }
 
-type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, &'static Transform, &'static ChunkView, &'static Gamemode);
+type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, ActorView, &'static ChunkView, &'static Gamemode);
 type PickupItem = (Entity, &'static ItemEntity, &'static ActorId, &'static Transform, &'static DimensionId);
 
 pub fn handle_item_pickup(
@@ -395,12 +395,12 @@ pub fn handle_item_pickup(
     let nearby = buckets(items.iter().map(|(entity, _, _, transform, dimension)| (entity, bucket(dimension.0, transform.position))));
     let mut claimed = HashSet::new();
 
-    for (player, mut inventory, player_actor, player_transform, view, gamemode) in &mut players {
+    for (player, mut inventory, player_actor, player_body, view, gamemode) in &mut players {
         if !gamemode.allows_interaction() || sessions.get(player).is_ok_and(|session| session.get_state() != SessionState::Play) {
             continue;
         }
 
-        let feet = player_transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
+        let feet = player_body.feet();
         let mut changed = false;
 
         for &entity in around(bucket(view.dimension, feet)).filter_map(|cell| nearby.get(&cell)).flatten() {

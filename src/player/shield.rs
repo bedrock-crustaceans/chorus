@@ -1,7 +1,7 @@
 use crate::Tick;
 use crate::actor::ai::AiRng;
-use crate::actor::locomotion::MobMovement;
 use crate::actor::projectile::tick_projectiles;
+use crate::actor::query::Actor;
 use crate::actor::riding::Riding;
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::ActorSet;
@@ -13,11 +13,10 @@ use crate::player::effect::{EffectKind, Effects};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{CancelDamage, DamageRequest, DamageSet, DamageSource, Dead};
 use crate::player::wear::{ItemWearMessage, WearTarget};
-use crate::player::{Player, PlayerFlags, PlayerImpulseMessage};
+use crate::player::{Player, PlayerFlags};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
@@ -417,8 +416,6 @@ pub fn resolve_shield_blocks(
     }
 }
 
-type AttackerBody = (&'static Transform, &'static mut AuthoritativeMovement, &'static PlayerInventory);
-
 #[allow(clippy::too_many_arguments)]
 pub fn punish_attackers(
     rules: Res<ShieldRules>,
@@ -427,10 +424,10 @@ pub fn punish_attackers(
     mut blocked: MessageReader<ShieldBlockedMessage>,
     mut sounds: MessageWriter<LevelSoundMessage>,
     mut cooldowns: MessageWriter<ItemCooldownStartedMessage>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
-    mut blockers: Query<(&Transform, &DimensionId, &PlayerInventory, &mut Shield), With<Player>>,
-    mut players: Query<AttackerBody, (With<Player>, Without<Dead>)>,
-    mut mobs: Query<(&mut Transform, Option<&MobMovement>), (Without<Player>, Without<Dead>)>,
+    mut blockers: Query<(&DimensionId, &PlayerInventory, &mut Shield), With<Player>>,
+    inventories: Query<&PlayerInventory>,
+    dead: Query<(), With<Dead>>,
+    mut bodies: Query<Actor>,
 ) {
     let now = state.tick();
     for message in blocked.read() {
@@ -438,21 +435,23 @@ pub fn punish_attackers(
             continue;
         }
         let Some(attacker) = message.source.attacker() else { continue };
-        let Ok((blocker_transform, dimension, inventory, mut shield)) = blockers.get_mut(message.blocker) else {
+        let Ok((dimension, inventory, mut shield)) = blockers.get_mut(message.blocker) else {
             continue;
         };
-        let (blocker_position, dimension) = (blocker_transform.position, dimension.0);
+        let Ok(blocker_position) = bodies.get(message.blocker).map(|body| body.view().position()) else {
+            continue;
+        };
+        let dimension = dimension.0;
 
         let mut disables = false;
-        if let Ok((transform, mut movement, attacker_inventory)) = players.get_mut(attacker) {
-            let toward_blocker = Vec2::new(blocker_position.x - transform.position.x, blocker_position.z - transform.position.z);
-            let motion = knockback(movement.state.velocity, toward_blocker, 0.0, rules.attacker_knockback);
-            impulses.write(movement.knockback(attacker, motion));
-            disables = rules.breaks_shields(attacker_inventory.held_item(), &items);
-        } else if let Ok((mut transform, mob)) = mobs.get_mut(attacker) {
-            let toward_blocker = Vec2::new(blocker_position.x - transform.position.x, blocker_position.z - transform.position.z);
-            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
-            transform.velocity = knockback(transform.velocity, toward_blocker, resistance, rules.attacker_knockback);
+        if !dead.contains(attacker)
+            && let Ok(mut body) = bodies.get_mut(attacker)
+        {
+            let position = body.view().position();
+            let toward_blocker = Vec2::new(blocker_position.x - position.x, blocker_position.z - position.z);
+            let motion = knockback(body.view().velocity(), toward_blocker, body.view().resistance(), rules.attacker_knockback);
+            body.knockback(motion);
+            disables = inventories.get(attacker).is_ok_and(|inventory| rules.breaks_shields(inventory.held_item(), &items));
         }
 
         if !disables {
@@ -477,12 +476,10 @@ pub fn punish_attackers(
 
 pub fn knock_blockers(
     mut blocked: MessageReader<ShieldBlockedMessage>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     reactions: Query<&BlockedKnockback>,
     mut rng: ResMut<AiRng>,
     mut events: MessageWriter<BlockedReactionMessage>,
-    positions: Query<&Transform, Without<Player>>,
-    mut blockers: Query<(&Transform, &mut AuthoritativeMovement), With<Player>>,
+    mut bodies: Query<Actor>,
 ) {
     for message in blocked.read() {
         if !message.source.is_melee() {
@@ -497,11 +494,12 @@ pub fn knock_blockers(
                 event: event.to_string(),
             });
         }
-        let Ok(origin) = positions.get(attacker).map(|transform| transform.position) else { continue };
-        let Ok((transform, mut movement)) = blockers.get_mut(message.blocker) else { continue };
-        let toward_attacker = Vec2::new(origin.x - transform.position.x, origin.z - transform.position.z);
-        let motion = knockback(movement.state.velocity, toward_attacker, 0.0, BlockedKnockback::parameters(strength));
-        impulses.write(movement.knockback(message.blocker, motion));
+        let Ok(origin) = bodies.get(attacker).map(|body| body.view().position()) else { continue };
+        let Ok(mut blocker) = bodies.get_mut(message.blocker) else { continue };
+        let position = blocker.view().position();
+        let toward_attacker = Vec2::new(origin.x - position.x, origin.z - position.z);
+        let motion = knockback(blocker.view().velocity(), toward_attacker, 0.0, BlockedKnockback::parameters(strength));
+        blocker.knockback(motion);
     }
 }
 
@@ -515,7 +513,6 @@ impl Plugin for ShieldPlugin {
             .add_message::<ItemCooldownStartedMessage>()
             .add_message::<LevelSoundMessage>()
             .add_message::<ItemWearMessage>()
-            .add_message::<PlayerImpulseMessage>()
             .add_message::<BlockedReactionMessage>()
             .init_resource::<AiRng>()
             .add_systems(
@@ -536,6 +533,7 @@ impl Plugin for ShieldPlugin {
 mod tests {
     use super::*;
     use crate::player::health::DamageId;
+    use crate::server_auth::movement::AuthoritativeMovement;
     use bevy_ecs::message::Messages;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_ecs::world::World;
@@ -603,7 +601,6 @@ mod tests {
         world.init_resource::<Messages<ItemWearMessage>>();
         world.init_resource::<Messages<LevelSoundMessage>>();
         world.init_resource::<Messages<ItemCooldownStartedMessage>>();
-        world.init_resource::<Messages<PlayerImpulseMessage>>();
         world.init_resource::<Messages<BlockedReactionMessage>>();
         world.insert_resource(AiRng::new(1));
         world
@@ -645,6 +642,10 @@ mod tests {
         let id = DamageId(1);
         world.write_message(DamageRequest::new(id, blocker, amount, source).piercing(piercing));
         id
+    }
+
+    fn sent_motion(world: &mut World, entity: Entity) -> Vec<(u64, Vec3)> {
+        world.get_mut::<AuthoritativeMovement>(entity).unwrap().motion.drain().collect()
     }
 
     fn drain<M: Message>(world: &mut World) -> Vec<M> {
@@ -872,10 +873,9 @@ mod tests {
         world.write_message(blocked_message(blocker, attacker));
         world.run_system_once(punish_attackers).unwrap();
 
-        let impulses: Vec<PlayerImpulseMessage> = drain(&mut world);
+        let impulses = sent_motion(&mut world, attacker);
         assert_eq!(impulses.len(), 1);
-        assert_eq!(impulses[0].entity, attacker);
-        let velocity = impulses[0].velocity;
+        let velocity = impulses[0].1;
         assert!((velocity.z - 0.6).abs() < 1e-5 && velocity.x.abs() < 1e-5);
         assert!((velocity.y - 0.4).abs() < 1e-5);
         assert!(drain::<LevelSoundMessage>(&mut world).is_empty());
@@ -916,7 +916,8 @@ mod tests {
             piercing: false,
         });
         world.run_system_once(punish_attackers).unwrap();
-        assert!(drain::<PlayerImpulseMessage>(&mut world).is_empty());
+        assert!(sent_motion(&mut world, archer).is_empty());
+        assert!(sent_motion(&mut world, blocker).is_empty());
     }
 
     #[test]
@@ -1073,11 +1074,10 @@ mod tests {
             piercing: false,
         });
         world.run_system_once(knock_blockers).unwrap();
-        let impulses: Vec<PlayerImpulseMessage> = drain(&mut world);
+        let impulses = sent_motion(&mut world, blocker);
         assert_eq!(impulses.len(), 1);
-        assert_eq!(impulses[0].entity, blocker);
-        assert!((impulses[0].velocity.z + 0.6).abs() < 1e-5);
-        assert!((impulses[0].velocity.y - 0.4).abs() < 1e-5);
+        assert!((impulses[0].1.z + 0.6).abs() < 1e-5);
+        assert!((impulses[0].1.y - 0.4).abs() < 1e-5);
     }
 
     #[test]
@@ -1092,6 +1092,6 @@ mod tests {
             piercing: false,
         });
         world.run_system_once(knock_blockers).unwrap();
-        assert!(drain::<PlayerImpulseMessage>(&mut world).is_empty());
+        assert!(sent_motion(&mut world, blocker).is_empty());
     }
 }

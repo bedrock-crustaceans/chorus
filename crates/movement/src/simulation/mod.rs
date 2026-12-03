@@ -206,10 +206,6 @@ fn check_fall(state: &mut MovementState, moved_y: f32, standing_on: Option<IVec3
 }
 
 impl MovementSimulator for ParametricSimulator {
-    fn resynced(&self, state: &mut MovementState) {
-        state.depenetration.allow(&self.parameters.collision, Vec3::ZERO);
-    }
-
     fn reported_attributes(&self, state: &MovementState) -> MovementAttributes {
         MovementAttributes {
             speed: travel::attribute_speed(&self.parameters, state),
@@ -220,9 +216,6 @@ impl MovementSimulator for ParametricSimulator {
     fn step(&self, state: &mut MovementState, input: &MovementInput, world: &dyn CollisionWorld) -> MovementOutput {
         let parameters = &self.parameters;
         let flags = &input.flags;
-        if let Some(knockback) = state.knockback.take() {
-            state.velocity = knockback;
-        }
         let start = state.velocity;
         let sensing = sensing::sense(parameters, state, world);
         state.client_move = Some(ClientMove {

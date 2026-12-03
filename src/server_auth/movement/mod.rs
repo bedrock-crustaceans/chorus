@@ -60,6 +60,25 @@ pub struct AuthoritativeMovement {
     pub riding: bool,
     pub rider_input: Option<MovementInput>,
     pub input_tick: u64,
+    pub motion: UnsentMotion,
+}
+
+#[derive(Default, Debug)]
+pub struct UnsentMotion {
+    entries: Vec<(u64, Vec3)>,
+}
+
+impl UnsentMotion {
+    pub fn record(&mut self, input_tick: u64, velocity: Vec3) {
+        match self.entries.last_mut() {
+            Some((tick, last)) if *tick == input_tick => *last = velocity,
+            _ => self.entries.push((input_tick, velocity)),
+        }
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = (u64, Vec3)> + '_ {
+        self.entries.drain(..)
+    }
 }
 
 impl AuthoritativeMovement {
@@ -78,17 +97,14 @@ impl AuthoritativeMovement {
             riding: false,
             rider_input: None,
             input_tick: 0,
+            motion: UnsentMotion::default(),
         }
     }
 
-    pub fn knockback(&mut self, entity: bevy_ecs::entity::Entity, velocity: Vec3) -> crate::player::PlayerImpulseMessage {
-        self.state.knockback = Some(velocity);
+    pub fn knockback(&mut self, velocity: Vec3) {
+        self.state.velocity = velocity;
         self.state.acceptance.pause();
-        crate::player::PlayerImpulseMessage {
-            entity,
-            velocity,
-            server_tick: self.input_tick,
-        }
+        self.motion.record(self.input_tick, velocity);
     }
 }
 
@@ -214,12 +230,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn knockback_is_stamped_with_the_input_it_lands_after() {
+    fn knockback_sets_the_velocity_and_is_stamped_with_the_input_it_lands_after() {
         let mut movement = AuthoritativeMovement::new(Vec3::ZERO, input_queue::InputQueue::new(4, 4));
         movement.input_tick = 119;
-        let entity = bevy_ecs::entity::Entity::from_raw_u32(1).unwrap();
-        let impulse = movement.knockback(entity, Vec3::new(0.0, 1.0, 2.0));
-        assert_eq!(impulse.server_tick, 119);
-        assert_eq!(movement.state.knockback, Some(Vec3::new(0.0, 1.0, 2.0)));
+        movement.knockback(Vec3::new(0.0, 1.0, 2.0));
+        assert_eq!(movement.state.velocity, Vec3::new(0.0, 1.0, 2.0));
+        assert_eq!(movement.motion.drain().collect::<Vec<_>>(), vec![(119, Vec3::new(0.0, 1.0, 2.0))]);
     }
 }

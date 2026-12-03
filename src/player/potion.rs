@@ -1,16 +1,16 @@
 use crate::Tick;
-use crate::actor::physics::Physics;
-use crate::actor::projectile::{ProjectileHitMessage, ProjectileTarget, body_box, tick_projectiles};
+use crate::actor::projectile::{ProjectileHitMessage, ProjectileTarget, tick_projectiles};
+use crate::actor::query::ActorView;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
+use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageSet, Dead};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
@@ -325,24 +325,8 @@ pub fn tick_drinking(
     }
 }
 
-type Splashed = (
-    Entity,
-    &'static Transform,
-    &'static DimensionId,
-    Option<&'static Physics>,
-    Has<Player>,
-    Option<&'static Gamemode>,
-    &'static mut Effects,
-);
+type Splashed = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>, &'static mut Effects);
 type SplashedFilter = (Without<Dead>, Without<PotionCloud>);
-
-fn body_of(transform: &Transform, physics: Option<&Physics>, is_player: bool) -> Option<(Vec3, f32, f32)> {
-    match (is_player, physics) {
-        (true, _) => Some((transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT)),
-        (false, Some(physics)) => Some((transform.position, physics.width, physics.height)),
-        (false, None) => None,
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub fn shatter_potions(
@@ -394,14 +378,13 @@ pub fn shatter_potions(
             ProjectileTarget::Actor(entity) => Some(entity),
             _ => None,
         };
-        for (entity, transform, dimension, physics, is_player, gamemode, mut effects) in &mut targets {
+        for (entity, target, dimension, gamemode, mut effects) in &mut targets {
             if dimension.0 != hit.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
-            let Some((feet, width, height)) = body_of(transform, physics, is_player) else { continue };
-            let (min, max) = body_box(feet, width, height);
+            let Some(area) = target.aabb() else { continue };
             let inflate = Vec3::splat(shattering.inflate(hit.age));
-            let (min, max) = (min - inflate, max + inflate);
+            let (min, max) = (area.min - inflate, area.max + inflate);
             let scale = if direct == Some(entity) {
                 Some(1.0)
             } else {
@@ -440,11 +423,11 @@ pub fn tick_potion_clouds(
             divisor: cloud.rules.duration_divisor,
         };
         let centre = transform.position;
-        for (entity, target, target_dimension, physics, is_player, gamemode, mut effects) in &mut targets {
+        for (entity, target, target_dimension, gamemode, mut effects) in &mut targets {
             if target_dimension.0 != dimension.0 || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
-            if body_of(target, physics, is_player).is_none() || target.position.distance(centre) > cloud.radius || !cloud.may_affect(entity) {
+            if target.dimensions().is_none() || target.position().distance(centre) > cloud.radius || !cloud.may_affect(entity) {
                 continue;
             }
             potions.apply(potion, delivery, &mut effects, cloud.owner);

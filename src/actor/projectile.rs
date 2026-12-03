@@ -2,8 +2,8 @@ use crate::Tick;
 use crate::actor::ai::AiRng;
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::BobberDefinition;
-use crate::actor::locomotion::MobMovement;
-use crate::actor::physics::{BlockCollision, Physics};
+use crate::actor::physics::BlockCollision;
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::viewers::{ActorSet, Despawn, Viewers, update_viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
@@ -15,18 +15,17 @@ use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, Level};
 use crate::level::{LevelEventMessage, LevelSoundMessage};
+use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSet, DamageSource, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::player::riptide::Riptide;
 use crate::player::shield::{Shield, ShieldRules};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player, PlayerImpulseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
-use crate::server_auth::movement::AuthoritativeMovement;
 use crate::world::presentation::{Audience, PlaySoundMessage};
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
@@ -663,21 +662,16 @@ pub fn launch_projectiles(
     }
 }
 
-type Target = (Entity, &'static Transform, &'static DimensionId, Option<&'static Physics>, Has<Player>, Option<&'static Gamemode>);
+type Target = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
 type TargetFilter = (With<Health>, Without<Dead>, Without<Projectile>);
 
 fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimension: i32, from: Vec3, to: Vec3) -> Option<(f32, Entity)> {
     targets
         .iter()
-        .filter(|(entity, _, target_dimension, _, _, gamemode)| Some(*entity) != owner && target_dimension.0 == dimension && gamemode.is_none_or(|mode| mode.visible()))
-        .filter_map(|(entity, transform, _, physics, is_player, _)| {
-            let (feet, width, height) = match (is_player, physics) {
-                (true, _) => (transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT),
-                (false, Some(physics)) => (transform.position, physics.width, physics.height),
-                (false, None) => return None,
-            };
-            let (min, max) = body_box(feet, width, height);
-            segment_aabb(from, to, min, max).map(|t| (t, entity))
+        .filter(|(entity, _, target_dimension, gamemode)| Some(*entity) != owner && target_dimension.0 == dimension && gamemode.is_none_or(|mode| mode.visible()))
+        .filter_map(|(entity, actor, _, _)| {
+            let area = actor.aabb()?;
+            segment_aabb(from, to, area.min, area.max).map(|t| (t, entity))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
@@ -828,17 +822,7 @@ pub fn damage_on_hit(
     }
 }
 
-type Pushed = (
-    Entity,
-    &'static mut Transform,
-    &'static DimensionId,
-    Option<&'static Physics>,
-    Has<Player>,
-    Option<&'static Gamemode>,
-    Option<&'static MobMovement>,
-    Option<&'static mut AuthoritativeMovement>,
-    Option<&'static mut FallTracker>,
-);
+type Pushed = (Actor, &'static DimensionId, Option<&'static Gamemode>, Option<&'static mut FallTracker>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn burst_on_hit(
@@ -847,7 +831,6 @@ pub fn burst_on_hit(
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
     mut pushed: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut events: MessageWriter<LevelEventMessage>,
     mut sounds: MessageWriter<PlaySoundMessage>,
 ) {
@@ -874,42 +857,31 @@ pub fn burst_on_hit(
             ));
         }
         let center = hit.position;
-        for (entity, mut transform, dimension, physics, is_player, gamemode, mob, movement, fall) in &mut pushed {
+        for (mut body, dimension, gamemode, fall) in &mut pushed {
             if dimension.0 != hit.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
                 continue;
             }
-            let (feet, width, height) = match (is_player, physics) {
-                (true, _) => (transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT),
-                (false, Some(physics)) => (transform.position, physics.width, physics.height),
-                (false, None) => continue,
-            };
-            let reach = Vec3::new(transform.position.x, feet.y, transform.position.z).distance(center);
-            let distance = if is_player { reach } else { (reach - width * 0.5).max(0.0) };
+            let position = body.view().position();
+            let Some(dimensions) = body.view().dimensions() else { continue };
+            let feet = body.view().feet();
+            let (width, height) = (dimensions.width(), dimensions.height);
+            let reach = Vec3::new(position.x, feet.y, position.z).distance(center);
+            let distance = if body.view().is_player() { reach } else { (reach - width * 0.5).max(0.0) };
             let exposure = level.as_ref().map_or(1.0, |level| seen_fraction(level, &blocks, hit.dimension, center, feet, width, height));
             let Some(impact) = burst.impact(distance, exposure) else { continue };
-            let resistance = mob.map_or(0.0, |mob| mob.knockback_resistance);
+            let resistance = body.view().resistance();
             if resistance >= 1.0 {
                 continue;
             }
-            let aim_y = match (is_player, mob) {
-                (true, _) => transform.position.y,
-                (false, Some(mob)) => feet.y + mob.state.dimensions.eye_height,
-                (false, None) => feet.y,
-            };
-            let motion = (Vec3::new(transform.position.x, aim_y, transform.position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
+            let aim_y = body.view().eye().y;
+            let motion = (Vec3::new(position.x, aim_y, position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
             if motion == Vec3::ZERO {
                 continue;
             }
             if let Some(mut fall) = fall {
                 fall.reset();
             }
-            match movement {
-                Some(mut movement) => {
-                    let velocity = movement.state.velocity + motion;
-                    impulses.write(movement.knockback(entity, velocity));
-                }
-                None => transform.velocity += motion,
-            }
+            body.push(motion);
         }
     }
 }

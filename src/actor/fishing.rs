@@ -5,9 +5,10 @@ use crate::actor::kind::ActorRegistry;
 use crate::actor::orb::spawn_orbs;
 use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{
-    Launcher, Projectile, ProjectileDefinition, ProjectileHitMessage, ProjectileLaunchedMessage, ProjectileTarget, Projectiles, SoundName, body_box, look_direction, raycast_blocks, rotated_offset,
+    Launcher, Projectile, ProjectileDefinition, ProjectileHitMessage, ProjectileLaunchedMessage, ProjectileTarget, Projectiles, SoundName, look_direction, raycast_blocks, rotated_offset,
     rotation_for_velocity, segment_aabb,
 };
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::{ActorSet, ActorSwingMessage, Despawn, Viewers, update_viewers};
 use crate::block::component::liquid_detection_component::LiquidType;
@@ -21,17 +22,16 @@ use crate::level::world_state::WorldState;
 use crate::level::{DimensionId, Level, LevelSoundMessage};
 use crate::loot::enchanting::ThreadRandom;
 use crate::loot::{LootDrop, LootTables};
+use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, Health};
 use crate::player::item_use::ItemUseMessage;
 use crate::player::wear::{ItemWearMessage, WearTarget};
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_HEIGHT, PLAYER_WIDTH, Player, PlayerImpulseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::inventory::PlayerInventory;
-use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With, Without};
@@ -492,34 +492,10 @@ impl Sea<'_> {
     }
 }
 
-type Victim = (
-    Entity,
-    &'static Transform,
-    &'static DimensionId,
-    Option<&'static Physics>,
-    Has<Player>,
-    Option<&'static Gamemode>,
-    Has<Dead>,
-);
+type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>, Has<Dead>);
 type VictimFilter = (With<Health>, Without<Projectile>);
-type OwnerState = (&'static Transform, &'static DimensionId, &'static PlayerInventory, Has<Dead>);
-type PlayerCast = (
-    &'static Transform,
-    &'static DimensionId,
-    &'static Gamemode,
-    &'static PlayerInventory,
-    Option<&'static ActiveHook>,
-    Option<&'static AuthoritativeMovement>,
-    Has<Dead>,
-);
-
-fn victim_box(transform: &Transform, physics: Option<&Physics>, is_player: bool) -> Option<(Vec3, f32, f32)> {
-    match (is_player, physics) {
-        (true, _) => Some((transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_WIDTH, PLAYER_HEIGHT)),
-        (false, Some(physics)) => Some((transform.position, physics.width, physics.height)),
-        (false, None) => None,
-    }
-}
+type OwnerState = (ActorView, &'static DimensionId, &'static PlayerInventory, Has<Dead>);
+type PlayerCast = (ActorView, &'static DimensionId, &'static Gamemode, &'static PlayerInventory, Option<&'static ActiveHook>, Has<Dead>);
 
 pub fn drop_attach_point(launcher: &Launcher, previous_feet: Vec3, eye_height: f32, yaw: f32) -> Vec3 {
     previous_feet + Vec3::Y * eye_height + rotated_offset(Vec3::from_array(launcher.spawn_offset), -yaw)
@@ -557,7 +533,7 @@ pub fn use_rod(
         if !launcher.fires_on(message.kind) || acted.contains(&message.entity) {
             continue;
         }
-        let Ok((transform, dimension, gamemode, inventory, active, movement, dead)) = players.get(message.entity) else {
+        let Ok((actor, dimension, gamemode, inventory, active, dead)) = players.get(message.entity) else {
             continue;
         };
         if dead || !gamemode.allows_interaction() {
@@ -573,13 +549,11 @@ pub fn use_rod(
             }
             continue;
         }
-        let owner_velocity = movement.map_or(Vec3::ZERO, |movement| movement.state.velocity);
-        let velocity = cast_velocity(&launcher, toggle.base_speed, look_direction(transform.rotation), owner_velocity, || rng.gaussian());
-        let (previous_feet, eye_height) = match movement {
-            Some(movement) => (movement.state.position - owner_velocity, movement.state.dimensions.eye_height),
-            None => (transform.position - Vec3::Y * PLAYER_EYE_HEIGHT - owner_velocity, PLAYER_EYE_HEIGHT),
-        };
-        let drop_point = drop_attach_point(&launcher, previous_feet, eye_height, transform.rotation.y);
+        let owner_velocity = actor.velocity();
+        let rotation = actor.transform.rotation;
+        let velocity = cast_velocity(&launcher, toggle.base_speed, look_direction(rotation), owner_velocity, || rng.gaussian());
+        let eye_height = actor.dimensions().unwrap_or_default().eye_height;
+        let drop_point = drop_attach_point(&launcher, actor.feet() - owner_velocity, eye_height, rotation.y);
         let position = drop_point + owner_velocity;
         let hook = commands
             .spawn((
@@ -601,7 +575,7 @@ pub fn use_rod(
                 Transform {
                     position,
                     velocity,
-                    rotation: rotation_for_velocity(velocity, transform.rotation.y),
+                    rotation: rotation_for_velocity(velocity, rotation.y),
                 },
                 DimensionId(dimension.0),
                 Viewers::default(),
@@ -668,8 +642,8 @@ pub fn tick_hooks(
         if hook.target.is_some() && targeted.is_none() {
             hook.target = None;
         }
-        if let Some((_, target, _, physics, is_player, gamemode, dead)) = targeted.take() {
-            let Some((feet, _, height)) = victim_box(target, physics, is_player) else {
+        if let Some((_, target, _, gamemode, dead)) = targeted.take() {
+            let Some(dimensions) = target.dimensions() else {
                 commands.entity(entity).insert(Despawn);
                 continue;
             };
@@ -677,8 +651,9 @@ pub fn tick_hooks(
                 commands.entity(entity).insert(Despawn);
                 continue;
             }
-            transform.position = Vec3::new(target.position.x, feet.y + height * bobber.hook_height, target.position.z);
-            transform.velocity = target.velocity;
+            let position = target.position();
+            transform.position = Vec3::new(position.x, target.feet().y + dimensions.height * bobber.hook_height, position.z);
+            transform.velocity = target.transform.velocity;
         } else {
             let (from, velocity) = (transform.position, transform.velocity);
             let to = from + velocity;
@@ -695,13 +670,12 @@ pub fn tick_hooks(
                 let block = raycast_blocks(&collision, from, to);
                 let actor = victims
                     .iter()
-                    .filter(|(candidate, _, target_dimension, _, _, gamemode, dead)| {
+                    .filter(|(candidate, _, target_dimension, gamemode, dead)| {
                         Some(*candidate) != projectile.owner && target_dimension.0 == dimension.0 && !dead && gamemode.is_none_or(|mode| mode.visible())
                     })
-                    .filter_map(|(candidate, target, _, physics, is_player, _, _)| {
-                        let (feet, width, height) = victim_box(target, physics, is_player)?;
-                        let (min, max) = body_box(feet, width, height);
-                        segment_aabb(from, to, min - Vec3::splat(bobber.hit_margin), max + Vec3::splat(bobber.hit_margin)).map(|t| (t, candidate))
+                    .filter_map(|(candidate, target, _, _, _)| {
+                        let area = target.aabb()?;
+                        segment_aabb(from, to, area.min - Vec3::splat(bobber.hit_margin), area.max + Vec3::splat(bobber.hit_margin)).map(|t| (t, candidate))
                     })
                     .min_by(|a, b| a.0.total_cmp(&b.0));
                 match (block, actor) {
@@ -807,7 +781,7 @@ pub fn tick_hooks(
             alive: !dead,
             holds_rod: holds_rod(&definitions, &items, inventory, &projectile.identifier),
             same_dimension: owner_dimension.0 == dimension.0,
-            distance_squared: transform.position.distance_squared(Vec3::new(owner.position.x, owner.position.y - PLAYER_EYE_HEIGHT, owner.position.z)),
+            distance_squared: transform.position.distance_squared(owner.feet()),
         });
         if bobber.lost(view) {
             commands.entity(entity).insert(Despawn);
@@ -815,15 +789,7 @@ pub fn tick_hooks(
     }
 }
 
-type ActorState = (
-    &'static mut Transform,
-    Option<&'static PlayerInventory>,
-    Option<&'static mut AuthoritativeMovement>,
-    Option<&'static mut FallTracker>,
-    Option<&'static Luck>,
-    Has<Player>,
-    Has<Dead>,
-);
+type ActorState = (Actor, Option<&'static PlayerInventory>, Option<&'static mut FallTracker>, Option<&'static Luck>, Has<Dead>);
 
 fn loot_stack(tables: &LootTables, items: &ItemRegistry, drop: &LootDrop) -> Option<ItemStack> {
     let identifier = tables.identifier_of(drop);
@@ -866,7 +832,6 @@ pub fn retrieve_hooks(
     world_state: Res<WorldState>,
     mut rng: ResMut<AiRng>,
     mut server_state: ResMut<ServerState>,
-    mut impulses: MessageWriter<PlayerImpulseMessage>,
     mut wear: MessageWriter<ItemWearMessage>,
     mut commands: Commands,
     mut done: bevy_ecs::prelude::Local<Vec<Entity>>,
@@ -884,17 +849,14 @@ pub fn retrieve_hooks(
         commands.entity(request.hook).insert(Despawn);
 
         let owner = projectile.owner.and_then(|owner| {
-            actors.get(owner).ok().map(|(transform, inventory, movement, _, luck, _, _)| {
-                let (feet, height) = movement.map_or((transform.position - Vec3::Y * PLAYER_EYE_HEIGHT, PLAYER_HEIGHT), |movement| {
-                    (movement.state.position, movement.state.dimensions.height)
-                });
+            actors.get(owner).ok().map(|(actor, inventory, _, luck, _)| {
                 (
                     owner,
-                    transform.position,
-                    transform.rotation,
+                    actor.view().position(),
+                    actor.transform.rotation,
                     inventory.map(|inventory| (inventory.held_slot(), inventory.held_item().clone())),
                     luck.map_or(0.0, |luck| luck.0),
-                    feet + Vec3::Y * height * bobber.experience.body_center,
+                    actor.view().feet() + Vec3::Y * actor.view().dimensions().unwrap_or_default().height * bobber.experience.body_center,
                 )
             })
         });
@@ -902,18 +864,13 @@ pub fn retrieve_hooks(
         let outcome = Outcome::decide(target_alive, hook.bite.nibble, owner.is_some(), hook.in_ground);
 
         if let (true, Some(target), Some((_, head, ..))) = (target_alive, hook.target, owner.as_ref())
-            && let Ok((mut target_transform, _, movement, fall, _, _, _)) = actors.get_mut(target)
+            && let Ok((mut body, _, fall, _, _)) = actors.get_mut(target)
         {
-            let velocity = bobber.pull.velocity(*head, target_transform.position);
+            let velocity = bobber.pull.velocity(*head, body.view().position());
             if let Some(mut fall) = fall {
                 fall.reset();
             }
-            match movement {
-                Some(mut movement) => {
-                    impulses.write(movement.knockback(target, velocity));
-                }
-                None => target_transform.velocity = velocity,
-            }
+            body.knockback(velocity);
         }
 
         if let (Some((_, head, rotation, held, luck, body_center)), Some(level)) = (owner.as_ref(), level.as_deref()) {
@@ -973,7 +930,6 @@ impl Plugin for FishingPlugin {
             .add_message::<ItemWearMessage>()
             .add_message::<LevelSoundMessage>()
             .add_message::<ActorSwingMessage>()
-            .add_message::<PlayerImpulseMessage>()
             .add_systems(
                 Tick,
                 (use_rod, tick_hooks, retrieve_hooks, clear_owner_links)

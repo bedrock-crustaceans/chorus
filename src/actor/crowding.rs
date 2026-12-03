@@ -1,16 +1,16 @@
 use crate::actor::locomotion::MobMovement;
+use crate::actor::query::ActorView;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::movement::{Aabb, Bounds};
+use crate::player::Player;
 use crate::player::health::Dead;
-use crate::player::{PLAYER_EYE_HEIGHT, PLAYER_WIDTH, Player};
 use bevy_ecs::prelude::{Entity, Query, With, Without};
 use glam::{Vec2, Vec3};
 
 const PUSH_FORCE: f32 = 0.05;
 const MIN_SEPARATION: f32 = 0.1;
 const REACH: f32 = 0.2;
-const PLAYER_HEIGHT: f32 = 1.8;
 
 pub fn push_apart(offset: Vec2, push_through: f32) -> Option<Vec2> {
     let separation = offset.x.abs().max(offset.y.abs());
@@ -37,19 +37,16 @@ impl Body {
 }
 
 pub fn push_crowds(
-    players: Query<(Entity, &Transform, &DimensionId), (With<Player>, Without<Dead>)>,
+    players: Query<(Entity, ActorView, &DimensionId), (With<Player>, Without<Dead>)>,
     mut mobs: Query<(Entity, &MobMovement, &mut Transform, &DimensionId), (Without<Player>, Without<Dead>)>,
 ) {
     let mut bodies: Vec<Body> = players
         .iter()
-        .map(|(entity, transform, dimension)| Body {
+        .map(|(entity, actor, dimension)| Body {
             entity,
             dimension: dimension.0,
-            feet: transform.position - Vec3::Y * PLAYER_EYE_HEIGHT,
-            bounds: Bounds {
-                half_width: PLAYER_WIDTH * 0.5,
-                height: PLAYER_HEIGHT,
-            },
+            feet: actor.feet(),
+            bounds: actor.dimensions().unwrap_or_default().bounds(),
             pushable: false,
         })
         .collect();

@@ -1,16 +1,14 @@
 use crate::command::args::Coordinate;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::entity::components::transform::Transform;
+use crate::actor::query::{Actor, ActorView};
 use crate::player::identity::PlayerIdentity;
-use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, PlayerTeleportMessage, TeleportOptions, teleport};
+use crate::player::TeleportOptions;
 use chorus_core::permission::PermissionLevel;
 use glam::Vec2;
-use glam::Vec3;
 
 pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Teleports you to a position or a player", |context, args| {
-    let feet = context.get::<Transform>().ok_or("must be sent by player!")?.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
-    let rotation = context.get::<Transform>().map(|transform| transform.rotation).unwrap_or_default();
+    let (feet, rotation) = context.components::<ActorView>().map(|actor| (actor.feet(), actor.transform.rotation)).ok_or("must be sent by player!")?;
 
     let centered = |coordinate: Coordinate| match coordinate {
         Coordinate::Absolute(value) if value.fract() == 0.0 => Coordinate::Absolute(value + 0.5),
@@ -27,9 +25,9 @@ pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Telepor
                 .world()
                 .iter_entities()
                 .find(|entity| entity.get::<PlayerIdentity>().is_some_and(|identity| identity.name().eq_ignore_ascii_case(name)))
-                .and_then(|entity| entity.get::<Transform>())
+                .and_then(|entity| entity.get_components::<ActorView>().ok())
                 .ok_or_else(|| format!("No player named \"{name}\" is online."))?;
-            target.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0)
+            target.feet()
         }
     };
 
@@ -56,12 +54,13 @@ pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Telepor
         }
     });
 
-    let Some((mut transform, mut pending)) = context.components_mut::<(&mut Transform, &mut PendingTeleport)>() else {
+    let sender = context.sender();
+    let world = context.world_mut();
+    let mut query = world.query::<Actor>();
+    let Ok(mut actor) = query.get_mut(world, sender) else {
         return Err("must be sent by player!".to_owned());
     };
-    let (eye, rotation) = teleport(&mut transform, &mut pending, destination, Some(TeleportOptions { rotation: facing_rotation }));
-    let entity = context.sender();
-    context.world_mut().write_message(PlayerTeleportMessage { entity, eye, rotation });
+    actor.teleport(destination, TeleportOptions { rotation: facing_rotation });
 
     context.reply(format!("Teleported to {:.2}, {:.2}, {:.2}", destination.x, destination.y, destination.z));
     Ok(())

@@ -442,7 +442,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
     }
 }
 
-type Actor = (
+type Builder = (
     &'static Session,
     &'static Transform,
     &'static mut BlockBreaking,
@@ -470,7 +470,7 @@ type Obstacles<'w, 's> = Query<'w, 's, Obstacle, Or<(With<Player>, With<BlocksBu
 #[derive(SystemParam)]
 pub struct BlockActionParams<'w, 's> {
     action_reader: MessageReader<'w, 's, BlockActionMessage>,
-    query: Query<'w, 's, Actor>,
+    query: Query<'w, 's, Builder>,
     obstacles: Obstacles<'w, 's>,
     reserved: Local<'s, HashMap<(Entity, u8), u16>>,
     level: Res<'w, Level>,

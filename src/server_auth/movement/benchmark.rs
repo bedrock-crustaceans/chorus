@@ -5,8 +5,8 @@ use crate::level::dimension_type::DimensionType;
 use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
 use crate::movement::{InputFlags, MovementInput};
 use crate::network::handler::play::PlayerInputMessage;
+use crate::player::Player;
 use crate::player::gamemode::Gamemode;
-use crate::player::{Player, PlayerTeleportMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
 use crate::server_auth::config::{MovementMode, ServerAuthConfig};
@@ -90,7 +90,6 @@ fn flying_player_under_constant_corrections() {
         .insert_resource(ServerState::default())
         .insert_resource(blocks)
         .insert_resource(level)
-        .add_message::<PlayerTeleportMessage>()
         .add_message::<PlayerInputMessage>()
         .add_plugins(MovementPlugin);
     app.edit_schedule(Tick, |schedule| {
@@ -141,7 +140,6 @@ fn flying_player_under_constant_corrections() {
         corrections += messages.len();
         messages.update();
         app.world_mut().resource_mut::<Messages<PlayerInputMessage>>().update();
-        app.world_mut().resource_mut::<Messages<PlayerTeleportMessage>>().update();
         app.world_mut().resource_mut::<Messages<MovementInputMessage>>().update();
     }
 
