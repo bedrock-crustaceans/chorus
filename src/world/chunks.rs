@@ -12,7 +12,7 @@ use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageWriter};
 use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet};
 use bevy_ecs::system::{Res, SystemParam};
-use bevy_tasks::ComputeTaskPool;
+use bevy_tasks::AsyncComputeTaskPool;
 use chorus_core::schedule::Scheduler;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::any::Any;
@@ -97,7 +97,7 @@ impl ChunkPipeline {
             return;
         }
         let build = self.build;
-        let pool = ComputeTaskPool::get();
+        let pool = AsyncComputeTaskPool::get();
         if pool.thread_num() == 0 {
             self.in_flight.remove(&key);
             self.ready.insert(key, build(chunk));
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_requested_chunk_is_built_on_the_pool_and_collected() {
-        ComputeTaskPool::get_or_init(TaskPool::default);
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut pipeline = pipeline();
         let chunk = small_chunk();
         pipeline.request((0, 0, 0), chunk.clone());
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn requesting_a_chunk_twice_builds_one_payload() {
-        ComputeTaskPool::get_or_init(TaskPool::default);
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut pipeline = pipeline();
         let chunk = small_chunk();
         pipeline.request((0, 1, 1), chunk.clone());
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn payloads_nobody_wants_any_more_are_dropped() {
-        ComputeTaskPool::get_or_init(TaskPool::default);
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut pipeline = pipeline();
         for key in [(0, 2, 2), (0, 3, 3)] {
             pipeline.request(key, small_chunk());
@@ -659,8 +659,7 @@ mod tests {
         use crate::level::dimension_type::DimensionType;
         use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
 
-        ComputeTaskPool::get_or_init(TaskPool::default);
-        bevy_tasks::AsyncComputeTaskPool::get_or_init(TaskPool::default);
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut level = Level::in_memory("chunk_delivery_test", 0);
         let dimension = level.insert_dimension(
             DimensionType::Overworld,
