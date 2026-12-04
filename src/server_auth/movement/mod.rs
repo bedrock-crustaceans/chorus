@@ -133,7 +133,6 @@ impl Plugin for MovementPlugin {
             .add_message::<ClientResyncMessage>()
             .add_message::<ForcedMoveMessage>()
             .add_message::<MovementKickMessage>()
-            .add_message::<crate::player::wear::ItemWearMessage>()
             .configure_sets(Receive, MovementStage::Decode.in_set(ReceiveStage::Decode))
             .configure_sets(Players, (MovementStage::Simulate, MovementStage::Encode).chain().in_set(PlayerStage::Move))
             .add_observer(init_authoritative_movement)

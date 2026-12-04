@@ -468,7 +468,6 @@ pub struct FurnacePlugin;
 
 impl Plugin for FurnacePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockEntityBehaviors>().init_resource::<WindowBehaviors>();
         let behavior: Arc<dyn BlockEntityBehavior> = Arc::new(FurnaceBehavior);
         let mut behaviors = app.world_mut().resource_mut::<BlockEntityBehaviors>();
         for id in FURNACE_ENTITY_IDS {

@@ -591,9 +591,9 @@ pub struct ContainerPlugin;
 
 impl Plugin for ContainerPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockEntityBehaviors>()
-            .init_resource::<WindowBehaviors>()
-            .add_message::<BlockEntityChangedMessage>();
+        app.init_resource::<WindowBehaviors>()
+            .add_message::<BlockEntityChangedMessage>()
+            .add_message::<crate::redstone::inventory::ContainerChangedMessage>();
         let behavior: Arc<dyn BlockEntityBehavior> = Arc::new(ChestBehavior);
         let mut behaviors = app.world_mut().resource_mut::<BlockEntityBehaviors>();
         for id in CHEST_ENTITY_IDS {

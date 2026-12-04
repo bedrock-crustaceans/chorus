@@ -381,9 +381,6 @@ impl Plugin for ItemUsePlugin {
         app.init_resource::<ItemUseRules>()
             .add_message::<ItemUseMessage>()
             .add_message::<ItemUseStageMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ItemCooldownStartedMessage>()
-            .add_message::<InventoryChangedMessage>()
             .add_message::<ConsumingReportedMessage>()
             .add_message::<ItemConsumingMessage>()
             .add_systems(

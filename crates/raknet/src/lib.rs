@@ -12,7 +12,7 @@ use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
 use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
-use chorus_network::{ChunkSendTask, NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
+use chorus_network::{NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
@@ -170,7 +170,7 @@ fn wake_pump(mut scheduler: ResMut<Scheduler>) {
     scheduler.wake::<RakNetTask>();
 }
 
-fn pump(_budget: In<Budget>, server: Option<ResMut<RakServer>>, mut sessions: Query<&mut Session>, mut scheduler: ResMut<Scheduler>) -> Wake {
+fn pump(_budget: In<Budget>, server: Option<ResMut<RakServer>>, mut sessions: Query<&mut Session>) -> Wake {
     let Some(mut server) = server else { return Wake::Done };
     server.update();
 
@@ -183,7 +183,6 @@ fn pump(_budget: In<Budget>, server: Option<ResMut<RakServer>>, mut sessions: Qu
         }
     }
 
-    scheduler.wake::<ChunkSendTask>();
     server.next_timeout().map_or(Wake::Done, Wake::after)
 }
 

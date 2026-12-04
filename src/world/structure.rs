@@ -134,9 +134,7 @@ pub struct StructurePlugin;
 
 impl Plugin for StructurePlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<PasteStructureMessage>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_systems(Players, paste_requested_structures.in_set(PlayerStage::Edit));
+        app.add_message::<PasteStructureMessage>().add_systems(Players, paste_requested_structures.in_set(PlayerStage::Edit));
     }
 }
 

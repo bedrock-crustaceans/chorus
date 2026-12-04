@@ -51,6 +51,10 @@ impl Plugin for WorldPlugin {
         .add_message::<interaction::BlockUseMessage>()
         .add_message::<chunks::ViewChangedMessage>()
         .add_message::<chunks::DimensionSwitchMessage>()
+        .add_message::<block::BlockBreakMessage>()
+        .add_message::<block::BlockPlaceMessage>()
+        .add_message::<presentation::PlaySoundMessage>()
+        .add_message::<presentation::ParticleMessage>()
         .configure_sets(
             Dimensions,
             (

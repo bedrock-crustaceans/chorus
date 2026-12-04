@@ -376,7 +376,6 @@ impl Plugin for BucketPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Buckets>()
             .add_message::<BucketRequest>()
-            .add_message::<ItemUseMessage>()
             .add_systems(bevy_app::Startup, Buckets::init.after(BlockRegistry::init).after(ItemRegistry::init))
             .add_systems(
                 Players,

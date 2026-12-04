@@ -464,11 +464,9 @@ pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockBehaviors>()
-            .add_systems(bevy_app::Startup, install_hooks)
+        app.add_systems(bevy_app::Startup, install_hooks)
             .add_message::<SleepRequest>()
             .add_message::<SleepStateChangedMessage>()
-            .add_message::<ExplosionMessage>()
             .add_systems(
                 Players,
                 (

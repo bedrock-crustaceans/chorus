@@ -508,10 +508,7 @@ impl Plugin for ShieldPlugin {
             .add_message::<PlayerSwungMessage>()
             .add_message::<ShieldBlockedMessage>()
             .add_message::<ItemCooldownStartedMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ItemWearMessage>()
             .add_message::<BlockedReactionMessage>()
-            .init_resource::<AiRng>()
             .add_systems(
                 crate::schedule::Actors,
                 (track_swings, update_shield)

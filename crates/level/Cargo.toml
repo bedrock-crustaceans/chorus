@@ -16,6 +16,7 @@ chorus_core.workspace = true
 chorus_block.workspace = true
 atomicow.workspace = true
 bedrock.workspace = true
+bevy_app.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true
 indexmap.workspace = true

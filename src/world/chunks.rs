@@ -420,7 +420,7 @@ pub fn request_view_chunks(mut query: Query<&mut ChunkView>, mut level: ResMut<L
     scheduler.wake::<ChunkSendTask>();
 }
 
-pub use chorus_network::ChunkSendTask;
+pub struct ChunkSendTask;
 
 pub fn take_ready(pending: &VecDeque<(i32, i32)>, limit: usize, is_ready: impl Fn((i32, i32)) -> bool) -> Vec<(i32, i32)> {
     let mut taken = Vec::new();

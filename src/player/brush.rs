@@ -294,17 +294,10 @@ pub struct BrushPlugin;
 
 impl Plugin for BrushPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BrushRules>()
-            .init_resource::<BrushedBlocks>()
-            .add_message::<BlockActionMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<LevelEventMessage>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_message::<ItemWearMessage>()
-            .add_systems(
-                crate::schedule::Players,
-                (brush_blocks, decay_brushed_blocks, forget_replaced_blocks).chain().in_set(crate::schedule::PlayerStage::Act),
-            );
+        app.init_resource::<BrushRules>().init_resource::<BrushedBlocks>().add_systems(
+            crate::schedule::Players,
+            (brush_blocks, decay_brushed_blocks, forget_replaced_blocks).chain().in_set(crate::schedule::PlayerStage::Act),
+        );
     }
 }
 

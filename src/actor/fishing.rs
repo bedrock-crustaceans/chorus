@@ -923,20 +923,13 @@ pub struct FishingPlugin;
 
 impl Plugin for FishingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LootTables>()
-            .add_message::<HookRetrieval>()
-            .add_message::<HookEventMessage>()
-            .add_message::<ProjectileLaunchedMessage>()
-            .add_message::<ItemWearMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ActorSwingMessage>()
-            .add_systems(
-                crate::schedule::Actors,
-                (use_rod, tick_hooks, retrieve_hooks, clear_owner_links)
-                    .chain()
-                    .after(crate::actor::projectile::ProjectileSystems)
-                    .in_set(crate::schedule::ActorStage::Tick),
-            );
+        app.init_resource::<LootTables>().add_message::<HookRetrieval>().add_message::<HookEventMessage>().add_systems(
+            crate::schedule::Actors,
+            (use_rod, tick_hooks, retrieve_hooks, clear_owner_links)
+                .chain()
+                .after(crate::actor::projectile::ProjectileSystems)
+                .in_set(crate::schedule::ActorStage::Tick),
+        );
     }
 }
 

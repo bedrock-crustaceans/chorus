@@ -17,6 +17,8 @@ impl bevy_app::Plugin for InventoryPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.add_message::<InventoryRequestMessage>()
+            .add_message::<InventoryMessage>()
+            .add_message::<InventoryChangedMessage>()
             .add_message::<InventoryResultMessage>()
             .configure_sets(
                 crate::schedule::Players,

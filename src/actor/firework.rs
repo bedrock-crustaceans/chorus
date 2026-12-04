@@ -409,10 +409,7 @@ pub struct FireworkPlugin;
 impl Plugin for FireworkPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<RocketBurstMessage>()
-            .add_message::<ItemUseMessage>()
             .add_message::<ItemUseOnBlockMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<InventoryChangedMessage>()
             .add_systems(crate::schedule::Actors, (use_rockets, tick_rockets).chain().in_set(crate::schedule::ActorStage::Tick))
             .add_systems(
                 crate::schedule::Actors,

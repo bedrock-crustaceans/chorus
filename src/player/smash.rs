@@ -206,10 +206,7 @@ pub struct SmashPlugin;
 
 impl Plugin for SmashPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SmashRules>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<LevelEventMessage>()
-            .add_systems(crate::schedule::Actors, smash_effects.in_set(DamageStage::Done));
+        app.init_resource::<SmashRules>().add_systems(crate::schedule::Actors, smash_effects.in_set(DamageStage::Done));
     }
 }
 

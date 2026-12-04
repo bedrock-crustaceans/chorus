@@ -1,6 +1,7 @@
 pub mod decode;
 
 use bedrock::form::forms::Form;
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Component, Entity};
 use std::any::Any;
@@ -105,6 +106,14 @@ pub struct FormResponseMessage {
 impl FormResponseMessage {
     pub fn context<C: Any>(&self) -> Option<&C> {
         self.context.downcast_ref()
+    }
+}
+
+pub struct FormPlugin;
+
+impl Plugin for FormPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<OpenFormMessage>().add_message::<FormResponseMessage>();
     }
 }
 

@@ -15,8 +15,7 @@ pub struct FluidPlugin;
 
 impl Plugin for FluidPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockBehaviors>()
-            .add_systems(bevy_app::Startup, install_hooks)
+        app.add_systems(bevy_app::Startup, install_hooks)
             .add_systems(Blocks, wake_drained_fluids.in_set(BlockStage::Tick).after(behavior::run_scheduled_ticks));
     }
 }

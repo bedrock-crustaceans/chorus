@@ -1,20 +1,11 @@
-use crate::chat::{BroadcastMessage, CancelChat, ChatEdit, ChatIds, ChatRequest, PlayerChatMessage, PlayerTextMessage, PlayerTranslatedMessage};
-use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandIds, CommandPreprocessMessage, CommandRequest, CommandRequestedMessage};
-use crate::form::FormResponseMessage;
-use crate::item::ItemTakenMessage;
-use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
-use crate::network::handler::PacketHandlers;
-use crate::network::handler::play::{PlayerConnectionMessage, PlayerInputMessage, QuitAnnounced};
-use crate::network::handler::resource::ResourcePackResponseMessage;
+use crate::network::handler::play::QuitAnnounced;
 use crate::network::session::state::SessionState;
 use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
 use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
 use crate::schedule::{Finish, FinishStage};
 use crate::server::ServerState;
-use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
-use crate::server_auth::inventory::{InventoryChangedMessage, InventoryMessage};
 use bevy_app::{App, Plugin, PostUpdate};
 use bevy_ecs::prelude::*;
 use bevy_tasks::ComputeTaskPool;
@@ -28,67 +19,12 @@ impl Plugin for Network {
             app.add_plugins(NetworkPlugin);
         }
 
-        Network::add_game(app);
-
         app.add_systems(PostUpdate, Network::flush.in_set(NetworkSet::Flush))
             .add_systems(Finish, Network::sample_bandwidth.in_set(FinishStage::End));
     }
 }
 
 impl Network {
-    pub(crate) fn add_game(app: &mut App) {
-        app.add_plugins((
-            PacketHandlers,
-            crate::world::WorldPlugin,
-            crate::actor::ActorPlugin,
-            crate::chat::ChatPlugin,
-            crate::player::health::HealthPlugin,
-            crate::player::fall::FallPlugin,
-            crate::player::combat::CombatPlugin,
-            crate::player::hunger::HungerPlugin,
-            crate::player::food::FoodPlugin,
-            crate::player::using::ItemUsePlugin,
-            crate::player::potion::PotionPlugin,
-            crate::player::effect::EffectPlugin,
-            crate::player::wear::WearPlugin,
-            crate::player::shield::ShieldPlugin,
-            crate::player::smash::SmashPlugin,
-        ))
-        .add_plugins((crate::player::crossbow::CrossbowPlugin, crate::player::brush::BrushPlugin, crate::player::riptide::RiptidePlugin))
-        .add_message::<PlayerInputMessage>()
-        .add_message::<PlayerConnectionMessage>()
-        .add_message::<ResourcePackResponseMessage>()
-        .add_message::<BlockUpdatedMessage>()
-        .add_message::<BlockBreakMessage>()
-        .add_message::<BlockPlaceMessage>()
-        .add_message::<ItemTakenMessage>()
-        .add_message::<FormResponseMessage>()
-        .init_resource::<ChatIds>()
-        .add_message::<ChatRequest>()
-        .add_message::<CancelChat>()
-        .add_message::<ChatEdit>()
-        .add_message::<PlayerChatMessage>()
-        .init_resource::<CommandIds>()
-        .add_message::<CommandPreprocessMessage>()
-        .add_message::<CommandRequestedMessage>()
-        .add_message::<CommandRequest>()
-        .add_message::<CancelCommand>()
-        .add_message::<CommandExecutedMessage>()
-        .add_message::<BroadcastMessage>()
-        .add_message::<PlayerTextMessage>()
-        .add_message::<PlayerTranslatedMessage>()
-        .add_message::<InventoryMessage>()
-        .add_message::<InventoryChangedMessage>()
-        .add_message::<crate::registry::command_registry::SoftEnumChangedMessage>()
-        .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
-        .add_message::<crate::form::OpenFormMessage>()
-        .add_message::<crate::player::item_use::ItemUseMessage>()
-        .add_message::<LevelEventMessage>()
-        .add_message::<LevelSoundMessage>()
-        .add_message::<crate::world::presentation::PlaySoundMessage>()
-        .add_message::<crate::world::presentation::ParticleMessage>();
-    }
-
     fn sample_bandwidth(mut tracker: ResMut<BandwidthTracker>, state: Res<ServerState>) {
         tracker.sample(state.tick());
     }

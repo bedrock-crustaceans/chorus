@@ -3,7 +3,6 @@ use crate::block::component::redstone_component::{RedstoneComponent, RedstoneDev
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::item_stack::ItemStack;
-use crate::level::BlockUpdatedMessage;
 use crate::level::LevelSoundMessage;
 use crate::level::level::Level;
 use crate::player::gamemode::Gamemode;
@@ -30,12 +29,7 @@ pub struct JukeboxPlugin;
 
 impl Plugin for JukeboxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<BlockUseMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ContainerChangedMessage>()
-            .add_message::<BlockEntityChangedMessage>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_systems(Players, use_jukebox.in_set(PlayerStage::Act));
+        app.add_systems(Players, use_jukebox.in_set(PlayerStage::Act));
     }
 }
 

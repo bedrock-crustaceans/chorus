@@ -90,7 +90,8 @@ fn flying_player_under_constant_corrections() {
         .insert_resource(ServerState::default())
         .insert_resource(blocks)
         .insert_resource(level)
-        .add_message::<PlayerInputMessage>();
+        .add_message::<PlayerInputMessage>()
+        .add_message::<crate::player::wear::ItemWearMessage>();
     crate::schedule::configure_phases(&mut app);
     app.add_plugins(MovementPlugin);
     for phase in crate::schedule::TickOrder::default().phases().to_vec() {

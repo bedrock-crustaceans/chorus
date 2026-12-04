@@ -446,9 +446,7 @@ pub struct PotionPlugin;
 impl Plugin for PotionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Potions>()
-            .add_message::<ItemUseMessage>()
             .add_message::<CloudRadiusChangedMessage>()
-            .add_message::<InventoryChangedMessage>()
             .add_systems(crate::schedule::Actors, (start_drinking, tick_drinking).chain().in_set(DamageStage::Request))
             .add_systems(
                 crate::schedule::Actors,

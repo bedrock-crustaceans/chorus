@@ -2,7 +2,6 @@ pub mod command;
 pub mod hud;
 pub mod profile;
 
-use crate::form::FormResponseMessage;
 use crate::registry::command_registry::CommandRegistry;
 use crate::schedule::{Finish, FinishStage};
 use bevy_app::{App, Plugin, Startup};
@@ -15,7 +14,6 @@ pub struct DebugPlugin;
 impl Plugin for DebugPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(hud::DebugHudPlugin)
-            .add_message::<FormResponseMessage>()
             .add_systems(Startup, DebugPlugin::register_command.after(CommandRegistry::init))
             .add_systems(Finish, command::log_debug_form_responses.in_set(FinishStage::Send));
     }

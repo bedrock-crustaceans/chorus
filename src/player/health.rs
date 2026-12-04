@@ -563,6 +563,7 @@ impl Plugin for HealthPlugin {
             .add_message::<PlayerRespawnedMessage>()
             .add_message::<DeathAnnouncedMessage>()
             .add_message::<PlayerVanishedMessage>()
+            .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
             .configure_sets(
                 Actors,
                 (

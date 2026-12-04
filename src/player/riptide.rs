@@ -220,7 +220,7 @@ pub struct RiptidePlugin;
 
 impl Plugin for RiptidePlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<PlayerAttackMessage>().add_message::<LevelSoundMessage>().add_message::<ItemUseMessage>().add_systems(
+        app.add_systems(
             crate::schedule::Players,
             (start_spin, tick_spin)
                 .chain()

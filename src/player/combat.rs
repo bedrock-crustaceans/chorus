@@ -302,7 +302,6 @@ impl Plugin for CombatPlugin {
             .init_resource::<MeleeEnchantments>()
             .add_message::<AttackedMessage>()
             .add_message::<AfflictionMessage>()
-            .add_message::<SetOnFireMessage>()
             .add_systems(crate::schedule::Actors, apply_afflictions.in_set(DamageStage::Resolve))
             .add_systems(
                 crate::schedule::Actors,

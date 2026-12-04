@@ -1,4 +1,3 @@
-use crate::actor::ai::AiRng;
 use crate::actor::projectile::{Launcher, Launching, look_direction, rotated_offset};
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
@@ -286,9 +285,7 @@ pub struct CrossbowPlugin;
 impl Plugin for CrossbowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Chargers>()
-            .init_resource::<AiRng>()
             .add_message::<ChargeFinishedMessage>()
-            .add_message::<ItemWearMessage>()
             .add_systems(crate::schedule::Players, finish_charge.after(start_item_use).in_set(crate::schedule::PlayerStage::Act))
             .add_systems(
                 crate::schedule::Actors,

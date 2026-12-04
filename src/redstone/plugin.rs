@@ -22,7 +22,6 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{Actors, TickOrder};
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockActionKind, BlockBreakMessage, BlockDestroyedMessage, BlockEdit, BlockPlaceMessage, RejectReason};
-use crate::server_auth::movement::ForcedMoveMessage;
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use crate::world::container::BlockEntityChangedMessage;
@@ -54,19 +53,9 @@ impl Plugin for RedstonePlugin {
         app.init_resource::<RedstoneState>()
             .init_resource::<super::push::ActivePistons>()
             .init_resource::<crate::actor::physics::MovingShapes>()
-            .init_resource::<ActiveBlockEntities>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_message::<BlockUseMessage>()
-            .add_message::<BlockPlaceMessage>()
-            .add_message::<BlockDestroyedMessage>()
-            .add_message::<BlockEntityChangedMessage>()
-            .add_message::<ContainerChangedMessage>()
             .add_message::<Ejection>()
             .add_message::<Collection>()
             .add_message::<Shove>()
-            .add_message::<ForcedMoveMessage>()
-            .add_message::<Ignition>()
-            .add_message::<LevelSoundMessage>()
             .add_observer(veto_unsupported_placement)
             .add_systems(
                 bevy_app::Startup,

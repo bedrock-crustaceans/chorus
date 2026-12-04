@@ -894,12 +894,8 @@ pub struct ProjectilePlugin;
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Projectiles>()
-            .init_resource::<ShieldRules>()
-            .init_resource::<AiRng>()
-            .add_message::<ItemUseMessage>()
             .add_message::<ProjectileHitMessage>()
             .add_message::<ProjectileLaunchedMessage>()
-            .add_message::<InventoryChangedMessage>()
             .configure_sets(crate::schedule::Actors, ProjectileSystems.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
             .add_systems(crate::schedule::Actors, damage_on_hit.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request))

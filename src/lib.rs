@@ -17,6 +17,7 @@ pub mod player;
 pub mod redstone;
 pub mod registry;
 pub mod resource;
+pub mod save;
 pub mod schedule;
 pub mod server;
 pub mod server_auth;
@@ -82,12 +83,9 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
 
     let _tag = tracing::info_span!("shutdown").entered();
     let compact = world.get_resource::<LevelConfig>().is_some_and(|level| level.database.shutdown_compaction);
-    actor::storage::save_all_actors(world);
-    player::persistence::save_players(world);
-    if let Some(mut level) = world.get_resource_mut::<level::Level>() {
-        let saved = level.save_blocking();
+    if let Some(saved) = save::save_world(world, save::SaveMode::Blocking) {
         info!("saved {saved} chunks before exiting");
-        if compact && let Some(storage) = level.storage() {
+        if compact && let Some(storage) = world.resource::<level::Level>().storage() {
             info!("compacting the level database before exiting");
             if let Err(err) = storage.compact_blocking() {
                 warn!("failed to compact the level database: {err}");
@@ -313,7 +311,32 @@ impl Plugin for ChorusPlugin {
             });
         }
 
-        app.add_systems(PreStartup, setup_logger).add_plugins(Server);
+        app.add_systems(PreStartup, setup_logger).add_plugins((level::LevelPlugin, Server, network::NetworkPlugin));
+        app.add_plugins((
+            network::handler::PacketHandlers,
+            command::CommandPlugin,
+            form::FormPlugin,
+            world::WorldPlugin,
+            actor::ActorPlugin,
+            chat::ChatPlugin,
+            player::health::HealthPlugin,
+            player::fall::FallPlugin,
+            player::combat::CombatPlugin,
+            player::hunger::HungerPlugin,
+            player::food::FoodPlugin,
+            player::using::ItemUsePlugin,
+            player::potion::PotionPlugin,
+            player::effect::EffectPlugin,
+            player::wear::WearPlugin,
+        ))
+        .add_plugins((
+            player::shield::ShieldPlugin,
+            player::smash::SmashPlugin,
+            player::crossbow::CrossbowPlugin,
+            player::brush::BrushPlugin,
+            player::riptide::RiptidePlugin,
+        ))
+        .add_plugins(network::network::Network);
 
         app.insert_resource(self.features);
         if self.redstone {
@@ -391,6 +414,49 @@ mod startup_tests {
             });
         }
         app
+    }
+
+    fn schedule_order(variant: &str, app: &App) -> String {
+        use std::fmt::Write;
+        let mut schedules: Vec<_> = app.world().resource::<Schedules>().iter().map(|(label, schedule)| (format!("{label:?}"), schedule)).collect();
+        schedules.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = String::new();
+        for (label, schedule) in schedules {
+            writeln!(out, "{variant} | {label} | {}", schedule.systems_len()).unwrap();
+            let mut names = std::collections::HashMap::new();
+            for (key, system) in schedule.systems().unwrap() {
+                writeln!(out, "  system {}", system.name()).unwrap();
+                names.insert(key, system.name().to_string());
+            }
+            let mut conflicts: Vec<String> = schedule
+                .graph()
+                .conflicting_systems()
+                .iter()
+                .map(|(a, b, _)| {
+                    let mut pair = [names[a].clone(), names[b].clone()];
+                    pair.sort();
+                    format!("  conflict {} <> {}", pair[0], pair[1])
+                })
+                .collect();
+            conflicts.sort();
+            for conflict in conflicts {
+                writeln!(out, "{conflict}").unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn dump_schedule_order_when_requested() {
+        let Some(path) = std::env::var_os("CHORUS_SCHEDULE_DUMP") else {
+            return;
+        };
+        let mut out = String::new();
+        for (name, plugin) in plugin_variants() {
+            let app = initialise_every_schedule(plugin);
+            out.push_str(&schedule_order(name, &app));
+        }
+        std::fs::write(path, out).unwrap();
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod level;
 pub mod light;
 pub mod palette;
 pub mod player_data;
+pub mod plugin;
 pub mod section_store;
 pub mod storage;
 pub mod sub_chunk;
@@ -22,6 +23,7 @@ pub mod world_state;
 mod test_util;
 
 pub use level::Level;
+pub use plugin::LevelPlugin;
 pub use world_state::WorldState;
 
 use bevy_ecs::prelude::{Component, Message};

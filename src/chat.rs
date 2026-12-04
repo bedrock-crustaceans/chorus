@@ -171,6 +171,14 @@ impl bevy_app::Plugin for ChatPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.init_resource::<ConnectionAnnouncements>()
+            .init_resource::<ChatIds>()
+            .add_message::<ChatRequest>()
+            .add_message::<CancelChat>()
+            .add_message::<ChatEdit>()
+            .add_message::<PlayerChatMessage>()
+            .add_message::<BroadcastMessage>()
+            .add_message::<PlayerTextMessage>()
+            .add_message::<PlayerTranslatedMessage>()
             .configure_sets(
                 crate::schedule::Players,
                 (ChatStage::Request, ChatStage::Resolve, ChatStage::Apply, ChatStage::Done)

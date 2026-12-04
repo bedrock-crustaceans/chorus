@@ -178,14 +178,10 @@ pub struct RetrievalPlugin;
 
 impl Plugin for RetrievalPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ItemTakenMessage>()
-            .add_message::<LevelEventMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<InventoryChangedMessage>()
-            .add_systems(
-                crate::schedule::Actors,
-                (return_to_owner.before(ProjectileSystems), pick_up_retrievables.after(ProjectileSystems)).in_set(crate::schedule::ActorStage::Tick),
-            );
+        app.add_systems(
+            crate::schedule::Actors,
+            (return_to_owner.before(ProjectileSystems), pick_up_retrievables.after(ProjectileSystems)).in_set(crate::schedule::ActorStage::Tick),
+        );
     }
 }
 

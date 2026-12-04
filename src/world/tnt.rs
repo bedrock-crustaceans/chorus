@@ -58,10 +58,6 @@ impl Plugin for TntPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<Ignition>()
             .add_message::<ExplosionMessage>()
-            .add_message::<BlockUseMessage>()
-            .add_message::<BlockUpdatedMessage>()
-            .add_message::<LevelSoundMessage>()
-            .add_message::<ItemWearMessage>()
             .add_systems(Players, (light_with_items, light_ignitions).chain().in_set(PlayerStage::Act))
             .add_systems(Actors, (burn_fuses.in_set(ActorStage::Tick), explode.in_set(DamageStage::Request)).chain());
     }

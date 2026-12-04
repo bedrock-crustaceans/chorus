@@ -39,6 +39,7 @@ impl Plugin for ActorPlugin {
         app.add_plugins(retrieval::RetrievalPlugin);
         app.add_plugins(firework::FireworkPlugin);
         app.init_resource::<ActorIndex>()
+            .add_message::<crate::item::ItemTakenMessage>()
             .init_resource::<properties::ActorPropertyRegistry>()
             .init_resource::<ai::AiRng>()
             .init_resource::<ai::BrainBudget>()
