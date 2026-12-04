@@ -190,9 +190,9 @@ impl LoopRunner {
     }
 }
 
-fn thread_policy(max_threads: usize, percent: f32) -> TaskPoolThreadAssignmentPolicy {
+fn thread_policy(min_threads: usize, max_threads: usize, percent: f32) -> TaskPoolThreadAssignmentPolicy {
     TaskPoolThreadAssignmentPolicy {
-        min_threads: 0,
+        min_threads,
         max_threads,
         percent,
         on_thread_spawn: None,
@@ -305,13 +305,16 @@ impl Plugin for ChorusPlugin {
 
         if !app.is_plugin_added::<TaskPoolPlugin>() {
             let threads = app.world().resource::<ServerConfig>().threads.count();
+            let every_pool_gets_one = threads >= 3;
+            let min_threads = usize::from(every_pool_gets_one);
+            let async_limit = if every_pool_gets_one { threads - 2 } else { usize::MAX };
             app.add_plugins(TaskPoolPlugin {
                 task_pool_options: TaskPoolOptions {
                     min_total_threads: threads,
                     max_total_threads: threads,
-                    io: thread_policy(2, 0.1),
-                    async_compute: thread_policy(usize::MAX, 0.75),
-                    compute: thread_policy(usize::MAX, 1.0),
+                    io: thread_policy(min_threads, 2, 0.1),
+                    async_compute: thread_policy(min_threads, async_limit, 0.75),
+                    compute: thread_policy(min_threads, usize::MAX, 1.0),
                 },
             });
         }
