@@ -1,6 +1,6 @@
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb {
     pub min: Vec3,
     pub max: Vec3,
@@ -18,12 +18,20 @@ impl Aabb {
         }
     }
 
+    pub fn feet(&self) -> Vec3 {
+        Vec3::new((self.min.x + self.max.x) * 0.5, self.min.y, (self.min.z + self.max.z) * 0.5)
+    }
+
     pub fn centre(&self) -> Vec3 {
         (self.min + self.max) * 0.5
     }
 
-    pub fn intersects(&self, other: &Self) -> bool {
-        self.min.cmple(other.max).all() && self.max.cmpge(other.min).all()
+    pub fn offset(&self, delta: Vec3) -> Self {
+        Self::new(self.min + delta, self.max + delta)
+    }
+
+    pub fn expand_towards(&self, delta: Vec3) -> Self {
+        Self::new(self.min + delta.min(Vec3::ZERO), self.max + delta.max(Vec3::ZERO))
     }
 
     pub fn grow(self, amount: f32) -> Self {
@@ -33,11 +41,34 @@ impl Aabb {
         }
     }
 
+    pub fn shrink(&self, inset: Vec3) -> Self {
+        let mut min = self.min + inset;
+        let mut max = self.max - inset;
+        for axis in 0..3 {
+            if min[axis] > max[axis] {
+                let centre = (self.min[axis] + self.max[axis]) * 0.5;
+                min[axis] = centre;
+                max[axis] = centre;
+            }
+        }
+        Self::new(min, max)
+    }
+
     pub fn union(self, other: Self) -> Self {
         Self {
             min: self.min.min(other.min),
             max: self.max.max(other.max),
         }
+    }
+
+    /// Overlap with positive volume; boxes that only share a face do not intersect.
+    pub fn intersects(&self, other: &Self) -> bool {
+        (0..3).all(|axis| self.min[axis] < other.max[axis] && other.min[axis] < self.max[axis])
+    }
+
+    /// Overlap including touching faces.
+    pub fn intersects_inclusive(&self, other: &Self) -> bool {
+        self.min.cmple(other.max).all() && self.max.cmpge(other.min).all()
     }
 
     pub fn distance_to(&self, point: Vec3) -> f32 {
@@ -70,6 +101,10 @@ impl Aabb {
         }
         true
     }
+
+    pub fn block_range(&self) -> (IVec3, IVec3) {
+        (self.min.floor().as_ivec3(), self.max.floor().as_ivec3())
+    }
 }
 
 #[cfg(test)]
@@ -91,8 +126,8 @@ mod tests {
     fn the_centre_is_halfway_up_the_body_and_overlapping_boxes_intersect() {
         let body = Aabb::from_feet(Vec3::new(1.0, 64.0, 1.0), 0.3, 1.8);
         assert!((body.centre() - Vec3::new(1.0, 64.9, 1.0)).length() < 1e-5);
-        assert!(body.intersects(&body.grow(1.0)));
-        assert!(!body.intersects(&Aabb::from_feet(Vec3::new(5.0, 64.0, 1.0), 0.3, 1.8)));
+        assert!(body.intersects_inclusive(&body.grow(1.0)));
+        assert!(!body.intersects_inclusive(&Aabb::from_feet(Vec3::new(5.0, 64.0, 1.0), 0.3, 1.8)));
     }
 
     #[test]

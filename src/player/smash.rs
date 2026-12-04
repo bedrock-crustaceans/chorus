@@ -1,10 +1,10 @@
 use crate::actor::locomotion::MobMovement;
 use crate::actor::query::Actor;
 use crate::actor::storage::ActorIdentifier;
-use crate::interaction::Aabb;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::level::{DimensionId, LevelEventMessage, LevelSoundMessage};
+use crate::math::Aabb;
 use crate::player::fall::{FallProtection, FallTracker};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealtMessage, DamageSource, DamageStage, Dead, Health};
@@ -181,7 +181,7 @@ pub fn smash_effects(
             let Some(bounds) = body.view().aabb() else {
                 continue;
             };
-            if !area.intersects(&bounds) {
+            if !area.intersects_inclusive(&bounds) {
                 continue;
             }
             let offset = body.view().feet() - victim_feet;

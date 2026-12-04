@@ -1,4 +1,4 @@
-use crate::aabb::Aabb;
+use chorus_math::Aabb;
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

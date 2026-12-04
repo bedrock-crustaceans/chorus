@@ -86,7 +86,7 @@ pub fn respawn_target(spawn: Option<&SpawnPoint>, level: &Level, registry: &Bloc
 mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
-    use crate::level::generator::r#impl::void::VoidGenerator;
+    use crate::worldgen::void::VoidGenerator;
 
     #[test]
     fn a_bed_in_an_unloaded_chunk_is_kept_as_the_spawn() {

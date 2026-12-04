@@ -325,9 +325,9 @@ pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionMessage>, 
 mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
-    use crate::level::generator::r#impl::void::VoidGenerator;
     use crate::level::player_data::StoredEffect;
     use crate::player::Player;
+    use crate::worldgen::void::VoidGenerator;
     use bevy_ecs::system::RunSystemOnce;
 
     #[test]

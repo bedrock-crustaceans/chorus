@@ -3,15 +3,15 @@ use crate::command::dispatch::{CommandPreprocessMessage, CommandRequestedMessage
 use crate::command::permission::CommandPermission;
 use crate::core::config::{NetworkConfig, PermissionConfig};
 use crate::entity::components::actor_id::ActorId;
+use crate::form::decode::handle_modal_form_response;
+use crate::form::{FormResponseMessage, PendingForms};
 use crate::level::world_state::WorldState;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
-use crate::network::handler::form::handle_modal_form_response;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::player::PlayerFlags;
 use crate::player::experience::Experience;
-use crate::player::forms::{FormResponseMessage, PendingForms};
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::{Health, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};

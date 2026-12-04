@@ -9,6 +9,7 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+chorus_math.workspace = true
 bedrock.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true

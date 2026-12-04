@@ -2,6 +2,7 @@ use crate::actor::projectile::LaunchCooldowns;
 use crate::actor::query::Actor;
 use crate::debug::hud::DebugHud;
 use crate::entity::components::transform::Transform;
+use crate::form::PendingForms;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::movement::InputFlags;
@@ -11,7 +12,6 @@ use crate::player::effect::Effects;
 use crate::player::experience::Experience;
 use crate::player::fall::FallTracker;
 use crate::player::food::Eater;
-use crate::player::forms::PendingForms;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::health::Health;
 use crate::player::hunger::Hunger;
@@ -33,7 +33,6 @@ pub mod effect;
 pub mod experience;
 pub mod fall;
 pub mod food;
-pub mod forms;
 pub mod gamemode;
 pub mod health;
 pub mod hunger;
@@ -364,7 +363,7 @@ impl EntityCommand for Teleport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movement::Dimensions;
+    use crate::movement::ActorSize;
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
@@ -393,7 +392,7 @@ mod tests {
         let player = world.spawn((Player, Transform::at(Vec3::ZERO), PendingTeleport::default())).id();
         world.commands().entity(player).queue(Teleport::to(Vec3::new(1.0, 70.0, 2.0)).with(TeleportOptions::face_yaw(45.0)));
         world.flush();
-        let eye = Vec3::new(1.0, 70.0 + Dimensions::default().eye_height, 2.0);
+        let eye = Vec3::new(1.0, 70.0 + ActorSize::default().eye_height, 2.0);
         assert_eq!(world.get::<Transform>(player).unwrap().position, eye);
         let mut pending = world.get_mut::<PendingTeleport>(player).unwrap();
         assert!(pending.is_pending());

@@ -4,8 +4,8 @@ use crate::actor::query::{Actor, ActorView};
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::level::Level;
+use crate::movement::Driver;
 use crate::movement::vehicle::{STEERING, Seat, VehicleInputIntent, dismount_by_look, eject_position, passenger_position, ridden_travel, seat_for};
-use crate::movement::{Aabb, Driver};
 use crate::player::{Player, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::movement::AuthoritativeMovement;
@@ -163,7 +163,7 @@ pub fn dismount(
                     moving: moving.as_deref(),
                     collidables: &[],
                 };
-                let vehicle_area = Aabb::at_feet(vehicle.feet(), vehicle.dimensions().unwrap_or_default().bounds());
+                let vehicle_area = vehicle.dimensions().unwrap_or_default().bounds().at_feet(vehicle.feet());
                 match rideable.map_or(DismountStyle::Eject, |rideable| rideable.dismount) {
                     DismountStyle::LookDirection => dismount_by_look(&world, &vehicle_area, vehicle.feet(), bounds, actor.transform.rotation.y),
                     DismountStyle::Eject => eject_position(&world, vehicle.feet(), feet, bounds),

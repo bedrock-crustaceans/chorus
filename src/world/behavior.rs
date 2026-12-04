@@ -317,8 +317,8 @@ mod tests {
     use crate::block::tick::vanilla::liquid as vanilla_liquid;
     use crate::level::dimension_type::DimensionType;
     use crate::level::generator::dimension::ChunkEvent;
-    use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
     use crate::server_auth::block::tests::flat_level;
+    use crate::worldgen::flat::{FlatGenerator, FlatLayer};
     use std::collections::HashSet;
 
     struct Fixture {

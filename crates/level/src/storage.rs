@@ -8,7 +8,7 @@ use crate::world_state::{Difficulty, GameRules, TICKS_PER_DAY, Weather, WorldSta
 use bedrock::level::db::{CompactionMode, Database, OpenOptions, WriteBatch};
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::block_upgrade::{UpgradedBlockState, upgrade_block_state};
-use chorus_block::hash_utils::HashUtils;
+use chorus_block::hash::HashUtils;
 use chorus_block::state::block_state::BlockState;
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};

@@ -9,4 +9,5 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
+chorus_math.workspace = true
 glam.workspace = true

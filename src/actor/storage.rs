@@ -212,10 +212,10 @@ mod tests {
     use super::*;
     use crate::actor::kind::SpawnContext;
     use crate::actor::mob::PIG;
-    use crate::level::generator::r#impl::void::VoidGenerator;
     use crate::level::storage::LevelStorage;
     use crate::registry::block_registry::BlockRegistry;
     use crate::server::ServerState;
+    use crate::worldgen::void::VoidGenerator;
     use bevy_ecs::schedule::Schedule;
     use bevy_ecs::system::RunSystemOnce;
     use glam::{Vec2, Vec3};

@@ -20,6 +20,7 @@ use crate::schedule::{PlayerStage, Players};
 use crate::server_auth::block::{BlockPlaceMessage, placement_free, resync_block};
 use crate::world::behavior::{BlockBehaviors, BlockUpdates, NeighborContext};
 use crate::world::tnt::ExplosionMessage;
+use crate::world::weather::WeatherRng;
 
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -408,6 +409,7 @@ pub fn update_sleepers(
     mut level: ResMut<Level>,
     registry: Res<BlockRegistry>,
     mut world_state: ResMut<WorldState>,
+    mut weather_rng: ResMut<WeatherRng>,
     mut block_writer: MessageWriter<BlockUpdatedMessage>,
     mut sleep_changes: MessageWriter<SleepStateChangedMessage>,
     mut commands: Commands,
@@ -444,7 +446,7 @@ pub fn update_sleepers(
         world_state.set_time(0);
     }
     if world_state.weather.is_raining() || world_state.weather.is_thundering() {
-        world_state.weather.set(WeatherKind::Clear, None, &mut rand::rng());
+        world_state.weather.set(WeatherKind::Clear, None, &mut weather_rng.0);
     }
     for (entity, _, _, _, mut flags, sleeper, _) in &mut players {
         if let Some(sleeper) = sleeper {

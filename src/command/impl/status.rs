@@ -14,7 +14,7 @@ use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::server::pregen::Pregen;
 use crate::server::{ServerMetrics, ServerState};
-use crate::utils::process::process_stats;
+use crate::core::utils::process::process_stats;
 use crate::values;
 use crate::world::chunks::ChunkPipeline;
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};

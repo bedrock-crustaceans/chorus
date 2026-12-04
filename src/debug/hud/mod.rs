@@ -1,4 +1,5 @@
 use crate::actor::query::ActorView;
+use crate::core::utils::process::process_stats;
 use crate::debug::hud::page::{BossFrame, Page, rotation_index};
 use crate::debug::hud::sample::{Memory, PlayerSample, Sample, ServerSample};
 use crate::debug::hud::widget::{Widget, render_line};
@@ -11,7 +12,6 @@ use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::schedule::{Finish, FinishStage};
 use crate::server::{ServerMetrics, ServerState};
-use crate::utils::process::process_stats;
 use crate::world::chunks::ChunkPipeline;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;

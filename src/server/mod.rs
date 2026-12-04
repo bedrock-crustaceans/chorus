@@ -1,9 +1,9 @@
 use crate::TickClock;
 use crate::core::config::NetworkConfig;
+use crate::core::utils::rolling_avg::RollingAvg;
 use crate::network::network::Network;
 use crate::registry::Registry;
 use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
-use crate::utils::rolling_avg::RollingAvg;
 use bevy_app::{App, Plugin, PostStartup};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, Resource};
 use bevy_ecs::system::ResMut;

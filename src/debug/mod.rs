@@ -2,7 +2,7 @@ pub mod command;
 pub mod hud;
 pub mod profile;
 
-use crate::player::forms::FormResponseMessage;
+use crate::form::FormResponseMessage;
 use crate::registry::command_registry::CommandRegistry;
 use crate::schedule::{Finish, FinishStage};
 use bevy_app::{App, Plugin, Startup};

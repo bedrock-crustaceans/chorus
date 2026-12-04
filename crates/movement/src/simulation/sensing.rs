@@ -1,7 +1,7 @@
-use crate::collision::Aabb;
 use crate::parameters::MovementParameters;
 use crate::state::MovementState;
 use crate::world::{CollisionWorld, Fluid, Liquid};
+use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
 const HORIZONTAL: [IVec3; 4] = [IVec3::new(0, 0, -1), IVec3::new(1, 0, 0), IVec3::new(0, 0, 1), IVec3::new(-1, 0, 0)];

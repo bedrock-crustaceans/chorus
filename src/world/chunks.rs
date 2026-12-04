@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn chunks_unload_once_no_view_keeps_them() {
         use crate::level::dimension_type::DimensionType;
-        use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
+        use crate::worldgen::flat::{FlatGenerator, FlatLayer};
         use bevy_ecs::world::World;
 
         let mut level = Level::in_memory("unload_test", 0);
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn a_generated_chunk_is_planned_once_its_payload_is_ready() {
         use crate::level::dimension_type::DimensionType;
-        use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
+        use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 
         AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut level = Level::in_memory("chunk_delivery_test", 0);

@@ -1,9 +1,9 @@
 use crate::acceptance::{ClientAcceptance, ClientMove};
-use crate::collision::Aabb;
 use crate::depenetration::Depenetration;
-use crate::parameters::Dimensions;
+use crate::parameters::ActorSize;
 use crate::pose::Pose;
 use crate::sync::StatusFlags;
+use chorus_math::Aabb;
 use glam::{IVec3, Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -128,7 +128,7 @@ pub struct MovementState {
     pub fall_distance: f32,
     pub firework_boost_ticks: u32,
     pub pose: Pose,
-    pub dimensions: Dimensions,
+    pub dimensions: ActorSize,
     pub attributes: MovementAttributes,
     pub effects: MovementEffects,
     pub soul_speed_boost: Option<f32>,
@@ -168,7 +168,7 @@ impl Default for MovementState {
             fall_distance: 0.0,
             firework_boost_ticks: 0,
             pose: Pose::Standing,
-            dimensions: Dimensions::default(),
+            dimensions: ActorSize::default(),
             attributes: MovementAttributes::default(),
             effects: MovementEffects::default(),
             soul_speed_boost: None,
@@ -235,7 +235,7 @@ impl MovementState {
     }
 
     pub fn aabb(&self) -> Aabb {
-        Aabb::at_feet(self.position, self.dimensions.bounds())
+        self.dimensions.bounds().at_feet(self.position)
     }
 
     pub fn eye_position(&self) -> Vec3 {

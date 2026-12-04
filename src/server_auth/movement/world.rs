@@ -11,7 +11,7 @@ use crate::block::state::block_state::BlockState;
 use crate::block::tick::liquid_of;
 use crate::block::tick::vanilla::liquid;
 use crate::level::Level;
-use crate::movement::collision::Aabb;
+use crate::math::Aabb;
 use crate::movement::{BlockProperties, BubbleColumn, CollisionWorld, Fluid, Liquid};
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};

@@ -1,6 +1,7 @@
-use crate::collision::{Aabb, Shapes};
+use crate::collision::Shapes;
 use crate::parameters::CollisionParameters;
 use crate::world::CollisionWorld;
+use chorus_math::Aabb;
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -167,7 +168,7 @@ mod tests {
     fn a_body_stuck_in_a_block_drifts_towards_the_open_side() {
         let parameters = vanilla::parameters().collision;
         let world = Blocks(vec![IVec3::new(0, 0, 0), IVec3::new(0, 1, 0), IVec3::new(-1, 0, 0), IVec3::new(-1, 1, 0)]);
-        let aabb = Aabb::at_feet(Vec3::new(0.6, 0.0, 0.5), crate::collision::Bounds { half_width: 0.3, height: 1.8 });
+        let aabb = (crate::collision::Bounds { half_width: 0.3, height: 1.8 }).at_feet(Vec3::new(0.6, 0.0, 0.5));
         let velocity = move_towards_closest_space(&parameters, &world, &aabb, Vec3::ZERO);
         assert!((velocity.x - 0.1).abs() < 1e-6 && velocity.y == 0.0 && velocity.z.abs() < 1e-6, "{velocity}");
     }

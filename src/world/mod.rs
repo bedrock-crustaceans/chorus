@@ -43,6 +43,7 @@ impl Plugin for WorldPlugin {
             structure::StructurePlugin,
         ))
         .init_resource::<scoreboard::Scoreboard>()
+        .init_resource::<weather::WeatherRng>()
         .add_message::<block::BlockActionMessage>()
         .add_message::<block::BlockEffectMessage>()
         .add_message::<block::BlockEditRejected>()

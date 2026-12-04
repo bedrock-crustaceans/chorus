@@ -6,13 +6,13 @@ use crate::actor::projectile::Projectiles;
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
 use crate::actor::storage::ActorIdentifier;
-use crate::interaction::Aabb;
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::level::world_state::WorldState;
-use crate::movement::Dimensions;
+use crate::math::Aabb;
+use crate::movement::ActorSize;
 use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects};
 use crate::player::fall::FallTracker;
@@ -458,7 +458,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
         }
 
         let bounds = victim.aabb().unwrap_or_else(|| {
-            let standing = Dimensions::default();
+            let standing = ActorSize::default();
             Aabb::from_feet(victim.position(), standing.half_width, standing.height)
         });
         let distance = distance_to_box(transform.position, bounds.min, bounds.max);

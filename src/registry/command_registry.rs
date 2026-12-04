@@ -1,5 +1,6 @@
 use crate::command::args;
 use crate::command::command_definition::CommandDefinition;
+use crate::command::command_result::CommandResult;
 use crate::command::context::CommandContext;
 use crate::command::r#impl::DEFINITIONS;
 use crate::command::parameter::{COMMAND_NAME_ENUM, ParameterKind};
@@ -11,17 +12,6 @@ use indexmap::{IndexMap, IndexSet};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::{debug, info, warn};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CommandResult {
-    Succeeded,
-    Failed(String),
-    Invalid,
-    Unknown,
-    Denied,
-    Cancelled(Option<String>),
-    Ignored,
-}
 
 #[derive(Resource, Default)]
 pub struct CommandRegistry {

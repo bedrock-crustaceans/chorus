@@ -4,11 +4,22 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v766::enums::LevelEvent;
-use bevy_ecs::prelude::{Local, Query};
+use bevy_ecs::prelude::{Local, Query, Resource};
 use bevy_ecs::system::ResMut;
+use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 const INTENSITY_STEPS: f32 = 20.0;
 const MAX_INTENSITY: f32 = 65535.0;
+
+#[derive(Resource)]
+pub struct WeatherRng(pub StdRng);
+
+impl Default for WeatherRng {
+    fn default() -> Self {
+        Self(StdRng::seed_from_u64(rand::random()))
+    }
+}
 
 #[derive(Default)]
 pub struct BroadcastSteps {
@@ -53,8 +64,8 @@ pub fn send_weather(state: &WorldState, session: &mut Session) {
     }
 }
 
-pub fn advance_weather(mut state: ResMut<WorldState>, mut sent: Local<BroadcastSteps>, mut sessions: Query<&mut Session>) {
-    state.tick_weather(&mut rand::rng());
+pub fn advance_weather(mut state: ResMut<WorldState>, mut rng: ResMut<WeatherRng>, mut sent: Local<BroadcastSteps>, mut sessions: Query<&mut Session>) {
+    state.tick_weather(&mut rng.0);
 
     let rain = step_of(state.weather.rain_level);
     let thunder = step_of(state.weather.lightning_level);

@@ -2,9 +2,10 @@ use crate::actor::physics::Physics;
 use crate::entity::components::actor_id::ActorIndex;
 use crate::entity::components::transform::Transform;
 use crate::interaction::profile::vanilla;
-use crate::interaction::{Aabb, AttackContext, AttackRules, BlockReach, validate_attack};
+use crate::interaction::{AttackContext, AttackRules, BlockReach, validate_attack};
 use crate::level::DimensionId;
-use crate::movement::Dimensions;
+use crate::math::Aabb;
+use crate::movement::ActorSize;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::schedule::{PlayerStage, Players};
@@ -90,7 +91,7 @@ pub(crate) fn body_bounds(transform: &Transform, movement: Option<&Authoritative
         return Some(bounds);
     }
     player.then(|| {
-        let dimensions = Dimensions::default();
+        let dimensions = ActorSize::default();
         let feet = transform.position - Vec3::new(0.0, dimensions.eye_height, 0.0);
         Aabb::from_feet(feet, dimensions.half_width, dimensions.height)
     })

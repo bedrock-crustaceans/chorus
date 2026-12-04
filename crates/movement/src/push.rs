@@ -1,6 +1,7 @@
-use crate::collision::{Aabb, Bounds, Collision, MoveRequest, collide, is_free};
+use crate::collision::{Bounds, Collision, MoveRequest, collide, is_free};
 use crate::parameters::CollisionParameters;
 use crate::world::{BlockProperties, CollisionWorld};
+use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
 pub const PISTON_STEP: f32 = 0.5;
@@ -67,7 +68,7 @@ pub fn push_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, r
     }
     let direction = if length >= DIRECTION_EPSILON { request.push / length } else { Vec3::ZERO };
     let ahead = direction * (length - PRE_MOVE_SHORTFALL);
-    if !is_free(world, &Aabb::at_feet(request.position + ahead, request.bounds)) {
+    if !is_free(world, &request.bounds.at_feet(request.position + ahead)) {
         return move_by(request.position, request.push);
     }
     move_by(request.position + ahead, request.push - ahead)
@@ -101,7 +102,7 @@ impl CollisionWorld for Ignoring<'_> {
         self.world.min_height()
     }
 
-    fn entity_boxes(&self, area: &crate::collision::Aabb, visit: &mut dyn FnMut(Vec3, Vec3)) {
+    fn entity_boxes(&self, area: &Aabb, visit: &mut dyn FnMut(Vec3, Vec3)) {
         self.world.entity_boxes(area, visit)
     }
 }
@@ -127,7 +128,7 @@ mod tests {
     #[test]
     fn the_push_is_the_overlap_along_the_moving_axis() {
         let arm = Aabb::new(Vec3::new(0.5, 0.0, 0.0), Vec3::new(1.5, 1.0, 1.0));
-        let player = Aabb::at_feet(Vec3::new(1.5, 0.0, 0.5), PLAYER);
+        let player = PLAYER.at_feet(Vec3::new(1.5, 0.0, 0.5));
         let push = axis_inside(&arm, &player, IVec3::X);
         assert!((push.x - 0.3).abs() < 1e-6 && push.y == 0.0 && push.z == 0.0);
         let down = axis_inside(&arm, &player, IVec3::NEG_Y);

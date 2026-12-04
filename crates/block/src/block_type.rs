@@ -4,7 +4,7 @@
 // use crate::state::block_state_type::BlockStateType;
 // use crate::state::block_state_value::BlockStateValue;
 // use crate::error::BlockPermutationCreateError;
-// use crate::hash_utils::HashUtils;
+// use crate::hash::HashUtils;
 // use std::collections::HashMap;
 //
 // #[derive(Clone, Debug, PartialEq)]

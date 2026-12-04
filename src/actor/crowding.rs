@@ -3,7 +3,8 @@ use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::movement::{Aabb, Bounds};
+use crate::math::Aabb;
+use crate::movement::Bounds;
 use crate::player::Player;
 use crate::player::health::Dead;
 use bevy_ecs::prelude::{Entity, Query, With, Without};
@@ -33,7 +34,7 @@ struct Body {
 
 impl Body {
     fn area(&self) -> Aabb {
-        Aabb::at_feet(self.feet, self.bounds)
+        self.bounds.at_feet(self.feet)
     }
 }
 

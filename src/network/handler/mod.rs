@@ -12,7 +12,6 @@ use crate::vanilla::inventory::send_initial_inventory;
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
-pub mod form;
 pub mod login;
 pub mod play;
 pub mod resource;

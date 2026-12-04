@@ -7,8 +7,9 @@ use crate::block::component::movement_component::MovementComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::level::Level;
+use crate::math::Aabb;
 use crate::movement::push::{Ignoring, PISTON_STEP, PushRequest, axis_inside, carry_layer, is_carried, launch_velocity, push_move};
-use crate::movement::{Aabb, Bounds, CollisionParameters, CollisionWorld};
+use crate::movement::{Bounds, CollisionParameters, CollisionWorld};
 use crate::player::Player;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server_auth::config::{MovementMode, ServerAuthConfig};
@@ -132,14 +133,14 @@ pub fn push_body(world: &dyn CollisionWorld, parameters: &CollisionParameters, p
     for pusher in pushers {
         let mut handled = false;
         if let Some(layer) = pusher.carry
-            && layer.intersects(&Aabb::at_feet(body.position, body.bounds))
+            && layer.intersects(&body.bounds.at_feet(body.position))
             && is_carried(&layer, body.position)
         {
             shift(world, parameters, body, pusher.direction.as_vec3() * PISTON_STEP);
             handled = true;
             moved = true;
         }
-        let entity = Aabb::at_feet(body.position, body.bounds);
+        let entity = body.bounds.at_feet(body.position);
         if !pusher.area.intersects(&entity) {
             continue;
         }

@@ -1,12 +1,12 @@
 use crate::command::context::CommandContext;
 use crate::command::report::{Report, Value, duration_text};
 use crate::command::style::CommandStyle;
+use crate::core::utils::process::process_stats;
 use crate::format::{Tone, decimal, megabytes_parts, percent, thousands, usage_tone};
 use crate::level::generator::dimension::GenerationStats;
 use crate::level::level::Level;
 use crate::schedule::{Receive, ReceiveStage, TickTimes};
 use crate::server::{Server, ServerState};
-use crate::utils::process::process_stats;
 use crate::{Scheduler, TickClock};
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;

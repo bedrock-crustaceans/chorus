@@ -1,6 +1,7 @@
 use crate::acceptance::{AcceptanceRequest, accept};
 use crate::parameters::CollisionParameters;
 use crate::world::CollisionWorld;
+use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -9,57 +10,9 @@ pub struct Bounds {
     pub height: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Aabb {
-    pub min: Vec3,
-    pub max: Vec3,
-}
-
-impl Aabb {
-    pub fn new(min: Vec3, max: Vec3) -> Self {
-        Self { min, max }
-    }
-
-    pub fn at_feet(feet: Vec3, bounds: Bounds) -> Self {
-        let half = Vec3::new(bounds.half_width, 0.0, bounds.half_width);
-        Self::new(feet - half, feet + half + Vec3::new(0.0, bounds.height, 0.0))
-    }
-
-    pub fn feet(&self) -> Vec3 {
-        Vec3::new((self.min.x + self.max.x) * 0.5, self.min.y, (self.min.z + self.max.z) * 0.5)
-    }
-
-    pub fn offset(&self, delta: Vec3) -> Self {
-        Self::new(self.min + delta, self.max + delta)
-    }
-
-    pub fn expand_towards(&self, delta: Vec3) -> Self {
-        Self::new(self.min + delta.min(Vec3::ZERO), self.max + delta.max(Vec3::ZERO))
-    }
-
-    pub fn union(&self, other: &Aabb) -> Self {
-        Self::new(self.min.min(other.min), self.max.max(other.max))
-    }
-
-    pub fn shrink(&self, inset: Vec3) -> Self {
-        let mut min = self.min + inset;
-        let mut max = self.max - inset;
-        for axis in 0..3 {
-            if min[axis] > max[axis] {
-                let centre = (self.min[axis] + self.max[axis]) * 0.5;
-                min[axis] = centre;
-                max[axis] = centre;
-            }
-        }
-        Self::new(min, max)
-    }
-
-    pub fn intersects(&self, other: &Aabb) -> bool {
-        (0..3).all(|axis| self.min[axis] < other.max[axis] && other.min[axis] < self.max[axis])
-    }
-
-    pub fn block_range(&self) -> (IVec3, IVec3) {
-        (self.min.floor().as_ivec3(), self.max.floor().as_ivec3())
+impl Bounds {
+    pub fn at_feet(self, feet: Vec3) -> Aabb {
+        Aabb::from_feet(feet, self.half_width, self.height)
     }
 }
 
@@ -317,7 +270,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
     if delta.length_squared() > limit * limit {
         delta = delta.normalize() * limit;
     }
-    let before = Aabb::at_feet(request.position, request.bounds);
+    let before = request.bounds.at_feet(request.position);
     let step = request.step_height;
     let probe = step * parameters.sneak_edge_probe;
     let sneak_box = before.shrink(Vec3::new(parameters.sneak_edge_inset, 0.0, parameters.sneak_edge_inset));
@@ -328,7 +281,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
         sneak_box.expand_towards(Vec3::new(delta.x, -probe, delta.z)),
     ]
     .iter()
-    .fold(before, |area, other| area.union(other));
+    .fold(before, |area, other| area.union(*other));
     let shapes = Shapes::gather_for_move(world, parameters, fetch);
 
     let mut sneak_stopped_x = false;
@@ -418,7 +371,7 @@ pub fn is_free(world: &dyn CollisionWorld, aabb: &Aabb) -> bool {
 }
 
 pub fn fits(world: &dyn CollisionWorld, bounds: Bounds, position: Vec3) -> bool {
-    is_free(world, &Aabb::at_feet(position, bounds).shrink(Vec3::splat(1e-3)))
+    is_free(world, &bounds.at_feet(position).shrink(Vec3::splat(1e-3)))
 }
 
 #[cfg(test)]
@@ -526,7 +479,7 @@ mod tests {
         let mut world = TestWorld::floor(60);
         world.unloaded.push((1, 0));
         let near = Vec3::new(10.0, 60.0, 0.0);
-        let shapes = Shapes::gather_for_move(&world, &vanilla::parameters().collision, Aabb::at_feet(near, PLAYER));
+        let shapes = Shapes::gather_for_move(&world, &vanilla::parameters().collision, PLAYER.at_feet(near));
         assert!(shapes.has_non_block() && shapes.unloaded);
         assert!((accepted_offset(&world, near) - 0.3).abs() < 1e-5);
         assert_eq!(accepted_offset(&world, Vec3::new(-30.0, 60.0, 0.0)), 0.0);

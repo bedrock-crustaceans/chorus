@@ -1,8 +1,8 @@
 use crate::actor::locomotion::{ArmorKnockbackResistance, MobMovement};
 use crate::actor::physics::Physics;
 use crate::entity::components::transform::Transform;
-use crate::interaction::Aabb;
-use crate::movement::Dimensions;
+use crate::math::Aabb;
+use crate::movement::ActorSize;
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player, TeleportOptions};
 use crate::server_auth::movement::AuthoritativeMovement;
 use bevy_ecs::prelude::*;
@@ -49,7 +49,7 @@ impl ActorViewItem<'_, '_> {
         self.player
     }
 
-    pub fn dimensions(&self) -> Option<Dimensions> {
+    pub fn dimensions(&self) -> Option<ActorSize> {
         if let Some(movement) = self.movement {
             return Some(movement.state.dimensions);
         }
@@ -57,14 +57,14 @@ impl ActorViewItem<'_, '_> {
             return Some(mob.state.dimensions);
         }
         if let Some(physics) = self.physics {
-            return Some(Dimensions {
+            return Some(ActorSize {
                 half_width: physics.width * 0.5,
                 height: physics.height,
                 eye_height: 0.0,
                 breathing_height: physics.height,
             });
         }
-        self.player.then(Dimensions::default)
+        self.player.then(ActorSize::default)
     }
 
     pub fn eye(&self) -> Vec3 {
@@ -294,7 +294,7 @@ mod tests {
         let entity = world.spawn((Player, Transform::default(), player(), PendingTeleport::default())).id();
         let options = TeleportOptions::face_yaw(90.0);
         teleport(&mut world, entity, Vec3::new(1.0, 70.0, 2.0), options);
-        let eye = Vec3::new(1.0, 70.0 + Dimensions::default().eye_height, 2.0);
+        let eye = Vec3::new(1.0, 70.0 + ActorSize::default().eye_height, 2.0);
         let transform = world.get::<Transform>(entity).unwrap();
         assert_eq!((transform.position, transform.rotation), (eye, Vec2::new(0.0, 90.0)));
         let mut pending = world.get_mut::<PendingTeleport>(entity).unwrap();

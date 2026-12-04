@@ -1,8 +1,8 @@
 use super::hud::command::{HUD_ACTION, HUD_PAGE, HUD_SWITCH};
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
+use crate::form::{FormResponseMessage, OpenFormMessage};
 use crate::network::session::Session;
-use crate::player::forms::{FormResponseMessage, OpenFormMessage};
 use crate::player::gamemode::FlySpeed;
 use crate::values;
 use bedrock::form::elems::button::Button;

@@ -5,7 +5,7 @@ use crate::light::{Light, LightTable, sky_darken, time_of_day};
 use crate::storage::{LevelData, LevelStorage};
 use crate::world_state::WorldState;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::hash_utils::HashUtils;
+use chorus_block::hash::HashUtils;
 use chorus_core::config::ChunkSaving;
 
 use bevy_ecs::message::MessageWriter;

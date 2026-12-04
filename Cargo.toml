@@ -24,6 +24,7 @@ type_complexity = "allow"
 # a release outside it (a new major, or a new minor before 1.0) needs a change here.
 [workspace.dependencies]
 chorus_core = { path = "crates/core" }
+chorus_math = { path = "crates/math" }
 chorus_block = { path = "crates/block" }
 chorus_block_schema = { path = "crates/block_schema" }
 chorus_entity = { path = "crates/entity" }
@@ -104,6 +105,7 @@ debug = ["chorus_level/debug"]
 
 [dependencies]
 chorus_core.workspace = true
+chorus_math.workspace = true
 chorus_block.workspace = true
 chorus_entity.workspace = true
 chorus_item.workspace = true

@@ -10,7 +10,7 @@ mod travel;
 mod tests;
 
 use crate::acceptance::ClientMove;
-use crate::collision::{self, Aabb, Collision, MoveRequest};
+use crate::collision::{self, Collision, MoveRequest};
 use crate::depenetration::move_towards_closest_space;
 use crate::parameters::MovementParameters;
 use crate::simulator::MovementSimulator;
@@ -77,7 +77,7 @@ impl ParametricSimulator {
         inside::stand_on(parameters, state, world, collision.standing_on);
         inside::entity_inside(parameters, state, world);
         if towards_closest_space && !state.no_clip {
-            let aabb = Aabb::at_feet(state.position, state.dimensions.bounds());
+            let aabb = state.dimensions.bounds().at_feet(state.position);
             state.velocity = move_towards_closest_space(&parameters.collision, world, &aabb, state.velocity);
         }
         let soul_speed_used = terrain::update_soul_speed(parameters, state, world, state.position - position_before);

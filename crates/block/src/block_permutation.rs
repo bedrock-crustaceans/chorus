@@ -1,5 +1,5 @@
 use crate::block_definition::BlockDefinition;
-use crate::hash_utils::HashUtils;
+use crate::hash::HashUtils;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use atomicow::CowArc;
 use chorus_core::info::BLOCK_STATE_VERSION;

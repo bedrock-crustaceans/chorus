@@ -39,6 +39,10 @@ pub mod item {
     pub use chorus_item::*;
 }
 
+pub mod math {
+    pub use chorus_math::*;
+}
+
 pub mod interaction {
     pub use chorus_interaction::*;
 }
@@ -53,16 +57,6 @@ pub mod worldgen {
 
 pub mod level {
     pub use chorus_level::*;
-
-    pub mod generator {
-        pub use chorus_level::generator::*;
-        pub use chorus_worldgen as r#impl;
-    }
-}
-
-pub mod utils {
-    pub use chorus_block::hash_utils;
-    pub use chorus_core::utils::*;
 }
 
 use core::config::Config;
@@ -369,10 +363,24 @@ mod startup_tests {
     use crate::core::config::Config;
     use bevy_ecs::schedule::Schedules;
 
-    #[test]
-    fn every_system_of_the_server_initialises_without_a_param_conflict() {
+    fn plugin_variants() -> [(&'static str, ChorusPlugin); 5] {
+        let without_gameplay = GameFeatures {
+            combat: false,
+            hunger: false,
+            mob_spawning: false,
+        };
+        [
+            ("default", ChorusPlugin::default()),
+            ("embedded", ChorusPlugin::embedded()),
+            ("headless", ChorusPlugin::headless()),
+            ("headless without redstone", ChorusPlugin::headless().without_redstone()),
+            ("headless without gameplay features", ChorusPlugin::headless().with_features(without_gameplay)),
+        ]
+    }
+
+    fn initialise_every_schedule(plugin: ChorusPlugin) -> App {
         let mut app = App::new();
-        app.add_plugins(ChorusPlugin::headless().with_config(Config::default()));
+        app.add_plugins(plugin.with_config(Config::default()));
         app.finish();
         app.cleanup();
         let labels: Vec<_> = app.world().resource::<Schedules>().iter().map(|(_, schedule)| schedule.label()).collect();
@@ -381,6 +389,15 @@ mod startup_tests {
             app.world_mut().schedule_scope(label, |world, schedule| {
                 schedule.initialize(world).unwrap();
             });
+        }
+        app
+    }
+
+    #[test]
+    fn every_plugin_variant_initialises_every_schedule_without_a_param_conflict() {
+        for (name, plugin) in plugin_variants() {
+            let app = initialise_every_schedule(plugin);
+            assert!(app.world().resource::<Schedules>().iter().any(|(_, schedule)| schedule.systems_len() > 0), "{name}");
         }
     }
 

@@ -1,7 +1,8 @@
+use crate::command::command_result::CommandResult;
 use crate::command::context::CommandContext;
 use crate::console::Console;
 use crate::network::session::Session;
-use crate::registry::command_registry::{CommandRegistry, CommandResult};
+use crate::registry::command_registry::CommandRegistry;
 use bevy_ecs::message::{MessageReader, MessageWriter, Messages};
 use bevy_ecs::prelude::{Entity, Message, Or, Query, Res, ResMut, Resource, With, World};
 use bevy_ecs::schedule::SystemSet;

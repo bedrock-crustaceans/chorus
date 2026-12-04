@@ -1,12 +1,11 @@
 use crate::command::args::CommandArgs;
-use crate::command::command_result::CommandResult;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{ChainedSubcommand, CommandOverload};
 use crate::command::style::CommandStyle;
 use atomicow::CowArc;
 use chorus_core::permission::PermissionLevel;
 
-pub type CommandExecutor = fn(&mut CommandContext, &CommandArgs) -> CommandResult;
+pub type CommandExecutor = fn(&mut CommandContext, &CommandArgs) -> Result<(), String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CommandFlags(u16);

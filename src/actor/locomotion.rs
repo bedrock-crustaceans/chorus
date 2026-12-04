@@ -2,7 +2,7 @@ use crate::actor::physics::{MovingShapes, Physics};
 use crate::actor::ticking::Ticking;
 use crate::entity::components::transform::Transform;
 use crate::level::{DimensionId, Level};
-use crate::movement::parameters::Dimensions;
+use crate::movement::parameters::ActorSize;
 use crate::movement::profile::vanilla::{MOB_AIR_SPEED, mob_parameters};
 use crate::movement::{Driver, MobControl, MovementState, ParametricSimulator, TravelType};
 use crate::player::health::Dead;
@@ -162,7 +162,7 @@ impl MobMovement {
             driver: Driver::Mob { speed: 0.0, air_speed: MOB_AIR_SPEED },
             ..MovementState::default()
         };
-        state.dimensions = Dimensions {
+        state.dimensions = ActorSize {
             half_width: width * 0.5,
             height,
             eye_height: height,

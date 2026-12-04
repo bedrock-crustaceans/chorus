@@ -4,14 +4,14 @@ use crate::pose::Pose;
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dimensions {
+pub struct ActorSize {
     pub half_width: f32,
     pub height: f32,
     pub eye_height: f32,
     pub breathing_height: f32,
 }
 
-impl Dimensions {
+impl ActorSize {
     pub fn width(&self) -> f32 {
         self.half_width * 2.0
     }
@@ -24,7 +24,7 @@ impl Dimensions {
     }
 }
 
-impl Default for Dimensions {
+impl Default for ActorSize {
     fn default() -> Self {
         crate::profile::vanilla::parameters().body.dimensions(Pose::Standing)
     }
@@ -45,13 +45,13 @@ pub struct BodyParameters {
 }
 
 impl BodyParameters {
-    pub fn dimensions(&self, pose: Pose) -> Dimensions {
+    pub fn dimensions(&self, pose: Pose) -> ActorSize {
         let (height, breathing_height) = match pose {
             Pose::Standing => (self.standing_height, self.eye_height),
             Pose::Sneaking => (self.sneaking_height, self.eye_height - self.sneaking_breathing_drop),
             Pose::Compact => (self.compact_height, self.compact_breathing_height),
         };
-        Dimensions {
+        ActorSize {
             half_width: self.half_width,
             height,
             eye_height: self.eye_height,

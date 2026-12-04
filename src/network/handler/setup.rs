@@ -2,7 +2,6 @@ use crate::actor::properties::{ActorPropertyRegistry, PLAYER_ENTITY_TYPE};
 use crate::core::config::LevelConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::entity::entity::Entity as PlayerEntity;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::level::world_state::{RuleValue, WorldState};
@@ -170,7 +169,6 @@ pub fn on_enter_setup(params: SetupParams) {
             Player,
             actor,
             Transform { rotation, ..Transform::at(position) },
-            PlayerEntity::default("minecraft:player".to_string()),
             DimensionId(dimension),
             gamemode,
             inventory,

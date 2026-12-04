@@ -1580,6 +1580,7 @@ dependencies = [
  "chorus_interaction",
  "chorus_item",
  "chorus_level",
+ "chorus_math",
  "chorus_movement",
  "chorus_nethernet",
  "chorus_network",
@@ -1646,6 +1647,7 @@ dependencies = [
  "bedrock",
  "bevy_app",
  "bevy_ecs",
+ "chorus_math",
  "glam 0.34.3",
  "humantime",
  "rand",
@@ -1663,13 +1665,13 @@ version = "0.0.1"
 dependencies = [
  "bevy_ecs",
  "glam 0.34.3",
- "nbtx",
 ]
 
 [[package]]
 name = "chorus_interaction"
 version = "0.0.1"
 dependencies = [
+ "chorus_math",
  "glam 0.34.3",
 ]
 
@@ -1714,9 +1716,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chorus_math"
+version = "0.0.1"
+dependencies = [
+ "glam 0.34.3",
+]
+
+[[package]]
 name = "chorus_movement"
 version = "0.0.1"
 dependencies = [
+ "chorus_math",
  "glam 0.34.3",
 ]
 

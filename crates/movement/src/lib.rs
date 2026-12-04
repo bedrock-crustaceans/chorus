@@ -14,9 +14,9 @@ pub mod trig;
 pub mod vehicle;
 pub mod world;
 
-pub use collision::{Aabb, Bounds, Collision};
+pub use collision::{Bounds, Collision};
 pub use parameters::{
-    BlockEffectParameters, BodyParameters, BubbleColumnPush, ClimbParameters, CollisionParameters, Dimensions, FlightParameters, FluidParameters, GlideParameters, GroundParameters, InputParameters,
+    ActorSize, BlockEffectParameters, BodyParameters, BubbleColumnPush, ClimbParameters, CollisionParameters, FlightParameters, FluidParameters, GlideParameters, GroundParameters, InputParameters,
     JumpParameters, MovementParameters,
 };
 pub use pose::Pose;

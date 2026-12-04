@@ -1,5 +1,5 @@
+use crate::form::{FormClosed, FormResponse, FormResponseMessage, PendingForms};
 use crate::network::BedrockProtocol;
-use crate::player::forms::{FormClosed, FormResponse, FormResponseMessage, PendingForms};
 use bedrock::protocol::ProtoVersionPackets;
 use bedrock::protocol::v662::enums::ModalFormCancelReason;
 use bevy_ecs::message::MessageWriter;

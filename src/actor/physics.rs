@@ -290,7 +290,7 @@ pub fn apply_physics(
 pub(crate) mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
-    use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
+    use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 
     pub(crate) fn flat_level(blocks: &BlockRegistry, top: &str) -> Level {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);

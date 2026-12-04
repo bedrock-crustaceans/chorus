@@ -1,4 +1,5 @@
-use crate::collision::{Aabb, Shapes};
+use crate::collision::Shapes;
+use chorus_math::Aabb;
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -197,7 +198,7 @@ mod tests {
     #[test]
     fn accepted_motion_moves_the_box_and_spends_the_budget() {
         let parameters = vanilla::parameters().acceptance;
-        let aabb = Aabb::at_feet(Vec3::ZERO, crate::collision::Bounds { half_width: 0.3, height: 1.8 });
+        let aabb = (crate::collision::Bounds { half_width: 0.3, height: 1.8 }).at_feet(Vec3::ZERO);
         let request = AcceptanceRequest {
             parameters,
             report: ClientMove {

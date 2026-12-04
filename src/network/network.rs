@@ -1,5 +1,6 @@
 use crate::chat::{BroadcastMessage, CancelChat, ChatEdit, ChatIds, ChatRequest, PlayerChatMessage, PlayerTextMessage, PlayerTranslatedMessage};
 use crate::command::dispatch::{CancelCommand, CommandExecutedMessage, CommandIds, CommandPreprocessMessage, CommandRequest, CommandRequestedMessage};
+use crate::form::FormResponseMessage;
 use crate::item::ItemTakenMessage;
 use crate::level::{BlockUpdatedMessage, LevelEventMessage, LevelSoundMessage};
 use crate::network::bandwidth::BandwidthTracker;
@@ -10,7 +11,6 @@ use crate::network::session::state::SessionState;
 use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
 use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
-use crate::player::forms::FormResponseMessage;
 use crate::schedule::{Finish, FinishStage};
 use crate::server::ServerState;
 use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
@@ -63,7 +63,6 @@ impl Network {
         .add_message::<BlockPlaceMessage>()
         .add_message::<ItemTakenMessage>()
         .add_message::<FormResponseMessage>()
-        .add_message::<ResourcePackResponseMessage>()
         .init_resource::<ChatIds>()
         .add_message::<ChatRequest>()
         .add_message::<CancelChat>()
@@ -82,7 +81,7 @@ impl Network {
         .add_message::<InventoryChangedMessage>()
         .add_message::<crate::registry::command_registry::SoftEnumChangedMessage>()
         .add_message::<crate::player::spawn::SpawnPointChangedMessage>()
-        .add_message::<crate::player::forms::OpenFormMessage>()
+        .add_message::<crate::form::OpenFormMessage>()
         .add_message::<crate::player::item_use::ItemUseMessage>()
         .add_message::<LevelEventMessage>()
         .add_message::<LevelSoundMessage>()

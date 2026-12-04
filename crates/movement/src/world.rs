@@ -115,7 +115,7 @@ pub trait CollisionWorld {
     fn min_height(&self) -> Option<f32> {
         None
     }
-    fn entity_boxes(&self, _area: &crate::collision::Aabb, _visit: &mut dyn FnMut(Vec3, Vec3)) {}
+    fn entity_boxes(&self, _area: &chorus_math::Aabb, _visit: &mut dyn FnMut(Vec3, Vec3)) {}
 }
 
 #[cfg(test)]

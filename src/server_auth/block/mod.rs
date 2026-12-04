@@ -1023,7 +1023,7 @@ fn cell_center(position: IVec3) -> Vec3 {
 pub(crate) mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
-    use crate::level::generator::r#impl::flat::{FlatGenerator, FlatLayer};
+    use crate::worldgen::flat::{FlatGenerator, FlatLayer};
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
 

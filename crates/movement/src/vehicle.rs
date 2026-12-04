@@ -1,6 +1,7 @@
-use crate::collision::{Aabb, Bounds, is_free};
+use crate::collision::{Bounds, is_free};
 use crate::trig::{DEGREES_TO_RADIANS, table_cos, table_sin};
 use crate::world::{CollisionWorld, Fluid};
+use chorus_math::Aabb;
 use glam::{IVec3, Vec2, Vec3};
 
 pub const FREE_PASSENGER_YAW: f32 = 181.0;
@@ -511,7 +512,7 @@ pub fn dismount_by_look(world: &dyn CollisionWorld, vehicle: &Aabb, vehicle_posi
         }
         let floor = floor_height(world, cell)?;
         let feet = Vec3::new(cell.x as f32 + 0.5, cell.y as f32 + floor, cell.z as f32 + 0.5);
-        is_free(world, &Aabb::at_feet(feet, passenger)).then_some(feet)
+        is_free(world, &passenger.at_feet(feet)).then_some(feet)
     })
 }
 
@@ -548,7 +549,7 @@ pub fn eject_position(world: &dyn CollisionWorld, vehicle: Vec3, passenger: Vec3
     eject_offsets(vehicle, passenger)
         .into_iter()
         .map(|offset| vehicle + offset)
-        .find(|feet| is_free(world, &Aabb::at_feet(*feet, placed)))
+        .find(|feet| is_free(world, &placed.at_feet(*feet)))
 }
 
 #[cfg(test)]
