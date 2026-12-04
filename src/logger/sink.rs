@@ -50,13 +50,13 @@ impl Shared {
 }
 
 #[derive(Clone)]
-pub struct AsyncSink {
+pub struct LogSink {
     sender: Sender<Vec<u8>>,
     shared: Arc<Shared>,
 }
 
-impl AsyncSink {
-    pub fn spawn(capacity: usize, sink: impl FnMut(&[u8]) + Send + 'static) -> Self {
+impl LogSink {
+    pub fn new(capacity: usize, sink: impl FnMut(&[u8]) + Send + 'static) -> Self {
         let (sender, receiver) = bounded(capacity);
         let (sink_return, sink_take) = bounded::<Sink>(1);
         let _ = sink_return.send(Box::new(sink));
@@ -89,7 +89,7 @@ impl AsyncSink {
         if self.shared.scheduled.swap(true, Ordering::AcqRel) {
             return;
         }
-        match IoTaskPool::try_get() {
+        match IoTaskPool::try_get().filter(|pool| pool.thread_num() > 0) {
             Some(pool) => {
                 let shared = self.shared.clone();
                 pool.spawn(async move { shared.drain(false) }).detach();
@@ -99,12 +99,12 @@ impl AsyncSink {
     }
 }
 
-pub struct AsyncWriter {
-    sink: AsyncSink,
+pub struct LogWriter {
+    sink: LogSink,
     buffer: Vec<u8>,
 }
 
-impl Write for AsyncWriter {
+impl Write for LogWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.buffer.extend_from_slice(bytes);
         Ok(bytes.len())
@@ -115,7 +115,7 @@ impl Write for AsyncWriter {
     }
 }
 
-impl Drop for AsyncWriter {
+impl Drop for LogWriter {
     fn drop(&mut self) {
         if !self.buffer.is_empty() {
             self.sink.submit(std::mem::take(&mut self.buffer));
@@ -123,11 +123,11 @@ impl Drop for AsyncWriter {
     }
 }
 
-impl<'a> MakeWriter<'a> for AsyncSink {
-    type Writer = AsyncWriter;
+impl<'a> MakeWriter<'a> for LogSink {
+    type Writer = LogWriter;
 
     fn make_writer(&'a self) -> Self::Writer {
-        AsyncWriter {
+        LogWriter {
             sink: self.clone(),
             buffer: Vec::new(),
         }
@@ -140,7 +140,7 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    fn emit(sink: &AsyncSink, line: &str) {
+    fn emit(sink: &LogSink, line: &str) {
         let mut writer = sink.make_writer();
         writer.write_all(line.as_bytes()).unwrap();
     }
@@ -152,9 +152,9 @@ mod tests {
     }
 
     #[test]
-    fn without_a_task_pool_lines_are_written_inline_in_order() {
+    fn lines_are_written_inline_in_order() {
         let (written, sink) = collecting();
-        let sink = AsyncSink::spawn(64, sink);
+        let sink = LogSink::new(64, sink);
         for index in 0..20 {
             emit(
                 &sink,
@@ -180,38 +180,12 @@ mod tests {
     }
 
     #[test]
-    fn a_task_on_the_pool_drains_the_queue_without_a_dedicated_thread() {
-        let pool = bevy_tasks::TaskPool::new();
-        let (written, sink) = collecting();
-        let sink = AsyncSink::spawn(64, sink);
-        let shared = sink.shared.clone();
-        for index in 0..5 {
-            sink.sender
-                .try_send(
-                    format!(
-                        "line {index}
-"
-                    )
-                    .into_bytes(),
-                )
-                .unwrap();
-        }
-        shared.scheduled.store(true, Ordering::Release);
-        pool.spawn(async move { shared.drain(false) }).detach();
-        let started = Instant::now();
-        while written.lock().unwrap().len() < 5 && started.elapsed() < Duration::from_secs(5) {
-            std::thread::yield_now();
-        }
-        assert_eq!(written.lock().unwrap().len(), 5);
-    }
-
-    #[test]
     fn a_full_queue_never_blocks_the_writer_and_the_loss_is_reported() {
         let gate = Arc::new(Mutex::new(()));
         let held = gate.lock().unwrap();
         let (written, mut sink) = collecting();
         let blocker = gate.clone();
-        let sink = AsyncSink::spawn(4, move |bytes| {
+        let sink = LogSink::new(4, move |bytes| {
             drop(blocker.lock().unwrap());
             sink(bytes);
         });

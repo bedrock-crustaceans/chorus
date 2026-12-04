@@ -1,4 +1,4 @@
-mod async_sink;
+mod sink;
 
 use crate::core::config::LogConfig;
 
@@ -130,8 +130,8 @@ pub fn setup_logger(log: Res<LogConfig>) {
 static GUARDS: OnceLock<LogGuards> = OnceLock::new();
 
 pub struct LogGuards {
-    console: async_sink::AsyncSink,
-    file: Option<async_sink::AsyncSink>,
+    console: sink::LogSink,
+    file: Option<sink::LogSink>,
 }
 
 pub fn flush() {
@@ -147,7 +147,7 @@ const CONSOLE_BUFFERED_LINES: usize = 8192;
 const FILE_BUFFERED_LINES: usize = 8192;
 
 fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static, LogGuards) {
-    let console = async_sink::AsyncSink::spawn(CONSOLE_BUFFERED_LINES, crate::console::print);
+    let console = sink::LogSink::new(CONSOLE_BUFFERED_LINES, crate::console::print);
     let console_layer = fmt::layer()
         .event_format(PrettyFormatter { with_target: false })
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
@@ -159,7 +159,7 @@ fn build_subscriber(log: &LogConfig) -> (impl Subscriber + Send + Sync + 'static
 
         let mut appender = rolling::never(log.directory.display().to_string(), file_path);
 
-        let sink = async_sink::AsyncSink::spawn(FILE_BUFFERED_LINES, move |bytes| {
+        let sink = sink::LogSink::new(FILE_BUFFERED_LINES, move |bytes| {
             let _ = std::io::Write::write_all(&mut appender, bytes);
         });
         file_sink = Some(sink.clone());
