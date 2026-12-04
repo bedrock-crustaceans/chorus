@@ -6,9 +6,10 @@ use crate::level::DimensionId;
 use crate::network::BedrockProtocol;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::combat::{AttackOutcome, AttackedMessage, MagicCriticalEnchantments};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealtMessage, DamageSource, Dead, DeathAnnouncedMessage, Health, HealthChangedMessage, PlayerRespawnedMessage, PlayerVanishedMessage};
+use crate::player::health::{DamageDealtMessage, DamageSource, Dead, DeathAnnouncedMessage, Health, HealthChangedMessage, PlayerRespawnedMessage, PlayerVanishedMessage, RespawnPointFoundMessage};
 use crate::vanilla::actor::send_to_viewers;
 use crate::vanilla::chat::translated_text;
 use crate::world::bed::NOT_VALID;
@@ -216,9 +217,9 @@ pub fn send_health_changes(mut reader: MessageReader<HealthChangedMessage>, mut 
     }
 }
 
-pub fn send_respawns(mut reader: MessageReader<PlayerRespawnedMessage>, mut players: Query<(&mut Session, &ActorId, &Health, &Gamemode, &Transform)>) {
+pub fn send_respawns(mut reader: MessageReader<PlayerRespawnedMessage>, mut players: Query<(&mut Session, &ActorId, &Health, &Gamemode)>) {
     for respawned in reader.read() {
-        let Ok((mut session, actor, health, gamemode, transform)) = players.get_mut(respawned.entity) else {
+        let Ok((mut session, actor, health, gamemode)) = players.get_mut(respawned.entity) else {
             continue;
         };
         if respawned.bed_missing {
@@ -226,20 +227,31 @@ pub fn send_respawns(mut reader: MessageReader<PlayerRespawnedMessage>, mut play
         }
         session.send(health_attribute_packet(actor, health));
         session.send(gamemode.actor_data_packet(actor));
-        session.send(BedrockProtocol::RespawnPacket(
-            RespawnPacket {
-                position: (transform.position.x, transform.position.y, transform.position.z),
-                state: PlayerRespawnState::ReadyToSpawn,
-                player_runtime_id: ActorRuntimeID(actor.runtime_id),
-            }
-            .into(),
-        ));
     }
 }
 
-pub fn send_death_info(mut reader: MessageReader<DeathAnnouncedMessage>, mut sessions: Query<(&mut Session, &ActorId, &Health)>) {
+fn respawn_packet(actor: &ActorId, eye: Vec3, state: PlayerRespawnState) -> BedrockProtocol {
+    BedrockProtocol::RespawnPacket(
+        RespawnPacket {
+            position: (eye.x, eye.y, eye.z),
+            state,
+            player_runtime_id: ActorRuntimeID(actor.runtime_id),
+        }
+        .into(),
+    )
+}
+
+pub fn send_respawn_points(mut reader: MessageReader<RespawnPointFoundMessage>, mut players: Query<(&mut Session, &ActorId)>) {
+    for found in reader.read() {
+        if let Ok((mut session, actor)) = players.get_mut(found.entity) {
+            session.send(respawn_packet(actor, found.feet + Vec3::Y * PLAYER_EYE_HEIGHT, PlayerRespawnState::ReadyToSpawn));
+        }
+    }
+}
+
+pub fn send_death_info(mut reader: MessageReader<DeathAnnouncedMessage>, mut sessions: Query<(&mut Session, &ActorId, &Health, &Transform)>) {
     for death in reader.read() {
-        if let Ok((mut session, actor, health)) = sessions.get_mut(death.entity) {
+        if let Ok((mut session, actor, health, transform)) = sessions.get_mut(death.entity) {
             session.send(BedrockProtocol::DeathInfoPacket(
                 DeathInfoPacket {
                     death_cause_attack_name: death.key.to_string(),
@@ -248,6 +260,7 @@ pub fn send_death_info(mut reader: MessageReader<DeathAnnouncedMessage>, mut ses
                 .into(),
             ));
             session.send(health_attribute_packet(actor, health));
+            session.send(respawn_packet(actor, transform.position, PlayerRespawnState::SearchingForSpawn));
         }
     }
 }
@@ -285,7 +298,16 @@ mod tests {
             },
             &NetworkLimitsConfig::default(),
         );
-        let player = world.spawn((session, ActorId { unique_id: 1, runtime_id: 1 }, DimensionId(0), slain(), Dead)).id();
+        let player = world
+            .spawn((
+                session,
+                ActorId { unique_id: 1, runtime_id: 1 },
+                DimensionId(0),
+                slain(),
+                Dead,
+                Transform::at(Vec3::new(3.0, 70.0, -5.0)),
+            ))
+            .id();
         world
             .run_system_once(
                 |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChangedMessage>| {
@@ -308,6 +330,7 @@ mod tests {
                 BedrockProtocol::ActorEventPacket(_) => "event",
                 BedrockProtocol::DeathInfoPacket(_) => "death_info",
                 BedrockProtocol::UpdateAttributesPacket(_) => "attributes",
+                BedrockProtocol::RespawnPacket(_) => "respawn",
                 _ => "other",
             })
             .collect()
@@ -333,12 +356,18 @@ mod tests {
             names: vec!["Steve".to_string()],
         });
         world.run_system_once(send_death_info).unwrap();
-        assert_eq!(kinds(&world, player), vec!["event", "death_info", "attributes"]);
+        assert_eq!(kinds(&world, player), vec!["event", "death_info", "attributes", "respawn"]);
 
-        let Some(BedrockProtocol::UpdateAttributesPacket(packet)) = world.get::<Session>(player).unwrap().queued().last() else {
-            panic!("health attribute expected last");
+        let queued = world.get::<Session>(player).unwrap().queued();
+        let Some(BedrockProtocol::UpdateAttributesPacket(packet)) = queued.get(2) else {
+            panic!("health attribute expected after the death info");
         };
         assert_eq!(packet.attribute_list[0].current_value, 0.0);
+        let Some(BedrockProtocol::RespawnPacket(respawn)) = queued.last() else {
+            panic!("searching respawn state expected last");
+        };
+        assert!(matches!(respawn.state, PlayerRespawnState::SearchingForSpawn));
+        assert_eq!(respawn.position, (3.0, 70.0, -5.0));
     }
 
     #[test]
@@ -346,5 +375,26 @@ mod tests {
         assert_eq!(event_for(false, DamageSource::MaceSmash(Entity::PLACEHOLDER)).1, 34);
         assert_eq!(event_for(false, DamageSource::Fall).1, 5);
         assert_eq!(event_for(true, DamageSource::Fall).1, 0);
+    }
+
+    #[test]
+    fn a_found_respawn_point_is_offered_as_ready_to_spawn_at_eye_height() {
+        let mut world = World::new();
+        world.init_resource::<Messages<RespawnPointFoundMessage>>();
+        world.init_resource::<Messages<crate::network::session::state::SessionStateChangedMessage>>();
+        let player = spawn_dead_player(&mut world);
+        world.write_message(RespawnPointFoundMessage {
+            entity: player,
+            dimension: 0,
+            feet: Vec3::new(0.5, 64.0, 0.5),
+        });
+        world.run_system_once(send_respawn_points).unwrap();
+
+        let Some(BedrockProtocol::RespawnPacket(packet)) = world.get::<Session>(player).unwrap().queued().last() else {
+            panic!("respawn packet expected");
+        };
+        assert!(matches!(packet.state, PlayerRespawnState::ReadyToSpawn));
+        assert_eq!(packet.position, (0.5, 64.0 + PLAYER_EYE_HEIGHT, 0.5));
+        assert_eq!(packet.player_runtime_id.0, 1);
     }
 }

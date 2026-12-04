@@ -148,6 +148,7 @@ impl Plugin for VanillaProtocolPlugin {
                     health::send_attack_effects.in_set(DamageStage::Resolve),
                     health::send_player_vanishes.in_set(DamageStage::Done).after(crate::player::health::vanish_dead_players),
                     health::send_respawns.in_set(DamageStage::Apply).after(crate::player::health::handle_respawn),
+                    health::send_respawn_points.in_set(DamageStage::Apply).after(crate::player::health::find_respawn_points),
                     health::send_death_info.in_set(DamageStage::Done).after(crate::player::health::announce_death),
                     hunger::sync_hunger.in_set(DamageStage::Done),
                 ),

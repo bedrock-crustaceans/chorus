@@ -1246,6 +1246,51 @@ fn a_pushed_block_travels_as_a_moving_block_before_it_settles() {
     assert!(sim.component(at(3, 0)).is_some());
 }
 
+fn attached_blocks(sim: &Sim, position: IVec3) -> Vec<IVec3> {
+    match sim.level.get_block_entity(0, position.x, position.y, position.z) {
+        Some(nbtx::Value::Compound(tag)) => match tag.get("AttachedBlocks".as_bytes()) {
+            Some(nbtx::Value::List(nbtx::ValueList::Int(cells))) => cells.as_chunks::<3>().0.iter().map(|cell| IVec3::new(cell[0], cell[1], cell[2])).collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_moving_piston_lists_the_cells_its_blocks_leave_as_attached() {
+    let mut sim = Sim::new();
+    sim.place_component(at(2, 0), piston(BlockFace::East, true));
+    sim.place(at(3, 0), block_id::STONE);
+    sim.place(at(4, 0), block_id::STONE);
+    sim.settle();
+    sim.place(at(2, 1), block_id::REDSTONE_BLOCK);
+    let mut extending = Vec::new();
+    for _ in 0..6 {
+        sim.run(1);
+        if piston_state(&sim, at(2, 0)) == 1 {
+            extending = attached_blocks(&sim, at(2, 0));
+            break;
+        }
+    }
+    extending.sort_by_key(|cell| cell.x);
+    assert_eq!(extending, vec![at(3, 0), at(4, 0)]);
+    sim.run(8);
+    assert!(is_block(&sim, at(4, 0), block_id::STONE) && is_block(&sim, at(5, 0), block_id::STONE));
+
+    sim.clear(at(2, 1));
+    let mut retracting = Vec::new();
+    for _ in 0..6 {
+        sim.run(1);
+        if piston_state(&sim, at(2, 0)) == 3 {
+            retracting = attached_blocks(&sim, at(2, 0));
+            break;
+        }
+    }
+    assert_eq!(retracting, vec![at(4, 0)]);
+    sim.run(8);
+    assert!(is_block(&sim, at(3, 0), block_id::STONE) && is_block(&sim, at(5, 0), block_id::STONE));
+}
+
 #[test]
 fn a_sticky_piston_pulls_through_a_moving_block_and_ends_retracted() {
     let mut sim = Sim::new();

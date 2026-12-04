@@ -13,7 +13,7 @@ use crate::network::session::state::{SessionState, SessionStateChangedMessage};
 use crate::player::PlayerFlags;
 use crate::player::experience::Experience;
 use crate::player::gamemode::{FlySpeed, Gamemode};
-use crate::player::health::{Health, RespawnRequestMessage};
+use crate::player::health::{Health, RespawnPointRequestMessage, RespawnRequestMessage};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::elytra_equipped;
@@ -24,6 +24,7 @@ use crate::vanilla::chat::handle_text;
 use crate::vanilla::hunger::experience_attributes;
 use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::enums::PlayerActionType;
+use bedrock::protocol::v662::enums::PlayerRespawnState;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
 use bevy_ecs::change_detection::DetectChangesMut;
@@ -169,6 +170,7 @@ pub struct PlayParams<'w, 's> {
     command_writer: MessageWriter<'w, CommandRequestedMessage>,
     form_writer: MessageWriter<'w, FormResponseMessage>,
     respawn_writer: MessageWriter<'w, RespawnRequestMessage>,
+    respawn_point_writer: MessageWriter<'w, RespawnPointRequestMessage>,
     query: Query<'w, 's, PlayingActor>,
 }
 
@@ -183,6 +185,7 @@ pub fn handle_play(params: PlayParams) {
         mut command_writer,
         mut form_writer,
         mut respawn_writer,
+        mut respawn_point_writer,
         mut query,
     } = params;
     for ev in packet_reader.read() {
@@ -201,6 +204,9 @@ pub fn handle_play(params: PlayParams) {
         match &ev.packet {
             BedrockProtocol::PlayerActionPacket(packet) if matches!(packet.action, PlayerActionType::Respawn) => {
                 respawn_writer.write(RespawnRequestMessage { entity: ev.entity });
+            }
+            BedrockProtocol::RespawnPacket(packet) if matches!(packet.state, PlayerRespawnState::ClientReadyToSpawn) => {
+                respawn_point_writer.write(RespawnPointRequestMessage { entity: ev.entity });
             }
             BedrockProtocol::PlayerActionPacket(packet) => {
                 let mut next = *flags;

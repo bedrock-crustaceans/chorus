@@ -531,6 +531,18 @@ pub struct RespawnRequestMessage {
 }
 
 #[derive(Message, Clone, Copy, Debug)]
+pub struct RespawnPointRequestMessage {
+    pub entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct RespawnPointFoundMessage {
+    pub entity: Entity,
+    pub dimension: i32,
+    pub feet: Vec3,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
 pub struct HealthChangedMessage {
     pub entity: Entity,
 }
@@ -559,6 +571,8 @@ impl Plugin for HealthPlugin {
             .add_message::<DamageDealtMessage>()
             .add_message::<PlayerDeathMessage>()
             .add_message::<RespawnRequestMessage>()
+            .add_message::<RespawnPointRequestMessage>()
+            .add_message::<RespawnPointFoundMessage>()
             .add_message::<HealthChangedMessage>()
             .add_message::<PlayerRespawnedMessage>()
             .add_message::<DeathAnnouncedMessage>()
@@ -583,7 +597,7 @@ impl Plugin for HealthPlugin {
                     void_damage.in_set(DamageStage::Request),
                     tick_death_time.in_set(DamageStage::Request),
                     resolve_damage.in_set(DamageStage::Compute),
-                    (apply_damage, handle_respawn).chain().in_set(DamageStage::Apply),
+                    (apply_damage, find_respawn_points, handle_respawn).chain().in_set(DamageStage::Apply),
                     (
                         crate::actor::orb::mark_experience_owed,
                         crate::actor::item::spawn_mob_drops,
@@ -774,6 +788,26 @@ pub fn apply_damage(params: ApplyDamageParams) {
                 });
             }
         }
+    }
+}
+
+pub fn find_respawn_points(
+    mut requests: MessageReader<RespawnPointRequestMessage>,
+    players: Query<Option<&SpawnPoint>, (With<Player>, With<Dead>)>,
+    level: Res<Level>,
+    registry: Res<BlockRegistry>,
+    mut found: MessageWriter<RespawnPointFoundMessage>,
+) {
+    for request in requests.read() {
+        let Ok(spawn) = players.get(request.entity) else {
+            continue;
+        };
+        let target = respawn_target(spawn, &level, &registry);
+        found.write(RespawnPointFoundMessage {
+            entity: request.entity,
+            dimension: target.dimension,
+            feet: target.feet,
+        });
     }
 }
 
@@ -1222,5 +1256,33 @@ mod tests {
         assert!(!app.world().get::<PlayerFlags>(player).unwrap().invisible);
         assert!(app.world().get::<Dead>(player).is_none());
         assert!(app.world().get::<DeathTime>(player).is_none());
+    }
+
+    #[test]
+    fn a_dead_player_asking_for_a_respawn_point_gets_one_before_respawning_and_a_living_one_does_not() {
+        let mut app = test_app();
+        app.add_message::<BroadcastMessage>();
+        let alive = spawn_player(&mut app, Gamemode::Survival);
+        let dead = spawn_player(&mut app, Gamemode::Survival);
+        for player in [alive, dead] {
+            app.world_mut()
+                .entity_mut(player)
+                .insert((Player, PlayerFlags::default(), Transform::at(Vec3::new(40.0, 80.0, 40.0)), DimensionId(0), PendingTeleport::default()));
+        }
+        request(&mut app, dead, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Actors);
+        app.world_mut().resource_mut::<Messages<RespawnPointFoundMessage>>().clear();
+
+        app.world_mut().write_message(RespawnPointRequestMessage { entity: alive });
+        app.world_mut().write_message(RespawnPointRequestMessage { entity: dead });
+        app.world_mut().run_schedule(Actors);
+
+        let level = app.world().resource::<Level>();
+        let expected = respawn_target(None, level, app.world().resource::<BlockRegistry>());
+        let found: Vec<RespawnPointFoundMessage> = app.world_mut().resource_mut::<Messages<RespawnPointFoundMessage>>().drain().collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].entity, dead);
+        assert_eq!((found[0].dimension, found[0].feet), (expected.dimension, expected.feet));
+        assert!(app.world().get::<Dead>(dead).is_some());
     }
 }

@@ -273,7 +273,7 @@ pub fn resolve(grid: &Grid, piston: IVec3, direction: BlockFace, seeds: &[IVec3]
     Some(plan)
 }
 
-fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, expanding: bool, fx: &mut Effects) -> Vec<IVec3> {
+fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, expanding: bool, fx: &mut Effects) {
     for cell in &plan.broken {
         fx.break_block(*cell);
     }
@@ -293,7 +293,6 @@ fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, exp
             });
         }
     }
-    destinations
 }
 
 fn motion(grid: &Grid, position: IVec3, piston: Piston, expanding: bool, plan: &Plan) -> PistonMotion {
@@ -318,7 +317,7 @@ fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effec
     })) else {
         return;
     };
-    let attached = apply_plan(grid, position, &plan, piston.facing, true, fx);
+    apply_plan(grid, position, &plan, piston.facing, true, fx);
     fx.shove(motion(grid, position, piston, true, &plan));
     fx.set_block(head, arm);
     fx.store_entity(
@@ -330,7 +329,7 @@ fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effec
                 state: STATE_EXTENDING,
                 new_state: STATE_EXTENDED,
                 finish_at: now + MOVE_TICKS,
-                attached: &attached,
+                attached: &plan.moved,
             },
         ),
     );
@@ -343,12 +342,11 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
     if matches!(grid.component(head), Some(Component::PistonArm(_))) {
         fx.set_block(head, grid.blocks.air());
     }
-    let mut attached = Vec::new();
     let mut pulled = Plan::default();
     if piston.sticky {
         let seed = piston.facing.step(head);
         if let Some(plan) = resolve(grid, position, piston.facing.get_opposite(), &[seed], Some(head), true) {
-            attached = apply_plan(grid, position, &plan, piston.facing.get_opposite(), false, fx);
+            apply_plan(grid, position, &plan, piston.facing.get_opposite(), false, fx);
             pulled = plan;
         }
     }
@@ -362,7 +360,7 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
                 state: STATE_RETRACTING,
                 new_state: STATE_RETRACTED,
                 finish_at: now + MOVE_TICKS,
-                attached: &attached,
+                attached: &pulled.moved,
             },
         ),
     );
@@ -371,8 +369,9 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
 }
 
 fn finish(position: IVec3, piston: Piston, current: Stored, fx: &mut Effects) {
+    let direction = if current.new_state == STATE_EXTENDED { piston.facing } else { piston.facing.get_opposite() };
     for cell in &current.attached {
-        fx.finish_moving(*cell);
+        fx.finish_moving(direction.step(*cell));
     }
     fx.store_entity(position, at_rest(position, piston.sticky, current.new_state == STATE_EXTENDED));
     fx.schedule(position, PISTON_DELAY);
