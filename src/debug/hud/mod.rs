@@ -270,6 +270,7 @@ pub struct DebugHudPlugin;
 
 impl Plugin for DebugHudPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, DebugHud>();
         app.add_systems(Finish, update_huds.in_set(FinishStage::Send));
     }
 }

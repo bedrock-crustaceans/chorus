@@ -1,25 +1,11 @@
-use crate::actor::projectile::LaunchCooldowns;
 use crate::actor::query::Actor;
-use crate::debug::hud::DebugHud;
 use crate::entity::components::transform::Transform;
-use crate::form::PendingForms;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::movement::InputFlags;
 use crate::player::chunk_view::ChunkView;
-use crate::player::combat::AttackCooldown;
-use crate::player::effect::Effects;
-use crate::player::experience::Experience;
-use crate::player::fall::FallTracker;
-use crate::player::food::Eater;
 use crate::player::gamemode::{FlySpeed, Gamemode};
-use crate::player::health::Health;
-use crate::player::hunger::Hunger;
 use crate::player::input_lock::InputLocks;
-use crate::player::movement::Locomotion;
-use crate::player::movement::MovementState;
-use crate::player::potion::Drinker;
-use crate::server_auth::block::BlockBreaking;
 use crate::server_auth::inventory::{ARMOR_SIZE, PlayerInventory};
 use bedrock::protocol::v662::enums::{ActorFlags, PlayerActionType};
 use bevy_ecs::prelude::*;
@@ -57,35 +43,7 @@ pub const PLAYER_HEIGHT: f32 = 1.8;
 const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
 
 #[derive(Component, Default)]
-#[require(
-    DimensionId,
-    ChunkView,
-    BlockBreaking,
-    PlayerInventory,
-    PendingForms,
-    Gamemode,
-    FlySpeed,
-    PendingTeleport,
-    Health,
-    Hunger,
-    Effects,
-    FallTracker,
-    Locomotion,
-    MovementState,
-    Eater,
-    Drinker,
-    using::ItemInUse,
-    InputLocks,
-    PlayerFlags,
-    shield::Shield,
-    SyncedEquipment,
-    SyncedVisibleEffects,
-    AttackCooldown,
-    LaunchCooldowns,
-    Experience,
-    crate::actor::locomotion::ArmorKnockbackResistance,
-    DebugHud
-)]
+#[require(DimensionId, ChunkView, Gamemode, FlySpeed, PendingTeleport, InputLocks, PlayerFlags)]
 pub struct Player;
 
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]

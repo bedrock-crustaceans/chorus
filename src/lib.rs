@@ -172,6 +172,82 @@ mod startup_tests {
         out
     }
 
+    fn ordered_pairs(variant: &str, app: &App) -> String {
+        use bevy_ecs::schedule::graph::Direction;
+        use bevy_ecs::schedule::{NodeId, SystemKey};
+        use std::collections::{BTreeSet, HashMap, HashSet};
+        use std::fmt::Write;
+
+        let mut schedules: Vec<_> = app.world().resource::<Schedules>().iter().map(|(label, schedule)| (format!("{label:?}"), schedule)).collect();
+        schedules.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut out = String::new();
+        for (label, schedule) in schedules {
+            let graph = schedule.graph();
+            let names: HashMap<SystemKey, String> = schedule.systems().unwrap().map(|(key, system)| (key, system.name().to_string())).collect();
+            let mut occurrences: HashMap<&str, usize> = HashMap::new();
+            for name in names.values() {
+                *occurrences.entry(name.as_str()).or_default() += 1;
+            }
+            let hierarchy = graph.hierarchy().graph();
+            let dependency = graph.dependency().graph();
+            let related = |node: NodeId, direction: Direction| {
+                let mut found = vec![node];
+                let mut index = 0;
+                while index < found.len() {
+                    for next in hierarchy.neighbors_directed(found[index], direction) {
+                        if !found.contains(&next) {
+                            found.push(next);
+                        }
+                    }
+                    index += 1;
+                }
+                found
+            };
+            let mut pairs = BTreeSet::new();
+            for (&start, name) in &names {
+                if occurrences[name.as_str()] > 1 {
+                    continue;
+                }
+                let mut reached = HashSet::new();
+                let mut stack: Vec<NodeId> = related(NodeId::System(start), Direction::Incoming)
+                    .into_iter()
+                    .flat_map(|node| dependency.neighbors(node).collect::<Vec<_>>())
+                    .collect();
+                while let Some(node) = stack.pop() {
+                    for member in related(node, Direction::Outgoing) {
+                        if !reached.insert(member) {
+                            continue;
+                        }
+                        match member {
+                            NodeId::System(_) => {
+                                for owner in related(member, Direction::Incoming) {
+                                    stack.extend(dependency.neighbors(owner));
+                                }
+                            }
+                            NodeId::Set(_) => stack.extend(dependency.neighbors(member)),
+                        }
+                    }
+                }
+                for node in reached {
+                    let NodeId::System(key) = node else { continue };
+                    if let Some(other) = names.get(&key).filter(|other| occurrences[other.as_str()] == 1) {
+                        pairs.insert(format!("{variant} | {label} | {name} < {other}"));
+                    }
+                }
+            }
+            for (a, b, ids) in graph.conflicting_systems().iter() {
+                let mut pair = [names[a].as_str(), names[b].as_str()];
+                pair.sort();
+                let access: Vec<String> = ids.iter().filter_map(|id| app.world().components().get_info(*id)).map(|info| info.name().to_string()).collect();
+                pairs.insert(format!("{variant} | {label} | {} <> {} : {}", pair[0], pair[1], access.join(", ")));
+            }
+            for pair in pairs {
+                writeln!(out, "{pair}").unwrap();
+            }
+        }
+        out
+    }
+
     fn systems_per_schedule(app: &App) -> std::collections::BTreeMap<String, Vec<String>> {
         app.world()
             .resource::<Schedules>()
@@ -189,12 +265,85 @@ mod startup_tests {
         let Some(path) = std::env::var_os("CHORUS_SCHEDULE_DUMP") else {
             return;
         };
-        let mut out = String::new();
+        let pairs_path = std::env::var_os("CHORUS_SCHEDULE_PAIRS");
+        let (mut out, mut pairs) = (String::new(), String::new());
         for (name, group) in plugin_variants() {
             let app = initialise_every_schedule(group);
             out.push_str(&schedule_order(name, &app));
+            if pairs_path.is_some() {
+                pairs.push_str(&ordered_pairs(name, &app));
+            }
         }
         std::fs::write(path, out).unwrap();
+        if let Some(pairs_path) = pairs_path {
+            std::fs::write(pairs_path, pairs).unwrap();
+        }
+    }
+
+    fn player_components(plugins: PluginGroupBuilder) -> Vec<String> {
+        let mut app = App::new();
+        app.add_plugins(plugins);
+        app.finish();
+        app.cleanup();
+        let player = app.world_mut().spawn(player::Player).id();
+        let mut names: Vec<String> = app.world().inspect_entity(player).unwrap().map(|(_, info)| info.name().to_string()).collect();
+        names.sort();
+        names
+    }
+
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 31] = [
+        "chorus::actor::locomotion::ArmorKnockbackResistance",
+        "chorus::actor::projectile::LaunchCooldowns",
+        "chorus::debug::hud::DebugHud",
+        "chorus::form::PendingForms",
+        "chorus::player::PendingTeleport",
+        "chorus::player::Player",
+        "chorus::player::PlayerFlags",
+        "chorus::player::SyncedEquipment",
+        "chorus::player::SyncedVisibleEffects",
+        "chorus::player::chunk_view::ChunkView",
+        "chorus::player::combat::AttackCooldown",
+        "chorus::player::effect::Effects",
+        "chorus::player::experience::Experience",
+        "chorus::player::fall::FallTracker",
+        "chorus::player::food::Eater",
+        "chorus::player::gamemode::FlySpeed",
+        "chorus::player::gamemode::Gamemode",
+        "chorus::player::health::Health",
+        "chorus::player::health::HurtTime",
+        "chorus::player::hunger::Hunger",
+        "chorus::player::input_lock::InputLocks",
+        "chorus::player::movement::Locomotion",
+        "chorus::player::movement::MovementState",
+        "chorus::player::potion::Drinker",
+        "chorus::player::shield::Shield",
+        "chorus::player::using::ItemInUse",
+        "chorus::server_auth::block::breaking::BlockBreaking",
+        "chorus::server_auth::inventory::container::PlayerInventory",
+        "chorus::vanilla::chunks::ChunkDelivery",
+        "chorus::vanilla::chunks::ClientWorldState",
+        "chorus_level::DimensionId",
+    ];
+
+    const SURVIVAL_PLAYER_COMPONENTS: [&str; 7] = [
+        "chorus::actor::locomotion::ArmorKnockbackResistance",
+        "chorus::player::combat::AttackCooldown",
+        "chorus::player::fall::FallTracker",
+        "chorus::player::food::Eater",
+        "chorus::player::hunger::Hunger",
+        "chorus::player::potion::Drinker",
+        "chorus::player::shield::Shield",
+    ];
+
+    #[test]
+    fn a_player_under_default_plugins_has_every_player_component() {
+        assert_eq!(player_components(with_default_config(DefaultPlugins)), DEFAULT_PLAYER_COMPONENTS);
+    }
+
+    #[test]
+    fn a_player_under_server_plugins_has_no_survival_component() {
+        let expected: Vec<&str> = DEFAULT_PLAYER_COMPONENTS.into_iter().filter(|name| !SURVIVAL_PLAYER_COMPONENTS.contains(name)).collect();
+        assert_eq!(player_components(with_default_config(ServerPlugins)), expected);
     }
 
     #[test]

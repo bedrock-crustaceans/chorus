@@ -14,9 +14,9 @@ pub fn track_joined_players(mut joins: MessageReader<PlayerConnectionMessage>, m
     }
 }
 
-pub fn sync_using_item(mut players: Query<(&Eater, &Drinker, &ItemInUse, &mut PlayerFlags), Or<(Changed<Eater>, Changed<Drinker>, Changed<ItemInUse>)>>) {
+pub fn sync_using_item(mut players: Query<(Option<&Eater>, Option<&Drinker>, Option<&ItemInUse>, &mut PlayerFlags), Or<(Changed<Eater>, Changed<Drinker>, Changed<ItemInUse>)>>) {
     for (eater, drinker, item_in_use, mut flags) in &mut players {
-        let using = eater.0.is_some() || drinker.0.is_some() || item_in_use.0.is_some();
+        let using = eater.is_some_and(|eater| eater.0.is_some()) || drinker.is_some_and(|drinker| drinker.0.is_some()) || item_in_use.is_some_and(|item| item.0.is_some());
         if flags.using_item != using {
             flags.using_item = using;
         }

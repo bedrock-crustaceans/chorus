@@ -12,9 +12,9 @@ use crate::player::health::Dead;
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::{PlayerStage, Players};
+use crate::schedule::Players;
 use crate::server_auth::block::is_replaceable;
-use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockPlaceMessage, placement_free, resync_block};
+use crate::server_auth::block::{BlockAction, BlockActionMessage, BlockEditStage, BlockPlaceMessage, placement_free, resync_block};
 use crate::server_auth::interaction::InteractionRules;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::world::behavior::BlockUpdates;
@@ -377,13 +377,7 @@ impl Plugin for BucketPlugin {
         app.init_resource::<Buckets>()
             .add_message::<BucketRequest>()
             .add_systems(bevy_app::Startup, Buckets::init.after(BlockRegistry::init).after(ItemRegistry::init))
-            .add_systems(
-                Players,
-                (request_bucket_use, apply_bucket_requests)
-                    .chain()
-                    .in_set(PlayerStage::Edit)
-                    .after(crate::server_auth::block::consume_placed_items),
-            );
+            .add_systems(Players, (request_bucket_use, apply_bucket_requests).chain().in_set(BlockEditStage::Done));
     }
 }
 

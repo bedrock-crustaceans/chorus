@@ -113,6 +113,7 @@ pub struct FormPlugin;
 
 impl Plugin for FormPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, PendingForms>();
         app.add_message::<OpenFormMessage>().add_message::<FormResponseMessage>();
     }
 }

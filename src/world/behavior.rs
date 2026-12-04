@@ -297,6 +297,10 @@ pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, 
     writer.write_batch(changes);
 }
 
+/// Random and scheduled block ticks, in [`BlockStage::Tick`]. Systems that react to ticked blocks run after it.
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BlockTickSystems;
+
 pub struct BlockBehaviorPlugin;
 
 impl Plugin for BlockBehaviorPlugin {
@@ -304,7 +308,7 @@ impl Plugin for BlockBehaviorPlugin {
         app.init_resource::<BlockUpdates>()
             .init_resource::<RandomTickRng>()
             .init_resource::<BlockBehaviors>()
-            .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).before(run_scheduled_ticks))
+            .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).in_set(BlockTickSystems).before(run_scheduled_ticks))
             .add_systems(Players, run_block_behaviors.in_set(PlayerStage::Move).before(crate::server_auth::movement::MovementStage::Simulate));
     }
 }

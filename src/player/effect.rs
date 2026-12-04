@@ -570,6 +570,7 @@ pub struct EffectPlugin;
 
 impl Plugin for EffectPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, Effects>();
         app.add_systems(
             crate::schedule::Actors,
             (

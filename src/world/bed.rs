@@ -17,7 +17,7 @@ use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::{PlayerStage, Players};
-use crate::server_auth::block::{BlockPlaceMessage, placement_free, resync_block};
+use crate::server_auth::block::{BlockEditStage, BlockPlaceMessage, placement_free, resync_block};
 use crate::world::behavior::{BlockBehaviors, BlockUpdates, NeighborContext};
 use crate::world::tnt::ExplosionMessage;
 use crate::world::weather::WeatherRng;
@@ -460,6 +460,10 @@ pub struct SleepStateChangedMessage {
     pub entity: Entity,
 }
 
+/// Starts and updates sleeping, in [`PlayerStage::Act`]. Systems that report sleep state run after it.
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SleepSystems;
+
 pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
@@ -470,8 +474,8 @@ impl Plugin for BedPlugin {
             .add_systems(
                 Players,
                 (
-                    complete_bed_placement.in_set(PlayerStage::Edit).after(crate::server_auth::block::handle_block_actions),
-                    (start_sleeping, update_sleepers).chain().in_set(PlayerStage::Act),
+                    complete_bed_placement.in_set(BlockEditStage::Done),
+                    (start_sleeping, update_sleepers).chain().in_set(SleepSystems).in_set(PlayerStage::Act),
                 ),
             );
     }

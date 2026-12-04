@@ -6,7 +6,7 @@ use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::item_use::{ItemUseKind, ItemUseMessage};
-use crate::player::using::{ItemUseStageMessage, UseStage, start_item_use};
+use crate::player::using::{ItemUseStageMessage, ItemUseSystems, UseStage};
 use crate::player::wear::{ItemWearMessage, WearTarget};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server_auth::inventory::{InventoryChangedMessage, PlayerInventory};
@@ -286,7 +286,7 @@ impl Plugin for CrossbowPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Chargers>()
             .add_message::<ChargeFinishedMessage>()
-            .add_systems(crate::schedule::Players, finish_charge.after(start_item_use).in_set(crate::schedule::PlayerStage::Act))
+            .add_systems(crate::schedule::Players, finish_charge.after(ItemUseSystems).in_set(crate::schedule::PlayerStage::Act))
             .add_systems(
                 crate::schedule::Actors,
                 fire_charged.before(crate::actor::projectile::ProjectileSystems).in_set(crate::schedule::ActorStage::Tick),

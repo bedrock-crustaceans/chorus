@@ -35,11 +35,11 @@ pub mod skin;
 pub mod transfer;
 pub mod window;
 
-use crate::chat::ChatStage;
+use crate::chat::{AnnouncementSystems, ChatStage};
 use crate::command::dispatch::CommandStage;
-use crate::player::health::DamageStage;
+use crate::player::health::{DamageStage, HealthSystems};
 use crate::registry::command_registry::CommandRegistry;
-use crate::schedule::{ActorStage, Actors, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage};
+use crate::schedule::{ActorStage, Actors, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage, ReplicateStage, SyncSystems};
 use crate::server_auth::inventory::InventoryStage;
 use crate::server_auth::movement::{MovementStage, movement_enabled};
 use crate::world::chunks::{ChunkPipeline, ChunkSendTask, ChunkStage};
@@ -52,6 +52,8 @@ pub struct VanillaProtocolPlugin;
 
 impl Plugin for VanillaProtocolPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, crate::player::SyncedEquipment>();
+        app.register_required_components::<crate::player::Player, crate::player::SyncedVisibleEffects>();
         Scheduler::register::<ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::transmit_pending_chunks);
         app.insert_resource(projectile::vanilla_projectiles());
         app.insert_resource(health::magic_enchantments());
@@ -92,30 +94,27 @@ impl Plugin for VanillaProtocolPlugin {
             .add_systems(Dimensions, crate::world::announce::broadcast_rule_changes.in_set(DimensionStage::World))
             .add_systems(Dimensions, (chunks::send_dimension_switches, chunks::send_view_updates).chain().in_set(ChunkStage::Notify))
             .add_systems(Dimensions, chunks::handle_sub_chunk_request.in_set(ChunkStage::Respond))
+            .add_systems(Dimensions, (actor::send_actor_removed, actor::send_actor_hidden).chain().in_set(ReplicateStage::Despawn))
             .add_systems(
                 Dimensions,
                 (
-                    actor::send_actor_removed,
-                    actor::send_actor_hidden,
                     actor::send_player_spawns,
                     actor::send_actor_spawns,
                     projectile::send_projectile_spawns,
                     firework::send_rocket_spawns,
                     potion::send_cloud_spawns,
-                    (actor::send_player_lists_on_join, actor::send_player_lists_on_quit),
+                    (actor::send_player_lists_on_join, actor::send_player_lists_on_quit).chain(),
                 )
-                    .after(crate::actor::kind::sync_summon_enum)
-                    .in_set(DimensionStage::Replicate),
+                    .chain()
+                    .in_set(ReplicateStage::Spawn),
             )
-            .add_systems(Players, commands::send_soft_enum_updates.in_set(CommandStage::Done))
+            .add_systems(Players, commands::send_soft_enum_updates.after(CommandStage::Done).in_set(PlayerStage::Request))
             .add_systems(Players, (chat::broadcast_chat, chat::send_player_text, chat::send_player_translated).in_set(ChatStage::Done))
-            .add_systems(Players, chat::broadcast_message.in_set(ChatStage::Done).after(crate::chat::announce_join_quit))
+            .add_systems(Players, chat::broadcast_message.in_set(ChatStage::Done).after(AnnouncementSystems))
             .add_systems(Players, inventory::send_inventory_results.in_set(InventoryStage::Encode))
             .add_systems(
                 Players,
-                (bed::send_spawn_point_changes, bed::send_sleep_state)
-                    .after(crate::world::bed::update_sleepers)
-                    .in_set(PlayerStage::Act),
+                (bed::send_spawn_point_changes, bed::send_sleep_state).after(crate::world::bed::SleepSystems).in_set(PlayerStage::Act),
             )
             .add_systems(
                 Players,
@@ -143,13 +142,13 @@ impl Plugin for VanillaProtocolPlugin {
             .add_systems(
                 Actors,
                 (
-                    health::send_damage_events.in_set(DamageStage::Done).before(crate::actor::orb::mark_experience_owed),
+                    health::send_damage_events.in_set(DamageStage::Done).before(HealthSystems::Death),
                     health::send_health_changes.in_set(DamageStage::Resolve),
                     health::send_attack_effects.in_set(DamageStage::Resolve),
-                    health::send_player_vanishes.in_set(DamageStage::Done).after(crate::player::health::vanish_dead_players),
-                    health::send_respawns.in_set(DamageStage::Apply).after(crate::player::health::handle_respawn),
-                    health::send_respawn_points.in_set(DamageStage::Apply).after(crate::player::health::find_respawn_points),
-                    health::send_death_info.in_set(DamageStage::Done).after(crate::player::health::announce_death),
+                    health::send_player_vanishes.in_set(DamageStage::Done).after(HealthSystems::Vanish),
+                    health::send_respawns.in_set(DamageStage::Apply).after(HealthSystems::Respawn),
+                    health::send_respawn_points.in_set(DamageStage::Apply).after(HealthSystems::RespawnPoints),
+                    health::send_death_info.in_set(DamageStage::Done).after(HealthSystems::Announce),
                     hunger::sync_hunger.in_set(DamageStage::Done),
                 ),
             )
@@ -177,7 +176,7 @@ impl Plugin for VanillaProtocolPlugin {
                             inventory::send_changed_inventories,
                             effect::sync_effects,
                             effect::broadcast_visible_effects.after(effect::sync_effects),
-                            inventory::send_worn_slots.after(crate::player::wear::apply_item_wear),
+                            inventory::send_worn_slots,
                             riding::send_links,
                             movement::send_forced_moves,
                             actor::send_item_consuming,
@@ -187,7 +186,8 @@ impl Plugin for VanillaProtocolPlugin {
                     player::send_motion,
                 )
                     .chain()
-                    .in_set(ActorStage::Sync),
+                    .in_set(ActorStage::Sync)
+                    .in_set(SyncSystems),
             )
             .add_systems(
                 Finish,

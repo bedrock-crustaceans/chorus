@@ -5,6 +5,10 @@ use crate::player::chunk_view::ChunkView;
 use bevy_ecs::prelude::{Query, Res, ResMut, Resource};
 use std::collections::{HashMap, HashSet};
 
+/// Recomputes the tick areas and the set of ticking chunks, in [`crate::schedule::BlockStage::Load`].
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TickingChunkSystems;
+
 #[derive(Resource, Default, Debug)]
 pub struct TickingChunks {
     chunks: HashSet<(i32, (i32, i32))>,

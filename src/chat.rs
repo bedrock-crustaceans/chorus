@@ -43,6 +43,10 @@ impl ChatIds {
     }
 }
 
+/// Writes join and quit announcements as [`BroadcastMessage`]s, in [`ChatStage::Done`]. Broadcasters run after it.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AnnouncementSystems;
+
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatStage {
     Request,
@@ -199,7 +203,10 @@ impl bevy_app::Plugin for ChatPlugin {
                     .chain()
                     .in_set(crate::schedule::PlayerStage::Request),
             )
-            .add_systems(crate::schedule::Players, (apply_chat.in_set(ChatStage::Apply), announce_join_quit.in_set(ChatStage::Done)));
+            .add_systems(
+                crate::schedule::Players,
+                (apply_chat.in_set(ChatStage::Apply), announce_join_quit.in_set(ChatStage::Done).in_set(AnnouncementSystems)),
+            );
     }
 }
 

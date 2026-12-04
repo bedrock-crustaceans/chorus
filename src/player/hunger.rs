@@ -197,6 +197,7 @@ pub struct HungerPlugin;
 
 impl Plugin for HungerPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, Hunger>();
         app.add_systems(
             crate::schedule::Actors,
             ((reset_on_respawn, (exert_from_activity, tick_hunger).in_set(HungerSystems)).chain().in_set(DamageStage::Request),),

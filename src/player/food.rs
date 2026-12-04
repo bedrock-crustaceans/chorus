@@ -69,6 +69,7 @@ pub struct FoodPlugin;
 
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, Eater>();
         app.add_systems(crate::schedule::Actors, (start_eating, tick_eating).chain().in_set(DamageStage::Request));
     }
 }

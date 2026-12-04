@@ -86,7 +86,7 @@ pub struct PlayerVanishedMessage {
     pub position: Vec3,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DamageSource {
     Void,
     Fall,
@@ -344,6 +344,21 @@ pub enum DamageStage {
     Done,
 }
 
+/// Single steps inside the damage stages that other plugins order around.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HealthSystems {
+    /// Picks respawn points, in [`DamageStage::Apply`].
+    RespawnPoints,
+    /// Respawns players, in [`DamageStage::Apply`] after [`HealthSystems::RespawnPoints`].
+    Respawn,
+    /// Settles deaths (owed experience, drops, removal, vanishing, announcements), in [`DamageStage::Done`].
+    Death,
+    /// Vanishes dead players, inside [`HealthSystems::Death`].
+    Vanish,
+    /// Announces deaths, inside [`HealthSystems::Death`] after [`HealthSystems::Vanish`].
+    Announce,
+}
+
 #[derive(Message, Clone, Debug)]
 pub struct DamageRequest {
     pub id: DamageId,
@@ -564,6 +579,7 @@ pub struct HealthPlugin;
 
 impl Plugin for HealthPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, Health>();
         app.init_resource::<DamageIds>()
             .add_message::<DamageRequest>()
             .add_message::<CancelDamage>()
@@ -597,16 +613,19 @@ impl Plugin for HealthPlugin {
                     void_damage.in_set(DamageStage::Request),
                     tick_death_time.in_set(DamageStage::Request),
                     resolve_damage.in_set(DamageStage::Compute),
-                    (apply_damage, find_respawn_points, handle_respawn).chain().in_set(DamageStage::Apply),
+                    (apply_damage, find_respawn_points.in_set(HealthSystems::RespawnPoints), handle_respawn.in_set(HealthSystems::Respawn))
+                        .chain()
+                        .in_set(DamageStage::Apply),
                     (
                         crate::actor::orb::mark_experience_owed,
                         crate::actor::item::spawn_mob_drops,
                         crate::actor::orb::spawn_death_experience,
                         remove_dead_mobs,
-                        vanish_dead_players,
-                        announce_death,
+                        vanish_dead_players.in_set(HealthSystems::Vanish),
+                        announce_death.in_set(HealthSystems::Announce),
                     )
                         .chain()
+                        .in_set(HealthSystems::Death)
                         .in_set(DamageStage::Done),
                 ),
             );
@@ -678,14 +697,19 @@ pub fn resolve_damage(params: ResolveDamageParams) {
     } = params;
     projected.clear();
     let vetoed: HashSet<DamageId> = vetoes.read().map(|veto| veto.id).collect();
-    for request in requests.read() {
-        if vetoed.contains(&request.id) {
-            continue;
-        }
-        let Ok((health, hurt, gamemode, effects, inventory)) = victims.get(request.entity) else {
+    let mut admitted: Vec<(&DamageRequest, f32)> = requests
+        .read()
+        .filter(|request| !vetoed.contains(&request.id))
+        .filter_map(|request| {
+            let (_, _, _, effects, inventory) = victims.get(request.entity).ok()?;
+            Some((request, reduced_damage(request, &items, effects, inventory)))
+        })
+        .collect();
+    admitted.sort_by(|(a, a_reduced), (b, b_reduced)| a.entity.cmp(&b.entity).then(b_reduced.total_cmp(a_reduced)).then(a.source.cmp(&b.source)));
+    for (request, reduced) in admitted {
+        let Ok((health, hurt, gamemode, ..)) = victims.get(request.entity) else {
             continue;
         };
-        let reduced = reduced_damage(request, &items, effects, inventory);
         let gamemode = gamemode.copied().unwrap_or_default();
         let (health, hurt) = projected.entry(request.entity).or_insert((*health, *hurt));
         if !harmable(health, gamemode, request.source, reduced) {
@@ -1082,6 +1106,26 @@ mod tests {
         app.world_mut().run_schedule(Actors);
         let resolved: Vec<_> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().collect();
         assert!(resolved[0].lethal);
+    }
+
+    #[test]
+    fn same_tick_hits_resolve_the_same_whatever_order_they_were_requested_in() {
+        let resolve = |hits: &[(f32, DamageSource)]| {
+            let mut app = test_app();
+            app.add_message::<BroadcastMessage>();
+            let player = spawn_player(&mut app, Gamemode::Survival);
+            for &(amount, source) in hits {
+                request(&mut app, player, amount, source);
+            }
+            app.world_mut().run_schedule(Actors);
+            let resolved: Vec<(f32, DamageSource)> = app.world_mut().resource_mut::<Messages<DamageResolvedMessage>>().drain().map(|hit| (hit.amount, hit.source)).collect();
+            resolved
+        };
+        let hits = [(3.0, DamageSource::Fall), (7.0, DamageSource::Generic), (7.0, DamageSource::Magic)];
+        let forward = resolve(&hits);
+        let reversed = resolve(&[hits[2], hits[1], hits[0]]);
+        assert_eq!(forward, reversed);
+        assert_eq!(forward, vec![(7.0, DamageSource::Generic)]);
     }
 
     #[test]

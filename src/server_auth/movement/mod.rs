@@ -126,6 +126,8 @@ pub struct MovementPlugin;
 
 impl Plugin for MovementPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, crate::player::movement::Locomotion>();
+        app.register_required_components::<Player, crate::player::movement::MovementState>();
         app.insert_resource(MovementSimulatorResource::new(ParametricSimulator::vanilla()))
             .add_message::<MovementInputMessage>()
             .add_message::<ClientReportMessage>()

@@ -48,6 +48,14 @@ pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 
 const SOUND_HIT: &str = "hit";
 
+/// Block edit steps inside [`crate::schedule::PlayerStage::Edit`], in order: games review requested edits, the edits are applied, then plugins react to them.
+#[derive(bevy_ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlockEditStage {
+    Review,
+    Apply,
+    Done,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockEffect {
     Destroyed,

@@ -133,6 +133,7 @@ pub struct FallPlugin;
 
 impl Plugin for FallPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, FallTracker>();
         app.add_systems(crate::schedule::Actors, (track_falls, tick_fall_protection).chain().in_set(DamageStage::Request));
     }
 }

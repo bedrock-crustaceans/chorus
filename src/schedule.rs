@@ -27,6 +27,14 @@ pub enum DimensionStage {
     Replicate,
 }
 
+/// Replication steps inside [`DimensionStage::Replicate`], in order: actors leave views, then enter them, then their state is updated.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReplicateStage {
+    Despawn,
+    Spawn,
+    Update,
+}
+
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockStage {
     Load,
@@ -58,10 +66,18 @@ pub enum FinishStage {
     End,
 }
 
+/// Systems that encode actor state into packets. Members also join [`ActorStage::Sync`]. Order `.before(SyncSystems)` to change state before it is encoded.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SyncSystems;
+
 pub fn configure_phases(app: &mut App) {
     configure_tick(app);
     app.configure_sets(Receive, (ReceiveStage::Start, ReceiveStage::Connect, ReceiveStage::Decode).chain())
         .configure_sets(Dimensions, (DimensionStage::World, DimensionStage::Stream, DimensionStage::Replicate).chain())
+        .configure_sets(
+            Dimensions,
+            (ReplicateStage::Despawn, ReplicateStage::Spawn, ReplicateStage::Update).chain().in_set(DimensionStage::Replicate),
+        )
         .configure_sets(Blocks, (BlockStage::Load, BlockStage::Spawn, BlockStage::Tick, BlockStage::Entities, BlockStage::Flag).chain())
         .configure_sets(Players, (PlayerStage::Request, PlayerStage::Edit, PlayerStage::Act, PlayerStage::Move).chain())
         .configure_sets(Actors, (ActorStage::Tick, ActorStage::Sync, ActorStage::Remove).chain())

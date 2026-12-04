@@ -354,6 +354,10 @@ pub fn apply_use_actions(
     }
 }
 
+/// Ticks and starts item use, in [`crate::schedule::PlayerStage::Act`]. Systems that react to a started use run after it.
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ItemUseSystems;
+
 pub struct ItemUsePlugin;
 
 pub fn show_reported_consumption(
@@ -378,6 +382,7 @@ pub fn show_reported_consumption(
 
 impl Plugin for ItemUsePlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, ItemInUse>();
         app.init_resource::<ItemUseRules>()
             .add_message::<ItemUseMessage>()
             .add_message::<ItemUseStageMessage>()
@@ -385,7 +390,12 @@ impl Plugin for ItemUsePlugin {
             .add_message::<ItemConsumingMessage>()
             .add_systems(
                 crate::schedule::Players,
-                (tick_item_use, start_item_use, apply_use_actions, show_reported_consumption)
+                (
+                    tick_item_use.in_set(ItemUseSystems),
+                    start_item_use.in_set(ItemUseSystems),
+                    apply_use_actions,
+                    show_reported_consumption,
+                )
                     .chain()
                     .in_set(crate::schedule::PlayerStage::Act),
             );

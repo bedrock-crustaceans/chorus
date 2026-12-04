@@ -15,6 +15,7 @@ pub struct InventoryPlugin;
 
 impl bevy_app::Plugin for InventoryPlugin {
     fn build(&self, app: &mut bevy_app::App) {
+        app.register_required_components::<crate::player::Player, PlayerInventory>();
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.add_message::<InventoryRequestMessage>()
             .add_message::<InventoryMessage>()

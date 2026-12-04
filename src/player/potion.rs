@@ -445,6 +445,7 @@ pub struct PotionPlugin;
 
 impl Plugin for PotionPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, Drinker>();
         app.init_resource::<Potions>()
             .add_message::<CloudRadiusChangedMessage>()
             .add_systems(crate::schedule::Actors, (start_drinking, tick_drinking).chain().in_set(DamageStage::Request))
@@ -616,6 +617,7 @@ mod tests {
                 Player,
                 Drinker(Some(Drinking { slot: 0, item: potion, remaining: 1 })),
                 inventory,
+                Effects::default(),
                 Gamemode::Creative,
                 Transform::default(),
                 DimensionId(0),

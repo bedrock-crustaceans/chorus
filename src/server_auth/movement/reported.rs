@@ -132,6 +132,7 @@ mod tests {
                 Player,
                 Transform { position, ..Transform::default() },
                 crate::player::identity::PlayerIdentity::new("Steve".into(), String::new(), None),
+                crate::player::effect::Effects::default(),
             ))
             .id()
     }

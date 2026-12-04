@@ -298,6 +298,8 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, AttackCooldown>();
+        app.register_required_components::<Player, ArmorKnockbackResistance>();
         app.init_resource::<MagicCriticalEnchantments>()
             .init_resource::<MeleeEnchantments>()
             .add_message::<AttackedMessage>()

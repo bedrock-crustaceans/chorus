@@ -35,6 +35,7 @@ impl Plugin for CommandPlugin {
                     .chain()
                     .in_set(PlayerStage::Request),
             )
+            .configure_sets(Players, CommandStage::Done.before(crate::chat::ChatStage::Request))
             .add_systems(
                 Players,
                 (

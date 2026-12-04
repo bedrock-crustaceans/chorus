@@ -420,6 +420,7 @@ mod tests {
             .spawn((
                 Player,
                 inventory,
+                ItemInUse::default(),
                 Transform {
                     position: Vec3::new(1.5, 11.6, 0.0),
                     ..Transform::default()

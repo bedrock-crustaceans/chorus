@@ -893,6 +893,7 @@ pub struct ProjectilePlugin;
 
 impl Plugin for ProjectilePlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, LaunchCooldowns>();
         app.init_resource::<Projectiles>()
             .add_message::<ProjectileHitMessage>()
             .add_message::<ProjectileLaunchedMessage>()

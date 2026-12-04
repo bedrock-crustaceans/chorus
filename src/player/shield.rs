@@ -504,6 +504,7 @@ pub struct ShieldPlugin;
 
 impl Plugin for ShieldPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<Player, Shield>();
         app.init_resource::<ShieldRules>()
             .add_message::<PlayerSwungMessage>()
             .add_message::<ShieldBlockedMessage>()
@@ -517,13 +518,7 @@ impl Plugin for ShieldPlugin {
                     .before(crate::actor::projectile::ProjectileSystems)
                     .before(DamageStage::Resolve),
             )
-            .add_systems(
-                crate::schedule::Actors,
-                (resolve_shield_blocks, punish_attackers, knock_blockers)
-                    .chain()
-                    .in_set(DamageStage::Resolve)
-                    .before(crate::vanilla::actor::broadcast_player_flags),
-            );
+            .add_systems(crate::schedule::Actors, (resolve_shield_blocks, punish_attackers, knock_blockers).chain().in_set(DamageStage::Resolve));
     }
 }
 

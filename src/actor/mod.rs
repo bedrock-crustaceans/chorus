@@ -1,6 +1,6 @@
 use crate::entity::components::actor_id::ActorIndex;
 use crate::player::health::DamageStage;
-use crate::schedule::{ActorStage, Actors, BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage};
+use crate::schedule::{ActorStage, Actors, BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, ReplicateStage, SyncSystems};
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
@@ -33,6 +33,7 @@ pub struct ActorPlugin;
 
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, crate::player::experience::Experience>();
         app.world_mut().get_resource_or_insert_with(kind::ActorRegistry::vanilla);
         app.init_resource::<ActorIndex>()
             .add_message::<crate::item::ItemTakenMessage>()
@@ -63,9 +64,10 @@ impl Plugin for ActorPlugin {
                 Dimensions,
                 (viewers::update_viewers, player::track_joined_players, kind::sync_summon_enum)
                     .chain()
-                    .in_set(DimensionStage::Replicate),
+                    .in_set(DimensionStage::Replicate)
+                    .before(ReplicateStage::Despawn),
             )
-            .add_systems(Blocks, storage::chunk_actor_systems().in_set(BlockStage::Load).after(crate::world::tick_area::update_ticking_chunks))
+            .add_systems(Blocks, storage::chunk_actor_systems().in_set(BlockStage::Load).after(crate::world::tick_area::TickingChunkSystems))
             .add_systems(
                 Actors,
                 (
@@ -94,7 +96,7 @@ impl Plugin for ActorPlugin {
             .add_systems(Actors, (item::drop_inventory_on_death, orb::lose_experience_on_death).chain().in_set(DamageStage::Done))
             .add_systems(Actors, (fire::ignite, fire::tick_burning, fire::sync_player_fire).chain().in_set(DamageStage::Resolve))
             .add_systems(Actors, (hostile::resolve_mob_attacks, spawning::burn_in_daylight).in_set(DamageStage::Request))
-            .add_systems(Actors, player::sync_using_item.in_set(ActorStage::Sync).before(crate::vanilla::actor::broadcast_player_flags))
+            .add_systems(Actors, player::sync_using_item.in_set(ActorStage::Sync).before(SyncSystems))
             .add_systems(Actors, viewers::despawn_actors.in_set(ActorStage::Remove))
             .add_systems(Finish, crate::player::persistence::save_quitting_players.in_set(FinishStage::Cleanup));
     }

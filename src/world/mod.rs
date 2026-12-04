@@ -28,6 +28,7 @@ pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, crate::server_auth::block::BlockBreaking>();
         app.init_resource::<scoreboard::Scoreboard>()
             .init_resource::<weather::WeatherRng>()
             .add_message::<block::BlockActionMessage>()
@@ -53,14 +54,24 @@ impl Plugin for WorldPlugin {
                     .chain()
                     .in_set(DimensionStage::Stream),
             )
+            .configure_sets(
+                Players,
+                (block::BlockEditStage::Review, block::BlockEditStage::Apply, block::BlockEditStage::Done)
+                    .chain()
+                    .in_set(PlayerStage::Edit),
+            )
             .init_resource::<tick_area::TickingChunks>()
             .add_systems(
                 Blocks,
                 (
-                    (tick_area::update_tick_areas, tick_area::update_ticking_chunks, tick_area::apply_light_changes)
+                    (
+                        tick_area::update_tick_areas.in_set(tick_area::TickingChunkSystems),
+                        tick_area::update_ticking_chunks.in_set(tick_area::TickingChunkSystems),
+                        tick_area::apply_light_changes,
+                    )
                         .chain()
                         .in_set(BlockStage::Load),
-                    behavior::run_scheduled_ticks.in_set(BlockStage::Tick),
+                    behavior::run_scheduled_ticks.in_set(BlockStage::Tick).in_set(behavior::BlockTickSystems),
                     crate::actor::ticking::update_ticking.in_set(BlockStage::Flag),
                 ),
             )
@@ -78,14 +89,11 @@ impl Plugin for WorldPlugin {
             .add_systems(
                 Players,
                 (
-                    block::handle_block_actions,
-                    block::consume_placed_items,
-                    block::wear_tools_on_break,
-                    block::update_block_breaking,
-                    crate::vanilla::block::resync_rejected_edits,
-                )
-                    .chain()
-                    .in_set(PlayerStage::Edit),
+                    (block::handle_block_actions, block::consume_placed_items).chain().in_set(block::BlockEditStage::Apply),
+                    (block::wear_tools_on_break, block::update_block_breaking, crate::vanilla::block::resync_rejected_edits)
+                        .chain()
+                        .in_set(block::BlockEditStage::Done),
+                ),
             )
             .add_systems(
                 Finish,

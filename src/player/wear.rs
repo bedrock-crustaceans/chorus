@@ -41,7 +41,10 @@ impl Plugin for WearPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ItemWearMessage>().add_message::<ItemWornMessage>().add_systems(
             crate::schedule::Actors,
-            (wear_armor.in_set(DamageStage::Done), apply_item_wear.in_set(crate::schedule::ActorStage::Sync)),
+            (
+                wear_armor.in_set(DamageStage::Done),
+                apply_item_wear.in_set(crate::schedule::ActorStage::Sync).before(crate::schedule::SyncSystems),
+            ),
         );
     }
 }

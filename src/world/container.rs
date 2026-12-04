@@ -14,16 +14,16 @@ use crate::network::BedrockProtocol;
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
+use crate::schedule::{BlockStage, Blocks, Players};
 use crate::server::ServerState;
-use crate::server_auth::block::{BlockBreakMessage, BlockPlaceMessage};
+use crate::server_auth::block::{BlockBreakMessage, BlockEditStage, BlockPlaceMessage};
 use crate::server_auth::inventory::Inventory;
 use crate::vanilla::inventory::inventory_content_packet;
 use crate::world::bed::direction_from_yaw;
 use crate::world::block_entity::{
     Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntityOutcome, BlockEntityState, BlockEntitySystems,
 };
-use crate::world::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowHookContext, WindowSource, relay_window_updates};
+use crate::world::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowHookContext, WindowSource};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2225::enums::{ContainerEnumName, ContainerType};
 use bevy_app::{App, Plugin};
@@ -604,14 +604,8 @@ impl Plugin for ContainerPlugin {
         windows.register(WindowKind::Hopper, Arc::new(TypedWindow::new(ContainerType::Hopper)));
         windows.register(WindowKind::Dropper, Arc::new(TypedWindow::new(ContainerType::Dropper)));
         windows.register(WindowKind::Dispenser, Arc::new(TypedWindow::new(ContainerType::Dispenser)));
-        app.add_systems(Blocks, unpair_broken_chests.in_set(BlockStage::Entities).before(BlockEntitySystems)).add_systems(
-            Players,
-            (
-                orient_placed_containers.after(crate::server_auth::block::handle_block_actions),
-                pair_placed_containers.after(crate::server_auth::block::handle_block_actions).before(relay_window_updates),
-            )
-                .in_set(PlayerStage::Edit),
-        );
+        app.add_systems(Blocks, unpair_broken_chests.in_set(BlockStage::Entities).before(BlockEntitySystems))
+            .add_systems(Players, (orient_placed_containers, pair_placed_containers).in_set(BlockEditStage::Done));
     }
 }
 
