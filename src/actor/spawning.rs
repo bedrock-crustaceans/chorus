@@ -18,10 +18,12 @@ use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::{BlockStage, Blocks};
 use crate::server::ServerState;
 use crate::world::tick_area::ticking_chunks;
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Commands, Entity, Has, Local, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Entity, Has, IntoScheduleConfigs, Local, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
 use std::cell::RefCell;
@@ -56,6 +58,16 @@ pub const THUNDER_SKY_DARKEN: u8 = 10;
 const FLOOR_SEARCH_DEPTH: i32 = 32;
 const VERTICAL_RANGE: (i64, i64) = (-16, 16);
 const EDGE_MARGIN: f32 = 8.0;
+
+/// Natural hostile and passive mob spawning. Disable it to switch spawning off for good; the `do_mob_spawning`
+/// game rule stays the runtime switch.
+pub struct MobSpawningPlugin;
+
+impl Plugin for MobSpawningPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Blocks, (spawn_hostiles, spawn_passives).in_set(BlockStage::Spawn));
+    }
+}
 
 #[derive(Resource, Clone, Debug, Default)]
 pub struct SpawnRng(pub AiRng);

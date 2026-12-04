@@ -898,7 +898,7 @@ impl Plugin for ProjectilePlugin {
             .add_message::<ProjectileLaunchedMessage>()
             .configure_sets(crate::schedule::Actors, ProjectileSystems.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
-            .add_systems(crate::schedule::Actors, damage_on_hit.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick));
     }
 }

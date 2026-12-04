@@ -411,10 +411,7 @@ impl Plugin for FireworkPlugin {
         app.add_message::<RocketBurstMessage>()
             .add_message::<ItemUseOnBlockMessage>()
             .add_systems(crate::schedule::Actors, (use_rockets, tick_rockets).chain().in_set(crate::schedule::ActorStage::Tick))
-            .add_systems(
-                crate::schedule::Actors,
-                burst_rockets.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request).after(tick_rockets),
-            );
+            .add_systems(crate::schedule::Actors, burst_rockets.in_set(DamageStage::Request).after(tick_rockets));
     }
 }
 

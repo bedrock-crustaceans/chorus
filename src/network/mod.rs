@@ -3,4 +3,4 @@ pub mod handler;
 pub mod network;
 
 pub use chorus_core::protocol::{Packet, ProtoVersionPackets};
-pub use chorus_network::{BedrockProtocol, NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, bandwidth, login, motd, session, transport};
+pub use chorus_network::{BedrockProtocol, NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, bandwidth, login, motd, session, transport};

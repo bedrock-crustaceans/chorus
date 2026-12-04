@@ -1,7 +1,6 @@
 use crate::TickClock;
 use crate::core::config::NetworkConfig;
 use crate::core::utils::rolling_avg::RollingAvg;
-use crate::registry::Registry;
 use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, Plugin, PostStartup};
 use bevy_ecs::prelude::{IntoScheduleConfigs, Res, Resource};
@@ -129,10 +128,7 @@ impl Plugin for Server {
             })
             .add_systems(PostStartup, (Server::start, Server::restart_clock).chain())
             .add_systems(Receive, (Server::start_tick, pregen::Pregen::run).chain().in_set(ReceiveStage::Start))
-            .add_systems(Finish, Server::end_tick.in_set(FinishStage::End))
-            .add_plugins(Registry)
-            .add_plugins(profile::ProfilePlugin)
-            .add_plugins(crate::debug::DebugPlugin);
+            .add_systems(Finish, Server::end_tick.in_set(FinishStage::End));
     }
 }
 

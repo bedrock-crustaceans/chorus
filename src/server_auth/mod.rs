@@ -13,7 +13,6 @@ pub struct ServerAuthPlugin;
 
 impl Plugin for ServerAuthPlugin {
     fn build(&self, app: &mut App) {
-        app.init_config::<ServerAuthConfig>()
-            .add_plugins((movement::MovementPlugin, interaction::InteractionPlugin, inventory::InventoryPlugin));
+        app.init_config::<ServerAuthConfig>();
     }
 }

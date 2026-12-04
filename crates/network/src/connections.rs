@@ -20,7 +20,7 @@ pub struct PacketReceivedMessage {
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum NetworkSet {
+pub enum NetworkSystems {
     Flush,
 }
 

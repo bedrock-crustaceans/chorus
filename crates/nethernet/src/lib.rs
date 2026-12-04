@@ -10,7 +10,7 @@ use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
 use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
-use chorus_network::{NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
+use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, motd};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
@@ -71,7 +71,7 @@ impl Plugin for NetherNetPlugin {
             .add_plugins((NetherServerPlugin, NetherHttpServerPlugin))
             .add_systems(Startup, bind)
             .add_systems(PreUpdate, (accept, mark_connected, receive, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet))
-            .add_systems(PostUpdate, send.after(NetworkSet::Flush))
+            .add_systems(PostUpdate, send.after(NetworkSystems::Flush))
             .add_systems(Finish, renew_identity);
     }
 }

@@ -307,7 +307,7 @@ impl Plugin for CombatPlugin {
                 crate::schedule::Actors,
                 update_armor_knockback_resistance.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request),
             )
-            .add_systems(crate::schedule::Actors, resolve_attacks.run_if(crate::GameFeatures::combat).in_set(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, resolve_attacks.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, apply_knockback.in_set(DamageStage::Done));
     }
 }

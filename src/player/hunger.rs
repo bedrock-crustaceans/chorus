@@ -8,7 +8,7 @@ use crate::server_auth::block::BlockBreakMessage;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Component, Entity, Has, Query, RemovedComponents, Res, ResMut, With, Without};
-use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 
 pub const MAX_FOOD: f32 = 20.0;
 pub const START_SATURATION: f32 = 5.0;
@@ -189,15 +189,17 @@ impl Hunger {
     }
 }
 
+/// Exhaustion and starvation, after hunger is reset on respawn.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HungerSystems;
+
 pub struct HungerPlugin;
 
 impl Plugin for HungerPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             crate::schedule::Actors,
-            ((reset_on_respawn, (exert_from_activity, tick_hunger).run_if(crate::GameFeatures::hunger))
-                .chain()
-                .in_set(DamageStage::Request),),
+            ((reset_on_respawn, (exert_from_activity, tick_hunger).in_set(HungerSystems)).chain().in_set(DamageStage::Request),),
         );
     }
 }

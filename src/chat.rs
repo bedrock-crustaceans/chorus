@@ -151,6 +151,10 @@ impl ConnectionAnnouncements {
     pub fn silent() -> Self {
         Self { join: false, quit: false }
     }
+
+    pub fn all(announce: bool) -> Self {
+        Self { join: announce, quit: announce }
+    }
 }
 
 pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, announcements: bevy_ecs::prelude::Res<ConnectionAnnouncements>, mut broadcast_writer: MessageWriter<BroadcastMessage>) {
@@ -165,12 +169,22 @@ pub fn announce_join_quit(mut reader: MessageReader<PlayerConnectionMessage>, an
     }
 }
 
-pub struct ChatPlugin;
+/// Chat pipeline (`ChatStage`) and join and quit announcements. `announce_connections` sets the initial
+/// [`ConnectionAnnouncements`], which stays changeable at runtime.
+pub struct ChatPlugin {
+    pub announce_connections: bool,
+}
+
+impl Default for ChatPlugin {
+    fn default() -> Self {
+        Self { announce_connections: true }
+    }
+}
 
 impl bevy_app::Plugin for ChatPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         use bevy_ecs::schedule::IntoScheduleConfigs;
-        app.init_resource::<ConnectionAnnouncements>()
+        app.insert_resource(ConnectionAnnouncements::all(self.announce_connections))
             .init_resource::<ChatIds>()
             .add_message::<ChatRequest>()
             .add_message::<CancelChat>()

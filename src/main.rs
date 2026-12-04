@@ -1,5 +1,6 @@
-use chorus::Chorus;
+use bevy_app::App;
+use chorus::DefaultPlugins;
 
 fn main() {
-    Chorus::init().run();
+    App::new().add_plugins(DefaultPlugins).run();
 }

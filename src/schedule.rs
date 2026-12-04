@@ -1,7 +1,17 @@
 pub use chorus_core::schedule::*;
 
-use bevy_app::App;
+use bevy_app::{App, Plugin, RunFixedMainLoop};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
+
+/// The fixed-rate tick: the phase schedules in [`TickOrder`], their stage sets and the [`TickClock`] that runs them.
+pub struct TickPlugin;
+
+impl Plugin for TickPlugin {
+    fn build(&self, app: &mut App) {
+        configure_phases(app);
+        app.init_resource::<TickClock>().add_systems(RunFixedMainLoop, run_fixed_tick);
+    }
+}
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReceiveStage {

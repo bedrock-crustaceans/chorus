@@ -1,4 +1,4 @@
-use bevy_app::App;
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageRegistry, ShouldUpdateMessages};
 use bevy_ecs::resource::Resource;
 use bevy_ecs::schedule::{InternedScheduleLabel, ScheduleLabel};
@@ -201,6 +201,15 @@ pub struct TaskStats {
 impl TaskStats {
     pub fn average(&self) -> Duration {
         self.runtime.checked_div(self.runs.try_into().unwrap_or(u32::MAX)).unwrap_or_default()
+    }
+}
+
+/// Owns the [`Scheduler`] that runs cooperative tasks in the time between ticks.
+pub struct SchedulerPlugin;
+
+impl Plugin for SchedulerPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Scheduler>();
     }
 }
 

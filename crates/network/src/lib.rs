@@ -6,4 +6,4 @@ pub mod transport;
 mod connections;
 
 pub use chorus_core::protocol::BedrockProtocol;
-pub use connections::{NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
+pub use connections::{NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, motd};

@@ -3,7 +3,7 @@ use crate::network::handler::play::QuitAnnounced;
 use crate::network::session::state::SessionState;
 use crate::network::session::{Batch, Session};
 use crate::network::transport::{DisconnectSessionMessage, SendBatchMessage};
-use crate::network::{NetworkPlugin, NetworkSet, NetworkState};
+use crate::network::{NetworkPlugin, NetworkState, NetworkSystems};
 use crate::schedule::{Finish, FinishStage};
 use crate::server::ServerState;
 use bevy_app::{App, Plugin, PostUpdate};
@@ -19,7 +19,7 @@ impl Plugin for Network {
             app.add_plugins(NetworkPlugin);
         }
 
-        app.add_systems(PostUpdate, Network::flush.in_set(NetworkSet::Flush))
+        app.add_systems(PostUpdate, Network::flush.in_set(NetworkSystems::Flush))
             .add_systems(Finish, Network::sample_bandwidth.in_set(FinishStage::End));
     }
 }

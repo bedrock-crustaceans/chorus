@@ -39,7 +39,7 @@ use chorus_worldgen::bedrock::overworld::OverworldGenerator;
 pub struct Registry;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LevelStartup {
+pub enum StartupStage {
     Open,
     Dimensions,
     Defaults,
@@ -60,11 +60,11 @@ impl Plugin for Registry {
                 crate::command::permission::init_permissions,
                 ResourcePacks::load,
                 ItemRegistry::init,
-                open_level.in_set(LevelStartup::Open),
-                add_default_dimensions.in_set(LevelStartup::Defaults),
+                open_level.in_set(StartupStage::Open),
+                add_default_dimensions.in_set(StartupStage::Defaults),
             ),
         )
-        .configure_sets(Startup, (LevelStartup::Open, LevelStartup::Dimensions, LevelStartup::Defaults).chain().after(BlockRegistry::init))
+        .configure_sets(Startup, (StartupStage::Open, StartupStage::Dimensions, StartupStage::Defaults).chain().after(BlockRegistry::init))
         .add_systems(Update, Level::queue_poll_generation)
         .add_systems(Finish, (sync_world_state, autosave, compact_level).chain().in_set(FinishStage::End));
     }

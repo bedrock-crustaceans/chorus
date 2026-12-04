@@ -116,6 +116,15 @@ where
     user.and(QuietDependencies::new(log))
 }
 
+/// Installs the logger from the `[log]` config section before startup.
+pub struct LogPlugin;
+
+impl bevy_app::Plugin for LogPlugin {
+    fn build(&self, app: &mut bevy_app::App) {
+        app.add_systems(bevy_app::PreStartup, setup_logger);
+    }
+}
+
 pub fn setup_logger(log: Res<LogConfig>) {
     let (subscriber, guards) = build_subscriber(&log);
     if tracing::subscriber::set_global_default(subscriber).is_ok() {
