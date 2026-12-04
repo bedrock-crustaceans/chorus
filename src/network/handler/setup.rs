@@ -19,7 +19,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::server_auth::config::ServerAuthConfig;
 use crate::world::announce::{network_difficulty, player_spawn_changed};
-use bedrock::protocol::v662::enums::{ChatRestrictionLevel, EditorWorldType, GamePublishSetting, GeneratorType, PlayStatus, PlayerPermissionLevel, SpawnBiomeType};
+use bedrock::protocol::v662::enums::{ChatRestrictionLevel, EditorWorldType, GamePublishSetting, GeneratorType, PlayerPermissionLevel, SpawnBiomeType};
 use bedrock::protocol::v662::packets::ChunkRadiusUpdatedPacket;
 use bedrock::protocol::v662::types::{ActorRuntimeID, ActorUniqueID, BaseGameVersion, EduSharedUriResource, Experiments, NetworkPermissions, SpawnSettings};
 use bedrock::protocol::v712::packets::JigsawStructureDataPacket;
@@ -37,7 +37,7 @@ use glam::{IVec3, Vec2, Vec3};
 use indexmap::IndexMap;
 use nbtx::ValueList;
 use std::sync::LazyLock;
-use tracing::{debug, warn};
+use tracing::debug;
 
 static BLOCK_PROPERTIES: LazyLock<Vec<BlockProperty>> = LazyLock::new(|| decode_block_definitions(chorus_block::BLOCK_DEFINITIONS));
 
@@ -319,17 +319,16 @@ pub fn handle_setup(
     items: Res<ItemRegistry>,
     properties: Option<Res<ActorPropertyRegistry>>,
     mut state_writer: MessageWriter<SessionStateChangedMessage>,
-    mut query: Query<(&mut ChunkView, &ActorId, &mut Session)>,
+    mut query: Query<(&mut ChunkView, &mut Session)>,
 ) {
     for ev in packet_reader.read() {
-        let Ok((mut view, actor, mut session)) = query.get_mut(ev.entity) else {
+        let Ok((mut view, mut session)) = query.get_mut(ev.entity) else {
             continue;
         };
         let in_setup = session.get_state() == SessionState::Setup;
         match &ev.packet {
-            BedrockProtocol::RequestChunkRadiusPacket(packet) => handle_request_chunk_radius(&level, packet, &mut view, &mut session, &items, properties.as_deref()),
+            BedrockProtocol::RequestChunkRadiusPacket(packet) => handle_request_chunk_radius(&level, packet, &mut view, &mut session, &items, properties.as_deref(), &mut state_writer),
             _ if !in_setup => {}
-            BedrockProtocol::SetLocalPlayerAsInitializedPacket(packet) => handle_set_local_player_as_initialized(packet, actor, &mut session, &mut state_writer),
             packet => {
                 let count = session.unhandled_packets.entry(packet.as_ref().meta().name).or_insert(0);
                 *count = count.saturating_add(1);
@@ -349,6 +348,7 @@ fn handle_request_chunk_radius(
     session: &mut Session,
     items: &ItemRegistry,
     properties: Option<&ActorPropertyRegistry>,
+    state_writer: &mut MessageWriter<SessionStateChangedMessage>,
 ) {
     let radius = clamp_chunk_radius(packet.chunk_radius, level.view_distance);
     debug!("RequestChunkRadius: requested={}, capped={}", packet.chunk_radius, radius);
@@ -371,23 +371,8 @@ fn handle_request_chunk_radius(
     session.send(BedrockProtocol::BiomeDefinitionListPacket(crate::level::biome::definitions::definition_list().into()));
 
     session.send(crate::vanilla::camera::presets_packet());
-
-    session.send_play_status(PlayStatus::PlayerSpawn, false);
-
     session.send(BedrockProtocol::CraftingDataPacket(items.to_crafting_packet().into()));
     session.send(BedrockProtocol::CreativeContentPacket(items.to_creative_packet().into()));
-}
-
-fn handle_set_local_player_as_initialized(
-    packet: &<BedrockProtocol as ProtoVersionPackets>::SetLocalPlayerAsInitializedPacket,
-    actor: &ActorId,
-    session: &mut Session,
-    state_writer: &mut MessageWriter<SessionStateChangedMessage>,
-) {
-    if packet.player_id.0 != actor.runtime_id {
-        warn!("received unexpected player_id {}, expected {}", packet.player_id.0, actor.runtime_id);
-        return;
-    };
 
     session.set_state(SessionState::Play, state_writer);
 }

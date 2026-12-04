@@ -22,6 +22,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::server_auth::inventory::PlayerInventory;
 use crate::vanilla::chat::handle_text;
 use crate::vanilla::hunger::experience_attributes;
+use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::{AttributeData, UpdateAttributesPacket};
@@ -117,6 +118,8 @@ pub fn on_enter_play(
             }
             .into(),
         ));
+
+        session.send_play_status(PlayStatus::PlayerSpawn, false);
     }
 }
 
