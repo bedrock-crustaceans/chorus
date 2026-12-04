@@ -1,19 +1,21 @@
 use crate::core::config::NetworkConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
+use crate::level::generator::dimension::Dimension;
 use crate::level::heightmap::{self, Heights, SubChunkHeights};
 use crate::level::level::Level;
 use crate::network::BedrockProtocol;
 use crate::network::handler::PacketReceivedMessage;
-use crate::network::session::Session;
+use crate::network::session::{NetworkLoad, Session};
 use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::chunk_view::ChunkView;
+use crate::server::ServerState;
 use crate::server_auth::movement::AuthoritativeMovement;
 use crate::vanilla::blob_cache::{ClientBlobCache, blob_id};
-use crate::world::chunks::{ChunkPayload, ChunkPipeline, DimensionSwitchMessage, SharedPayload, ViewChangedMessage, chunk_allowance};
-use bedrock::protocol::v662::enums::{PlayStatus, PlayerActionType};
+use crate::world::chunks::{ChunkPayload, ChunkPipeline, ChunkSendTask, DimensionSwitchMessage, SharedPayload, ViewChangedMessage};
+use bedrock::protocol::v662::enums::PlayerActionType;
 use bedrock::protocol::v662::packets::{NetworkChunkPublisherUpdatePacket, PlayerActionPacket};
-use bedrock::protocol::v662::types::{ActorRuntimeID, BlockPos, ChunkPos};
+use bedrock::protocol::v662::types::{ActorRuntimeID, BlockPos, ChunkPos, SubChunkPosOffset};
 use bedrock::protocol::v712::packets::ChangeDimensionPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2168::types::SubChunkPos;
@@ -23,29 +25,54 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::observer::On;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::In;
-use chorus_core::schedule::{Budget, Wake};
+use chorus_core::schedule::{Budget, Scheduler, Wake};
 use chorus_level::chunk::Chunk;
 use glam::Vec3;
 use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tracing::debug;
+
+const NO_BORDER_BLOCKS: u8 = 0;
+const MAX_SUB_CHUNKS_PER_REQUEST: usize = 256;
+
+type HeightMap = (HeightMapDataType, Option<HeightMapData>);
 
 pub struct VanillaChunkPayload {
     source: Arc<Chunk>,
     sub_chunk_count: u32,
     sub_chunk_limit: u16,
-    // every sub chunk, then all biomes, each with its id; this is what a caching client gets by id
     blobs: Vec<(u64, Arc<[u8]>)>,
-    // border blocks and block entities, never cached
-    tail: Vec<u8>,
-    // the whole thing glued back together, only built once some client without the cache needs it
+    border_and_block_entities: Vec<u8>,
     full: OnceLock<Vec<u8>>,
 }
 
 impl VanillaChunkPayload {
+    fn new(chunk: Arc<Chunk>) -> Self {
+        let mut blobs: Vec<Vec<u8>> = chunk
+            .sub_chunks()
+            .iter()
+            .enumerate()
+            .map(|(i, sub_chunk)| sub_chunk.serialize_network(chunk.min_sub_chunk_y().wrapping_add(i as i8)))
+            .collect();
+        blobs.push(chunk.sub_chunks().iter().flat_map(|sub_chunk| sub_chunk.serialize_biomes()).collect());
+
+        let mut border_and_block_entities = vec![NO_BORDER_BLOCKS];
+        border_and_block_entities.extend(chunk.serialize_block_entities(None));
+
+        Self {
+            sub_chunk_count: chunk.sub_chunk_count() as u32,
+            sub_chunk_limit: chunk.highest_non_air_sub_chunk_y() as u16,
+            blobs: blobs.into_iter().map(|blob| (blob_id(&blob), Arc::from(blob))).collect(),
+            border_and_block_entities,
+            full: OnceLock::new(),
+            source: chunk,
+        }
+    }
+
     fn len(&self) -> usize {
-        self.blobs.iter().map(|(_, blob)| blob.len()).sum::<usize>() + self.tail.len()
+        self.blobs.iter().map(|(_, blob)| blob.len()).sum::<usize>() + self.border_and_block_entities.len()
     }
 
     fn full(&self) -> &[u8] {
@@ -54,9 +81,31 @@ impl VanillaChunkPayload {
             for (_, blob) in &self.blobs {
                 data.extend_from_slice(blob);
             }
-            data.extend_from_slice(&self.tail);
+            data.extend_from_slice(&self.border_and_block_entities);
             data
         })
+    }
+
+    fn packet(&self, position: ChunkPos, dimension_id: i32, sub_chunk_requests: bool, cache: Option<&mut ClientBlobCache>) -> LevelChunkPacket<BedrockProtocol> {
+        let (cache_blobs, serialized_chunk_data) = match cache.filter(|cache| cache.has_room(self.blobs.len())) {
+            Some(cache) => {
+                cache.track(&self.blobs);
+                (self.blobs.iter().map(|(id, _)| *id).collect(), self.border_and_block_entities.clone())
+            }
+            None if sub_chunk_requests => (Vec::new(), self.border_and_block_entities.clone()),
+            None => (Vec::new(), self.full().to_vec()),
+        };
+
+        LevelChunkPacket {
+            chunk_position: position,
+            dimension_id,
+            sub_chunk_count: if sub_chunk_requests { 0 } else { self.sub_chunk_count },
+            client_request_sub_chunk_limit: sub_chunk_requests.then_some(self.sub_chunk_limit as i32),
+            cache_enabled: !cache_blobs.is_empty(),
+            cache_blobs,
+            serialized_chunk_data,
+            is_client_biome_update: false,
+        }
     }
 }
 
@@ -75,29 +124,7 @@ impl ChunkPayload for VanillaChunkPayload {
 }
 
 pub fn build_payload(chunk: Arc<Chunk>) -> SharedPayload {
-    Arc::new(build_vanilla_payload(chunk))
-}
-
-fn build_vanilla_payload(chunk: Arc<Chunk>) -> VanillaChunkPayload {
-    let mut blobs: Vec<Vec<u8>> = chunk
-        .sub_chunks()
-        .iter()
-        .enumerate()
-        .map(|(i, sub_chunk)| sub_chunk.serialize_network(chunk.min_sub_chunk_y().wrapping_add(i as i8)))
-        .collect();
-    blobs.push(chunk.sub_chunks().iter().flat_map(|sub_chunk| sub_chunk.serialize_biomes()).collect());
-
-    let mut tail = vec![0u8]; // border blocks
-    tail.extend(chunk.serialize_block_entities(None));
-
-    VanillaChunkPayload {
-        sub_chunk_count: chunk.sub_chunk_count() as u32,
-        sub_chunk_limit: chunk.highest_non_air_sub_chunk_y() as u16,
-        blobs: blobs.into_iter().map(|blob| (blob_id(&blob), Arc::from(blob))).collect(),
-        tail,
-        full: OnceLock::new(),
-        source: chunk,
-    }
+    Arc::new(VanillaChunkPayload::new(chunk))
 }
 
 #[derive(Component, Default)]
@@ -106,8 +133,38 @@ pub struct ClientWorldState {
     loading_screens: i32,
 }
 
+#[derive(Component, Default)]
+pub struct ChunkDelivery {
+    tick: i64,
+    sent_this_tick: usize,
+    sub_chunk_requests: Vec<SubChunkRequest>,
+}
+
+impl ChunkDelivery {
+    fn left_this_tick(&mut self, tick: i64, budget: usize) -> usize {
+        if self.tick != tick {
+            self.tick = tick;
+            self.sent_this_tick = 0;
+        }
+        budget.saturating_sub(self.sent_this_tick)
+    }
+}
+
+struct SubChunkRequest {
+    dimension: i32,
+    dimension_type: i32,
+    center: (i32, i32, i32),
+    offsets: Vec<SubChunkPosOffset>,
+}
+
+impl SubChunkRequest {
+    fn column(&self) -> (i32, i32) {
+        (self.center.0, self.center.2)
+    }
+}
+
 pub fn track_world_state(trigger: On<Add<ChunkView>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert(ClientWorldState::default());
+    commands.entity(trigger.entity).insert((ClientWorldState::default(), ChunkDelivery::default()));
 }
 
 fn detour_dimension(network_id: i32) -> i32 {
@@ -139,7 +196,6 @@ pub fn send_dimension_switches(mut reader: MessageReader<DimensionSwitchMessage>
         }
         state.network_dimension = message.network_id;
         send_change_dimension(&mut session, feet, &mut state, message.network_id);
-        session.send_play_status(PlayStatus::PlayerSpawn, false);
 
         let origin = || NetworkBlockPosition { x: 0, y: 0, z: 0 };
         session.send(BedrockProtocol::PlayerActionPacket(
@@ -178,88 +234,217 @@ fn send_publisher_update<'a>(session: &mut Session, transform: &Transform, radiu
     ));
 }
 
+fn chunk_budget(load: NetworkLoad, active_players: usize) -> usize {
+    let budget = match load {
+        NetworkLoad::Unrestricted => 40,
+        NetworkLoad::Low => 20,
+        NetworkLoad::Medium => 8,
+        NetworkLoad::High => return 0,
+    };
+    (budget / active_players.max(1)).max(1)
+}
+
+fn chunk_column(position: Vec3) -> (i32, i32) {
+    (position.x.floor() as i32 >> 4, position.z.floor() as i32 >> 4)
+}
+
 pub fn transmit_pending_chunks(
     _budget: In<Budget>,
     network: Res<NetworkConfig>,
-    mut query: Query<(&mut Session, &Transform, &mut ChunkView, Option<&mut ClientBlobCache>)>,
+    server: Res<ServerState>,
     level: Res<Level>,
     mut pipeline: ResMut<ChunkPipeline>,
-    mut average_chunk_bytes: Local<usize>,
+    mut players: Query<(&mut Session, &Transform, &mut ChunkView, Option<&mut ClientBlobCache>, &mut ChunkDelivery)>,
 ) -> Wake {
     pipeline.collect();
-    let mut selections: Vec<Vec<(i32, i32)>> = Vec::new();
-    for (session, _, view, _) in query.iter() {
+    let config = &network.chunks;
+    let active_players = players.iter().count();
+
+    for (mut session, transform, mut view, cache, mut delivery) in players.iter_mut() {
         let Some(dimension) = level.dimension(view.dimension) else {
-            selections.push(Vec::new());
             continue;
         };
-        let limit = chunk_allowance(session.send_capacity(), *average_chunk_bytes);
-        selections.push(pipeline.plan_delivery(view, dimension, limit));
-    }
+        let mut cache = cache.filter(|_| config.cache);
+        let budget = delivery.left_this_tick(server.tick(), chunk_budget(session.network_load(), active_players));
 
-    let chunks = &network.chunks;
-    let mut sent_keys: HashSet<(i32, i32, i32)> = HashSet::new();
-    for ((mut session, transform, mut view, mut cache), selection) in query.iter_mut().zip(selections) {
-        let dimension_id = view.dimension;
-        let mut sent: Vec<(i32, i32)> = Vec::new();
+        order_sub_chunk_requests(&mut delivery.sub_chunk_requests, &view, chunk_column(transform.position));
+        let released = release_sub_chunks(&mut session, dimension, cache.as_deref_mut(), &mut delivery.sub_chunk_requests, config.cache, budget);
 
-        for (x, z) in selection {
-            let Some(shared) = pipeline.payload(&(dimension_id, x, z)) else {
-                debug!("chunk {},{} planned for delivery has no payload: dimension={} session={:?}", x, z, dimension_id, session.id);
+        let network_dimension = level.network_id(view.dimension).unwrap_or(view.dimension);
+        let mut sent = Vec::new();
+        for (x, z) in pipeline.plan_delivery(&view, dimension, budget - released) {
+            let Some(shared) = pipeline.payload(&(view.dimension, x, z)) else {
+                debug!("chunk {},{} planned for delivery has no payload: dimension={} session={:?}", x, z, view.dimension, session.id);
                 continue;
             };
             let Some(payload) = shared.as_any().downcast_ref::<VanillaChunkPayload>() else {
-                debug!("chunk {},{} payload is not a vanilla payload: dimension={}", x, z, dimension_id);
+                debug!("chunk {},{} payload is not a vanilla payload: dimension={}", x, z, view.dimension);
                 continue;
             };
-
-            let cached = if chunks.cache { cache.as_mut().filter(|cache| cache.has_room(payload.blobs.len())) } else { None };
-
-            let (cache_blobs, serialized_chunk_data) = match cached {
-                Some(cache) => {
-                    cache.track(&payload.blobs);
-                    (payload.blobs.iter().map(|(id, _)| *id).collect(), payload.tail.clone())
-                }
-                None => (vec![], if chunks.subchunks { payload.tail.clone() } else { payload.full().to_vec() }),
-            };
-
-            session.send(BedrockProtocol::LevelChunkPacket(
-                LevelChunkPacket {
-                    chunk_position: ChunkPos { x, z },
-                    dimension_id: level.network_id(view.dimension).unwrap_or(view.dimension),
-                    sub_chunk_count: if chunks.subchunks { 0 } else { payload.sub_chunk_count },
-                    client_request_sub_chunk_limit: chunks.subchunks.then_some(payload.sub_chunk_limit as i32),
-                    cache_enabled: !cache_blobs.is_empty(),
-                    cache_blobs,
-                    serialized_chunk_data,
-                    is_client_biome_update: false,
-                }
-                .into(),
-            ));
-
+            let packet = payload.packet(ChunkPos { x, z }, network_dimension, config.subchunks, cache.as_deref_mut());
+            session.send(BedrockProtocol::LevelChunkPacket(packet.into()));
             sent.push((x, z));
-            sent_keys.insert((dimension_id, x, z));
         }
 
-        if sent.is_empty() {
-            continue;
+        delivery.sent_this_tick += released + sent.len();
+        if !sent.is_empty() {
+            view.commit_sent(&sent);
+            send_publisher_update(&mut session, transform, view.radius, sent.iter());
         }
-
-        view.commit_sent(&sent);
-        send_publisher_update(&mut session, transform, view.radius, sent.iter());
-    }
-
-    if !sent_keys.is_empty() {
-        let total_bytes: usize = sent_keys.iter().filter_map(|key| pipeline.payload(key)).map(|payload| payload.byte_len()).sum();
-        *average_chunk_bytes = total_bytes / sent_keys.len();
     }
 
     Wake::Done
 }
 
-const MAX_SUB_CHUNKS_PER_REQUEST: usize = 256;
+pub fn handle_sub_chunk_request(mut reader: MessageReader<PacketReceivedMessage>, mut query: Query<(&ChunkView, &mut ChunkDelivery)>, network: Res<NetworkConfig>, mut scheduler: ResMut<Scheduler>) {
+    for ev in reader.read() {
+        let BedrockProtocol::SubChunkRequestPacket(packet) = &ev.packet else {
+            continue;
+        };
 
-fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> (HeightMapDataType, Option<HeightMapData>) {
+        if !network.chunks.subchunks {
+            debug!("sub chunk request dropped: player={:?} sub chunk delivery is disabled", ev.entity);
+            continue;
+        }
+
+        let Ok((view, mut delivery)) = query.get_mut(ev.entity) else {
+            debug!("sub chunk request dropped: player={:?} has no view", ev.entity);
+            continue;
+        };
+
+        if packet.sub_chunk_pos_offsets.len() > MAX_SUB_CHUNKS_PER_REQUEST {
+            debug!(
+                "sub chunk request truncated: player={:?} center={:?} requested={}",
+                ev.entity,
+                packet.center_pos,
+                packet.sub_chunk_pos_offsets.len()
+            );
+        }
+
+        delivery.sub_chunk_requests.push(SubChunkRequest {
+            dimension: view.dimension,
+            dimension_type: packet.dimension_type,
+            center: packet.center_pos,
+            offsets: packet.sub_chunk_pos_offsets.iter().take(MAX_SUB_CHUNKS_PER_REQUEST).cloned().collect(),
+        });
+        scheduler.wake::<ChunkSendTask>();
+    }
+}
+
+fn order_sub_chunk_requests(requests: &mut Vec<SubChunkRequest>, view: &ChunkView, player: (i32, i32)) {
+    requests.retain(|request| request.dimension == view.dimension && view.sent.contains(&request.column()));
+    requests.sort_by_key(|request| {
+        let (x, z) = request.column();
+        Reverse((x - player.0).pow(2) + (z - player.1).pow(2))
+    });
+}
+
+fn release_sub_chunks(session: &mut Session, dimension: &Dimension, mut cache: Option<&mut ClientBlobCache>, requests: &mut Vec<SubChunkRequest>, cache_enabled: bool, budget: usize) -> usize {
+    let mut released = 0;
+    while released < budget
+        && let Some(request) = requests.pop()
+    {
+        session.send(BedrockProtocol::SubChunkPacket(
+            SubChunkPacket {
+                cache_enabled,
+                dimension_type: request.dimension_type,
+                center_pos: SubChunkPos {
+                    x: request.center.0,
+                    y: request.center.1,
+                    z: request.center.2,
+                },
+                sub_chunk_data: sub_chunk_entries(&request, dimension, cache.as_deref_mut()),
+            }
+            .into(),
+        ));
+        released += 1;
+    }
+    released
+}
+
+fn sub_chunk_entries(request: &SubChunkRequest, dimension: &Dimension, mut cache: Option<&mut ClientBlobCache>) -> Vec<SubChunkDataEntry<BedrockProtocol>> {
+    let mut column_heights = HashMap::new();
+    let entries: Vec<_> = request
+        .offsets
+        .iter()
+        .map(|offset| sub_chunk_entry(request.center, offset, dimension, &mut column_heights, cache.as_deref_mut()))
+        .collect();
+
+    let refused = entries
+        .iter()
+        .filter(|entry| !matches!(entry.sub_chunk_request_result, SubChunkRequestResult::Success | SubChunkRequestResult::SuccessAllAir))
+        .count();
+    if refused > 0 {
+        debug!("sub chunk request: center={:?} answered={} refused={}", request.center, entries.len(), refused);
+    }
+    entries
+}
+
+fn sub_chunk_entry(
+    center: (i32, i32, i32),
+    offset: &SubChunkPosOffset,
+    dimension: &Dimension,
+    column_heights: &mut HashMap<(i32, i32), Option<Heights>>,
+    cache: Option<&mut ClientBlobCache>,
+) -> SubChunkDataEntry<BedrockProtocol> {
+    let (result, data, (height_map_type, height_map)) = look_up_sub_chunk(center, offset, dimension, column_heights);
+    let (blob_id, serialized_sub_chunk) = match (data, cache) {
+        (Some(data), Some(cache)) => {
+            let id = blob_id(&data);
+            cache.track(&[(id, Arc::from(data))]);
+            (Some(id), None)
+        }
+        (data, _) => (None, data),
+    };
+
+    SubChunkDataEntry {
+        sub_chunk_pos_offset: offset.clone(),
+        sub_chunk_request_result: result,
+        serialized_sub_chunk,
+        height_map_data_type: height_map_type.clone(),
+        height_map_data: height_map.clone(),
+        render_height_map_data_type: height_map_type,
+        render_height_map_data: height_map,
+        blob_id,
+    }
+}
+
+fn look_up_sub_chunk(
+    center: (i32, i32, i32),
+    offset: &SubChunkPosOffset,
+    dimension: &Dimension,
+    column_heights: &mut HashMap<(i32, i32), Option<Heights>>,
+) -> (SubChunkRequestResult, Option<Vec<u8>>, HeightMap) {
+    let no_height_map = || (HeightMapDataType::NoData, None);
+    let Some((x, y, z)) = resolve_sub_chunk_position(center, (offset.offset_x as i32, offset.offset_y as i32, offset.offset_z as i32)) else {
+        return (SubChunkRequestResult::IndexOutOfBounds, None, no_height_map());
+    };
+    let Some(chunk) = dimension.get_chunk(x, z) else {
+        return (SubChunkRequestResult::LevelChunkDoesntExist, None, no_height_map());
+    };
+    let Some(sub_chunk) = chunk.get_sub_chunk(y) else {
+        return (SubChunkRequestResult::IndexOutOfBounds, None, no_height_map());
+    };
+
+    let heights = column_heights.entry((x, z)).or_insert_with(|| dimension.light_table().map(|table| heightmap::compute(chunk, table)));
+    let height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), y);
+    if sub_chunk.is_all_air() {
+        return (SubChunkRequestResult::SuccessAllAir, None, height_map);
+    }
+
+    let mut data = sub_chunk.serialize_network(y);
+    data.extend(chunk.serialize_block_entities(Some(y)));
+    (SubChunkRequestResult::Success, Some(data), height_map)
+}
+
+fn resolve_sub_chunk_position(center: (i32, i32, i32), offset: (i32, i32, i32)) -> Option<(i32, i8, i32)> {
+    let x = center.0.checked_add(offset.0)?;
+    let y = i8::try_from(center.1.checked_add(offset.1)?).ok()?;
+    let z = center.2.checked_add(offset.2)?;
+    Some((x, y, z))
+}
+
+fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> HeightMap {
     let Some(heights) = heights else {
         return (HeightMapDataType::NoData, None);
     };
@@ -276,126 +461,6 @@ fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> (He
     }
 }
 
-fn resolve_sub_chunk_position(center: (i32, i32, i32), offset: (i32, i32, i32)) -> Option<(i32, i8, i32)> {
-    let x = center.0.checked_add(offset.0)?;
-    let y = i8::try_from(center.1.checked_add(offset.1)?).ok()?;
-    let z = center.2.checked_add(offset.2)?;
-    Some((x, y, z))
-}
-
-pub fn handle_sub_chunk_request(
-    mut reader: MessageReader<PacketReceivedMessage>,
-    mut query: Query<(&mut Session, Option<&mut ClientBlobCache>, &ChunkView)>,
-    level: Res<Level>,
-    network: Res<NetworkConfig>,
-) {
-    let chunks = &network.chunks;
-    let (blobs_enabled, subchunks_enabled) = (chunks.cache, chunks.subchunks);
-
-    for ev in reader.read() {
-        let BedrockProtocol::SubChunkRequestPacket(packet) = &ev.packet else {
-            continue;
-        };
-
-        if !subchunks_enabled {
-            debug!("sub chunk request dropped: player={:?} sub chunk delivery is disabled", ev.entity);
-            continue;
-        }
-
-        let Ok((mut session, mut cache, view)) = query.get_mut(ev.entity) else {
-            debug!("sub chunk request dropped: player={:?} has no session or view", ev.entity);
-            continue;
-        };
-
-        let Some(dim) = level.dimension(view.dimension) else {
-            debug!("sub chunk request dropped: player={:?} dimension {} is not loaded", ev.entity, view.dimension);
-            continue;
-        };
-
-        let mut entries = Vec::with_capacity(packet.sub_chunk_pos_offsets.len().min(MAX_SUB_CHUNKS_PER_REQUEST));
-        let mut column_heights: HashMap<(i32, i32), Option<Heights>> = HashMap::new();
-
-        for offset in packet.sub_chunk_pos_offsets.iter().take(MAX_SUB_CHUNKS_PER_REQUEST) {
-            let mut height_map = (HeightMapDataType::NoData, None);
-            let (result, raw_data) = match resolve_sub_chunk_position(packet.center_pos, (offset.offset_x as i32, offset.offset_y as i32, offset.offset_z as i32)) {
-                None => (SubChunkRequestResult::IndexOutOfBounds, None),
-                Some((cx, cy, cz)) => match dim.get_chunk(cx, cz) {
-                    None => (SubChunkRequestResult::LevelChunkDoesntExist, None),
-                    Some(chunk) => {
-                        let heights = column_heights.entry((cx, cz)).or_insert_with(|| dim.light_table().map(|table| heightmap::compute(chunk, table)));
-                        let sub_chunk = chunk.get_sub_chunk(cy);
-                        if sub_chunk.is_some() {
-                            height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), cy);
-                        }
-                        match sub_chunk {
-                            None => (SubChunkRequestResult::IndexOutOfBounds, None),
-                            Some(sc) if sc.is_all_air() => (SubChunkRequestResult::SuccessAllAir, None),
-                            Some(sc) => {
-                                let mut data = sc.serialize_network(cy);
-                                data.extend(chunk.serialize_block_entities(Some(cy)));
-                                (SubChunkRequestResult::Success, Some(data))
-                            }
-                        }
-                    }
-                },
-            };
-
-            let use_blobs = blobs_enabled && cache.is_some() && raw_data.is_some();
-            let (blob_id, serialized_sub_chunk) = if use_blobs {
-                let data = raw_data.as_ref().unwrap();
-                let id = blob_id(data);
-
-                if let Some(cache) = cache.as_deref_mut() {
-                    cache.track(&[(id, Arc::from(data.clone()))]);
-                }
-                (Some(id), None)
-            } else {
-                (None, raw_data)
-            };
-
-            entries.push(SubChunkDataEntry {
-                sub_chunk_pos_offset: offset.clone(),
-                sub_chunk_request_result: result,
-                serialized_sub_chunk,
-                height_map_data_type: height_map.0.clone(),
-                height_map_data: height_map.1.clone(),
-                render_height_map_data_type: height_map.0,
-                render_height_map_data: height_map.1,
-                blob_id,
-            });
-        }
-
-        let refused = entries
-            .iter()
-            .filter(|entry| !matches!(entry.sub_chunk_request_result, SubChunkRequestResult::Success | SubChunkRequestResult::SuccessAllAir))
-            .count();
-        if refused > 0 || packet.sub_chunk_pos_offsets.len() > MAX_SUB_CHUNKS_PER_REQUEST {
-            debug!(
-                "sub chunk request: player={:?} center={:?} requested={} answered={} refused={}",
-                ev.entity,
-                packet.center_pos,
-                packet.sub_chunk_pos_offsets.len(),
-                entries.len(),
-                refused
-            );
-        }
-
-        session.send(BedrockProtocol::SubChunkPacket(
-            SubChunkPacket {
-                cache_enabled: blobs_enabled,
-                dimension_type: packet.dimension_type,
-                center_pos: SubChunkPos {
-                    x: packet.center_pos.0,
-                    y: packet.center_pos.1,
-                    z: packet.center_pos.2,
-                },
-                sub_chunk_data: entries,
-            }
-            .into(),
-        ));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,10 +470,10 @@ mod tests {
     }
 
     #[test]
-    fn a_payload_built_from_the_same_chunk_matches_a_direct_build() {
+    fn building_a_payload_twice_gives_the_same_bytes() {
         let chunk = small_chunk();
-        let first = build_vanilla_payload(chunk.clone());
-        let second = build_vanilla_payload(chunk);
+        let first = VanillaChunkPayload::new(chunk.clone());
+        let second = VanillaChunkPayload::new(chunk);
         assert_eq!(first.len(), second.len());
         assert_eq!(first.full(), second.full());
         assert_eq!(first.sub_chunk_count, second.sub_chunk_count);
@@ -491,6 +556,64 @@ mod tests {
         column.set(3, 3, 5, "minecraft:air");
         assert_eq!(column.sub_chunk(1).0, HeightMapDataType::AllTooLow);
         assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 2);
+    }
+
+    fn sub_chunk_request(dimension: i32, x: i32, z: i32) -> SubChunkRequest {
+        SubChunkRequest {
+            dimension,
+            dimension_type: 0,
+            center: (x, 0, z),
+            offsets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sub_chunk_requests_go_nearest_first_and_drop_what_left_the_view() {
+        let view = ChunkView {
+            dimension: 3,
+            sent: [(0, 0), (1, 0), (5, 5), (-2, 0)].into_iter().collect(),
+            ..ChunkView::default()
+        };
+        let mut requests = vec![
+            sub_chunk_request(3, 5, 5),
+            sub_chunk_request(3, 1, 0),
+            sub_chunk_request(0, 0, 0),
+            sub_chunk_request(3, 9, 9),
+            sub_chunk_request(3, -2, 0),
+            sub_chunk_request(3, 0, 0),
+        ];
+        order_sub_chunk_requests(&mut requests, &view, (0, 0));
+        let released: Vec<(i32, i32)> = requests.iter().rev().map(SubChunkRequest::column).collect();
+        assert_eq!(released, vec![(0, 0), (1, 0), (-2, 0), (5, 5)]);
+    }
+
+    #[test]
+    fn the_chunk_budget_follows_the_network_load() {
+        assert_eq!(chunk_budget(NetworkLoad::Unrestricted, 1), 40);
+        assert_eq!(chunk_budget(NetworkLoad::Low, 1), 20);
+        assert_eq!(chunk_budget(NetworkLoad::Medium, 1), 8);
+        assert_eq!(chunk_budget(NetworkLoad::High, 1), 0);
+    }
+
+    #[test]
+    fn the_chunk_budget_is_shared_between_players_and_never_below_one() {
+        assert_eq!(chunk_budget(NetworkLoad::Low, 0), 20);
+        assert_eq!(chunk_budget(NetworkLoad::Low, 4), 5);
+        assert_eq!(chunk_budget(NetworkLoad::Unrestricted, 3), 13);
+        assert_eq!(chunk_budget(NetworkLoad::Medium, 9), 1);
+        assert_eq!(chunk_budget(NetworkLoad::Low, 100), 1);
+        assert_eq!(chunk_budget(NetworkLoad::High, 100), 0);
+    }
+
+    #[test]
+    fn the_budget_is_spent_once_per_tick() {
+        let mut delivery = ChunkDelivery::default();
+        assert_eq!(delivery.left_this_tick(1, 20), 20);
+        delivery.sent_this_tick += 15;
+        assert_eq!(delivery.left_this_tick(1, 20), 5);
+        delivery.sent_this_tick += 5;
+        assert_eq!(delivery.left_this_tick(1, 20), 0);
+        assert_eq!(delivery.left_this_tick(2, 20), 20);
     }
 
     #[test]

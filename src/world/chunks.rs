@@ -422,14 +422,6 @@ pub fn request_view_chunks(mut query: Query<&mut ChunkView>, mut level: ResMut<L
 
 pub use chorus_network::ChunkSendTask;
 
-pub fn chunk_allowance(capacity: Option<usize>, average_chunk_bytes: usize) -> usize {
-    match capacity {
-        None => usize::MAX,
-        Some(0) => 0,
-        Some(capacity) => (capacity / average_chunk_bytes.max(1)).max(1),
-    }
-}
-
 pub fn take_ready(pending: &VecDeque<(i32, i32)>, limit: usize, is_ready: impl Fn((i32, i32)) -> bool) -> Vec<(i32, i32)> {
     let mut taken = Vec::new();
     for &position in pending.iter().take(SCAN_WINDOW) {
@@ -534,15 +526,6 @@ mod tests {
         pipeline.retain_wanted(&HashSet::from([(0, 3, 3)]));
         assert!(!pipeline.ready.contains_key(&(0, 2, 2)));
         assert!(pipeline.ready.contains_key(&(0, 3, 3)));
-    }
-
-    #[test]
-    fn the_allowance_follows_the_transport_capacity() {
-        assert_eq!(chunk_allowance(None, 1000), usize::MAX);
-        assert_eq!(chunk_allowance(Some(0), 1000), 0);
-        assert_eq!(chunk_allowance(Some(10_500), 1000), 10);
-        assert_eq!(chunk_allowance(Some(10), 1000), 1);
-        assert_eq!(chunk_allowance(Some(5000), 0), 5000);
     }
 
     #[test]

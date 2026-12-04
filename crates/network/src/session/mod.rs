@@ -18,9 +18,11 @@ use std::time::Instant;
 use tracing::{debug, error, warn};
 
 pub mod limits;
+pub mod load;
 pub mod login;
 pub mod state;
 
+pub use load::NetworkLoad;
 use login::LoginFlow;
 pub use login::{LoginConfig, LoginFailure};
 
@@ -39,7 +41,7 @@ pub struct Batch {
 pub struct Session {
     entity: Entity,
     pub id: SessionId,
-    send_capacity: Option<usize>,
+    network_load: NetworkLoad,
 
     closed: bool,
     overflowed: bool,
@@ -68,7 +70,7 @@ impl Session {
         Self {
             entity,
             id,
-            send_capacity: None,
+            network_load: NetworkLoad::default(),
 
             closed: false,
             overflowed: false,
@@ -187,12 +189,12 @@ impl Session {
         take(&mut self.pending_wire)
     }
 
-    pub fn send_capacity(&self) -> Option<usize> {
-        self.send_capacity
+    pub fn network_load(&self) -> NetworkLoad {
+        self.network_load
     }
 
-    pub fn set_send_capacity(&mut self, capacity: Option<usize>) {
-        self.send_capacity = capacity;
+    pub fn set_network_load(&mut self, load: NetworkLoad) {
+        self.network_load = load;
     }
 
     pub fn set_compression(&mut self, compression: Option<Compression>) {

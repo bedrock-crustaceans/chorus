@@ -8,7 +8,7 @@ use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
-use chorus_network::session::Session;
+use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
 use chorus_network::{NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ impl Plugin for NetherNetPlugin {
         app.init_config::<NetherNetConfig>()
             .add_plugins((NetherServerPlugin, NetherHttpServerPlugin))
             .add_systems(Startup, bind)
-            .add_systems(PreUpdate, (accept, receive, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet))
+            .add_systems(PreUpdate, (accept, mark_connected, receive, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet))
             .add_systems(PostUpdate, send.after(NetworkSet::Flush))
             .add_systems(Finish, renew_identity);
     }
@@ -90,6 +90,14 @@ fn pump(_budget: In<Budget>, lan: Option<ResMut<NetherServer>>, http: Option<Res
         http.next_timeout()
     });
     lan.into_iter().chain(http).min().map_or(Wake::Done, Wake::after)
+}
+
+fn mark_connected(mut sessions: Query<&mut Session, Added<Session>>) {
+    for mut session in &mut sessions {
+        if matches!(session.id.transport, LAN | HTTP) {
+            session.set_network_load(NetworkLoad::Low);
+        }
+    }
 }
 
 fn session_id(transport: &'static str, id: &NetherSessionId) -> SessionId {

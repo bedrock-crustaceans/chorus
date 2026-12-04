@@ -10,7 +10,7 @@ use chorus_core::schedule::{Budget, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
-use chorus_network::session::Session;
+use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
 use chorus_network::{ChunkSendTask, NetworkPlugin, NetworkSet, NetworkState, PacketReceivedMessage, motd};
 use serde::{Deserialize, Serialize};
@@ -177,13 +177,18 @@ fn pump(_budget: In<Budget>, server: Option<ResMut<RakServer>>, mut sessions: Qu
     for mut session in &mut sessions {
         if session.id.transport == NAME
             && let Ok(key) = session.id.key.parse()
+            && let Some(capacity) = server.send_capacity(RakSessionId(key))
         {
-            session.set_send_capacity(server.send_capacity(RakSessionId(key)));
+            session.set_network_load(load_for_capacity(capacity));
         }
     }
 
     scheduler.wake::<ChunkSendTask>();
     server.next_timeout().map_or(Wake::Done, Wake::after)
+}
+
+fn load_for_capacity(capacity: usize) -> NetworkLoad {
+    if capacity > 0 { NetworkLoad::Low } else { NetworkLoad::Medium }
 }
 
 fn send(server: Option<ResMut<RakServer>>, mut batches: MessageReader<SendBatchMessage>, mut disconnects: MessageReader<DisconnectSessionMessage>) {
@@ -202,5 +207,16 @@ fn send(server: Option<ResMut<RakServer>>, mut batches: MessageReader<SendBatchM
         if let Ok(key) = message.id.key.parse() {
             server.disconnect(RakSessionId(key));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_load_is_low_while_the_window_has_room_and_medium_once_it_is_full() {
+        assert_eq!(load_for_capacity(1), NetworkLoad::Low);
+        assert_eq!(load_for_capacity(0), NetworkLoad::Medium);
     }
 }
