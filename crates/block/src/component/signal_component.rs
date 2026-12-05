@@ -1,4 +1,5 @@
 use crate::component::block_component::BlockComponent;
+use crate::orientation::Orientation;
 use chorus_core::math::enums::block_face::BlockFace;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -63,12 +64,6 @@ pub const fn face_bit(face: BlockFace) -> u8 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Orientation {
-    Indexed(&'static str, &'static [BlockFace]),
-    Named(&'static str, &'static [(&'static str, BlockFace)]),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Active {
     Always,
     Never,
@@ -128,7 +123,6 @@ pub struct SignalComponent {
     pub weak: Faces,
     pub strong: Faces,
     pub wire_connects: Faces,
-    pub support: Faces,
     pub notifies: bool,
     pub diode: bool,
     pub observes: bool,
@@ -149,7 +143,6 @@ impl SignalComponent {
         weak: Faces::NONE,
         strong: Faces::NONE,
         wire_connects: Faces::NONE,
-        support: Faces::NONE,
         notifies: false,
         diode: false,
         observes: false,

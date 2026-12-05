@@ -27,7 +27,7 @@ pub static POPPY: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        PlacementFilterComponent::new(placement::VEGETATION).rechecked(),
+        PlacementFilterComponent::new(placement::VEGETATION),
         neighbor::NEEDS_SUPPORT,
     ],
     permutations: [],

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -17,6 +18,7 @@ pub static BAMBOO: BlockDefinition = const_block! {
     identifier: block_id::BAMBOO,
     states: [AGE_BIT, BAMBOO_LEAF_SIZE, BAMBOO_STALK_THICKNESS],
     components: [
+        neighbor::NEEDS_SUPPORT,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },

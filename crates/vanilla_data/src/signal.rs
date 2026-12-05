@@ -1,5 +1,6 @@
 use crate::block_id;
-use chorus_block::component::signal_component::{Active, ContactArea, Faces, Orientation, Output, Placement, Role, SignalComponent, WireStates};
+use chorus_block::component::signal_component::{Active, ContactArea, Faces, Output, Placement, Role, SignalComponent, WireStates};
+use chorus_block::orientation::Orientation;
 use chorus_core::math::enums::block_face::BlockFace;
 
 pub mod reaction {
@@ -38,13 +39,13 @@ const ALL_FACES: &[BlockFace] = &[BlockFace::Down, BlockFace::Up, BlockFace::Nor
 const HORIZONTAL_FACES: &[BlockFace] = &[BlockFace::South, BlockFace::West, BlockFace::North, BlockFace::East];
 const PISTON_FACES: &[BlockFace] = &[BlockFace::Down, BlockFace::Up, BlockFace::South, BlockFace::North, BlockFace::East, BlockFace::West];
 
-const FACING_DIRECTION: Orientation = Orientation::Indexed("facing_direction", ALL_FACES);
+pub(crate) const FACING_DIRECTION: Orientation = Orientation::Indexed("facing_direction", ALL_FACES);
 const PISTON_FACING: Orientation = Orientation::Indexed("facing_direction", PISTON_FACES);
 const CARDINAL: Orientation = Orientation::Named(
     "minecraft:cardinal_direction",
     &[("south", BlockFace::South), ("west", BlockFace::West), ("north", BlockFace::North), ("east", BlockFace::East)],
 );
-const TORCH_MOUNT: Orientation = Orientation::Named(
+pub(crate) const TORCH_MOUNT: Orientation = Orientation::Named(
     "torch_facing_direction",
     &[
         ("top", BlockFace::Down),
@@ -55,7 +56,7 @@ const TORCH_MOUNT: Orientation = Orientation::Named(
         ("unknown", BlockFace::Down),
     ],
 );
-const LEVER_MOUNT: Orientation = Orientation::Named(
+pub(crate) const LEVER_MOUNT: Orientation = Orientation::Named(
     "lever_direction",
     &[
         ("down_east_west", BlockFace::Up),
@@ -90,7 +91,6 @@ pub const WIRE: SignalComponent = SignalComponent {
         values: ["none", "side", "up"],
     }),
     wire_connects: Faces::ALL,
-    support: FLOOR,
     notifies: true,
     ..SignalComponent::DEVICE
 };
@@ -110,7 +110,6 @@ pub const TORCH: SignalComponent = SignalComponent {
     weak: Faces::ALL_BUT_FACING,
     strong: Faces::only(BlockFace::Up),
     wire_connects: Faces::ALL,
-    support: Faces::FACING,
     notifies: true,
     placement: Some(Placement::StandingMount),
     reaction: Some(reaction::TORCH),
@@ -143,7 +142,6 @@ pub const LEVER: SignalComponent = SignalComponent {
     weak: Faces::ALL,
     strong: Faces::FACING,
     wire_connects: Faces::ALL,
-    support: Faces::FACING,
     notifies: true,
     placement: Some(Placement::Mount),
     reaction: Some(reaction::LEVER),
@@ -157,7 +155,6 @@ pub const STONE_BUTTON: SignalComponent = SignalComponent {
     weak: Faces::ALL,
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
-    support: Faces::OPPOSITE,
     notifies: true,
     placement: Some(Placement::ClickedFace),
     reaction: Some(reaction::STONE_BUTTON),
@@ -174,7 +171,6 @@ pub const STONE_PRESSURE_PLATE: SignalComponent = SignalComponent {
     weak: Faces::ALL,
     strong: FLOOR,
     wire_connects: Faces::ALL,
-    support: FLOOR,
     notifies: true,
     contact: Some(ContactArea { inset: 0.125, height: 0.25 }),
     reaction: Some(reaction::STONE_PRESSURE_PLATE),
@@ -204,7 +200,6 @@ pub const REPEATER: SignalComponent = SignalComponent {
     weak: Faces::OPPOSITE,
     strong: Faces::OPPOSITE,
     wire_connects: Faces::AXIS,
-    support: FLOOR,
     notifies: true,
     diode: true,
     placement: Some(Placement::PlayerBehind),
@@ -227,7 +222,6 @@ pub const COMPARATOR: SignalComponent = SignalComponent {
     weak: Faces::OPPOSITE,
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
-    support: FLOOR,
     notifies: true,
     diode: true,
     placement: Some(Placement::PlayerBehind),

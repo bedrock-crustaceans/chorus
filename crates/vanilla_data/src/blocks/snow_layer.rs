@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -20,6 +21,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
     identifier: block_id::SNOW_LAYER,
     states: [COVERED_BIT, HEIGHT],
     components: [
+        neighbor::NEEDS_SUPPORT,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
@@ -30,7 +32,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         SolidComponent { solid: false },
-        PlacementFilterComponent::with_denied(placement::SNOW_LAYER, placement::SNOW_LAYER_DENIED),
+        PlacementFilterComponent::with_denied(placement::SNOW_LAYER, placement::SNOW_LAYER_DENIED).or_sturdy(),
     ],
     permutations: [
         const_permutation! {

@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -18,6 +20,8 @@ pub static CHERRY_PRESSURE_PLATE: BlockDefinition = const_block! {
     states: [REDSTONE_SIGNAL],
     components: [
         signal::WOODEN_PRESSURE_PLATE,
+        attachment::FLOOR,
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -21,6 +22,7 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
     identifier: block_id::SWEET_BERRY_BUSH,
     states: [GROWTH_8],
     components: [
+        neighbor::NEEDS_SUPPORT,
         VelocityScaleComponent { scale: Vec3::new(0.8, 0.75, 0.8) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

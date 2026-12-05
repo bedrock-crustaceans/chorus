@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -20,6 +22,8 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
     components: [
         PlacedByItemComponent { item: "minecraft:repeater" },
         signal::REPEATER,
+        attachment::FLOOR,
+        neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

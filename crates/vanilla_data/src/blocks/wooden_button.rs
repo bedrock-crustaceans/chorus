@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -18,6 +20,8 @@ pub static WOODEN_BUTTON: BlockDefinition = const_block! {
     states: [BUTTON_PRESSED_BIT, FACING_DIRECTION],
     components: [
         signal::WOODEN_BUTTON,
+        attachment::BUTTON,
+        neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

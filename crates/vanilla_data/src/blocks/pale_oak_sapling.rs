@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -18,6 +19,7 @@ pub static PALE_OAK_SAPLING: BlockDefinition = const_block! {
     identifier: block_id::PALE_OAK_SAPLING,
     states: [AGE_BIT],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },

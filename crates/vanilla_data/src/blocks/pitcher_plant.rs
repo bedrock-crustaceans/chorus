@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -18,6 +19,7 @@ pub static PITCHER_PLANT: BlockDefinition = const_block! {
     identifier: block_id::PITCHER_PLANT,
     states: [UPPER_BLOCK_BIT],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
@@ -27,7 +29,7 @@ pub static PITCHER_PLANT: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        PlacementFilterComponent::new(placement::VEGETATION),
+        PlacementFilterComponent::new(placement::VEGETATION).stacking(),
     ],
     permutations: [],
 };

@@ -4,6 +4,7 @@ use chorus_block::block_registry::BlockRegistry;
 use chorus_block::client_definition::decode_client_definitions;
 use chorus_item::item_registry::ItemRegistry;
 
+pub mod attachment;
 pub mod block_id;
 pub mod blocks;
 pub mod neighbor;

@@ -7,7 +7,9 @@ pub mod block_upgrade;
 pub mod client_definition;
 pub mod component;
 pub mod hash;
+pub mod orientation;
 pub mod state;
+pub mod support;
 pub mod tick;
 
 pub use block_id::BlockId;

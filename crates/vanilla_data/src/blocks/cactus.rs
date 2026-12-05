@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static CACTUS: BlockDefinition = const_block! {
     identifier: block_id::CACTUS,
     states: [AGE_16],
     components: [
+        neighbor::NEEDS_SUPPORT,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         LightDampeningComponent { dampening: 0 },
@@ -24,7 +26,7 @@ pub static CACTUS: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.9375, 0.875)),
         liquid::CONTAINS_WATER,
-        PlacementFilterComponent::new(placement::CACTUS),
+        PlacementFilterComponent::new(placement::CACTUS).stacking(),
     ],
     permutations: [],
 };

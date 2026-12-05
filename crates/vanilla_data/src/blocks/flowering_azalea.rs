@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -12,6 +13,7 @@ pub static FLOWERING_AZALEA: BlockDefinition = const_block! {
     identifier: block_id::FLOWERING_AZALEA,
     states: [],
     components: [
+        neighbor::NEEDS_SUPPORT,
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         MineableComponent::hardness(0.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,

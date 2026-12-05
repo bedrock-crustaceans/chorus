@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static LILY_OF_THE_VALLEY: BlockDefinition = const_block! {
     identifier: block_id::LILY_OF_THE_VALLEY,
     states: [],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },

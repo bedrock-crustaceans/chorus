@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -17,6 +19,8 @@ pub static POLISHED_BLACKSTONE_BUTTON: BlockDefinition = const_block! {
     states: [BUTTON_PRESSED_BIT, FACING_DIRECTION],
     components: [
         signal::STONE_BUTTON,
+        attachment::BUTTON,
+        neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

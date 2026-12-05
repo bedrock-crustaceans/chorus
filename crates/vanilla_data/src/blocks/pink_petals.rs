@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static PINK_PETALS: BlockDefinition = const_block! {
     identifier: block_id::PINK_PETALS,
     states: [GROWTH_8, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +19,8 @@ pub static UNLIT_REDSTONE_TORCH: BlockDefinition = const_block! {
     states: [TORCH_FACING_DIRECTION],
     components: [
         signal::UNLIT_TORCH,
+        attachment::TORCH,
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

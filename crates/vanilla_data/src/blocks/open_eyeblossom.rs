@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -18,6 +19,7 @@ pub static OPEN_EYEBLOSSOM: BlockDefinition = const_block! {
     identifier: block_id::OPEN_EYEBLOSSOM,
     states: [],
     components: [
+        neighbor::NEEDS_SUPPORT,
         LightEmissionComponent { emission: 1 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

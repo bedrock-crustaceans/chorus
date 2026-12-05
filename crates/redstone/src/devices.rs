@@ -1,11 +1,8 @@
 use super::diode::REDSTONE_TICK;
-use super::power::{Grid, Wires};
+use super::power::Wires;
 use super::reaction::{SignalContext, SignalReaction};
 use super::signal::MAX_POWER;
-use crate::block::BlockId;
-use crate::block::component::support_component::{SupportComponent, SupportFaces};
 use crate::core::math::enums::block_face::BlockFace;
-use glam::IVec3;
 
 pub const LAMP_TURN_OFF_DELAY: i64 = 4;
 pub const DAYLIGHT_SAMPLE_INTERVAL: i64 = 20;
@@ -47,21 +44,6 @@ impl Environment {
         };
         signal.clamp(0.0, MAX_POWER as f32) as u8
     }
-}
-
-fn supports(grid: &Grid, block: BlockId, face: BlockFace) -> bool {
-    match grid.registries.blocks.component::<SupportComponent>(block).map(|support| support.faces) {
-        Some(SupportFaces::All) => true,
-        Some(SupportFaces::Top) => face == BlockFace::Up,
-        Some(SupportFaces::None) | None => grid.blocks.is_conductor(block),
-    }
-}
-
-pub fn is_supported_on(grid: &Grid, position: IVec3, support: Option<BlockFace>) -> bool {
-    support.is_none_or(|side| {
-        let support = side.step(position);
-        grid.block(support).is_none_or(|block| supports(grid, block, side.get_opposite()))
-    })
 }
 
 pub const PLATE_RECHECK_INTERVAL: i64 = 20;

@@ -12,7 +12,7 @@ use crate::actor::query::{ActorView, ActorViewItem};
 use crate::block::BlockId;
 use crate::block::component::signal_component::{ContactArea, Placement};
 use crate::block_edit::block_use::BlockUsed;
-use crate::block_edit::{BlockActionKind, BlockBroken, BlockDestroyed, BlockEdit, BlockPlaced, RejectReason};
+use crate::block_edit::{BlockActionKind, BlockBroken, BlockDestroyed, BlockEdit};
 use crate::config::RedstoneConfig;
 use crate::core::config::AppConfigExt;
 use crate::core::math::enums::block_face::BlockFace;
@@ -62,7 +62,7 @@ impl Plugin for RedstonePlugin {
             .add_message::<Ejection>()
             .add_message::<Collection>()
             .add_message::<Shove>()
-            .add_observer(veto_unsupported_placement)
+            .add_observer(orient_placement)
             .add_systems(
                 Circuits,
                 (
@@ -182,46 +182,20 @@ fn placed(signals: &SignalTable, block: BlockId, face: BlockFace, stance: Stance
     signals.with_facing(block, facing, second).unwrap_or(block)
 }
 
-pub(crate) fn veto_unsupported_placement(mut edit: On<BlockEdit>, level: Res<Level>, sources: Sources, players: Query<ActorView>) {
-    let blocks = &sources.signals;
-    if edit.kind != BlockActionKind::Place || blocks.signals().find(edit.block_id).is_none() {
+pub(crate) fn orient_placement(mut edit: On<BlockEdit>, signals: Res<RedstoneBlocks>, players: Query<ActorView>) {
+    if edit.kind != BlockActionKind::Place || signals.signals().find(edit.block_id).is_none() {
         return;
     }
     let (Ok(actor), Ok(face)) = (players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
         return;
     };
-    let desired = placed(blocks.signals(), edit.block_id, face, Stance::of(&actor, edit.position));
-    let support = blocks.signals().get(desired).support;
-    if !super::devices::is_supported_on(&Grid::new(&level, sources.registries(), edit.dimension), edit.position, support) {
-        edit.reject(RejectReason::Unsupported);
-    }
+    edit.block_id = placed(signals.signals(), edit.block_id, face, Stance::of(&actor, edit.position));
 }
 
 #[derive(SystemParam)]
 pub(crate) struct Inputs<'w, 's> {
     uses: MessageReader<'w, 's, BlockUsed>,
     containers: MessageReader<'w, 's, ContainerChanged>,
-    placed: MessageReader<'w, 's, BlockPlaced>,
-    players: Query<'w, 's, (ActorView, &'static DimensionId)>,
-}
-
-impl Inputs<'_, '_> {
-    fn placements(&mut self, blocks: &RedstoneBlocks) -> Vec<(Cell, BlockId)> {
-        let mut placements = Vec::new();
-        for message in self.placed.read() {
-            if blocks.signals().find(message.block_id).is_none() {
-                continue;
-            }
-            let (Ok((actor, dimension)), Ok(face)) = (self.players.get(message.entity), BlockFace::from_index(message.face as usize)) else {
-                continue;
-            };
-            let desired = placed(blocks.signals(), message.block_id, face, Stance::of(&actor, message.position));
-            if desired != message.block_id {
-                placements.push(((*dimension, message.position), desired));
-            }
-        }
-        placements
-    }
 }
 
 #[derive(SystemParam)]
@@ -320,7 +294,6 @@ pub(crate) fn run_redstone(
             .collect(),
         due: due_ticks(&level, blocks),
         uses: inputs.uses.read().copied().collect(),
-        placements: inputs.placements(blocks),
         contacts: state.take_sensed(),
         containers: inputs.containers.read().map(|message| (message.dimension_id, message.position)).collect(),
     };

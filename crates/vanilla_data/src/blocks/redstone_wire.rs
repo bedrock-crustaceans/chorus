@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,6 +21,8 @@ pub static REDSTONE_WIRE: BlockDefinition = const_block! {
     components: [
         PlacedByItemComponent { item: "minecraft:redstone" },
         signal::WIRE,
+        attachment::FLOOR,
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

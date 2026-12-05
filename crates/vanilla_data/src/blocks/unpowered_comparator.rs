@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -22,6 +24,8 @@ pub static UNPOWERED_COMPARATOR: BlockDefinition = const_block! {
         BlockEntityComponent::new("Comparator"),
         PlacedByItemComponent { item: "minecraft:comparator" },
         signal::COMPARATOR,
+        attachment::FLOOR,
+        neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

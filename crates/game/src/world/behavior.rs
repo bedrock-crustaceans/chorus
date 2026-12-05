@@ -1,8 +1,9 @@
 use crate::block::BlockId;
 use crate::block::component::gravity_component::GravityComponent;
 use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent};
-use crate::block::component::placement_filter_component::PlacementFilterComponent;
+use crate::block::support;
 use crate::block::tick::TickComponent;
+use crate::block_edit::BlockDestroyed;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
 use crate::level::generator::dimension::Dimension;
@@ -57,6 +58,7 @@ pub struct NeighborContext<'a> {
     pub block: BlockId,
     edits: Vec<(IVec3, BlockId)>,
     schedules: Vec<(IVec3, u64)>,
+    destroyed: bool,
 }
 
 impl NeighborContext<'_> {
@@ -74,6 +76,11 @@ impl NeighborContext<'_> {
 
     pub fn break_block(&mut self) {
         self.set_block(self.position, self.registry.air());
+    }
+
+    pub fn destroy_block(&mut self) {
+        self.break_block();
+        self.destroyed = true;
     }
 
     pub fn schedule(&mut self, position: IVec3, delay: u64) {
@@ -130,15 +137,8 @@ fn fall_when_unsupported(context: &mut NeighborContext) {
 }
 
 fn break_when_unsupported(context: &mut NeighborContext) {
-    let Some(filter) = context.registry.component::<PlacementFilterComponent>(context.block).filter(|filter| filter.rechecked) else {
-        return;
-    };
-    let supported = filter.supported(|face| {
-        let support = context.block_at(context.position - face.normal())?;
-        context.registry.get_permutation(support).map(|permutation| permutation.get_identifier())
-    });
-    if !supported {
-        context.break_block();
+    if !support::is_supported(context.registry, context.block, context.position, |position| context.block_at(position)) {
+        context.destroy_block();
     }
 }
 
@@ -191,18 +191,24 @@ struct Runner<'a> {
     registry: &'a BlockRegistry,
     reactions: &'a NeighborReactions,
     updates: &'a mut BlockUpdates,
-    changes: Vec<BlockUpdated>,
+    output: BlockBehaviorOutput,
+}
+
+#[derive(Default)]
+pub struct BlockBehaviorOutput {
+    pub changes: Vec<BlockUpdated>,
+    pub destroyed: Vec<BlockDestroyed>,
 }
 
 impl Runner<'_> {
-    fn run(mut self) -> Vec<BlockUpdated> {
+    fn run(mut self) -> BlockBehaviorOutput {
         for _ in 0..MAX_NEIGHBOR_UPDATES_PER_TICK {
             let Some(update) = self.updates.pop() else {
                 break;
             };
             self.dispatch(update.dimension, update.position, update.depth);
         }
-        self.changes
+        self.output
     }
 
     fn dispatch(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
@@ -222,20 +228,24 @@ impl Runner<'_> {
             block,
             edits: Vec::new(),
             schedules: Vec::new(),
+            destroyed: false,
         };
         for reaction in component.reactions.iter().filter_map(|key| self.reactions.get(key)) {
             reaction.neighbor_changed(&mut context);
         }
-        let NeighborContext { edits, schedules, .. } = context;
+        let NeighborContext { edits, schedules, destroyed, .. } = context;
         let Some(dim) = self.level.dimension_mut(dimension) else {
             return;
         };
         for (target, delay) in schedules {
             dim.schedule_block_tick(self.registry, target, Some(delay));
         }
+        if destroyed {
+            self.output.destroyed.push(BlockDestroyed { dimension, position, block_id: block });
+        }
         for (target, block) in edits {
             if dim.set_block(target.into(), 0, block) {
-                self.changes.push(BlockUpdated {
+                self.output.changes.push(BlockUpdated {
                     dimension,
                     pos: target.into(),
                     layer: 0,
@@ -261,13 +271,13 @@ fn publish(dimension: DimensionId, changes: &[TickChange], updates: &mut BlockUp
     }));
 }
 
-pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, reactions: &NeighborReactions, updates: &mut BlockUpdates) -> Vec<BlockUpdated> {
+pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, reactions: &NeighborReactions, updates: &mut BlockUpdates) -> BlockBehaviorOutput {
     Runner {
         level,
         registry,
         reactions,
         updates,
-        changes: Vec::new(),
+        output: BlockBehaviorOutput::default(),
     }
     .run()
 }
@@ -306,10 +316,11 @@ pub fn run_random_ticks(
     }
 }
 
-pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdated>) {
+pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdated>, mut destroyed: MessageWriter<BlockDestroyed>) {
     let BlockUpdateParams { registry, reactions, mut updates } = params;
-    let changes = process_block_behaviors(&mut level, &registry, &reactions, &mut updates);
-    writer.write_batch(changes);
+    let output = process_block_behaviors(&mut level, &registry, &reactions, &mut updates);
+    writer.write_batch(output.changes);
+    destroyed.write_batch(output.destroyed);
 }
 
 #[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]

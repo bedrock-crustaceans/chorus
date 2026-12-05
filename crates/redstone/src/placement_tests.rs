@@ -63,7 +63,7 @@ pub(super) fn harness() -> Harness {
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     let table = RedstoneBlocks::from_registry(&blocks, &crate::vanilla::reactions());
     world.insert_resource(table);
-    world.add_observer(crate::plugin::veto_unsupported_placement);
+    world.add_observer(crate::plugin::orient_placement);
     world.insert_resource(blocks);
     world.insert_resource(level);
     world.insert_resource(InteractionRules::default());

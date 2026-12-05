@@ -77,7 +77,7 @@ impl Fixture {
     }
 
     fn process(&mut self) -> Vec<BlockUpdated> {
-        process_block_behaviors(&mut self.level, &self.blocks, &self.reactions, &mut self.updates)
+        process_block_behaviors(&mut self.level, &self.blocks, &self.reactions, &mut self.updates).changes
     }
 
     fn advance(&mut self) -> Vec<TickChange> {
@@ -181,6 +181,63 @@ fn flower_breaks_when_support_is_removed() {
     fixture.place(IVec3::new(0, 3, 0), "minecraft:air");
     fixture.step();
     assert_eq!(fixture.at(0, 4, 0), Some(air));
+}
+
+#[test]
+fn dust_and_a_plate_pop_when_their_floor_cannot_hold_them() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    fixture.place(IVec3::new(0, 10, 0), "minecraft:stone");
+    fixture.place(IVec3::new(0, 11, 0), "minecraft:redstone_wire");
+    let top_slab = fixture
+        .blocks
+        .get_block_id_with_states("minecraft:spruce_slab", &[("minecraft:vertical_half", BlockState::from("top"))])
+        .unwrap();
+    let bottom_slab = fixture
+        .blocks
+        .get_block_id_with_states("minecraft:spruce_slab", &[("minecraft:vertical_half", BlockState::from("bottom"))])
+        .unwrap();
+    fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(2, 10, 0), 0, top_slab);
+    fixture.place(IVec3::new(2, 11, 0), "minecraft:stone_pressure_plate");
+    assert!(
+        process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates)
+            .destroyed
+            .is_empty()
+    );
+
+    fixture.place(IVec3::new(0, 10, 0), "minecraft:air");
+    fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(2, 10, 0), 0, bottom_slab);
+    fixture.updates.notify(DimensionId(0), IVec3::new(2, 10, 0));
+    let output = process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates);
+    assert_eq!(fixture.at(0, 11, 0), Some(air));
+    assert_eq!(fixture.at(2, 11, 0), Some(air));
+    assert_eq!(output.destroyed.len(), 2);
+}
+
+#[test]
+fn a_lever_pops_and_is_reported_when_its_support_is_removed() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    let lever = fixture
+        .blocks
+        .get_block_id_with_states("minecraft:lever", &[("lever_direction", BlockState::from("up_north_south")), ("open_bit", BlockState::Bool(false))])
+        .unwrap();
+    let stone = fixture.id("minecraft:stone");
+    fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(0, 3, 0), 0, stone);
+    assert!(fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(0, 4, 0), 0, lever));
+    fixture.updates.notify(DimensionId(0), IVec3::new(0, 4, 0));
+    assert!(
+        process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates)
+            .destroyed
+            .is_empty()
+    );
+    assert_eq!(fixture.at(0, 4, 0), Some(lever), "a supported lever stays");
+
+    fixture.place(IVec3::new(0, 3, 0), "minecraft:air");
+    let output = process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates);
+    assert_eq!(fixture.at(0, 4, 0), Some(air));
+    assert_eq!(output.destroyed.len(), 1);
+    assert_eq!(output.destroyed[0].block_id, lever);
 }
 
 #[test]

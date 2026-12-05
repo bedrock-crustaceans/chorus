@@ -1,4 +1,3 @@
-use super::devices::is_supported_on;
 use super::devices::{Contacts, Environment};
 use super::engine::{Destroyed, Engine, Limits, RedstoneState};
 use super::inventory::sync_active_containers;
@@ -6,6 +5,7 @@ use super::signal::{Connection, Kind, Signal};
 use super::table::RedstoneBlocks;
 use crate::block::BlockId;
 use crate::block::state::block_state::BlockState;
+use crate::block::support;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::level::DimensionId;
 use crate::level::level::Level;
@@ -556,16 +556,6 @@ fn an_occupied_pressure_plate_stays_on_through_its_recheck() {
 }
 
 #[test]
-fn a_wire_without_a_floor_breaks() {
-    let mut sim = Sim::new();
-    sim.place_device(at(0, 0), wire(0));
-    sim.settle();
-    sim.place(at(0, 0) + IVec3::NEG_Y, block_id::AIR);
-    sim.settle();
-    assert!(!sim.is_device(at(0, 0)));
-}
-
-#[test]
 fn a_strongly_powered_block_powers_the_wire_beside_it() {
     let mut sim = Sim::new();
     sim.place_device(at(0, 0), lever("west", false));
@@ -971,14 +961,17 @@ fn a_lever_click_makes_a_sound() {
 }
 
 #[test]
-fn an_unsupported_lever_is_destroyed_and_reported() {
+fn an_unsupported_device_is_left_to_the_support_rule() {
     let mut sim = Sim::new();
     sim.place_device(at(0, 0), lever_on_floor(false));
+    sim.place_device(at(2, 0), wire(0));
     sim.settle();
     sim.place(at(0, 0) + IVec3::NEG_Y, block_id::AIR);
+    sim.place(at(2, 0) + IVec3::NEG_Y, block_id::AIR);
     sim.settle();
-    assert_eq!(sim.destroyed.len(), 1);
-    assert!(!sim.is_device(at(0, 0)));
+    assert!(sim.destroyed.is_empty());
+    assert!(sim.is_device(at(0, 0)));
+    assert!(sim.is_device(at(2, 0)));
 }
 
 fn hopper(facing: BlockFace) -> Device {
@@ -1562,28 +1555,49 @@ fn dust_survives_on_glass_and_on_top_of_a_hopper() {
     assert!(sim.signal(above(at(2, 0))).is_wire());
 }
 
+impl Sim {
+    fn supports(&self, position: IVec3, block: BlockId) -> bool {
+        let grid = self.grid();
+        support::is_supported(&self.registry, block, position, |cell| grid.block(cell))
+    }
+}
+
+#[test]
+fn top_slabs_and_upside_down_stairs_hold_a_plate_but_bottom_slabs_do_not() {
+    let mut sim = Sim::new();
+    let half = |value: &str| [("minecraft:vertical_half", BlockState::from(value))];
+    let plate = at(4, 0);
+    let below = plate - IVec3::Y;
+    let stone_plate = sim.registry.get_block_id(block_id::STONE_PRESSURE_PLATE).unwrap();
+    place_with(&mut sim, below, "minecraft:spruce_slab", &half("top"));
+    assert!(sim.supports(plate, stone_plate));
+    place_with(&mut sim, below, "minecraft:spruce_slab", &half("bottom"));
+    assert!(!sim.supports(plate, stone_plate));
+    place_with(&mut sim, below, "minecraft:oak_stairs", &[("upside_down_bit", BlockState::Bool(true))]);
+    assert!(sim.supports(plate, stone_plate));
+}
+
 #[test]
 fn a_wall_lever_needs_a_full_face_behind_it() {
     let mut sim = Sim::new();
-    let side = sim.blocks.signals().get(sim.block_of(&lever("east", false))).support;
-    let support = side.unwrap().step(at(4, 0));
-    sim.place(support, block_id::GLASS);
-    let grid = sim.grid();
-    assert!(is_supported_on(&grid, at(4, 0), side));
-    sim.place_device(support, hopper(BlockFace::Down));
-    let grid = sim.grid();
-    assert!(!is_supported_on(&grid, at(4, 0), side));
+    let wall_lever = sim.block_of(&lever("east", false));
+    let side = support::attached_side(&sim.registry, wall_lever).unwrap();
+    let behind = side.step(at(4, 0));
+    sim.place(behind, block_id::GLASS);
+    assert!(sim.supports(at(4, 0), wall_lever));
+    sim.place_device(behind, hopper(BlockFace::Down));
+    assert!(!sim.supports(at(4, 0), wall_lever));
 }
 
 #[test]
 fn a_lever_whose_support_is_in_an_unloaded_chunk_stays_supported() {
     let sim = Sim::new();
-    let grid = sim.grid();
     let edge = at(31, 0);
     for direction in ["east", "west"] {
-        let side = sim.blocks.signals().get(sim.block_of(&lever(direction, false))).support;
-        if grid.block(side.unwrap().step(edge)).is_none() {
-            assert!(is_supported_on(&grid, edge, side), "{direction}");
+        let wall_lever = sim.block_of(&lever(direction, false));
+        let side = support::attached_side(&sim.registry, wall_lever).unwrap();
+        if sim.grid().block(side.step(edge)).is_none() {
+            assert!(sim.supports(edge, wall_lever), "{direction}");
             return;
         }
     }

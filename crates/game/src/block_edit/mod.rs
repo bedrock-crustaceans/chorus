@@ -3,6 +3,7 @@ use crate::block::BlockId;
 use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
+use crate::block::support;
 use crate::block_edit::block_use::BlockUsed;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
@@ -408,6 +409,10 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 return;
             }
             if edit.target != position && level.get_block(edit.dimension, edit.target.into(), 0).is_none_or(|target| target == air_id) {
+                refuse(rejected, level, RejectReason::Unsupported);
+                return;
+            }
+            if !support::is_supported(registry, edit.block_id, position, |cell| level.get_block(edit.dimension, cell.into(), 0)) {
                 refuse(rejected, level, RejectReason::Unsupported);
                 return;
             }
@@ -1351,6 +1356,64 @@ pub(crate) mod tests {
         queued.0.insert((DimensionId(0), position), setup.stone);
         assert_eq!(queued.block(level, DimensionId(0), position), Some(setup.stone));
         assert_eq!(queued.block(level, DimensionId(0), IVec3::new(8, 3, 8)), Some(setup.stone));
+    }
+
+    #[test]
+    fn a_placement_filter_is_enforced_when_placing() {
+        let mut setup = setup();
+        let registry = setup.world.resource::<BlockRegistry>();
+        let (poppy, dirt) = (registry.get_block_id("minecraft:poppy").expect("poppy"), registry.get_block_id("minecraft:dirt").expect("dirt"));
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(8, 4, 8), poppy);
+        assert_eq!(rejections(&mut setup), vec![RejectReason::Unsupported]);
+        assert_eq!(block_at(&setup, IVec3::new(8, 4, 8)), Some(setup.air));
+
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(9, 4, 8), dirt);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(9, 5, 8), poppy);
+        assert!(rejections(&mut setup).is_empty());
+        assert_eq!(block_at(&setup, IVec3::new(9, 5, 8)), Some(poppy));
+    }
+
+    #[test]
+    fn kelp_stacked_cactus_and_snow_on_stone_are_supported() {
+        let mut setup = setup();
+        let registry = setup.world.resource::<BlockRegistry>();
+        let id = |name: &str| registry.get_block_id(name).expect(name);
+        let (kelp, cactus, sand, snow, magma) = (id("minecraft:kelp"), id("minecraft:cactus"), id("minecraft:sand"), id("minecraft:snow_layer"), id("minecraft:magma"));
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(8, 4, 8), kelp);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(9, 4, 8), sand);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(9, 5, 8), cactus);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(9, 6, 8), cactus);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(10, 4, 8), snow);
+        assert!(rejections(&mut setup).is_empty());
+        assert_eq!(block_at(&setup, IVec3::new(8, 4, 8)), Some(kelp));
+        assert_eq!(block_at(&setup, IVec3::new(9, 6, 8)), Some(cactus));
+        assert_eq!(block_at(&setup, IVec3::new(10, 4, 8)), Some(snow));
+
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(11, 4, 8), magma);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(11, 5, 8), kelp);
+        assert_eq!(rejections(&mut setup), vec![RejectReason::Unsupported]);
+    }
+
+    #[test]
+    fn a_plate_is_placed_on_a_top_slab_but_not_on_a_bottom_slab() {
+        let mut setup = setup();
+        let registry = setup.world.resource::<BlockRegistry>();
+        let slab = |half: &str| {
+            registry
+                .get_block_id_with_states("minecraft:spruce_slab", &[("minecraft:vertical_half", crate::block::state::block_state::BlockState::from(half))])
+                .expect("slab")
+        };
+        let (top, bottom) = (slab("top"), slab("bottom"));
+        let plate = registry.get_block_id("minecraft:stone_pressure_plate").expect("plate");
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(10, 4, 8), top);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(10, 5, 8), plate);
+        assert!(rejections(&mut setup).is_empty());
+        assert_eq!(block_at(&setup, IVec3::new(10, 5, 8)), Some(plate));
+
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(11, 4, 8), bottom);
+        submit(&mut setup, BlockActionKind::Place, IVec3::new(11, 5, 8), plate);
+        assert_eq!(rejections(&mut setup), vec![RejectReason::Unsupported]);
+        assert_eq!(block_at(&setup, IVec3::new(11, 5, 8)), Some(setup.air));
     }
 
     #[test]

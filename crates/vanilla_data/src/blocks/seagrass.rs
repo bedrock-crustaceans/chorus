@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,6 +20,7 @@ pub static SEAGRASS: BlockDefinition = const_block! {
     identifier: block_id::SEAGRASS,
     states: [SEA_GRASS_TYPE],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 64, g: 64, b: 255, a: 255 },

@@ -1,3 +1,4 @@
+pub mod attachment_component;
 pub mod bed_component;
 pub mod block_component;
 pub mod block_components;

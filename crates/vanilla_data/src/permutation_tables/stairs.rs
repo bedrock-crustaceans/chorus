@@ -1,6 +1,7 @@
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockPermutationDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_permutation;
 use glam::Vec3;
 
@@ -244,5 +245,9 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
             CollisionVolume::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 0.5)),
             CollisionVolume::new(Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.5, 0.5)),
         ])]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| it["upside_down_bit"] == true,
+        components: [SupportComponent::TOP]
     }),
 ];

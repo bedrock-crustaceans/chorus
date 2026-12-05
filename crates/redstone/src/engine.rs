@@ -1,4 +1,4 @@
-use super::devices::{self, Contacts, Environment};
+use super::devices::{Contacts, Environment};
 use super::effects::{Effect, Effects, Moving, PistonMotion};
 use super::inventory::{self, Contents};
 use super::pistons;
@@ -9,6 +9,7 @@ use super::sound;
 use super::table::RedstoneBlocks;
 use super::wire;
 use crate::block::BlockId;
+use crate::block::support;
 use crate::block_edit::block_use::BlockUsed;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::level::DimensionId;
@@ -70,7 +71,6 @@ pub struct Inbox {
     pub changes: Vec<Cell>,
     pub due: Vec<Cell>,
     pub uses: Vec<BlockUsed>,
-    pub placements: Vec<(Cell, BlockId)>,
     pub contacts: Vec<(Cell, Contacts)>,
     pub containers: Vec<Cell>,
 }
@@ -325,9 +325,6 @@ impl<'a> Engine<'a> {
         for (dimension, position) in inbox.changes {
             self.block_changed(dimension, position);
         }
-        for ((dimension, position), block_id) in inbox.placements {
-            self.replace_block(dimension, position, block_id);
-        }
         for (dimension, position) in inbox.due {
             self.due(dimension, position);
         }
@@ -371,24 +368,19 @@ impl<'a> Engine<'a> {
     fn evaluate(&mut self, (dimension, position): Cell, refresh: bool) {
         let grid = Grid::new(self.level, self.registries, dimension);
         let signal = grid.signal(position);
-        let supported = devices::is_supported_on(&grid, position, signal.support);
+        let supported = grid
+            .block(position)
+            .is_none_or(|block| support::is_supported(self.registries.blocks, block, position, |cell| grid.block(cell)));
+        if !supported {
+            return;
+        }
         if signal.is_wire() {
-            if supported {
-                self.mark_wire((dimension, position), refresh);
-            } else {
-                self.effects.break_block(position);
-            }
+            self.mark_wire((dimension, position), refresh);
         } else if signal.reaction.is_some() {
-            if supported {
-                self.react(dimension, position, |reaction, cx| {
-                    reaction.input_changed(cx);
-                    true
-                });
-            } else {
-                self.effects.break_block(position);
-            }
-        } else if !supported {
-            self.effects.break_block(position);
+            self.react(dimension, position, |reaction, cx| {
+                reaction.input_changed(cx);
+                true
+            });
         } else {
             match signal.kind {
                 Kind::Piston => pistons::evaluate(&grid, position, &mut self.effects),

@@ -56,7 +56,7 @@ fn digest(registry: &BlockRegistry, table: &SignalTable) -> u64 {
                 signal.stored,
                 signal.wire_mask,
                 signal.facing,
-                signal.support,
+                crate::block::support::attached_side(registry, block).filter(|_| signal.kind != Kind::Inert),
                 signal.conducts,
                 signal.notifies,
                 signal.diode,

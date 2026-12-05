@@ -1,15 +1,11 @@
 use super::reaction::{AnalogOutput, SignalReaction, SignalReactions};
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
-use crate::block::component::collision_box_component::CollisionBoxComponent;
-use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
-use crate::block::component::signal_component::{Active, ContactArea, Orientation, Output, Placement, Role, SignalComponent, face_bit};
-use crate::block::component::solid_component::SolidComponent;
-use crate::block::component::transparent_component::TransparentComponent;
+use crate::block::component::signal_component::{Active, ContactArea, Output, Placement, Role, SignalComponent, face_bit};
+use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::registry::block_registry::BlockRegistry;
-use glam::Vec3;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
@@ -111,7 +107,6 @@ pub struct Signal {
     pub stored: u8,
     pub wire_mask: u8,
     pub facing: Option<BlockFace>,
-    pub support: Option<BlockFace>,
     pub conducts: bool,
     pub notifies: bool,
     pub diode: bool,
@@ -136,7 +131,6 @@ pub const INERT: Signal = Signal {
     stored: 0,
     wire_mask: 0,
     facing: None,
-    support: None,
     conducts: false,
     notifies: false,
     diode: false,
@@ -234,16 +228,6 @@ fn text<'a>(permutation: &'a BlockPermutation, name: &str) -> Option<&'a str> {
     }
 }
 
-fn decode_facing(permutation: &BlockPermutation, orientation: Orientation) -> Option<BlockFace> {
-    match orientation {
-        Orientation::Indexed(name, faces) => faces.get(usize::try_from(number(permutation, name)?).ok()?).copied(),
-        Orientation::Named(name, table) => {
-            let value = text(permutation, name)?;
-            table.iter().find(|(candidate, _)| *candidate == value).map(|(_, face)| *face)
-        }
-    }
-}
-
 fn decode_wire(permutation: &BlockPermutation, states: &crate::block::component::signal_component::WireStates) -> Option<WireState> {
     let mut connections = [Connection::None; 4];
     for (slot, name) in states.connections.iter().enumerate() {
@@ -257,22 +241,7 @@ fn decode_wire(permutation: &BlockPermutation, states: &crate::block::component:
 }
 
 pub fn is_conductor(registry: &BlockRegistry, block_id: BlockId) -> bool {
-    let Some(components) = registry.get_components(block_id) else {
-        return true;
-    };
-    let solid = components.get::<SolidComponent>().is_none_or(|component| component.solid);
-    let opaque = components.get::<TransparentComponent>().is_none_or(|component| !component.transparent);
-    let full_cube = match components.get::<CollisionBoxesComponent>() {
-        Some(boxes) => boxes.volumes.iter().any(|volume| volume.size.cmpge(Vec3::ONE).all()),
-        None => components
-            .get::<CollisionBoxComponent>()
-            .is_none_or(|component| component.enabled && component.size.cmpge(Vec3::ONE).all()),
-    };
-    solid && opaque && full_cube
-}
-
-fn first_face(mask: u8) -> Option<BlockFace> {
-    BlockFace::ALL.into_iter().find(|face| mask & face_bit(*face) != 0)
+    crate::block::support::is_solid_full_cube(registry, block_id)
 }
 
 fn faces_with(mask: u8, value: u8) -> [u8; 6] {
@@ -286,7 +255,7 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         return None;
     }
     let facing = match profile.orientation {
-        Some(orientation) => Some(decode_facing(permutation, orientation)?),
+        Some(orientation) => Some(orientation.facing(permutation)?),
         None => None,
     };
     let active = match profile.active {
@@ -327,7 +296,6 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         stored: if matches!(profile.output, Output::Stored) && active { weak_mask } else { 0 },
         wire_mask: profile.wire_connects.mask(facing),
         facing,
-        support: first_face(profile.support.mask(facing)),
         conducts,
         notifies: profile.notifies,
         diode: profile.diode,

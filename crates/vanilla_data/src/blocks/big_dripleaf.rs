@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -20,6 +21,7 @@ pub static BIG_DRIPLEAF: BlockDefinition = const_block! {
     identifier: block_id::BIG_DRIPLEAF,
     states: [BIG_DRIPLEAF_HEAD, BIG_DRIPLEAF_TILT, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
@@ -30,7 +32,7 @@ pub static BIG_DRIPLEAF: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        PlacementFilterComponent::new(placement::BIG_DRIPLEAF),
+        PlacementFilterComponent::new(placement::BIG_DRIPLEAF).stacking(),
     ],
     permutations: [
         const_permutation! {

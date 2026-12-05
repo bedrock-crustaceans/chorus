@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,6 +21,8 @@ pub static ACACIA_PRESSURE_PLATE: BlockDefinition = const_block! {
     states: [REDSTONE_SIGNAL],
     components: [
         signal::WOODEN_PRESSURE_PLATE,
+        attachment::FLOOR,
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },

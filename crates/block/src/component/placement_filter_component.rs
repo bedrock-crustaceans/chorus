@@ -1,4 +1,5 @@
 use crate::component::block_component::BlockComponent;
+use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +13,17 @@ pub enum PlacementFace {
 }
 
 impl PlacementFace {
+    pub const fn block_face(self) -> BlockFace {
+        match self {
+            Self::Down => BlockFace::Down,
+            Self::Up => BlockFace::Up,
+            Self::North => BlockFace::North,
+            Self::South => BlockFace::South,
+            Self::East => BlockFace::East,
+            Self::West => BlockFace::West,
+        }
+    }
+
     pub const fn normal(self) -> IVec3 {
         match self {
             Self::Down => IVec3::NEG_Y,
@@ -34,7 +46,8 @@ pub struct PlacementRule {
 pub struct PlacementFilterComponent {
     pub conditions: &'static [PlacementRule],
     pub denied: &'static [&'static str],
-    pub rechecked: bool,
+    pub stacks: bool,
+    pub sturdy: bool,
 }
 
 impl BlockComponent for PlacementFilterComponent {}
@@ -44,16 +57,27 @@ impl PlacementFilterComponent {
         Self {
             conditions,
             denied: &[],
-            rechecked: false,
+            stacks: false,
+            sturdy: false,
         }
     }
 
     pub const fn with_denied(conditions: &'static [PlacementRule], denied: &'static [&'static str]) -> Self {
-        Self { conditions, denied, rechecked: false }
+        Self {
+            conditions,
+            denied,
+            stacks: false,
+            sturdy: false,
+        }
     }
 
-    pub const fn rechecked(mut self) -> Self {
-        self.rechecked = true;
+    pub const fn stacking(mut self) -> Self {
+        self.stacks = true;
+        self
+    }
+
+    pub const fn or_sturdy(mut self) -> Self {
+        self.sturdy = true;
         self
     }
 
@@ -65,11 +89,16 @@ impl PlacementFilterComponent {
         self.conditions.iter().any(|rule| rule.allowed_faces.contains(&face) && rule.block_filter.contains(&block))
     }
 
-    pub fn supported<'a>(&self, support: impl Fn(PlacementFace) -> Option<&'a str>) -> bool {
-        self.conditions
-            .iter()
-            .flat_map(|rule| rule.allowed_faces)
-            .any(|&face| support(face).is_some_and(|block| self.allows(face, block) && !self.denies(block)))
+    pub fn faces(&self) -> impl Iterator<Item = PlacementFace> + '_ {
+        let unconditional = self.conditions.is_empty().then_some(PlacementFace::Up);
+        self.conditions.iter().flat_map(|rule| rule.allowed_faces.iter().copied()).chain(unconditional)
+    }
+
+    pub fn supported_by(&self, own: &str, face: PlacementFace, support: &str) -> bool {
+        if self.denies(support) {
+            return false;
+        }
+        self.conditions.is_empty() || (self.stacks && face == PlacementFace::Up && support == own) || self.allows(face, support)
     }
 }
 
@@ -91,17 +120,33 @@ mod tests {
     }
 
     #[test]
-    fn support_is_looked_up_through_the_allowed_faces() {
-        let filter = PlacementFilterComponent::new(ON_DIRT);
-        assert!(filter.supported(|face| (face == PlacementFace::Up).then_some("minecraft:dirt")));
-        assert!(!filter.supported(|_| Some("minecraft:stone")));
-        assert!(!filter.supported(|_| None));
+    fn a_filter_lists_its_allowed_faces_and_accepts_only_undenied_blocks() {
+        let filter = PlacementFilterComponent::with_denied(ON_DIRT, &["minecraft:dirt"]);
+        assert_eq!(filter.faces().collect::<Vec<_>>(), vec![PlacementFace::Up]);
+        assert!(!filter.supported_by("minecraft:poppy", PlacementFace::Up, "minecraft:dirt"));
+        assert!(PlacementFilterComponent::new(ON_DIRT).supported_by("minecraft:poppy", PlacementFace::Up, "minecraft:dirt"));
     }
 
     #[test]
     fn a_filter_without_conditions_allows_nothing() {
         let filter = PlacementFilterComponent::new(&[]);
         assert!(!filter.allows(PlacementFace::Up, "minecraft:dirt"));
+    }
+
+    #[test]
+    fn a_filter_with_only_denied_blocks_rests_on_anything_else_below() {
+        let filter = PlacementFilterComponent::with_denied(&[], &["minecraft:magma"]);
+        assert_eq!(filter.faces().collect::<Vec<_>>(), vec![PlacementFace::Up]);
+        assert!(filter.supported_by("minecraft:kelp", PlacementFace::Up, "minecraft:sand"));
+        assert!(!filter.supported_by("minecraft:kelp", PlacementFace::Up, "minecraft:magma"));
+    }
+
+    #[test]
+    fn a_stacking_filter_rests_on_its_own_block() {
+        let filter = PlacementFilterComponent::new(ON_DIRT).stacking();
+        assert!(filter.supported_by("minecraft:cactus", PlacementFace::Up, "minecraft:cactus"));
+        assert!(filter.supported_by("minecraft:cactus", PlacementFace::Up, "minecraft:dirt"));
+        assert!(!PlacementFilterComponent::new(ON_DIRT).supported_by("minecraft:cactus", PlacementFace::Up, "minecraft:cactus"));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static GOLDEN_DANDELION: BlockDefinition = const_block! {
     identifier: block_id::GOLDEN_DANDELION,
     states: [],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 229, g: 229, b: 51, a: 255 },

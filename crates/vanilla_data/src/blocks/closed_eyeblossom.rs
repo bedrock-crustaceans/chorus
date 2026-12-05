@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static CLOSED_EYEBLOSSOM: BlockDefinition = const_block! {
     identifier: block_id::CLOSED_EYEBLOSSOM,
     states: [],
     components: [
+        neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 76, g: 82, b: 42, a: 255 },

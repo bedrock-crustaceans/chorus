@@ -1,4 +1,6 @@
+use crate::attachment;
 use crate::block_id;
+use crate::neighbor;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -18,6 +20,8 @@ pub static LEVER: BlockDefinition = const_block! {
     states: [LEVER_DIRECTION, OPEN_BIT],
     components: [
         signal::LEVER,
+        attachment::LEVER,
+        neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
