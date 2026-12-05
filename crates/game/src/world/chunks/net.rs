@@ -21,6 +21,7 @@ use bedrock::protocol::v662::types::BlockPos;
 use bedrock::protocol::v662::types::ChunkPos;
 use bedrock::protocol::v662::types::SubChunkPosOffset;
 use bedrock::protocol::v712::packets::ChangeDimensionPacket;
+use bedrock::protocol::v712::packets::{ServerBoundLoadingScreenPacket, ServerBoundLoadingScreenPacketType};
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v1001::packets::SubChunkRequestPacket;
 use bedrock::protocol::v2168::types::SubChunkPos;
@@ -136,10 +137,31 @@ pub fn build_payload(chunk: Arc<Chunk>) -> SharedPayload {
     Arc::new(VanillaChunkPayload::new(chunk))
 }
 
+const LOADING_SCREEN_TIMEOUT_TICKS: i64 = 200;
+
 #[derive(Component, Default)]
 pub struct ClientWorldState {
     network_dimension: i32,
     loading_screens: i32,
+    open_loading_screen: Option<(i32, i64)>,
+}
+
+impl ClientWorldState {
+    pub fn is_loading(&self, tick: i64) -> bool {
+        self.open_loading_screen.is_some_and(|(_, opened)| tick - opened < LOADING_SCREEN_TIMEOUT_TICKS)
+    }
+}
+
+pub fn handle_loading_screens(mut reader: MessageReader<PacketReceived<ServerBoundLoadingScreenPacket>>, mut states: Query<&mut ClientWorldState>) {
+    for message in reader.read() {
+        if !matches!(message.packet.packet_type, ServerBoundLoadingScreenPacketType::EndLoadingScreen) {
+            continue;
+        }
+        let Ok(mut state) = states.get_mut(message.entity) else { continue };
+        if state.open_loading_screen.is_some_and(|(id, _)| message.packet.loading_screen_id.is_none_or(|ended| ended >= id)) {
+            state.open_loading_screen = None;
+        }
+    }
 }
 
 #[derive(Component, Default)]
@@ -180,8 +202,9 @@ fn detour_dimension(network_id: i32) -> i32 {
     (network_id + 1) % 3
 }
 
-fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldState, network_id: i32) {
+fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldState, network_id: i32, tick: i64) {
     state.loading_screens += 1;
+    state.open_loading_screen = Some((state.loading_screens, tick));
     session.send(BedrockProtocol::ChangeDimensionPacket(
         ChangeDimensionPacket {
             dimension_id: network_id,
@@ -193,7 +216,12 @@ fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWo
     ));
 }
 
-pub fn send_dimension_switches(mut reader: MessageReader<DimensionSwitched>, mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState)>) {
+pub fn send_dimension_switches(
+    server: Res<ServerState>,
+    mut reader: MessageReader<DimensionSwitched>,
+    mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState)>,
+) {
+    let tick = server.tick();
     for message in reader.read() {
         let Ok((mut session, transform, movement, actor, mut state)) = players.get_mut(message.entity) else {
             continue;
@@ -201,10 +229,10 @@ pub fn send_dimension_switches(mut reader: MessageReader<DimensionSwitched>, mut
         let eye_height = movement.map_or(PLAYER_EYE_HEIGHT, |movement| movement.state.dimensions.eye_height);
         let feet = transform.position - Vec3::Y * eye_height;
         if state.network_dimension == message.network_id {
-            send_change_dimension(&mut session, feet, &mut state, detour_dimension(message.network_id));
+            send_change_dimension(&mut session, feet, &mut state, detour_dimension(message.network_id), tick);
         }
         state.network_dimension = message.network_id;
-        send_change_dimension(&mut session, feet, &mut state, message.network_id);
+        send_change_dimension(&mut session, feet, &mut state, message.network_id, tick);
 
         let origin = || NetworkBlockPosition { x: 0, y: 0, z: 0 };
         session.send(BedrockProtocol::PlayerActionPacket(

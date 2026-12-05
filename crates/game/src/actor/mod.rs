@@ -73,7 +73,12 @@ impl Plugin for ActorPlugin {
             .add_message::<orb::ExperienceCollected>()
             .add_systems(
                 Dimensions,
-                (viewers::update_viewers, player::track_joined_players, kind::sync_summon_enum)
+                (
+                    viewers::forget_actors_after_dimension_switch,
+                    viewers::update_viewers,
+                    player::track_joined_players,
+                    kind::sync_summon_enum,
+                )
                     .chain()
                     .in_set(DimensionStage::Replicate)
                     .before(ReplicateStage::Despawn),

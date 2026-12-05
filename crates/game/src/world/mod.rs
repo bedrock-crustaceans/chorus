@@ -3,6 +3,7 @@ use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage};
 use crate::{Priority, Scheduler};
 use bedrock::protocol::v662::packets::ClientCacheStatusPacket;
+use bedrock::protocol::v712::packets::ServerBoundLoadingScreenPacket;
 use bedrock::protocol::v1001::packets::ClientCacheBlobStatusPacket;
 use bedrock::protocol::v1001::packets::SubChunkRequestPacket;
 use bevy_app::{App, Plugin};
@@ -34,12 +35,14 @@ impl Plugin for WorldPlugin {
             .add_message::<workbench::OpenWorkbenchRequest>()
             .add_message::<bed::SleepRequest>()
             .route_packet::<ClientCacheStatusPacket>()
+            .route_packet::<ServerBoundLoadingScreenPacket>()
             .route_packet::<ClientCacheBlobStatusPacket>()
             .route_packet::<SubChunkRequestPacket<BedrockProtocol>>()
             .insert_resource(chunks::ChunkPipeline::new(chunks::net::build_payload))
             .add_observer(chunks::net::track_world_state)
             .add_systems(Receive, chunks::blob_cache::handle_cache_status.in_set(ReceiveStage::Connect))
             .add_systems(Receive, chunks::blob_cache::handle_blob_status.in_set(ReceiveStage::Decode))
+            .add_systems(Receive, chunks::net::handle_loading_screens.in_set(ReceiveStage::Decode))
             .add_systems(
                 Dimensions,
                 (chunks::net::send_dimension_switches, chunks::net::send_view_updates).chain().in_set(chunks::ChunkStage::Notify),

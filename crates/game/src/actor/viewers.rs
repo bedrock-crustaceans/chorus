@@ -5,8 +5,11 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, With, Without};
+use crate::server::ServerState;
+use crate::world::chunks::DimensionSwitched;
+use crate::world::chunks::net::ClientWorldState;
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, With, Without};
 use std::collections::HashSet;
 
 #[derive(Component, Default, Debug)]
@@ -61,9 +64,21 @@ struct Watcher {
     sees_hidden: bool,
 }
 
+pub fn forget_actors_after_dimension_switch(mut switched: MessageReader<DimensionSwitched>, mut actors: Query<&mut Viewers>) {
+    for message in switched.read() {
+        for mut viewers in &mut actors {
+            if viewers.0.contains(&message.entity) {
+                viewers.0.remove(&message.entity);
+            }
+        }
+    }
+}
+
 pub fn update_viewers(
     mut actors: Query<(Entity, &Transform, &DimensionId, &ActorId, &mut Viewers), Without<Despawn>>,
     sessions: Query<&Session>,
+    server: Res<ServerState>,
+    loading: Query<&ClientWorldState>,
     views: Query<(Entity, &ChunkView, &Gamemode)>,
     mut shown: MessageWriter<ActorShown>,
     mut hidden: MessageWriter<ActorHidden>,
@@ -72,6 +87,7 @@ pub fn update_viewers(
     let watchers: Vec<Watcher> = views
         .iter()
         .filter(|(entity, ..)| sessions.get(*entity).is_ok_and(|session| session.get_state() == SessionState::Play))
+        .filter(|(entity, ..)| !loading.get(*entity).is_ok_and(|state| state.is_loading(server.tick())))
         .filter_map(|(entity, view, gamemode)| {
             Some(Watcher {
                 entity,
@@ -126,5 +142,24 @@ pub fn despawn_actors(despawning: Query<(Entity, &ActorId, Option<&Viewers>), Wi
             });
         }
         commands.entity(entity).despawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_app::App;
+    use bevy_ecs::system::RunSystemOnce;
+
+    #[test]
+    fn a_player_who_switches_dimension_sees_every_actor_again() {
+        let mut app = App::new();
+        app.add_message::<DimensionSwitched>();
+        let player = app.world_mut().spawn_empty().id();
+        let other = app.world_mut().spawn_empty().id();
+        let actor = app.world_mut().spawn(Viewers(HashSet::from([player, other]))).id();
+        app.world_mut().write_message(DimensionSwitched { entity: player, network_id: 0 });
+        app.world_mut().run_system_once(forget_actors_after_dimension_switch).unwrap();
+        assert_eq!(app.world().get::<Viewers>(actor).unwrap().0, HashSet::from([other]));
     }
 }
