@@ -15,6 +15,7 @@ use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::inventory::{InventoryChanged, PlayerInventory};
 use crate::item::durability::{Wear, wear};
+use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, Level};
 use crate::level::{LevelEventRequest, LevelSoundRequest};
@@ -498,11 +499,31 @@ fn wear_thrown(item: &mut ItemStack, items: &ItemRegistry, amount: i32, rng: &mu
 
 fn find_ammunition(inventory: &PlayerInventory, id: i16) -> Option<ItemStack> {
     inventory
-        .main()
+        .offhand()
         .slots()
         .iter()
+        .chain(inventory.main().slots())
         .find(|stack| stack.id == id && stack.count > 0)
         .map(|stack| ItemStack { count: 1, ..stack.clone() })
+}
+
+const PLAIN_ARROW_META: u32 = 0;
+
+fn infinity_spares(held: &ItemStack, ammunition: &ItemStack) -> bool {
+    held.enchantment_level(enchantment::INFINITY) > 0 && ammunition.meta == PLAIN_ARROW_META
+}
+
+fn take_launcher_ammunition(inventory: &mut PlayerInventory, id: i16) -> Option<ItemStack> {
+    let offhand = inventory.offhand_mut();
+    if let Some(stack) = offhand.get(0).filter(|stack| stack.id == id && stack.count > 0).cloned() {
+        let remaining = ItemStack {
+            count: stack.count - 1,
+            ..stack.clone()
+        };
+        offhand.set(0, if remaining.count == 0 { ItemStack::air() } else { remaining });
+        return Some(ItemStack { count: 1, ..stack });
+    }
+    take_ammunition(inventory, id, 0)
 }
 
 #[derive(SystemParam)]
@@ -616,9 +637,16 @@ pub fn launch_projectiles(
         }
         let consumes = *gamemode != Gamemode::Creative;
         let ammunition = launcher.ammunition.as_deref().map(|identifier| items.get(identifier));
+        let mut spared = false;
         let item = match ammunition {
             Some(None) => continue,
-            Some(Some(id)) if consumes => take_ammunition(&mut inventory, id, message.slot as usize),
+            Some(Some(id)) if consumes => match find_ammunition(&inventory, id) {
+                Some(found) if infinity_spares(inventory.held_item(), &found) => {
+                    spared = true;
+                    Some(found)
+                }
+                _ => take_launcher_ammunition(&mut inventory, id),
+            },
             Some(Some(id)) => find_ammunition(&inventory, id).or(Some(ItemStack { id, count: 1, ..ItemStack::default() })),
             None if consumes => take_ammunition(&mut inventory, message.item, message.slot as usize),
             None => Some(ItemStack {
@@ -636,7 +664,7 @@ pub fn launch_projectiles(
         if consumes && launcher.durability > 0 {
             wear_thrown(&mut item, &items, launcher.durability, &mut launching.rng);
         }
-        if consumes {
+        if consumes && !spared {
             changed.write(InventoryChanged { entity: message.entity });
         }
         cooldowns.start(&category, launcher.cooldown, now);
@@ -650,7 +678,7 @@ pub fn launch_projectiles(
         if launching.projectiles.definitions.get(&launcher.projectile).is_some_and(|definition| definition.retrieval.is_some()) {
             launching.commands.entity(projectile).insert(Retrievable {
                 player_owned: true,
-                creative: !consumes,
+                creative: !consumes || spared,
                 slot: favored,
                 ..Retrievable::default()
             });
@@ -922,6 +950,25 @@ impl Plugin for ProjectilePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infinity_spares_plain_arrows_but_not_tipped_ones() {
+        let mut bow = ItemStack {
+            id: 1,
+            count: 1,
+            ..ItemStack::default()
+        };
+        let arrow = ItemStack {
+            id: 2,
+            count: 1,
+            ..ItemStack::default()
+        };
+        let tipped = ItemStack { meta: 6, ..arrow.clone() };
+        assert!(!infinity_spares(&bow, &arrow));
+        bow.edit_data(|data| data.enchant(enchantment::INFINITY, 1));
+        assert!(infinity_spares(&bow, &arrow));
+        assert!(!infinity_spares(&bow, &tipped));
+    }
 
     fn arrow() -> ProjectileDefinition {
         ProjectileDefinition {

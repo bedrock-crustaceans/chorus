@@ -12,6 +12,7 @@ pub mod enchantment {
     pub const EFFICIENCY: u16 = 15;
     pub const SILK_TOUCH: u16 = 16;
     pub const UNBREAKING: u16 = 17;
+    pub const INFINITY: u16 = 22;
     pub const LUCK_OF_THE_SEA: u16 = 23;
     pub const LURE: u16 = 24;
     pub const IMPALING: u16 = 29;

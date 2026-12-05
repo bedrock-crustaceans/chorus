@@ -232,6 +232,8 @@ pub struct ActiveEffect {
 }
 
 impl ActiveEffect {
+    pub const INFINITE: i32 = -1;
+
     pub fn new(amplifier: u8, remaining: i32) -> Self {
         Self {
             amplifier,
@@ -243,6 +245,22 @@ impl ActiveEffect {
 
     pub fn level(&self) -> u32 {
         u32::from(self.amplifier) + 1
+    }
+
+    pub fn is_infinite(&self) -> bool {
+        self.remaining < 0
+    }
+
+    fn lasting(&self) -> i32 {
+        if self.is_infinite() { i32::MAX } else { self.remaining }
+    }
+
+    fn tick_down(&mut self) -> bool {
+        if self.is_infinite() {
+            return false;
+        }
+        self.remaining -= 1;
+        self.remaining <= 0
     }
 }
 
@@ -306,6 +324,13 @@ pub struct Effects {
     instants: Vec<InstantEffect>,
     movement_dirty: bool,
     health_dirty: bool,
+    absorption_change: Option<AbsorptionChange>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AbsorptionChange {
+    Set(f32),
+    Add(f32),
 }
 
 impl Effects {
@@ -362,11 +387,20 @@ impl Effects {
             self.apply_instant(kind, effect.amplifier, 1.0, None);
             return;
         }
-        if effect.remaining <= 0 {
+        if effect.remaining == 0 {
             self.remove(kind);
             return;
         }
         let change = if self.active.insert(kind, effect).is_some() { EffectChange::Updated } else { EffectChange::Added };
+        if kind == EffectKind::Absorption {
+            let amount = effect.level() as f32 * ABSORPTION_PER_LEVEL;
+            self.absorption_change = Some(match (change, self.absorption_change) {
+                (EffectChange::Updated, Some(AbsorptionChange::Set(current))) => AbsorptionChange::Set(current + amount),
+                (EffectChange::Updated, Some(AbsorptionChange::Add(pending))) => AbsorptionChange::Add(pending + amount),
+                (EffectChange::Updated, None) => AbsorptionChange::Add(amount),
+                _ => AbsorptionChange::Set(amount),
+            });
+        }
         self.changes.push((kind, change));
         self.movement_dirty |= kind.touches_movement();
         self.health_dirty |= kind.touches_health();
@@ -385,19 +419,19 @@ impl Effects {
         };
         match effect.amplifier.cmp(&current.amplifier) {
             Ordering::Greater => {
-                if effect.remaining < current.remaining {
+                if effect.lasting() < current.lasting() {
                     self.hide(kind, current);
                 }
                 self.set(kind, effect);
                 true
             }
-            Ordering::Equal if effect.remaining > current.remaining => {
+            Ordering::Equal if effect.lasting() > current.lasting() => {
                 self.set(kind, effect);
                 true
             }
             Ordering::Equal => false,
             Ordering::Less => {
-                if effect.remaining >= current.remaining {
+                if effect.lasting() >= current.lasting() {
                     self.hide(kind, effect);
                 }
                 false
@@ -408,7 +442,8 @@ impl Effects {
     fn hide(&mut self, kind: EffectKind, effect: ActiveEffect) {
         let hidden = self.hidden.entry(kind).or_default();
         match hidden.iter_mut().find(|other| other.amplifier == effect.amplifier) {
-            Some(other) => other.remaining = other.remaining.max(effect.remaining),
+            Some(other) if effect.lasting() > other.lasting() => other.remaining = effect.remaining,
+            Some(_) => {}
             None => hidden.push(effect),
         }
     }
@@ -417,6 +452,9 @@ impl Effects {
         self.hidden.remove(&kind);
         if self.active.remove(&kind).is_none() {
             return false;
+        }
+        if kind == EffectKind::Absorption {
+            self.absorption_change = Some(AbsorptionChange::Set(0.0));
         }
         self.changes.push((kind, EffectChange::Removed));
         self.movement_dirty |= kind.touches_movement();
@@ -458,22 +496,21 @@ impl Effects {
 
     pub fn advance(&mut self) {
         for hidden in self.hidden.values_mut() {
-            for effect in hidden.iter_mut() {
-                effect.remaining -= 1;
-            }
-            hidden.retain(|effect| effect.remaining > 0);
+            hidden.retain_mut(|effect| !effect.tick_down());
         }
         self.hidden.retain(|_, hidden| !hidden.is_empty());
         let mut expired = Vec::new();
         for (kind, effect) in &mut self.active {
-            effect.remaining -= 1;
-            if effect.remaining <= 0 {
+            if effect.tick_down() {
                 expired.push(*kind);
             }
         }
         for kind in expired {
             match self.hidden.get_mut(&kind).filter(|hidden| !hidden.is_empty()).map(|hidden| hidden.remove(0)) {
-                Some(resumed) => self.set(kind, resumed),
+                Some(resumed) => {
+                    self.active.remove(&kind);
+                    self.set(kind, resumed);
+                }
                 None => {
                     self.remove(kind);
                 }
@@ -555,6 +592,10 @@ impl Effects {
         std::mem::take(&mut self.movement_dirty)
     }
 
+    pub fn take_absorption_change(&mut self) -> Option<AbsorptionChange> {
+        self.absorption_change.take()
+    }
+
     pub fn take_health_dirty(&mut self) -> bool {
         std::mem::take(&mut self.health_dirty)
     }
@@ -593,7 +634,14 @@ pub fn apply_health_effects(mut targets: Query<(Entity, &mut Effects, &mut Healt
     for (entity, mut effects, mut health) in &mut targets {
         if effects.take_health_dirty() {
             health.set_max_bonus(effects.max_health_bonus());
-            health.set_absorption(effects.absorption());
+            match effects.take_absorption_change() {
+                Some(AbsorptionChange::Set(amount)) => health.set_absorption(amount),
+                Some(AbsorptionChange::Add(amount)) => {
+                    let total = health.absorption() + amount;
+                    health.set_absorption(total);
+                }
+                None => {}
+            }
             changed.write(HealthChanged { entity });
         }
     }
@@ -764,6 +812,18 @@ mod tests {
                 due
             })
             .sum()
+    }
+
+    #[test]
+    fn an_infinite_effect_lasts_until_removed_and_outlasts_any_duration() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Speed, ActiveEffect::new(2, ActiveEffect::INFINITE));
+        for _ in 0..1000 {
+            effects.advance();
+        }
+        assert_eq!(effects.get(EffectKind::Speed).map(|effect| effect.amplifier), Some(2));
+        assert!(!effects.apply(EffectKind::Speed, ActiveEffect::new(2, 1_000_000)));
+        assert!(effects.remove(EffectKind::Speed));
     }
 
     #[test]
@@ -1000,6 +1060,17 @@ mod tests {
         effects.remove(EffectKind::Absorption);
         assert!(effects.take_health_dirty());
         assert_eq!(effects.absorption(), 0.0);
+    }
+
+    #[test]
+    fn reapplying_absorption_while_active_adds_to_it() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Absorption, ActiveEffect::new(0, 100));
+        assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Set(4.0)));
+        assert!(effects.apply(EffectKind::Absorption, ActiveEffect::new(0, 2400)));
+        assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Add(4.0)));
+        effects.remove(EffectKind::Absorption);
+        assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Set(0.0)));
     }
 
     #[test]
