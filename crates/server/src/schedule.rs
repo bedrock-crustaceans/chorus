@@ -47,9 +47,9 @@ pub enum BlockStage {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PlayerStage {
     Request,
+    Move,
     Edit,
     Act,
-    Move,
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,7 +87,7 @@ pub fn configure_phases(app: &mut App) {
             (ReplicateStage::Despawn, ReplicateStage::Spawn, ReplicateStage::Update).chain().in_set(DimensionStage::Replicate),
         )
         .configure_sets(Blocks, (BlockStage::Load, BlockStage::Spawn, BlockStage::Tick, BlockStage::Entities, BlockStage::Flag).chain())
-        .configure_sets(Players, (PlayerStage::Request, PlayerStage::Edit, PlayerStage::Act, PlayerStage::Move).chain())
+        .configure_sets(Players, (PlayerStage::Request, PlayerStage::Move, PlayerStage::Edit, PlayerStage::Act).chain())
         .configure_sets(Actors, (ActorStage::Tick, ActorStage::Sync, ActorStage::Remove).chain())
         .configure_sets(Actors, (SyncStage::Movement, SyncStage::State, SyncStage::Motion).chain().in_set(ActorStage::Sync).in_set(SyncSystems))
         .configure_sets(Finish, (FinishStage::Cleanup, FinishStage::Send, FinishStage::End).chain());

@@ -407,6 +407,10 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 refuse(rejected, level, RejectReason::Occupied);
                 return;
             }
+            if edit.target != position && level.get_block(edit.dimension, edit.target.into(), 0).is_none_or(|target| target == air_id) {
+                refuse(rejected, level, RejectReason::Unsupported);
+                return;
+            }
             if !level.set_block(edit.dimension, position.into(), 0, edit.block_id, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
@@ -471,12 +475,27 @@ type Obstacle = (
 
 type Obstacles<'w, 's> = Query<'w, 's, Obstacle, Or<(With<Player>, With<BlocksBuilding>)>>;
 
+#[derive(Default)]
+struct QueuedBlocks(HashMap<(DimensionId, IVec3), BlockId>);
+
+impl QueuedBlocks {
+    fn block(&self, level: &Level, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
+        self.0.get(&(dimension, position)).copied().or_else(|| level.get_block(dimension, position.into(), 0))
+    }
+
+    fn queue(&mut self, commands: &mut Commands, edit: BlockEdit, block_id: BlockId) {
+        self.0.insert((edit.dimension, edit.position), block_id);
+        commands.queue(edit_command(edit));
+    }
+}
+
 #[derive(SystemParam)]
 pub struct BlockActionParams<'w, 's> {
     action_reader: MessageReader<'w, 's, BlockActionRequest>,
     query: Query<'w, 's, Builder>,
     obstacles: Obstacles<'w, 's>,
     reserved: Local<'s, HashMap<(Entity, u8), u16>>,
+    queued: Local<'s, QueuedBlocks>,
     level: Res<'w, Level>,
     registry: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
@@ -496,6 +515,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut query,
         obstacles,
         mut reserved,
+        mut queued,
         level,
         registry,
         items,
@@ -509,6 +529,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut uses,
     } = params;
     reserved.clear();
+    queued.0.clear();
     for action in action_reader.read() {
         let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects)) = query.get_mut(action.entity) else {
             continue;
@@ -533,7 +554,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
             continue;
         }
         if matches!(action.action, BlockAction::Place) && gamemode.allows_interaction() {
-            let clicked = level.get_block(dimension, action.position.into(), 0);
+            let clicked = queued.block(&level, dimension, action.position);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
             if !places_instead && clicked.is_some_and(|block| is_workbench(&registry, block)) {
                 debug!("block Place routed to workbench: player={:?} target={} face={}", action.entity, action.position, action.face);
@@ -580,8 +601,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 continue;
             }
         }
-        let target = level
-            .get_block(dimension, action.position.into(), 0)
+        let target = queued
+            .block(&level, dimension, action.position)
             .and_then(|block| registry.get_permutation(block))
             .map(|permutation| permutation.get_identifier());
         if !gamemode.allows_editing() && !adventure_permits(*gamemode, &action.action, inventory.held_item(), target) {
@@ -619,6 +640,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         &items,
                         &obstacles,
                         &mut reserved,
+                        &mut queued,
                         &mut commands,
                         &mut rejected,
                     );
@@ -634,6 +656,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         &level,
                         &registry,
                         &mut event_writer,
+                        &mut queued,
                         &mut commands,
                         &mut rejected,
                         items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
@@ -645,8 +668,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
     }
 }
 
-pub(crate) fn placement_position(level: &Level, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
-    let replaces_clicked = level.get_block(dimension, clicked.into(), 0).is_some_and(|block| is_replaceable(registry, block));
+fn placement_position(level: &Level, queued: &QueuedBlocks, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
+    let replaces_clicked = queued.block(level, dimension, clicked).is_some_and(|block| is_replaceable(registry, block));
     if replaces_clicked { clicked } else { clicked + face.get_unit_vec().as_ivec3() }
 }
 
@@ -663,6 +686,7 @@ fn place_block(
     items: &ItemRegistry,
     obstacles: &Obstacles,
     reserved: &mut HashMap<(Entity, u8), u16>,
+    queued: &mut QueuedBlocks,
     commands: &mut Commands,
     rejected: &mut MessageWriter<BlockEditRejected>,
 ) {
@@ -670,7 +694,7 @@ fn place_block(
         reject(rejected, player_entity, action.position, action.position, BlockActionKind::Place, RejectReason::Stale);
         return;
     };
-    let position = placement_position(level, registry, dimension, action.position, face);
+    let position = placement_position(level, queued, registry, dimension, action.position, face);
     let trace = EditTrace {
         level,
         registry,
@@ -703,11 +727,11 @@ fn place_block(
     }
 
     let air_id = registry.air();
-    if level.get_block(dimension, action.position.into(), 0).is_none_or(|clicked| clicked == air_id) {
+    if queued.block(level, dimension, action.position).is_none_or(|clicked| clicked == air_id) {
         trace.reject(rejected, RejectReason::Unsupported);
         return;
     }
-    let current = level.get_block(dimension, position.into(), 0);
+    let current = queued.block(level, dimension, position);
     if current == Some(block_id) {
         debug!("block Place ignored: player={:?} cell={} already holds the block", player_entity, position);
         return;
@@ -745,7 +769,7 @@ fn place_block(
         *reservation += 1;
         edit = edit.consuming(slot);
     }
-    commands.queue(edit_command(edit));
+    queued.queue(commands, edit, block_id);
 }
 
 fn obstructing_entity(registry: &BlockRegistry, block_id: BlockId, air: Option<BlockId>, dimension: DimensionId, position: IVec3, obstacles: &Obstacles) -> Option<Entity> {
@@ -862,6 +886,7 @@ fn break_block(
     level: &Level,
     registry: &BlockRegistry,
     event_writer: &mut MessageWriter<BlockEffectRequest>,
+    queued: &mut QueuedBlocks,
     commands: &mut Commands,
     rejected: &mut MessageWriter<BlockEditRejected>,
     held: Option<&str>,
@@ -893,7 +918,7 @@ fn break_block(
         return;
     }
 
-    let Some(block_id) = level.get_block(dimension, position.into(), 0) else {
+    let Some(block_id) = queued.block(level, dimension, position) else {
         trace.reject(rejected, RejectReason::Stale);
         return;
     };
@@ -919,7 +944,7 @@ fn break_block(
         held.unwrap_or("none"),
     );
 
-    commands.queue(edit_command(BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face)));
+    queued.queue(commands, BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face), air_id);
 }
 
 pub fn consume_held_item(inventory: &mut PlayerInventory) {
@@ -1293,6 +1318,39 @@ pub(crate) mod tests {
         submit(&mut setup, BlockActionKind::Place, position, stone);
         assert_eq!(block_at(&setup, position), Some(setup.stone));
         assert!(rejections(&mut setup).is_empty());
+    }
+
+    #[test]
+    fn a_placement_against_a_block_that_never_landed_is_rejected_when_applied() {
+        let mut setup = setup();
+        let stone = setup.stone;
+        let support = IVec3::new(8, 4, 8);
+        let above = IVec3::new(8, 5, 8);
+        let place_above = |setup: &mut Setup| {
+            let edit = BlockEdit::new(setup.entity, BlockActionKind::Place, DimensionId(0), above, stone, 1).targeting(support);
+            setup.world.commands().queue(edit_command(edit));
+            setup.world.flush();
+        };
+        place_above(&mut setup);
+        assert_eq!(rejections(&mut setup), vec![RejectReason::Unsupported]);
+        assert_eq!(block_at(&setup, above), Some(setup.air));
+
+        submit(&mut setup, BlockActionKind::Place, support, stone);
+        place_above(&mut setup);
+        assert!(rejections(&mut setup).is_empty());
+        assert_eq!(block_at(&setup, above), Some(stone));
+    }
+
+    #[test]
+    fn queued_edits_are_seen_before_they_reach_the_level() {
+        let setup = setup();
+        let level = setup.world.resource::<Level>();
+        let mut queued = QueuedBlocks::default();
+        let position = IVec3::new(8, 4, 8);
+        assert_eq!(queued.block(level, DimensionId(0), position), Some(setup.air));
+        queued.0.insert((DimensionId(0), position), setup.stone);
+        assert_eq!(queued.block(level, DimensionId(0), position), Some(setup.stone));
+        assert_eq!(queued.block(level, DimensionId(0), IVec3::new(8, 3, 8)), Some(setup.stone));
     }
 
     #[test]
