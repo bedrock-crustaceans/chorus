@@ -33,6 +33,8 @@ const MAX_ANIMATION_BYTES: usize = 64000;
 const MAX_PERSONA_PIECES: usize = 29;
 const DEFAULT_SKIN_GAME_VERSION: &str = "1.21.0";
 const DEFAULT_SKIN_ADDRESS: &str = "127.0.0.1";
+const EMPTY_GEOMETRY: &str = "null";
+const DEFAULT_RESOURCE_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#;
 
 #[derive(Message, Clone, Copy, Debug)]
 pub struct PlayerSkinChanged {
@@ -48,13 +50,16 @@ pub fn skin_is_valid(skin: &SerializedSkin<BedrockProtocol>) -> bool {
         && animation_bytes <= MAX_ANIMATION_BYTES
         && skin.persona_pieces.len() <= MAX_PERSONA_PIECES
         && skin.piece_tint_colors.len() <= skin.persona_pieces.len()
-        && skin.trusted_skin_flag == "true"
 }
 
 pub fn default_skin() -> SerializedSkin<BedrockProtocol> {
-    let mut claims = ClientData::offline(DEFAULT_SKIN_GAME_VERSION, DEFAULT_SKIN_ADDRESS, "");
-    claims.trusted_skin = true;
-    PlayerAppearance::parse_skin(&claims)
+    let mut skin = PlayerAppearance::parse_skin(&ClientData::offline(DEFAULT_SKIN_GAME_VERSION, DEFAULT_SKIN_ADDRESS, ""));
+    skin.trusted_skin_flag = true.to_string();
+    skin
+}
+
+pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
+    skin.is_premium_skin || skin.is_persona_skin
 }
 
 pub fn handle_skin_changes(
@@ -95,6 +100,14 @@ fn bytes(base64: &String) -> Vec<u8> {
 
 fn decoded_text(base64: &String) -> String {
     String::from_utf8(bytes(base64)).unwrap_or_default()
+}
+
+fn json_or(text: String, fallback: &str) -> String {
+    if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
+        text
+    } else {
+        fallback.to_owned()
+    }
 }
 
 fn animation(frame: &SkinAnimation) -> SerializedSkinAnimationFrame<BedrockProtocol> {
@@ -182,8 +195,14 @@ fn tint_colours(tint: &PersonaPieceTintColour) -> PieceTintColorsEntry {
 
 impl PlayerAppearance {
     pub fn from_client_data(claims: &ClientData) -> Self {
-        let parsed = Self::parse_skin(claims);
-        let skin = if skin_is_valid(&parsed) { parsed } else { default_skin() };
+        let mut parsed = Self::parse_skin(claims);
+        parsed.trusted_skin_flag = is_trusted(&parsed).to_string();
+        let skin = if skin_is_valid(&parsed) {
+            parsed
+        } else {
+            tracing::debug!(skin = %parsed.skin_id, premium = parsed.is_premium_skin, persona = parsed.is_persona_skin, bytes = parsed.skin_image_bytes.len(), "invalid skin replaced with the default");
+            default_skin()
+        };
         Self {
             uuid: Uuid::new_v4(),
             skin,
@@ -198,7 +217,7 @@ impl PlayerAppearance {
         SerializedSkin {
             full_id: format!("{skin_id}{cape_id}"),
             skin_id,
-            skin_resource_patch: decoded_text(&claims.skin_resource_patch),
+            skin_resource_patch: json_or(decoded_text(&claims.skin_resource_patch), DEFAULT_RESOURCE_PATCH),
             skin_image_width: claims.skin_image_width as u32,
             skin_image_height: claims.skin_image_height as u32,
             skin_image_bytes: bytes(&claims.skin_data),
@@ -206,7 +225,7 @@ impl PlayerAppearance {
             cape_image_width: claims.cape_image_width as u32,
             cape_image_height: claims.cape_image_height as u32,
             cape_image_bytes: bytes(&claims.cape_data),
-            geometry_data: decoded_text(&claims.skin_geometry),
+            geometry_data: json_or(decoded_text(&claims.skin_geometry), EMPTY_GEOMETRY),
             geometry_data_engine_version: decoded_text(&claims.skin_geometry_version),
             animation_data: decoded_text(&claims.skin_animation_data),
             cape_id,
@@ -260,11 +279,10 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_and_oversized_persona_skins_are_invalid() {
+    fn untrusted_skins_are_valid_and_oversized_persona_skins_are_not() {
         let mut skin = steve();
         skin.trusted_skin_flag = "false".into();
-        assert!(!skin_is_valid(&skin));
-        skin.trusted_skin_flag = "true".into();
+        assert!(skin_is_valid(&skin));
         skin.persona_pieces = (0..30).map(|_| persona_piece(&PersonaPiece::default())).collect();
         assert!(!skin_is_valid(&skin));
         skin.persona_pieces.truncate(1);
@@ -290,12 +308,28 @@ mod tests {
     }
 
     #[test]
-    fn the_trusted_flag_is_the_one_the_client_sent() {
+    fn the_server_decides_trust_from_the_skin_kind_not_the_client_claim() {
         let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
         claims.trusted_skin = false;
-        assert_eq!(PlayerAppearance::parse_skin(&claims).trusted_skin_flag, "false");
+        claims.persona_skin = true;
+        assert!(is_trusted(&PlayerAppearance::parse_skin(&claims)));
+        claims.persona_skin = false;
+        claims.premium_skin = true;
+        assert!(is_trusted(&PlayerAppearance::parse_skin(&claims)));
+        claims.premium_skin = false;
         claims.trusted_skin = true;
-        assert_eq!(PlayerAppearance::parse_skin(&claims).trusted_skin_flag, "true");
+        assert!(!is_trusted(&PlayerAppearance::parse_skin(&claims)));
+    }
+
+    #[test]
+    fn json_fields_that_are_empty_or_malformed_go_out_as_valid_json() {
+        let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
+        claims.skin_geometry = String::new();
+        claims.skin_resource_patch = BASE64_STANDARD.encode("{not json");
+        let skin = PlayerAppearance::parse_skin(&claims);
+        assert_eq!(skin.geometry_data, EMPTY_GEOMETRY);
+        assert_eq!(skin.skin_resource_patch, DEFAULT_RESOURCE_PATCH);
+        assert!(serde_json::from_str::<serde_json::Value>(&default_skin().geometry_data).is_ok());
     }
 
     #[test]
