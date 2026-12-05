@@ -3,6 +3,7 @@ use crate::command::report::{Report, Value, duration_text};
 use crate::command::style::CommandStyle;
 use crate::core::utils::process::process_stats;
 use crate::format::{Tone, decimal, megabytes_parts, percent, thousands, usage_tone};
+use crate::level::DimensionId;
 use crate::level::generator::dimension::GenerationStats;
 use crate::level::level::Level;
 use crate::schedule::{Receive, ReceiveStage, TickTimes};
@@ -42,7 +43,7 @@ struct ProfileSession {
 
 pub struct Snapshot {
     tasks: Vec<TaskInfo>,
-    generation: Vec<(&'static str, GenerationStats)>,
+    generation: Vec<(DimensionId, &'static str, GenerationStats)>,
     memory: Option<(u64, u64)>,
     loaded_chunks: usize,
     cached_chunks: usize,
@@ -195,9 +196,9 @@ fn write_task_deltas(report: &mut Report, before: &[TaskInfo], after: &[TaskInfo
     });
 }
 
-fn generation_stats(level: &Level) -> Vec<(&'static str, GenerationStats)> {
-    let mut stats: Vec<(&'static str, GenerationStats)> = level.dimensions().map(|dimension| (dimension.name(), dimension.generation_stats())).collect();
-    stats.sort_by_key(|(name, _)| *name);
+fn generation_stats(level: &Level) -> Vec<(DimensionId, &'static str, GenerationStats)> {
+    let mut stats: Vec<(DimensionId, &'static str, GenerationStats)> = level.dimensions().map(|dimension| (dimension.id(), dimension.name(), dimension.generation_stats())).collect();
+    stats.sort_by_key(|(id, name, _)| (*name, id.0));
     stats
 }
 
@@ -229,10 +230,10 @@ fn write_memory(report: &mut Report, before: &Snapshot, after: &Snapshot) {
     });
 }
 
-fn write_generation(report: &mut Report, before: &[(&'static str, GenerationStats)], after: &[(&'static str, GenerationStats)]) {
+fn write_generation(report: &mut Report, before: &[(DimensionId, &'static str, GenerationStats)], after: &[(DimensionId, &'static str, GenerationStats)]) {
     report.section("Generation", |report| {
-        for (name, now) in after {
-            let earlier = before.iter().find(|(earlier, _)| earlier == name).map(|(_, stats)| stats);
+        for (id, name, now) in after {
+            let earlier = before.iter().find(|(earlier, ..)| earlier == id).map(|(.., stats)| stats);
             report.section(name, |report| {
                 let retained: usize = now.retained.iter().map(|(_, count)| count).sum();
                 let per_phase: Vec<String> = now.retained.iter().map(|(phase, count)| format!("{} {}", phase.trim_end_matches("Phase"), thousands(*count))).collect();
@@ -247,7 +248,7 @@ fn write_generation(report: &mut Report, before: &[(&'static str, GenerationStat
                     .map(|(phase, count)| {
                         (
                             *phase,
-                            count - earlier.and_then(|stats| stats.started.iter().find(|(earlier, _)| earlier == phase)).map_or(0, |(_, count)| *count),
+                            count.saturating_sub(earlier.and_then(|stats| stats.started.iter().find(|(earlier, _)| earlier == phase)).map_or(0, |(_, count)| *count)),
                         )
                     })
                     .collect();
