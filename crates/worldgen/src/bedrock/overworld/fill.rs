@@ -9,7 +9,7 @@ use crate::shared::rng::random::RandomSource;
 use crate::shared::rng::xoroshiro::PositionalFactory;
 use crate::shared::structure::Adjustments;
 use crate::shared::terrain::{CELL_HEIGHT, CELL_WIDTH, Corner, NoiseChunk};
-use chorus_block::block_id::{COPPER_ORE, DEEPSLATE, DEEPSLATE_IRON_ORE, GRANITE, RAW_COPPER_BLOCK, RAW_IRON_BLOCK, TUFF};
+use chorus_vanilla_data::block_id::{COPPER_ORE, DEEPSLATE, DEEPSLATE_IRON_ORE, GRANITE, RAW_COPPER_BLOCK, RAW_IRON_BLOCK, TUFF};
 
 const WIDTH_RECIPROCAL: f32 = 0.25;
 const HEIGHT_RECIPROCAL: f32 = 0.125;

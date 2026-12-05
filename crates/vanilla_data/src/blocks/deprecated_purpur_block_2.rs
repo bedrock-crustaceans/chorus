@@ -1,0 +1,18 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::PILLAR_AXIS;
+
+pub static DEPRECATED_PURPUR_BLOCK_2: BlockDefinition = const_block! {
+    identifier: block_id::DEPRECATED_PURPUR_BLOCK_2,
+    states: [PILLAR_AXIS],
+    components: [
+        MapColorComponent { r: 178, g: 76, b: 216, a: 255 },
+        MineableComponent::hardness(1.5),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

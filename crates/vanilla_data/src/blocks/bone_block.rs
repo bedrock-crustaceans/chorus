@@ -1,0 +1,20 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{DEPRECATED, PILLAR_AXIS};
+
+pub static BONE_BLOCK: BlockDefinition = const_block! {
+    identifier: block_id::BONE_BLOCK,
+    states: [DEPRECATED, PILLAR_AXIS],
+    components: [
+        NoteInstrumentComponent { instrument: Instrument::Xylophone },
+        MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
+        MineableComponent::hardness(2.0),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

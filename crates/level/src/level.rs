@@ -1,12 +1,14 @@
-use crate::BlockUpdatedMessage;
 use crate::dimension_type::DimensionType;
 use crate::generator::dimension::{Dimension, Generator};
 use crate::light::{Light, LightTable, sky_darken, time_of_day};
 use crate::storage::{LevelData, LevelStorage};
 use crate::world_state::WorldState;
+use crate::{BlockUpdated, DimensionId};
+use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::hash::HashUtils;
 use chorus_core::config::ChunkSaving;
+use chorus_core::math::BlockPos;
 
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::Resource;
@@ -36,7 +38,7 @@ pub struct Level {
     pub start_count: i64,
     pub chorus: nbtx::Compound,
     world_state: WorldState,
-    dimensions: BTreeMap<i32, Dimension>,
+    dimensions: BTreeMap<DimensionId, Dimension>,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
     retention_budget: f64,
@@ -109,8 +111,8 @@ impl Level {
         self.light_table = Some(table);
     }
 
-    pub fn light(&self, dim: i32, pos: IVec3) -> Option<Light> {
-        self.dimensions.get(&dim)?.light(pos)
+    pub fn light(&self, dim: DimensionId, pos: BlockPos) -> Option<Light> {
+        self.dimensions.get(&dim)?.light(pos.into())
     }
 
     pub fn update_sky_darken(&mut self, state: &WorldState) {
@@ -198,7 +200,10 @@ impl Level {
     }
 
     pub fn insert_dimension<G: Generator>(&mut self, dimension_type: DimensionType, generator: G) -> &mut Dimension {
-        let mut dimension = Dimension::new(dimension_type, generator);
+        self.add_dimension(Dimension::new(dimension_type, generator))
+    }
+
+    pub fn add_dimension(&mut self, mut dimension: Dimension) -> &mut Dimension {
         if let Some(storage) = &self.storage {
             dimension = dimension.with_storage(storage.clone());
         }
@@ -215,7 +220,7 @@ impl Level {
         self.dimensions.entry(id).or_insert(dimension)
     }
 
-    pub fn insert_world<G: Generator>(&mut self, world_id: i32, dimension_type: DimensionType, generator: G) -> &mut Dimension {
+    pub fn insert_world<G: Generator>(&mut self, world_id: DimensionId, dimension_type: DimensionType, generator: G) -> &mut Dimension {
         let mut dimension = Dimension::new(dimension_type, generator).with_world_id(world_id);
         dimension.set_keep_loaded(true);
         dimension.set_retention_budget(self.retention_budget);
@@ -228,17 +233,17 @@ impl Level {
         self.dimensions.entry(world_id).or_insert(dimension)
     }
 
-    pub fn network_id(&self, world_id: i32) -> Option<i32> {
+    pub fn network_id(&self, world_id: DimensionId) -> Option<i32> {
         self.dimension(world_id).map(Dimension::network_id)
     }
 
-    pub fn remove_dimension(&mut self, id: i32) -> Option<Dimension> {
+    pub fn remove_dimension(&mut self, id: DimensionId) -> Option<Dimension> {
         let mut dimension = self.dimensions.remove(&id)?;
         dimension.save();
         Some(dimension)
     }
 
-    pub fn has_dimension(&self, id: i32) -> bool {
+    pub fn has_dimension(&self, id: DimensionId) -> bool {
         self.dimensions.contains_key(&id)
     }
 
@@ -327,67 +332,60 @@ impl Level {
         self.dimensions.values().map(Dimension::unsaved_count).sum()
     }
 
-    pub fn dimension(&self, id: i32) -> Option<&Dimension> {
+    pub fn dimension(&self, id: DimensionId) -> Option<&Dimension> {
         self.dimensions.get(&id)
     }
 
-    pub fn set_tick_areas(&mut self, centres: &HashMap<i32, Vec<(i32, i32)>>, distance: i32) {
+    pub fn set_tick_areas(&mut self, centres: &HashMap<DimensionId, Vec<(i32, i32)>>, distance: i32) {
         for dimension in self.dimensions.values_mut() {
             dimension.set_tick_area(centres.get(&dimension.id()).map_or(&[], Vec::as_slice), distance);
         }
     }
 
-    pub fn dimension_mut(&mut self, id: i32) -> Option<&mut Dimension> {
+    pub fn dimension_mut(&mut self, id: DimensionId) -> Option<&mut Dimension> {
         self.dimensions.get_mut(&id)
     }
 
     pub fn overworld(&self) -> &Dimension {
-        self.dimensions.get(&0).expect("overworld dimension not initialised")
+        self.dimensions.get(&DimensionId(0)).expect("overworld dimension not initialised")
     }
 
     pub fn overworld_mut(&mut self) -> &mut Dimension {
-        self.dimensions.get_mut(&0).expect("overworld dimension not initialised")
+        self.dimensions.get_mut(&DimensionId(0)).expect("overworld dimension not initialised")
     }
 
-    pub fn get_block(&self, dim: i32, x: i32, y: i32, z: i32, layer: usize) -> Option<i32> {
-        self.dimension(dim)?.get_block(x, y, z, layer)
+    pub fn get_block(&self, dim: DimensionId, pos: BlockPos, layer: usize) -> Option<BlockId> {
+        self.dimension(dim)?.get_block(pos, layer)
     }
 
-    pub fn get_block_entity(&self, dim: i32, x: i32, y: i32, z: i32) -> Option<&nbtx::Value> {
-        self.dimension(dim)?.get_block_entity(x, y, z)
+    pub fn get_block_entity(&self, dim: DimensionId, pos: BlockPos) -> Option<&nbtx::Value> {
+        self.dimension(dim)?.get_block_entity(pos)
     }
 
-    pub fn set_block_entity(&mut self, dim: i32, x: i32, y: i32, z: i32, data: nbtx::Value) -> bool {
-        self.dimension_mut(dim).is_some_and(|dimension| dimension.set_block_entity(x, y, z, data))
+    pub fn set_block_entity(&mut self, dim: DimensionId, pos: BlockPos, data: nbtx::Value) -> bool {
+        self.dimension_mut(dim).is_some_and(|dimension| dimension.set_block_entity(pos, data))
     }
 
-    pub fn remove_block_entity(&mut self, dim: i32, x: i32, y: i32, z: i32) -> bool {
-        self.dimension_mut(dim).is_some_and(|dimension| dimension.remove_block_entity(x, y, z))
+    pub fn remove_block_entity(&mut self, dim: DimensionId, pos: BlockPos) -> bool {
+        self.dimension_mut(dim).is_some_and(|dimension| dimension.remove_block_entity(pos))
     }
 
-    pub fn set_block_keeping_entity(&mut self, dim: i32, x: i32, y: i32, z: i32, layer: usize, block_id: i32, writer: &mut MessageWriter<BlockUpdatedMessage>) -> bool {
-        let entity = self.get_block_entity(dim, x, y, z).cloned();
-        let changed = self.set_block(dim, x, y, z, layer, block_id, writer);
+    pub fn set_block_keeping_entity(&mut self, dim: DimensionId, pos: BlockPos, layer: usize, block: BlockId, writer: &mut MessageWriter<BlockUpdated>) -> bool {
+        let entity = self.get_block_entity(dim, pos).cloned();
+        let changed = self.set_block(dim, pos, layer, block, writer);
         if changed && let Some(entity) = entity {
-            self.set_block_entity(dim, x, y, z, entity);
+            self.set_block_entity(dim, pos, entity);
         }
         changed
     }
 
-    pub fn set_block(&mut self, dim: i32, x: i32, y: i32, z: i32, layer: usize, block_id: i32, writer: &mut MessageWriter<BlockUpdatedMessage>) -> bool {
+    pub fn set_block(&mut self, dim: DimensionId, pos: BlockPos, layer: usize, block: BlockId, writer: &mut MessageWriter<BlockUpdated>) -> bool {
         let changed = match self.dimension_mut(dim) {
-            Some(d) => d.set_block(x, y, z, layer, block_id),
+            Some(d) => d.set_block(pos, layer, block),
             None => return false,
         };
         if changed {
-            writer.write(BlockUpdatedMessage {
-                dimension_id: dim,
-                x,
-                y,
-                z,
-                layer,
-                block_id,
-            });
+            writer.write(BlockUpdated { dimension: dim, pos, layer, block });
         }
         changed
     }

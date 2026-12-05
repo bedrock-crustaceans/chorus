@@ -1,0 +1,27 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+
+pub static EXPOSED_COPPER_GRATE: BlockDefinition = const_block! {
+    identifier: block_id::EXPOSED_COPPER_GRATE,
+    states: [],
+    components: [
+        SolidComponent { solid: true },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 135, g: 107, b: 98, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(3.0),
+        MoveableComponent { movement: Movement::Both, sticky: false },
+        CollisionBoxComponent::enabled(true),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

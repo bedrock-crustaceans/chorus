@@ -2,7 +2,7 @@ use super::super::decorate::{View, opaque_solid, solid};
 use crate::bedrock::overworld::ore::Cells;
 use crate::shared::blocks::AIR;
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::LAVA;
+use chorus_vanilla_data::block_id::LAVA;
 
 const PILLAR_SCALE: f32 = f32::from_bits(0x3da3_d708);
 

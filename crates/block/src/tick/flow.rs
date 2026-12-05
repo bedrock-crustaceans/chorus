@@ -1,5 +1,5 @@
-use super::vanilla::VANILLA_DEPTHS;
 use super::{DimensionInfo, TickBehavior, TickComponent, TickContext, TickWorld};
+use crate::BlockId;
 use crate::block_registry::BlockRegistry;
 use crate::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch, LiquidType};
 use crate::component::solid_component::SolidComponent;
@@ -19,6 +19,12 @@ const STEEP_FLOW_FIRST: i32 = 5;
 const STEEP_FLOW_LAST: i32 = 7;
 const STEEP_FLOW_DROP: i32 = 3;
 const FLAT_SLOPE_START: i32 = 1;
+const DEFAULT_DEPTHS: DepthModel = DepthModel {
+    state: "liquid_depth",
+    max: 15,
+    falling: 8,
+    max_spread: 7,
+};
 
 #[derive(Debug)]
 pub struct FlowTick {
@@ -77,7 +83,7 @@ impl FlowTick {
             slope_reach: 1,
             infinite_source: false,
             hardening: None,
-            depths: VANILLA_DEPTHS,
+            depths: DEFAULT_DEPTHS,
             levels: OnceLock::new(),
         }
     }
@@ -138,7 +144,7 @@ impl FlowTick {
                     } else {
                         registry.get_block_id_with_states(self.flowing, &[(self.depths.state, BlockState::Int(depth))])
                     }
-                    .unwrap_or(0)
+                    .map_or(0, BlockId::raw)
                 })
                 .collect()
         });
@@ -155,7 +161,7 @@ fn downcast_static(behavior: &'static dyn TickBehavior) -> Option<&'static FlowT
     any.downcast_ref::<FlowTick>()
 }
 
-pub fn liquid_of(registry: &BlockRegistry, block: i32) -> Option<Liquid> {
+pub fn liquid_of(registry: &BlockRegistry, block: BlockId) -> Option<Liquid> {
     let flow = match &registry.component::<TickComponent>(block)?.behavior {
         CowArc::Static(behavior) => CowArc::Static(downcast_static(*behavior)?),
         CowArc::Borrowed(behavior) => CowArc::Static(downcast_static(*behavior)?),
@@ -239,15 +245,15 @@ impl<'a> Fluids<'a> {
         self.cache.get_or_insert(block, || {
             let registry = self.world.registry();
             BlockInfo {
-                liquid: liquid_of(registry, block),
-                solid: registry.component::<SolidComponent>(block).is_none_or(|solid| solid.solid),
-                detection: registry.component::<LiquidDetectionComponent>(block).copied(),
+                liquid: liquid_of(registry, BlockId(block)),
+                solid: registry.component::<SolidComponent>(BlockId(block)).is_none_or(|solid| solid.solid),
+                detection: registry.component::<LiquidDetectionComponent>(BlockId(block)).copied(),
             }
         })
     }
 
     fn air(&self) -> i32 {
-        self.world.registry().air()
+        self.world.registry().air().raw()
     }
 
     fn read(&self, pos: IVec3) -> i32 {
@@ -304,7 +310,7 @@ impl<'a> Fluids<'a> {
     }
 
     pub fn resolve(&self, identifier: &str) -> i32 {
-        self.world.registry().get_block_id(identifier).unwrap_or_else(|| self.air())
+        self.world.registry().get_block_id(identifier).map_or_else(|| self.air(), BlockId::raw)
     }
 
     fn speed(&self, flow: &FlowTick) -> FlowSpeed {
@@ -499,5 +505,26 @@ impl<'a> Fluids<'a> {
         self.wake_neighbours(pos);
         let delay = self.speed(parameters).delay;
         self.world.schedule(pos, delay);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::component::liquid_detection_component::LiquidRule;
+
+    #[test]
+    fn a_custom_liquid_passes_or_stops_by_the_rule_or_the_unlisted_touch() {
+        use crate::component::liquid_detection_component::LiquidType;
+        const HONEY: LiquidType = LiquidType("honey");
+        let honey = FlowTick::new(HONEY, "honey", "flowing_honey").delay(20).decay(1).slope_reach(2).depths(DEFAULT_DEPTHS);
+        const LETS_HONEY_THROUGH: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Blocking).with_rules(&[LiquidRule::broken(HONEY)]);
+        const BLOCKS_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Blocking).with_rules(&[LiquidRule::broken(LiquidType::WATER)]);
+        const PASSES_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Broken).with_rules(&[LiquidRule::containing(LiquidType::WATER)]);
+        assert!(!blocks_by_detection(Some(&LETS_HONEY_THROUGH), &honey));
+        assert!(blocks_by_detection(Some(&BLOCKS_HONEY_BY_DEFAULT), &honey));
+        assert!(!blocks_by_detection(Some(&PASSES_HONEY_BY_DEFAULT), &honey));
+        assert!(blocks_by_detection(None, &honey));
+        assert!(!blocks_by_detection(None, &FlowTick::new(HONEY, "honey", "flowing_honey").undetected_touch(LiquidTouch::Broken)));
     }
 }

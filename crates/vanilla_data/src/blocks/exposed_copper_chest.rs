@@ -1,0 +1,23 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
+use glam::Vec3;
+
+pub static EXPOSED_COPPER_CHEST: BlockDefinition = const_block! {
+    identifier: block_id::EXPOSED_COPPER_CHEST,
+    states: [MINECRAFT_CARDINAL_DIRECTION],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(2.5),
+        CollisionBoxComponent::new(Vec3::new(0.025, 0.0, 0.025), Vec3::new(0.95, 0.95, 0.95)),
+    ],
+    permutations: [],
+};

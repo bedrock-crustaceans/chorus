@@ -35,7 +35,7 @@ impl LevelSeed {
         }
     }
 
-    fn parse_text(text: &str) -> i64 {
+    pub fn parse_text(text: &str) -> i64 {
         let text = text.trim();
         if text.is_empty() {
             return rand::random();

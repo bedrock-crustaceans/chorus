@@ -4,7 +4,7 @@ use super::{buildable, nether_soil};
 use crate::bedrock::overworld::ore::Cells;
 use crate::shared::blocks::{AIR, BlockId};
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::LAVA;
+use chorus_vanilla_data::block_id::LAVA;
 
 const FUNGUS_BASE_DEPTH: i32 = 100;
 

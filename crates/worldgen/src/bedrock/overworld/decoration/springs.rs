@@ -3,7 +3,7 @@ use super::world::{biome_at, read};
 use crate::shared::biome::Biome;
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::{Region, RuleKind};
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const SPRING_TICK_DELAY: u64 = 1;

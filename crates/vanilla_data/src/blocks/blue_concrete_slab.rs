@@ -1,0 +1,21 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
+
+pub static BLUE_CONCRETE_SLAB: BlockDefinition = const_block! {
+    identifier: block_id::BLUE_CONCRETE_SLAB,
+    states: [MINECRAFT_VERTICAL_HALF],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 51, g: 76, b: 178, a: 255 },
+        LightDampeningComponent { dampening: 15 },
+        MineableComponent::hardness(1.8),
+    ],
+    permutations: permutation_tables::slab::PERMUTATIONS,
+};

@@ -5,6 +5,7 @@ pub mod chunk_state;
 pub mod dimension_definition;
 pub mod dimension_type;
 pub mod generator;
+pub mod generators;
 pub mod heightmap;
 pub mod level;
 pub mod light;
@@ -22,37 +23,42 @@ pub mod world_state;
 #[cfg(test)]
 mod test_util;
 
+pub use chorus_core::DimensionId;
 pub use level::Level;
 pub use plugin::LevelPlugin;
 pub use world_state::WorldState;
 
-use bevy_ecs::prelude::{Component, Message};
+use bevy_ecs::prelude::Message;
+use chorus_block::BlockId;
+use chorus_core::math::BlockPos;
+use dimension_type::DimensionType;
 use glam::Vec3;
 
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DimensionId(pub i32);
-
-#[derive(Message, Clone)]
-pub struct BlockUpdatedMessage {
-    pub dimension_id: i32,
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-    pub layer: usize,
-    pub block_id: i32,
+impl From<DimensionType> for DimensionId {
+    fn from(dimension_type: DimensionType) -> Self {
+        Self(dimension_type.id())
+    }
 }
 
 #[derive(Message, Clone)]
-pub struct LevelEventMessage {
-    pub dimension_id: i32,
+pub struct BlockUpdated {
+    pub dimension: DimensionId,
+    pub pos: BlockPos,
+    pub layer: usize,
+    pub block: BlockId,
+}
+
+#[derive(Message, Clone)]
+pub struct LevelEventRequest {
+    pub dimension: DimensionId,
     pub event_id: i32,
     pub position: Vec3,
     pub data: i32,
 }
 
 #[derive(Message, Clone)]
-pub struct LevelSoundMessage {
-    pub dimension_id: i32,
+pub struct LevelSoundRequest {
+    pub dimension: DimensionId,
     pub name: &'static str,
     pub position: Vec3,
     pub data: i32,

@@ -139,7 +139,7 @@ mod tests {
 
     fn registry() -> BlockRegistry {
         let mut registry = BlockRegistry::new();
-        registry.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
+        registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         registry
     }
 

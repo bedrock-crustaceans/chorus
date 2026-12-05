@@ -1,32 +1,29 @@
+extern crate self as chorus;
+
 use crate::core::config::LevelConfig;
 use bevy_app::{App, AppExit, Plugin};
 use tracing::{info, warn};
 
-pub mod actor;
-pub mod app;
-pub mod chat;
-pub mod command;
-pub mod console;
-pub mod debug;
-pub mod form;
-pub mod format;
-pub mod logger;
-pub mod loot;
-pub mod network;
-pub mod player;
 pub mod plugins;
-pub mod redstone;
-pub mod registry;
-pub mod resource;
-pub mod save;
-pub mod schedule;
-pub mod server;
-pub mod server_auth;
-pub mod vanilla;
-pub mod world;
+pub mod prelude;
+#[cfg(test)]
+mod testing;
+
+pub use chorus_game::{block_edit, chat, command, console, debug, form, format, inventory, network, request, save, server};
+pub use chorus_game::{chained, constraints, overloads, values};
+pub use chorus_redstone as redstone;
+pub use chorus_server::{app, logger, resource, schedule};
+pub use chorus_vanilla::{actor, loot, player, registry, world};
 
 pub mod block {
     pub use chorus_block::*;
+    pub use chorus_vanilla_data::blocks as r#impl;
+    pub use chorus_vanilla_data::{BLOCK_DEFINITIONS, VanillaBlocks, permutation_tables, placement};
+
+    pub mod block_id {
+        pub use chorus_block::block_id::*;
+        pub use chorus_vanilla_data::block_id::*;
+    }
 }
 
 pub mod core {
@@ -34,7 +31,7 @@ pub mod core {
 }
 
 pub mod entity {
-    pub use chorus_entity::*;
+    pub use chorus_actor::*;
 }
 
 pub mod item {
@@ -57,11 +54,13 @@ pub mod worldgen {
     pub use chorus_worldgen::*;
 }
 
+pub mod protocol {
+    pub use chorus_network::protocol::*;
+}
+
 pub mod level {
     pub use chorus_level::*;
 }
-
-use core::schedule::*;
 
 pub use app::{RunMode, RunnerPlugin, TaskPoolsPlugin};
 pub use plugins::{DefaultPlugins, MinimalPlugins, ServerPlugins, VanillaContentPlugins, VanillaGameplayPlugins, VanillaPlugins};
@@ -102,6 +101,8 @@ fn save_on_exit(mut exits: bevy_ecs::prelude::MessageReader<AppExit>, mut comman
 mod startup_tests {
     use super::*;
     use crate::core::config::{Config, ConfigPlugin, ServerConfig, Threads};
+    use crate::core::schedule::*;
+    use crate::math::BlockPos;
     use bevy_app::{PluginGroup, PluginGroupBuilder};
     use bevy_ecs::schedule::Schedules;
 
@@ -291,48 +292,51 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 31] = [
-        "chorus::actor::locomotion::ArmorKnockbackResistance",
-        "chorus::actor::projectile::LaunchCooldowns",
-        "chorus::debug::hud::DebugHud",
-        "chorus::form::PendingForms",
-        "chorus::player::PendingTeleport",
-        "chorus::player::Player",
-        "chorus::player::PlayerFlags",
-        "chorus::player::SyncedEquipment",
-        "chorus::player::SyncedVisibleEffects",
-        "chorus::player::chunk_view::ChunkView",
-        "chorus::player::combat::AttackCooldown",
-        "chorus::player::effect::Effects",
-        "chorus::player::experience::Experience",
-        "chorus::player::fall::FallTracker",
-        "chorus::player::food::Eater",
-        "chorus::player::gamemode::FlySpeed",
-        "chorus::player::gamemode::Gamemode",
-        "chorus::player::health::Health",
-        "chorus::player::health::HurtTime",
-        "chorus::player::hunger::Hunger",
-        "chorus::player::input_lock::InputLocks",
-        "chorus::player::movement::Locomotion",
-        "chorus::player::movement::MovementState",
-        "chorus::player::potion::Drinker",
-        "chorus::player::shield::Shield",
-        "chorus::player::using::ItemInUse",
-        "chorus::server_auth::block::breaking::BlockBreaking",
-        "chorus::server_auth::inventory::container::PlayerInventory",
-        "chorus::vanilla::chunks::ChunkDelivery",
-        "chorus::vanilla::chunks::ClientWorldState",
-        "chorus_level::DimensionId",
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 33] = [
+        "chorus_core::dimension::DimensionId",
+        "chorus_game::actor::locomotion::ArmorKnockbackResistance",
+        "chorus_game::block_edit::breaking::BlockBreaking",
+        "chorus_game::debug::hud::DebugHud",
+        "chorus_game::form::PendingForms",
+        "chorus_game::inventory::slots::PlayerInventory",
+        "chorus_game::player::PendingTeleport",
+        "chorus_game::player::Player",
+        "chorus_game::player::PlayerFlags",
+        "chorus_game::player::SyncedEquipment",
+        "chorus_game::player::SyncedVisibleEffects",
+        "chorus_game::player::chunk_view::ChunkView",
+        "chorus_game::player::effect::Effects",
+        "chorus_game::player::experience::Experience",
+        "chorus_game::player::food::Eater",
+        "chorus_game::player::gamemode::FlySpeed",
+        "chorus_game::player::gamemode::Gamemode",
+        "chorus_game::player::health::Health",
+        "chorus_game::player::health::HurtTime",
+        "chorus_game::player::hunger::Hunger",
+        "chorus_game::player::input_lock::InputLocks",
+        "chorus_game::player::item_use::using::ItemInUse",
+        "chorus_game::player::movement::abilities::MovementAbilities",
+        "chorus_game::player::movement::locomotion::Locomotion",
+        "chorus_game::player::movement::locomotion::MovementState",
+        "chorus_game::player::potion::Drinker",
+        "chorus_game::world::chunks::net::ChunkDelivery",
+        "chorus_game::world::chunks::net::ClientWorldState",
+        "chorus_vanilla::actor::projectile::LaunchCooldowns",
+        "chorus_vanilla::player::combat::AttackCooldown",
+        "chorus_vanilla::player::elytra::GlideTime",
+        "chorus_vanilla::player::fall::FallTracker",
+        "chorus_vanilla::player::shield::Shield",
     ];
 
-    const SURVIVAL_PLAYER_COMPONENTS: [&str; 7] = [
-        "chorus::actor::locomotion::ArmorKnockbackResistance",
-        "chorus::player::combat::AttackCooldown",
-        "chorus::player::fall::FallTracker",
-        "chorus::player::food::Eater",
-        "chorus::player::hunger::Hunger",
-        "chorus::player::potion::Drinker",
-        "chorus::player::shield::Shield",
+    const SURVIVAL_PLAYER_COMPONENTS: [&str; 8] = [
+        "chorus_game::actor::locomotion::ArmorKnockbackResistance",
+        "chorus_game::player::food::Eater",
+        "chorus_game::player::hunger::Hunger",
+        "chorus_game::player::potion::Drinker",
+        "chorus_vanilla::player::combat::AttackCooldown",
+        "chorus_vanilla::player::elytra::GlideTime",
+        "chorus_vanilla::player::fall::FallTracker",
+        "chorus_vanilla::player::shield::Shield",
     ];
 
     #[test]
@@ -377,7 +381,7 @@ mod startup_tests {
     }
 
     fn default_plugins_one_by_one() -> Vec<(&'static str, fn(PluginGroupBuilder) -> PluginGroupBuilder)> {
-        use crate::server_auth::{ServerAuthPlugin, interaction, inventory, movement};
+        use crate::player::server_auth::ServerAuthPlugin;
         use crate::{actor::*, player::*, world::*};
         each_plugin![
             ConfigPlugin,
@@ -389,6 +393,13 @@ mod startup_tests {
             level::LevelPlugin,
             server::Server,
             registry::Registry,
+            resource::ResourcePacksPlugin,
+            registry::RegistriesPlugin,
+            registry::VanillaBlocksPlugin,
+            registry::VanillaItemsPlugin,
+            registry::item_uses::VanillaItemUsesPlugin,
+            actor::vanilla::VanillaActorsPlugin,
+            registry::worldgen::VanillaGeneratorsPlugin,
             server::profile::ProfilePlugin,
             debug::DebugPlugin,
             network::NetworkPlugin,
@@ -397,12 +408,12 @@ mod startup_tests {
             form::FormPlugin,
             behavior::BlockBehaviorPlugin,
             block_entity::BlockEntityPlugin,
-            container::ContainerPlugin,
+            inventory::container::ContainerPlugin,
             bed::BedPlugin,
             bucket::BucketPlugin,
             fluid::FluidPlugin,
             workbench::WorkbenchPlugin,
-            window::WindowPlugin,
+            inventory::window::WindowPlugin,
             furnace::FurnacePlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
@@ -410,9 +421,10 @@ mod startup_tests {
             WorldPlugin,
             projectile::ProjectilePlugin,
             fishing::FishingPlugin,
-            retrieval::RetrievalPlugin,
+            trident::TridentPlugin,
             firework::FireworkPlugin,
             ActorPlugin,
+            display::DisplayActorPlugin,
             spawning::MobSpawningPlugin,
             chat::ChatPlugin,
             health::HealthPlugin,
@@ -420,30 +432,29 @@ mod startup_tests {
             combat::CombatPlugin,
             hunger::HungerPlugin,
             food::FoodPlugin,
-            using::ItemUsePlugin,
+            item_use::using::ItemUsePlugin,
             potion::PotionPlugin,
             effect::EffectPlugin,
-            wear::WearPlugin,
+            wear::ArmorPlugin,
             shield::ShieldPlugin,
-            smash::SmashPlugin,
+            smash::MacePlugin,
             crossbow::CrossbowPlugin,
             brush::BrushPlugin,
-            riptide::RiptidePlugin,
             network::network::Network,
             redstone::RedstonePlugin,
             chorus_nethernet::NetherNetPlugin,
             ServerAuthPlugin,
-            movement::MovementPlugin,
-            interaction::InteractionPlugin,
+            crate::player::movement::MovementPlugin,
+            crate::player::interaction::InteractionPlugin,
             inventory::InventoryPlugin,
-            vanilla::VanillaProtocolPlugin,
+            PlayerPlugin,
             ShutdownPlugin,
             console::ConsolePlugin,
         ]
         .to_vec()
     }
 
-    const REQUIRED_BY_OTHER_PLUGINS: [&str; 2] = ["chorus_core::config::app::ConfigPlugin", "chorus::world::block_entity::BlockEntityPlugin"];
+    const REQUIRED_BY_OTHER_PLUGINS: [&str; 2] = ["chorus_core::config::app::ConfigPlugin", "chorus_game::world::block_entity::BlockEntityPlugin"];
 
     #[test]
     fn default_plugins_without_any_one_plugin_initialise_every_schedule_without_a_param_conflict() {
@@ -580,6 +591,7 @@ mod startup_tests {
 
     #[test]
     fn writing_app_exit_saves_the_level_in_the_same_update() {
+        use crate::block::VanillaBlocks;
         use crate::level::dimension_type::DimensionType;
         use crate::registry::block_registry::BlockRegistry;
         use crate::worldgen::void::VoidGenerator;
@@ -599,7 +611,7 @@ mod startup_tests {
             DimensionType::Overworld,
             VoidGenerator {
                 biome: 1,
-                air_id: air,
+                air_id: air.raw(),
                 min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
                 sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
             },
@@ -610,7 +622,7 @@ mod startup_tests {
             overworld.tick();
             std::thread::yield_now();
         }
-        assert!(overworld.set_block(1, 64, 1, 0, stone));
+        assert!(overworld.set_block(BlockPos::new(1, 64, 1), 0, stone));
         let storage = level.storage().cloned().expect("storage opens");
         app.insert_resource(level);
         assert!(app.world().resource::<level::Level>().unsaved_count() > 0);
@@ -623,7 +635,7 @@ mod startup_tests {
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
             .unwrap()
             .expect("chunk was saved");
-        assert_eq!(saved.get_block(1, 64, 1, 0), Some(stone));
+        assert_eq!(saved.get_block(1, 64, 1, 0), Some(stone.raw()));
         drop(app);
         drop(storage);
         let _ = std::fs::remove_dir_all(directory);

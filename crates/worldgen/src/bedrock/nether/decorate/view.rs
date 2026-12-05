@@ -6,7 +6,7 @@ use crate::shared::CHUNK_MASK;
 use crate::shared::blocks::{BlockId, Blocks};
 use crate::shared::chunk::proto::RoutedTick;
 use crate::shared::decoration_window::{SLOTS, SourceChanges, Window};
-use chorus_block::block_id::{BROWN_MUSHROOM, FIRE, LAVA, RED_MUSHROOM, SOUL_FIRE};
+use chorus_vanilla_data::block_id::{BROWN_MUSHROOM, FIRE, LAVA, RED_MUSHROOM, SOUL_FIRE};
 use glam::IVec3;
 use std::sync::Arc;
 
@@ -28,14 +28,14 @@ fn lava_block(blocks: &Blocks, id: BlockId) -> bool {
 pub fn thin(blocks: &Blocks, id: BlockId) -> bool {
     matches!(
         named(blocks, id),
-        chorus_block::block_id::AIR
-            | chorus_block::block_id::CRIMSON_ROOTS
-            | chorus_block::block_id::WARPED_ROOTS
-            | chorus_block::block_id::NETHER_SPROUTS
-            | chorus_block::block_id::CRIMSON_FUNGUS
-            | chorus_block::block_id::WARPED_FUNGUS
-            | chorus_block::block_id::WEEPING_VINES
-            | chorus_block::block_id::TWISTING_VINES
+        chorus_vanilla_data::block_id::AIR
+            | chorus_vanilla_data::block_id::CRIMSON_ROOTS
+            | chorus_vanilla_data::block_id::WARPED_ROOTS
+            | chorus_vanilla_data::block_id::NETHER_SPROUTS
+            | chorus_vanilla_data::block_id::CRIMSON_FUNGUS
+            | chorus_vanilla_data::block_id::WARPED_FUNGUS
+            | chorus_vanilla_data::block_id::WEEPING_VINES
+            | chorus_vanilla_data::block_id::TWISTING_VINES
             | BROWN_MUSHROOM
             | RED_MUSHROOM
             | FIRE

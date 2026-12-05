@@ -1,3 +1,4 @@
+use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use rustc_hash::FxHashMap;
 
@@ -27,8 +28,8 @@ impl LightTable {
             .map(|permutation| permutation.get_hash())
             .map(|hash| {
                 let props = LightProps {
-                    dampening: clamp(registry.light_dampening(hash)),
-                    emission: clamp(registry.light_emission(hash)),
+                    dampening: clamp(registry.light_dampening(BlockId(hash))),
+                    emission: clamp(registry.light_emission(BlockId(hash))),
                 };
                 (hash, props)
             })

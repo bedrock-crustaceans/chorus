@@ -4,7 +4,7 @@ use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::survival::Direction;
-use chorus_block::block_id::{BUBBLE_COLUMN, MAGMA};
+use chorus_vanilla_data::block_id::{BUBBLE_COLUMN, MAGMA};
 use glam::IVec3;
 use serde_json::Value;
 

@@ -25,8 +25,9 @@ const ITEM_FILES: [(&str, Format); 5] = [
     ("item_tags.json", Format::Raw),
     ("recipes.json", Format::Recipes),
 ];
-const BLOCK_RESOURCES: &str = "crates/block/resources";
+const VANILLA_RESOURCES: &str = "crates/vanilla_data/resources";
 const BLOCK_FILES: [(&str, Format); 1] = [("block_definitions.nbt", Format::Gzip)];
+const ACTOR_FILES: [(&str, Format); 1] = [("entity_identifiers.nbt", Format::Gzip)];
 
 #[derive(Clone, Copy)]
 enum Format {
@@ -155,7 +156,8 @@ const USAGE: &str = "usage: cargo run -p xtask -- <command>
 commands:
   block-upgrade-schemas             bundle the BedrockBlockUpgradeSchema schemas into crates/block/resources
   item-data [branch]                fetch the item palette, creative items, components, tags and crafting recipes from PowerNukkitX/Gamedata
-  block-data [branch]               fetch the block definitions from PowerNukkitX/Gamedata";
+  block-data [branch]               fetch the block definitions from PowerNukkitX/Gamedata
+  actor-data [branch]               fetch the actor identifier list from PowerNukkitX/Gamedata";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = env::args().skip(1).collect();
@@ -169,7 +171,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             Ok(())
         }
         Some("block-data") => {
-            fetch_nukkit(&arguments[1..], BLOCK_RESOURCES, &BLOCK_FILES, "block data");
+            fetch_nukkit(&arguments[1..], VANILLA_RESOURCES, &BLOCK_FILES, "block data");
+            Ok(())
+        }
+        Some("actor-data") => {
+            fetch_nukkit(&arguments[1..], VANILLA_RESOURCES, &ACTOR_FILES, "actor data");
             Ok(())
         }
         Some("--help" | "-h" | "help") => {

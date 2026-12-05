@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use chorus_block::block_id::{
-    ANCIENT_DEBRIS, BASALT, BEDROCK, BLACKSTONE, BROWN_MUSHROOM, CHEST, COARSE_DIRT, CRIMSON_FUNGUS, CRIMSON_NYLIUM, CRIMSON_ROOTS, CRIMSON_STEM, DIRT, DRIED_GHAST, FIRE, GLOWSTONE, GRASS_BLOCK,
-    LAVA, MAGMA, MOB_SPAWNER, MYCELIUM, NETHER_BRICK, NETHER_BRICK_FENCE, NETHER_BRICK_STAIRS, NETHER_SPROUTS, NETHER_WART, NETHER_WART_BLOCK, NETHERRACK, PODZOL, RED_MUSHROOM, SHROOMLIGHT,
-    SOUL_FIRE, SOUL_SAND, SOUL_SOIL, STONE, TWISTING_VINES, WARPED_FUNGUS, WARPED_NYLIUM, WARPED_ROOTS, WARPED_STEM, WARPED_WART_BLOCK, WATER, WEEPING_VINES,
-};
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{
     LIQUID_DEPTH, MINECRAFT_CARDINAL_DIRECTION, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST, MINECRAFT_CORNER, TWISTING_VINES_AGE,
     UPSIDE_DOWN_BIT, WEEPING_VINES_AGE, WEIRDO_DIRECTION,
+};
+use chorus_vanilla_data::block_id::{
+    ANCIENT_DEBRIS, BASALT, BEDROCK, BLACKSTONE, BROWN_MUSHROOM, CHEST, COARSE_DIRT, CRIMSON_FUNGUS, CRIMSON_NYLIUM, CRIMSON_ROOTS, CRIMSON_STEM, DIRT, DRIED_GHAST, FIRE, GLOWSTONE, GRASS_BLOCK,
+    LAVA, MAGMA, MOB_SPAWNER, MYCELIUM, NETHER_BRICK, NETHER_BRICK_FENCE, NETHER_BRICK_STAIRS, NETHER_SPROUTS, NETHER_WART, NETHER_WART_BLOCK, NETHERRACK, PODZOL, RED_MUSHROOM, SHROOMLIGHT,
+    SOUL_FIRE, SOUL_SAND, SOUL_SOIL, STONE, TWISTING_VINES, WARPED_FUNGUS, WARPED_NYLIUM, WARPED_ROOTS, WARPED_STEM, WARPED_WART_BLOCK, WATER, WEEPING_VINES,
 };
 
 use crate::shared::blocks::{self, AIR, BlockId, BlockTable, Blocks};
@@ -191,8 +191,8 @@ impl NetherGenerator {
             twisting_vines: vine_ages(&mut table, TWISTING_VINES, &TWISTING_VINES_AGE),
             dried_ghasts: GHAST_DIRECTIONS.map(|direction| table.get(DRIED_GHAST, &[blocks::state(&MINECRAFT_CARDINAL_DIRECTION, blocks::text(direction))])),
             lava_levels: liquid_levels(&mut table, lava),
-            obsidian: table.name(chorus_block::block_id::OBSIDIAN),
-            cobblestone: table.name(chorus_block::block_id::COBBLESTONE),
+            obsidian: table.name(chorus_vanilla_data::block_id::OBSIDIAN),
+            cobblestone: table.name(chorus_vanilla_data::block_id::COBBLESTONE),
         };
         let ores = decorate::LegacyOres::new(&mut table);
         let rules = rules::NetherRules::new(&mut table);

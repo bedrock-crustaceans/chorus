@@ -4,7 +4,7 @@ use super::{CHUNK_WIDTH, FACES};
 use crate::bedrock::overworld::ore::{Ore, ReplaceRule};
 use crate::shared::blocks::{AIR, BlockId, BlockTable};
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::{BLACKSTONE, NETHER_GOLD_ORE, NETHERRACK, QUARTZ_ORE};
+use chorus_vanilla_data::block_id::{BLACKSTONE, NETHER_GOLD_ORE, NETHERRACK, QUARTZ_ORE};
 use glam::IVec3;
 
 const GOLD_ORE_SIZE: i32 = 10;
@@ -43,8 +43,8 @@ impl LegacyOres {
         Self {
             gold: Ore::custom(GOLD_ORE_SIZE, vec![rule(table.name(NETHER_GOLD_ORE), vec![netherrack])]),
             quartz: Ore::custom(QUARTZ_ORE_SIZE, vec![rule(table.name(QUARTZ_ORE), vec![netherrack])]),
-            magma: Ore::custom(MAGMA_SIZE, vec![rule(table.name(chorus_block::block_id::MAGMA), vec![netherrack, blackstone_kind])]),
-            gravel: Ore::custom(GRAVEL_SIZE, vec![rule(table.name(chorus_block::block_id::GRAVEL), vec![netherrack])]),
+            magma: Ore::custom(MAGMA_SIZE, vec![rule(table.name(chorus_vanilla_data::block_id::MAGMA), vec![netherrack, blackstone_kind])]),
+            gravel: Ore::custom(GRAVEL_SIZE, vec![rule(table.name(chorus_vanilla_data::block_id::GRAVEL), vec![netherrack])]),
             blackstone: Ore::custom(GRAVEL_SIZE, vec![rule(table.name(BLACKSTONE), vec![netherrack])]),
         }
     }

@@ -4,7 +4,7 @@ use crate::bedrock::overworld::ore::Cells;
 use crate::shared::blocks::AIR;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::{Rotation, StateKind};
-use chorus_block::block_id::{BONE_BLOCK, LAVA};
+use chorus_vanilla_data::block_id::{BONE_BLOCK, LAVA};
 
 const FOSSIL_BOTTOM: i32 = 32;
 

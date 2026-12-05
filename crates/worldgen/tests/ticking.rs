@@ -1,5 +1,6 @@
 mod common;
 
+use chorus_block::BlockId;
 use chorus_level::generator::dimension::Dimension;
 use chorus_worldgen::shared::hash::{FNV_OFFSET_BASIS, fnv1a_mix};
 
@@ -64,7 +65,7 @@ fn where_pruning_differs() {
     let mut b = common::generate_with(0, &order, &registry, false);
     a.run_ticks(&registry, TICKS);
     b.run_ticks(&registry, TICKS);
-    let name = |id: i32| registry.get_permutation(id).map(|p| p.get_identifier().to_string()).unwrap_or_default();
+    let name = |id: i32| registry.get_permutation(BlockId(id)).map(|p| p.get_identifier().to_string()).unwrap_or_default();
     let mut shown = 0;
     let mut total = 0;
     let mut kinds: std::collections::BTreeMap<(String, String), usize> = Default::default();

@@ -4,7 +4,7 @@ use crate::shared::CHUNK_WIDTH;
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::{COARSE_DIRT, DIRT, GRASS_BLOCK, MOSSY_COBBLESTONE, STONE};
+use chorus_vanilla_data::block_id::{COARSE_DIRT, DIRT, GRASS_BLOCK, MOSSY_COBBLESTONE, STONE};
 use glam::IVec3;
 
 pub const FEATURE: &str = "minecraft:legacy:forest_rock_feature";

@@ -3,7 +3,7 @@ use super::ore::Draw;
 use super::world::read;
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
-use chorus_block::block_id::{AIR, SULFUR, SULFUR_SPIKE, WATER};
+use chorus_vanilla_data::block_id::{AIR, SULFUR, SULFUR_SPIKE, WATER};
 use glam::IVec3;
 
 const BORDER_DRAW_BOUND: i32 = 2;

@@ -1,0 +1,50 @@
+[package]
+name = "chorus_game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chorus_actor.workspace = true
+chorus_block.workspace = true
+chorus_core.workspace = true
+chorus_interaction.workspace = true
+chorus_item.workspace = true
+chorus_level.workspace = true
+chorus_macros.workspace = true
+chorus_math.workspace = true
+chorus_movement.workspace = true
+chorus_network.workspace = true
+chorus_server.workspace = true
+
+atomicow.workspace = true
+base64.workspace = true
+bedrock.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_tasks.workspace = true
+crossbeam-channel.workspace = true
+facet.workspace = true
+facet-json.workspace = true
+glam.workspace = true
+indexmap.workspace = true
+indicatif.workspace = true
+nbtx.workspace = true
+rand.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+xxhash-rust.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+chorus_vanilla_data.workspace = true
+chorus_worldgen.workspace = true

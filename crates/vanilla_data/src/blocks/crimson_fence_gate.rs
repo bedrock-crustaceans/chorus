@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::permutation_tables;
+use crate::signal;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::interactable_component::InteractableComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT};
+
+pub static CRIMSON_FENCE_GATE: BlockDefinition = const_block! {
+    identifier: block_id::CRIMSON_FENCE_GATE,
+    states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
+    components: [
+        signal::FENCE_GATE,
+        InteractableComponent::always(),
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 148, g: 63, b: 97, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(2.0),
+    ],
+    permutations: permutation_tables::fence_gate::PERMUTATIONS,
+};

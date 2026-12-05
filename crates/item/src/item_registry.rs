@@ -1,4 +1,5 @@
 use crate::armor::{Armor, parse_armor};
+use crate::component::{ItemComponent, ItemComponents};
 use crate::durability::parse_durability;
 use crate::item_stack::ItemStack;
 use crate::recipe::{self, Recipe};
@@ -6,13 +7,14 @@ use crate::smelting::SmeltingTable;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::protocol::ProtoVersionPackets;
+use bedrock::protocol::V2225 as BedrockProtocol;
 use bedrock::protocol::v776::enums::ItemVersion;
 use bedrock::protocol::v776::packets::{ItemComponentPacket, ItemsEntry};
 use bedrock::protocol::v2168::packets::{CreativeContentPacket, CreativeItemCategory, CreativeItemData, CreativeItemGroup};
 use bedrock::protocol::v2168::types::NetworkItemInstanceDescriptor;
 use bevy_ecs::prelude::{Commands, Resource};
-use chorus_core::protocol::BedrockProtocol;
 use indexmap::IndexMap;
+use rustc_hash::FxHashMap;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use tracing::{info, warn};
@@ -64,6 +66,35 @@ struct CreativeItemEntry {
     block_state_b64: Option<String>,
     #[serde(default)]
     group_index: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct CustomItem {
+    pub identifier: String,
+    pub components: nbtx::Compound,
+    pub server_components: ItemComponents,
+    pub max_stack_size: u16,
+}
+
+impl CustomItem {
+    pub fn new(identifier: impl Into<String>, components: nbtx::Compound) -> Self {
+        Self {
+            identifier: identifier.into(),
+            components,
+            server_components: ItemComponents::new(),
+            max_stack_size: 64,
+        }
+    }
+
+    pub fn max_stack_size(mut self, size: u16) -> Self {
+        self.max_stack_size = size;
+        self
+    }
+
+    pub fn with_component<T: ItemComponent>(mut self, component: T) -> Self {
+        self.server_components.insert(component);
+        self
+    }
 }
 
 pub struct ItemDefinition {
@@ -166,6 +197,7 @@ pub struct ItemRegistry {
     smelting: SmeltingTable,
     records: HashMap<String, u8>,
     armor: HashMap<i16, Armor>,
+    server_components: FxHashMap<i16, ItemComponents>,
 }
 
 #[derive(Default)]
@@ -187,28 +219,34 @@ impl ItemRegistry {
         self.max_stacks.get(&runtime_id).copied().unwrap_or(64)
     }
 
-    #[tracing::instrument(name = "registry", skip_all)]
-    pub fn init(mut commands: Commands) {
+    pub fn vanilla() -> Self {
         let mut registry = Self::new();
+        registry.load_vanilla();
+        registry
+    }
 
-        registry.load_items();
-        registry.load_components();
-        registry.load_creative();
-        registry.load_tags();
-        registry.load_recipes();
-        registry.load_smelting();
-        registry.load_records();
-        registry.load_armor();
-        registry.load_durability();
+    #[tracing::instrument(name = "registry", skip_all)]
+    pub fn load_vanilla(&mut self) {
+        self.load_items();
+        self.load_components();
+        self.load_creative();
+        self.load_tags();
+        self.load_recipes();
+        self.load_smelting();
+        self.load_records();
+        self.load_armor();
+        self.load_durability();
 
         info!(
             "registered {} items, {} creative entries, {} recipes",
-            registry.items.len(),
-            registry.creative.contents.len(),
-            registry.recipes.len()
+            self.items.len(),
+            self.creative.contents.len(),
+            self.recipes.len()
         );
+    }
 
-        commands.insert_resource(registry);
+    pub fn init(mut commands: Commands) {
+        commands.insert_resource(Self::vanilla());
     }
 
     fn load_items(&mut self) {
@@ -435,6 +473,62 @@ impl ItemRegistry {
         })
     }
 
+    pub fn register_item(&mut self, item: CustomItem) -> i16 {
+        let runtime_id = match self.get(&item.identifier) {
+            Some(runtime_id) => runtime_id,
+            None => {
+                let runtime_id = self.items.iter().map(|definition| definition.runtime_id).max().unwrap_or(0).saturating_add(1);
+                self.index.insert(item.identifier.clone(), runtime_id);
+                self.positions.insert(runtime_id, self.items.len());
+                self.items.push(ItemDefinition {
+                    identifier: item.identifier.clone(),
+                    runtime_id,
+                    version: ItemVersion::DataDriven,
+                    component_based: true,
+                });
+                runtime_id
+            }
+        };
+        self.max_stacks.insert(runtime_id, item.max_stack_size);
+        self.components.insert(item.identifier, nbtx::Value::Compound(item.components));
+        if item.server_components.is_empty() {
+            self.server_components.remove(&runtime_id);
+        } else {
+            self.server_components.insert(runtime_id, item.server_components);
+        }
+        runtime_id
+    }
+
+    pub fn components(&self, item: i16) -> Option<&ItemComponents> {
+        self.server_components.get(&item)
+    }
+
+    pub fn component<T: ItemComponent>(&self, item: i16) -> Option<&T> {
+        self.server_components.get(&item)?.get::<T>()
+    }
+
+    pub fn has_component<T: ItemComponent>(&self, item: i16) -> bool {
+        self.server_components.get(&item).is_some_and(ItemComponents::contains::<T>)
+    }
+
+    pub fn stack_component<T: ItemComponent>(&self, stack: &ItemStack) -> Option<&T> {
+        if stack.is_empty() { None } else { self.component::<T>(stack.id) }
+    }
+
+    pub fn insert_component<T: ItemComponent>(&mut self, item: i16, component: T) {
+        self.server_components.entry(item).or_default().insert(component);
+    }
+
+    pub fn insert_component_for<T: ItemComponent>(&mut self, identifier: &str, component: T) -> Option<i16> {
+        let item = self.get(identifier)?;
+        self.insert_component(item, component);
+        Some(item)
+    }
+
+    pub fn remove_component<T: ItemComponent>(&mut self, item: i16) -> bool {
+        self.server_components.get_mut(&item).is_some_and(ItemComponents::remove::<T>)
+    }
+
     pub fn items(&self) -> &[ItemDefinition] {
         &self.items
     }
@@ -487,7 +581,7 @@ impl ItemRegistry {
         }
     }
 
-    pub fn component(&self, runtime_id: i16, name: &str) -> Option<&nbtx::Compound> {
+    pub fn client_component(&self, runtime_id: i16, name: &str) -> Option<&nbtx::Compound> {
         let nbtx::Value::Compound(components) = self.components.get(self.identifier(runtime_id)?)? else {
             return None;
         };
@@ -498,7 +592,7 @@ impl ItemRegistry {
     }
 
     pub fn throwable(&self, runtime_id: i16) -> Option<ItemThrowable> {
-        let throwable = self.component(runtime_id, "minecraft:throwable")?;
+        let throwable = self.client_component(runtime_id, "minecraft:throwable")?;
         Some(ItemThrowable {
             launch_power_scale: nbt_number(throwable, "launch_power_scale").unwrap_or(1.0),
             max_launch_power: nbt_number(throwable, "max_launch_power").unwrap_or(1.0),
@@ -509,7 +603,7 @@ impl ItemRegistry {
     }
 
     pub fn projectile(&self, runtime_id: i16) -> Option<ItemProjectile> {
-        let projectile = self.component(runtime_id, "minecraft:projectile")?;
+        let projectile = self.client_component(runtime_id, "minecraft:projectile")?;
         let entity = nbt_string(projectile, "projectile_entity")?;
         let entity = entity.split('<').next().unwrap_or_default();
         Some(ItemProjectile {
@@ -519,7 +613,7 @@ impl ItemRegistry {
     }
 
     pub fn cooldown(&self, runtime_id: i16) -> Option<ItemCooldown> {
-        let cooldown = self.component(runtime_id, "minecraft:cooldown")?;
+        let cooldown = self.client_component(runtime_id, "minecraft:cooldown")?;
         Some(ItemCooldown {
             category: nbt_string(cooldown, "category").unwrap_or_default(),
             duration: nbt_number(cooldown, "duration")?,
@@ -527,7 +621,7 @@ impl ItemRegistry {
     }
 
     pub fn swing_ticks(&self, runtime_id: i16) -> Option<i64> {
-        let swing = self.component(runtime_id, "minecraft:swing_duration")?;
+        let swing = self.client_component(runtime_id, "minecraft:swing_duration")?;
         nbt_number(swing, "value").map(|seconds| (seconds * TICKS_PER_SECOND).round() as i64)
     }
 
@@ -570,6 +664,22 @@ impl ItemRegistry {
 
     pub fn recipes(&self) -> &[Recipe] {
         &self.recipes
+    }
+
+    pub fn is_smeltable(&self, identifier: &str) -> bool {
+        self.get(identifier).is_some_and(|id| self.smelting.recipe(id).is_some())
+    }
+
+    pub fn is_fuel(&self, identifier: &str) -> bool {
+        self.get(identifier).is_some_and(|id| self.smelting.fuel(id).is_some())
+    }
+
+    pub fn smelting_experience(&self, identifier: &str) -> f32 {
+        self.get(identifier).map_or(0.0, |id| self.smelting.experience(id))
+    }
+
+    pub fn durability_of(&self, identifier: &str) -> Option<i32> {
+        self.max_durability(self.get(identifier)?)
     }
 
     pub fn record_signal(&self, identifier: &str) -> Option<u8> {
@@ -635,6 +745,70 @@ fn air_instance() -> NetworkItemInstanceDescriptor {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn custom_items_get_a_free_id_and_reach_the_component_packet() {
+        let mut registry = registry();
+        let highest = registry.items().iter().map(|item| item.runtime_id).max().unwrap();
+        let components = nbtx::Compound::from([("item_properties".into(), nbtx::Value::Compound(nbtx::Compound::new()))]);
+        let id = registry.register_item(CustomItem::new("game:ruby", components.clone()).max_stack_size(16));
+        assert_eq!(id, highest + 1);
+        assert_eq!(registry.get("game:ruby"), Some(id));
+        assert_eq!(registry.identifier(id), Some("game:ruby"));
+        assert_eq!(registry.max_stack_size(id), 16);
+        assert!(registry.to_packet().items.iter().any(|entry| entry.component_item_name == "game:ruby" && entry.runtime_id == id));
+        assert_eq!(registry.register_item(CustomItem::new("game:ruby", components)), id);
+        assert_eq!(registry.max_stack_size(id), 64);
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Sharpness(u8);
+    impl ItemComponent for Sharpness {}
+
+    #[derive(Debug)]
+    struct Glows;
+    impl ItemComponent for Glows {}
+
+    #[test]
+    fn components_attach_look_up_and_replace_after_startup() {
+        let mut registry = registry();
+        let stick = registry.get("minecraft:stick").unwrap();
+        assert_eq!(registry.component::<Sharpness>(stick), None);
+        assert_eq!(registry.insert_component_for("minecraft:stick", Sharpness(1)), Some(stick));
+        assert_eq!(registry.insert_component_for("game:missing", Sharpness(1)), None);
+        registry.insert_component(stick, Glows);
+        assert_eq!(registry.component::<Sharpness>(stick), Some(&Sharpness(1)));
+        assert!(registry.has_component::<Glows>(stick));
+
+        registry.insert_component(stick, Sharpness(4));
+        assert_eq!(registry.component::<Sharpness>(stick), Some(&Sharpness(4)));
+        assert_eq!(registry.components(stick).map(ItemComponents::len), Some(2));
+
+        let stack = ItemStack {
+            id: stick,
+            count: 1,
+            ..ItemStack::default()
+        };
+        assert_eq!(registry.stack_component::<Sharpness>(&stack), Some(&Sharpness(4)));
+        assert_eq!(registry.stack_component::<Sharpness>(&ItemStack { count: 0, ..stack }), None);
+
+        assert!(registry.remove_component::<Glows>(stick));
+        assert!(!registry.has_component::<Glows>(stick));
+        assert!(!registry.remove_component::<Glows>(stick));
+    }
+
+    #[test]
+    fn custom_items_carry_server_components_and_reregistering_replaces_them() {
+        let mut registry = registry();
+        let id = registry.register_item(CustomItem::new("game:blade", nbtx::Compound::new()).with_component(Sharpness(2)).with_component(Glows));
+        assert_eq!(registry.component::<Sharpness>(id), Some(&Sharpness(2)));
+        assert!(registry.has_component::<Glows>(id));
+        assert_eq!(registry.register_item(CustomItem::new("game:blade", nbtx::Compound::new()).with_component(Sharpness(3))), id);
+        assert_eq!(registry.component::<Sharpness>(id), Some(&Sharpness(3)));
+        assert!(!registry.has_component::<Glows>(id));
+        registry.register_item(CustomItem::new("game:blade", nbtx::Compound::new()));
+        assert!(registry.components(id).is_none());
+    }
 
     fn registry() -> ItemRegistry {
         let mut registry = ItemRegistry::new();
@@ -740,14 +914,14 @@ mod tests {
     #[test]
     fn creative_blocks_are_known_to_the_block_registry() {
         let mut blocks = chorus_block::block_registry::BlockRegistry::new();
-        blocks.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let registry = registry();
         let unknown: Vec<i32> = registry
             .creative
             .contents
             .iter()
             .map(|entry| entry.item_instance.block_runtime_id)
-            .filter(|id| *id != 0 && blocks.get_permutation(*id).is_none())
+            .filter(|id| *id != 0 && blocks.get_permutation(chorus_block::BlockId(*id)).is_none())
             .collect();
         assert!(unknown.is_empty(), "{} creative blocks are not in the block registry, first {:?}", unknown.len(), unknown.first());
     }

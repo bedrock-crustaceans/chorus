@@ -1,0 +1,103 @@
+pub mod container;
+pub mod messages;
+pub mod net;
+pub mod pick;
+pub mod requests;
+pub mod slots;
+pub mod stack_request;
+pub mod systems;
+pub mod window;
+
+pub use messages::{InventoryActivity, InventoryChanged};
+pub use pick::picked_item;
+pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, RequestTag};
+pub use slots::{ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory};
+pub use systems::InventoryStage;
+
+use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
+use bedrock::protocol::v662::packets::BlockPickRequestPacket;
+use bedrock::protocol::v662::packets::ItemStackRequestPacket;
+use bedrock::protocol::v685::packets::ContainerClosePacket;
+use bedrock::protocol::v898::packets::InteractPacket;
+use bedrock::protocol::v975::packets::MobEquipmentPacket;
+
+pub struct InventoryPlugin;
+
+impl bevy_app::Plugin for InventoryPlugin {
+    fn build(&self, app: &mut bevy_app::App) {
+        app.register_required_components::<crate::player::Player, PlayerInventory>();
+        use bevy_ecs::schedule::IntoScheduleConfigs;
+        app.add_message::<InventoryRequested>()
+            .add_message::<InventoryActivity>()
+            .add_message::<InventoryChanged>()
+            .add_message::<InventoryResolved>()
+            .configure_sets(
+                crate::schedule::Players,
+                (InventoryStage::Handle, InventoryStage::Encode).chain().in_set(crate::schedule::PlayerStage::Request),
+            )
+            .add_systems(crate::schedule::Players, systems::handle_inventory_requests.in_set(InventoryStage::Handle));
+        app.route_packet::<InteractPacket<BedrockProtocol>>()
+            .route_packet::<ContainerClosePacket<BedrockProtocol>>()
+            .route_packet::<MobEquipmentPacket<BedrockProtocol>>()
+            .route_packet::<BlockPickRequestPacket<BedrockProtocol>>()
+            .route_packet::<ItemStackRequestPacket<BedrockProtocol>>()
+            .init_resource::<net::InventoryReplies>()
+            .add_message::<crate::player::wear::ItemWorn>()
+            .add_systems(crate::schedule::Receive, net::decode_inventory_requests.in_set(crate::schedule::ReceiveStage::Decode))
+            .add_systems(crate::schedule::Players, net::send_inventory_results.in_set(InventoryStage::Encode))
+            .add_systems(crate::schedule::Actors, (net::send_changed_inventories, net::send_worn_slots).in_set(crate::schedule::SyncStage::State));
+    }
+}
+
+pub trait InventoryCommandsExt {
+    fn give(&mut self, item: crate::item::item_stack::ItemStack) -> &mut Self;
+    fn set_slot(&mut self, slot: usize, item: crate::item::item_stack::ItemStack) -> &mut Self;
+    fn clear_inventory(&mut self) -> &mut Self;
+    fn clear_cursor(&mut self) -> &mut Self;
+}
+
+fn change_inventory(entity: bevy_ecs::prelude::EntityWorldMut, change: impl FnOnce(&mut PlayerInventory, &crate::item::item_registry::ItemRegistry)) {
+    let id = entity.id();
+    let world = entity.into_world_mut();
+    world.resource_scope(|world, items: bevy_ecs::prelude::Mut<crate::item::item_registry::ItemRegistry>| {
+        if let Some(mut inventory) = world.get_mut::<PlayerInventory>(id) {
+            change(&mut inventory, &items);
+            world.write_message(InventoryChanged { entity: id });
+        }
+    });
+}
+
+impl InventoryCommandsExt for bevy_ecs::prelude::EntityCommands<'_> {
+    fn give(&mut self, item: crate::item::item_stack::ItemStack) -> &mut Self {
+        self.queue(move |entity: bevy_ecs::prelude::EntityWorldMut| {
+            change_inventory(entity, |inventory, items| {
+                let max_stack = items.max_stack_size(item.id);
+                inventory.main_mut().add(item, max_stack);
+            })
+        })
+    }
+
+    fn set_slot(&mut self, slot: usize, item: crate::item::item_stack::ItemStack) -> &mut Self {
+        self.queue(move |entity: bevy_ecs::prelude::EntityWorldMut| {
+            change_inventory(entity, |inventory, _| {
+                inventory.main_mut().set(slot, item);
+            })
+        })
+    }
+
+    fn clear_inventory(&mut self) -> &mut Self {
+        self.queue(|entity: bevy_ecs::prelude::EntityWorldMut| {
+            change_inventory(entity, |inventory, _| {
+                inventory.take_all();
+            })
+        })
+    }
+
+    fn clear_cursor(&mut self) -> &mut Self {
+        self.queue(|entity: bevy_ecs::prelude::EntityWorldMut| {
+            change_inventory(entity, |inventory, _| {
+                inventory.cursor_mut().take_all();
+            })
+        })
+    }
+}

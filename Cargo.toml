@@ -25,9 +25,10 @@ type_complexity = "allow"
 [workspace.dependencies]
 chorus_core = { path = "crates/core" }
 chorus_math = { path = "crates/math" }
+chorus_macros = { path = "crates/macros" }
 chorus_block = { path = "crates/block" }
 chorus_block_schema = { path = "crates/block_schema" }
-chorus_entity = { path = "crates/entity" }
+chorus_actor = { path = "crates/actor" }
 chorus_item = { path = "crates/item" }
 chorus_level = { path = "crates/level" }
 chorus_movement = { path = "crates/movement" }
@@ -36,6 +37,11 @@ chorus_worldgen = { path = "crates/worldgen" }
 chorus_structure_data = { path = "crates/structure_data" }
 bedrock_vanilla = { git = "https://github.com/bedrock-crustaceans/vanilla", branch = "main" }
 chorus_network = { path = "crates/network" }
+chorus_server = { path = "crates/server" }
+chorus_game = { path = "crates/game" }
+chorus_redstone = { path = "crates/redstone" }
+chorus_vanilla = { path = "crates/vanilla" }
+chorus_vanilla_data = { path = "crates/vanilla_data" }
 chorus_nethernet = { path = "crates/nethernet" }
 
 bevy_app = "0.20.1"
@@ -86,6 +92,8 @@ sysinfo = { version = "0.40.1", default-features = false, features = ["system"] 
 uuid = { version = "1.29.2", features = ["v4", "v5"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh64"] }
 zip = "9.5.1"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO"] }
+libc = "0.2.191"
 
 [package]
 name = "chorus"
@@ -107,7 +115,7 @@ debug = ["chorus_level/debug"]
 chorus_core.workspace = true
 chorus_math.workspace = true
 chorus_block.workspace = true
-chorus_entity.workspace = true
+chorus_actor.workspace = true
 chorus_item.workspace = true
 chorus_level.workspace = true
 chorus_movement.workspace = true
@@ -120,39 +128,16 @@ bevy_tasks.workspace = true
 bedrock.workspace = true
 chorus_network.workspace = true
 chorus_nethernet.workspace = true
+chorus_server.workspace = true
+chorus_game.workspace = true
+chorus_redstone.workspace = true
+chorus_vanilla.workspace = true
+chorus_vanilla_data.workspace = true
 nbtx.workspace = true
-atomicow.workspace = true
-crossbeam-channel.workspace = true
-indexmap.workspace = true
-rustc-hash.workspace = true
-facet.workspace = true
-facet-json.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-toml.workspace = true
-base64.workspace = true
 tracing.workspace = true
-tracing-appender.workspace = true
-tracing-subscriber.workspace = true
-tracing-log.workspace = true
-chrono.workspace = true
 glam.workspace = true
-rand.workspace = true
-semver.workspace = true
-sha2.workspace = true
-spin_sleep.workspace = true
-crossterm.workspace = true
-signal-hook.workspace = true
-indicatif.workspace = true
 uuid.workspace = true
-xxhash-rust.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
 toml.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2.191"

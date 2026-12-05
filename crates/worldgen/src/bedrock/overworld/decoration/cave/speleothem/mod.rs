@@ -8,8 +8,8 @@ use crate::shared::blocks::{BlockId, BlockTable, flag, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::survival::Direction;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{DRIPSTONE_THICKNESS, HANGING};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const THICKNESSES: [&str; 5] = ["tip", "frustum", "middle", "base", "merge"];

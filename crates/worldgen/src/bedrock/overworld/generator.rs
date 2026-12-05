@@ -24,10 +24,10 @@ use crate::shared::rng::xoroshiro::Xoroshiro;
 use crate::shared::shape::Shapes;
 use crate::shared::structure::{Adjustments, Probed, Reaching, Remembering, Starts, StructureBlocks, StructureData, Structures, element_random};
 use crate::shared::terrain::{CornerColumns, NoiseChunk, OverworldSettings, SettingsError};
-use chorus_block::block_id::{LAVA, STONE, WATER};
 use chorus_block::block_registry::BlockRegistry;
 use chorus_level::dimension_definition::DimensionDefinition;
 use chorus_level::generator::phase::{PhaseContext, Request};
+use chorus_vanilla_data::block_id::{LAVA, STONE, WATER};
 
 const CENTRE: usize = 4;
 const NO_SURFACE_LEVELS: [i32; 16] = [0; 16];

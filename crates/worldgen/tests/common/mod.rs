@@ -9,9 +9,9 @@ pub mod supply;
 use std::collections::HashMap;
 
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::r#impl::DEFINITIONS;
 use chorus_level::dimension_type::DimensionType;
 use chorus_level::generator::dimension::Dimension;
+use chorus_vanilla_data::DEFINITIONS;
 use chorus_worldgen::bedrock::overworld::OverworldGenerator;
 use chorus_worldgen::shared::hash::{FNV_OFFSET_BASIS, fnv1a_mix};
 

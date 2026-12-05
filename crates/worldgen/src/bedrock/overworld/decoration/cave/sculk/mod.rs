@@ -6,9 +6,9 @@ use crate::shared::blocks::{self, BlockId, BlockTable, Blocks};
 use crate::shared::chunk::region::{Region, RuleKind};
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::state::block_state::BlockState;
 use chorus_block::state::common::CAN_SUMMON;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use serde_json::Value;
 

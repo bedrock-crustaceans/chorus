@@ -75,7 +75,7 @@ mod tests {
 
     fn registry() -> chorus_block::block_registry::BlockRegistry {
         let mut registry = chorus_block::block_registry::BlockRegistry::new();
-        registry.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
+        registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         registry
     }
 
@@ -86,9 +86,9 @@ mod tests {
         let id = |identifier: &str| registry.get_block_id(identifier).unwrap();
         let air = id("minecraft:air");
         let height_over_stone = |identifier: &str| {
-            let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
-            chunk.set_block(0, 10, 0, 0, id("minecraft:stone"));
-            chunk.set_block(0, 40, 0, 0, id(identifier));
+            let mut chunk = Chunk::new(0, 0, -4, 24, air.raw(), 1);
+            chunk.set_block(0, 10, 0, 0, id("minecraft:stone").raw());
+            chunk.set_block(0, 40, 0, 0, id(identifier).raw());
             compute(&chunk, &table)[0]
         };
         for identifier in [
@@ -116,7 +116,7 @@ mod tests {
         ] {
             assert_eq!(height_over_stone(identifier), 105, "{identifier}");
         }
-        let empty = Chunk::new(0, 0, -4, 24, air, 1);
+        let empty = Chunk::new(0, 0, -4, 24, air.raw(), 1);
         assert!(compute(&empty, &table).iter().all(|height| *height == 0));
     }
 

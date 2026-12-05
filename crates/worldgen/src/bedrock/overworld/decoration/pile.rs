@@ -4,7 +4,7 @@ use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{GRASS_PATH, SNOW_LAYER};
+use chorus_vanilla_data::block_id::{GRASS_PATH, SNOW_LAYER};
 use glam::IVec3;
 use serde_json::Value;
 

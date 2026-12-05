@@ -1,0 +1,29 @@
+[package]
+name = "chorus_vanilla"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chorus_game.workspace = true
+chorus_vanilla_data.workspace = true
+chorus_worldgen.workspace = true
+
+bedrock.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_tasks.workspace = true
+glam.workspace = true
+nbtx.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+atomicow.workspace = true
+toml.workspace = true

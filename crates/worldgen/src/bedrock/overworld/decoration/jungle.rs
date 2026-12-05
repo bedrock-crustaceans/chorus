@@ -4,8 +4,8 @@ use super::world::{is_air, read};
 use crate::shared::CHUNK_WIDTH;
 use crate::shared::blocks::{BlockId, BlockTable, int, state};
 use crate::shared::chunk::region::{Heightmap, Region};
-use chorus_block::block_id::{DIRT, GRASS_BLOCK, PODZOL, SEA_PICKLE, VINE};
 use chorus_block::state::common::{CLUSTER_COUNT, VINE_DIRECTION_BITS};
+use chorus_vanilla_data::block_id::{DIRT, GRASS_BLOCK, PODZOL, SEA_PICKLE, VINE};
 use glam::IVec3;
 
 const VINE_START_ABOVE_SEA: i32 = 1;

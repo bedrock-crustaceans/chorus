@@ -1,0 +1,19 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+
+pub static END_STONE: BlockDefinition = const_block! {
+    identifier: block_id::END_STONE,
+    states: [],
+    components: [
+        NoteInstrumentComponent { instrument: Instrument::BassDrum },
+        MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
+        MineableComponent::hardness(3.0),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

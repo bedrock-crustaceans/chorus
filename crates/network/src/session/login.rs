@@ -1,17 +1,17 @@
 use super::{LoginProgress, Session};
+use crate::protocol::BedrockProtocol;
+use crate::protocol::SupportedVersions;
 use bedrock::auth::Login;
 use bedrock::network::compression::Compression;
 use bedrock::network::error::LoginError;
-use bedrock::network::login::{LoginOptions, NetworkSettings, begin_encryption, check_protocol};
-use bedrock::protocol::ProtoVersion;
-use bedrock::protocol::v662::enums::{PacketCompressionAlgorithm, PlayStatus};
-use bedrock::protocol::v662::packets::{NetworkSettingsPacket, ServerToClientHandshakePacket};
-use chorus_core::protocol::BedrockProtocol;
+use bedrock::network::login::{LoginOptions, NetworkSettings, begin_encryption};
+use bedrock::protocol::v662::enums::PacketCompressionAlgorithm;
+use bedrock::protocol::v662::enums::PlayStatus;
+use bedrock::protocol::v662::packets::NetworkSettingsPacket;
+use bedrock::protocol::v662::packets::ServerToClientHandshakePacket;
 use std::fmt::{Display, Formatter};
 use std::mem::replace;
 use tracing::warn;
-
-const PROTOCOL: i32 = BedrockProtocol::PROTOCOL_VERSION as i32;
 
 pub struct LoginConfig {
     pub options: LoginOptions,
@@ -88,10 +88,10 @@ impl LoginFailure {
 }
 
 impl Session {
-    pub fn advance_login(&mut self, packet: BedrockProtocol) -> Result<LoginProgress, LoginFailure> {
+    pub fn advance_login(&mut self, packet: BedrockProtocol, supported: &SupportedVersions) -> Result<LoginProgress, LoginFailure> {
         match (replace(&mut self.login.state, LoginState::Done), packet) {
             (LoginState::Done, _) => Ok(LoginProgress::default()),
-            (LoginState::AwaitSettings, BedrockProtocol::RequestNetworkSettingsPacket(request)) => self.accept_settings_request(request.client_network_version),
+            (LoginState::AwaitSettings, BedrockProtocol::RequestNetworkSettingsPacket(request)) => self.accept_settings_request(request.client_network_version, supported),
             (LoginState::AwaitLogin, BedrockProtocol::LoginPacket(login)) => self.accept_login(login.client_network_version, &login.connection_request),
             (LoginState::AwaitHandshake(login), BedrockProtocol::ClientToServerHandshakePacket(_)) => Ok(self.finish_login(login)),
             (state, _) => {
@@ -102,16 +102,18 @@ impl Session {
         }
     }
 
-    fn accept_settings_request(&mut self, client_protocol: i32) -> Result<LoginProgress, LoginFailure> {
-        if let Err(error) = check_protocol(client_protocol, PROTOCOL) {
-            let status = if client_protocol < PROTOCOL {
-                PlayStatus::LoginFailedClientOld
-            } else {
-                PlayStatus::LoginFailedServerOld
-            };
-            self.send_play_status(status, true);
-            return Err(error.into());
-        }
+    fn accept_settings_request(&mut self, client_protocol: i32, supported: &SupportedVersions) -> Result<LoginProgress, LoginFailure> {
+        self.version = match supported.check(client_protocol) {
+            Ok(version) => version,
+            Err(error) => {
+                let status = match error {
+                    LoginError::ProtocolMismatch { client, server } if client < server => PlayStatus::LoginFailedClientOld,
+                    _ => PlayStatus::LoginFailedServerOld,
+                };
+                self.send_play_status(status, true);
+                return Err(error.into());
+            }
+        };
 
         let settings = self.login.config.settings.clone();
         let algorithm = match settings.compression {
@@ -139,7 +141,13 @@ impl Session {
     }
 
     fn accept_login(&mut self, client_protocol: i32, connection_request: &[u8]) -> Result<LoginProgress, LoginFailure> {
-        check_protocol(client_protocol, PROTOCOL)?;
+        if client_protocol != self.version.reported() {
+            return Err(LoginError::ProtocolMismatch {
+                client: client_protocol,
+                server: self.version.reported(),
+            }
+            .into());
+        }
         let login = self.login.config.options.verify(connection_request)?;
 
         if !self.login.config.encryption {
@@ -164,5 +172,42 @@ impl Session {
     pub fn fail_login(&mut self, failure: LoginFailure) {
         warn!("login rejected: {failure}");
         self.close(failure.disconnect_message());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::login::login_config;
+    use crate::protocol::ProtocolVersion;
+    use crate::transport::SessionId;
+    use bedrock::protocol::v662::packets::RequestNetworkSettingsPacket;
+    use bevy_ecs::entity::Entity;
+    use chorus_core::config::{NetworkConfig, ServerConfig};
+
+    fn session() -> Session {
+        let (server, network) = (ServerConfig::default(), NetworkConfig::default());
+        let id = SessionId::new("test", "1", false);
+        Session::new(Entity::PLACEHOLDER, id.clone(), login_config(&server, &network, None, &id), &network.limits)
+    }
+
+    fn settings_request(client_network_version: i32) -> BedrockProtocol {
+        BedrockProtocol::RequestNetworkSettingsPacket(RequestNetworkSettingsPacket { client_network_version }.into())
+    }
+
+    #[test]
+    fn the_settings_request_sets_the_session_version() {
+        let mut session = session();
+        let progress = session.advance_login(settings_request(ProtocolVersion::CANONICAL.reported()), &SupportedVersions::default()).unwrap();
+        assert!(progress.settings_accepted);
+        assert_eq!(session.version(), ProtocolVersion::CANONICAL);
+    }
+
+    #[test]
+    fn a_version_outside_the_supported_ones_is_rejected_as_outdated() {
+        let mut session = session();
+        let older = ProtocolVersion::CANONICAL.reported() - 1;
+        let failure = session.advance_login(settings_request(older), &SupportedVersions::default()).err().unwrap();
+        assert_eq!(failure.disconnect_message(), Some("disconnectionScreen.outdatedClient"));
     }
 }

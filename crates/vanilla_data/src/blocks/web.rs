@@ -1,0 +1,34 @@
+use crate::block_id;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::fall_damage_component::FallDamageComponent;
+use chorus_block::component::internal_friction_component::InternalFrictionComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::velocity_scale_component::VelocityScaleComponent;
+use chorus_block::const_block;
+use glam::Vec3;
+
+pub static WEB: BlockDefinition = const_block! {
+    identifier: block_id::WEB,
+    states: [],
+    components: [
+        FallDamageComponent { multiplier: 0.0 },
+        VelocityScaleComponent { scale: Vec3::new(0.25, 0.05, 0.25) },
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 199, g: 199, b: 199, a: 255 },
+        InternalFrictionComponent { internal_friction: 0.95 },
+        LightDampeningComponent { dampening: 1 },
+        MineableComponent::hardness(4.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::enabled(false),
+        liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+    ],
+    permutations: [],
+};

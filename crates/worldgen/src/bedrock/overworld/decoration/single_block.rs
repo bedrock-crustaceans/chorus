@@ -4,8 +4,8 @@ use crate::shared::blocks::{BlockId, BlockTable, State, int, state};
 use crate::shared::chunk::region::{Region, RuleKind};
 use crate::shared::survival::can_survive;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{FERN, SHORT_GRASS, SNOW_LAYER};
 use chorus_block::state::common::DIRECTION;
+use chorus_vanilla_data::block_id::{FERN, SHORT_GRASS, SNOW_LAYER};
 use glam::IVec3;
 use serde_json::Value;
 

@@ -3,8 +3,8 @@ use crate::bedrock::overworld::decoration::single_block::may_place;
 use crate::shared::blocks::{BlockId, BlockTable, flag, state};
 use crate::shared::chunk::region::{Heightmap, Region};
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::{LILAC, PEONY, ROSE_BUSH};
 use chorus_block::state::common::UPPER_BLOCK_BIT;
+use chorus_vanilla_data::block_id::{LILAC, PEONY, ROSE_BUSH};
 use glam::IVec3;
 
 const PLANTS: [&str; 3] = [LILAC, ROSE_BUSH, PEONY];

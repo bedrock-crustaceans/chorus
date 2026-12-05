@@ -6,8 +6,8 @@ use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::survival::can_survive;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{CLOSED_EYEBLOSSOM, PALE_MOSS_CARPET, SHORT_GRASS, TALL_GRASS};
 use chorus_block::state::common::{PALE_MOSS_CARPET_SIDE_EAST, PALE_MOSS_CARPET_SIDE_NORTH, PALE_MOSS_CARPET_SIDE_SOUTH, PALE_MOSS_CARPET_SIDE_WEST, UPPER_BLOCK_BIT};
+use chorus_vanilla_data::block_id::{CLOSED_EYEBLOSSOM, PALE_MOSS_CARPET, SHORT_GRASS, TALL_GRASS};
 use glam::IVec3;
 
 const MOSS_VEGETATION: &str = "minecraft:pale_moss_vegetation_feature";

@@ -1,0 +1,44 @@
+use crate::movement::{Discrepancy, MovementInput, ReportedState};
+use bevy_ecs::entity::Entity;
+use bevy_ecs::message::Message;
+use glam::{Vec2, Vec3};
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct MovementInputReceived {
+    pub entity: Entity,
+    pub input: MovementInput,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ClientReported {
+    pub entity: Entity,
+    pub report: ReportedState,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct MovementCorrection {
+    pub entity: Entity,
+    pub eye_position: Vec3,
+    pub velocity: Vec3,
+    pub on_ground: bool,
+    pub tick: u64,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ForcedMoveRequest {
+    pub entity: Entity,
+    pub eye_position: Vec3,
+    pub rotation: Vec2,
+    pub on_ground: bool,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ClientResyncRequest {
+    pub entity: Entity,
+    pub discrepancy: Discrepancy,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct MovementKickRequest {
+    pub entity: Entity,
+}

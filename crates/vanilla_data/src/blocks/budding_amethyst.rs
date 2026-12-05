@@ -1,0 +1,19 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+
+pub static BUDDING_AMETHYST: BlockDefinition = const_block! {
+    identifier: block_id::BUDDING_AMETHYST,
+    states: [],
+    components: [
+        MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
+        MineableComponent::hardness(1.5),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

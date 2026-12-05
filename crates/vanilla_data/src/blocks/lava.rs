@@ -1,0 +1,50 @@
+use crate::block_id;
+use crate::neighbor;
+use crate::permutation_tables;
+use crate::tick::LAVA_FLOW;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::bucket_component::BucketComponent;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::fluid_component::FluidComponent;
+use chorus_block::component::internal_friction_component::InternalFrictionComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::light_emission_component::LightEmissionComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::LIQUID_DEPTH;
+use chorus_block::tick::TickComponent;
+use glam::Vec3;
+
+pub static LAVA: BlockDefinition = const_block! {
+    identifier: block_id::LAVA,
+    states: [LIQUID_DEPTH],
+    components: [
+        TickComponent::new(30, &LAVA_FLOW),
+        neighbor::FLUID,
+        FluidComponent { liquid_type: liquid::LAVA },
+        BucketComponent {
+            empty_item: "minecraft:bucket",
+            full_item: "minecraft:lava_bucket",
+            fill_sound: "bucket.fill_lava",
+            empty_sound: "bucket.empty_lava",
+            evaporates: false,
+        },
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
+        InternalFrictionComponent { internal_friction: 0.3 },
+        LightEmissionComponent { emission: 15 },
+        LightDampeningComponent { dampening: 2 },
+        ReplaceableComponent { replaceable: true },
+        MineableComponent::hardness(100.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.888_888_9, 1.0), enabled: false },
+    ],
+    permutations: permutation_tables::liquid::PERMUTATIONS,
+};

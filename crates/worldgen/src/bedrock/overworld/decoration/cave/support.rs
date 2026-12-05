@@ -3,7 +3,7 @@ use crate::shared::blocks::{BlockId, Blocks};
 use crate::shared::chunk::region::Region;
 use crate::shared::survival::{Fluid, fluid_at};
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{LAVA, WATER};
+use chorus_vanilla_data::block_id::{LAVA, WATER};
 use glam::IVec3;
 
 pub fn is_water_source(blocks: &Blocks, block: BlockId) -> bool {

@@ -1,0 +1,18 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
+
+pub static OXIDIZED_DOUBLE_CUT_COPPER_SLAB: BlockDefinition = const_block! {
+    identifier: block_id::OXIDIZED_DOUBLE_CUT_COPPER_SLAB,
+    states: [MINECRAFT_VERTICAL_HALF],
+    components: [
+        MapColorComponent { r: 22, g: 126, b: 134, a: 255 },
+        MineableComponent::hardness(3.0),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

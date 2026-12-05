@@ -7,7 +7,7 @@ use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::Probed;
 use crate::shared::survival::fluid_at;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const FACINGS: [IVec3; 4] = [IVec3::new(0, 0, -1), IVec3::new(0, 0, 1), IVec3::new(-1, 0, 0), IVec3::new(1, 0, 0)];

@@ -24,12 +24,12 @@ impl SessionId {
 }
 
 #[derive(Message)]
-pub struct SendBatchMessage {
+pub struct SendBatchRequest {
     pub id: SessionId,
     pub batch: Batch,
 }
 
 #[derive(Message)]
-pub struct DisconnectSessionMessage {
+pub struct DisconnectRequest {
     pub id: SessionId,
 }

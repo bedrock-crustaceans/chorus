@@ -1,0 +1,10 @@
+use chorus_block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent};
+
+pub const BREAK_WITHOUT_PARTNER: &str = "break_without_partner";
+
+pub const WAKE_FLUID: &str = "wake_fluid";
+
+pub const FALLS: NeighborReactionComponent = NeighborReactionComponent::new(&[FALL_WHEN_UNSUPPORTED]);
+pub const NEEDS_SUPPORT: NeighborReactionComponent = NeighborReactionComponent::new(&[BREAK_WHEN_UNSUPPORTED]);
+pub const BED: NeighborReactionComponent = NeighborReactionComponent::new(&[BREAK_WITHOUT_PARTNER]);
+pub const FLUID: NeighborReactionComponent = NeighborReactionComponent::new(&[WAKE_FLUID]);

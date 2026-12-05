@@ -1,4 +1,5 @@
 use super::{RandomTickBehavior, TickContext};
+use crate::BlockId;
 use crate::component::fluid_component::FluidComponent;
 use crate::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
 use crate::component::solid_component::SolidComponent;
@@ -23,7 +24,7 @@ impl RandomTickBehavior for GrassSpreadTick {
         let Some(dirt) = registry.get_block_id(self.bare) else { return };
         let (pos, grass) = (context.pos, context.block);
         if !can_be_grass(context, pos) {
-            context.world.set_block(pos, 0, dirt);
+            context.world.set_block(pos, 0, dirt.raw());
             return;
         }
         if brightness(context, pos + IVec3::Y) <= SPREAD_ABOVE {
@@ -36,7 +37,7 @@ impl RandomTickBehavior for GrassSpreadTick {
                 context.random_below(3) as i32 - 1,
             );
             let target = pos + offset;
-            if context.world.get_block(target, 0) == Some(dirt) && can_be_grass(context, target) {
+            if context.world.get_block(target, 0) == Some(dirt.raw()) && can_be_grass(context, target) {
                 context.world.set_block(target, 0, grass);
             }
         }
@@ -50,13 +51,15 @@ fn brightness(context: &TickContext, pos: IVec3) -> u8 {
 fn can_be_grass(context: &TickContext, pos: IVec3) -> bool {
     let Some(above) = context.world.get_block(pos + IVec3::Y, 0) else { return false };
     let registry = context.world.registry();
-    let dampening = registry.component::<LightDampeningComponent>(above).map_or(DEFAULT_LIGHT_DAMPENING, |component| component.dampening);
+    let dampening = registry
+        .component::<LightDampeningComponent>(BlockId(above))
+        .map_or(DEFAULT_LIGHT_DAMPENING, |component| component.dampening);
     if brightness(context, pos + IVec3::Y) < DARK_BELOW {
         return dampening < OPAQUE_DAMPENING;
     }
-    if registry.component::<FluidComponent>(above).is_some() {
+    if registry.component::<FluidComponent>(BlockId(above)).is_some() {
         return false;
     }
-    let solid = registry.component::<SolidComponent>(above).is_none_or(|component| component.solid);
+    let solid = registry.component::<SolidComponent>(BlockId(above)).is_none_or(|component| component.solid);
     !solid || dampening < OPAQUE_DAMPENING
 }

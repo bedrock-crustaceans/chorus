@@ -6,8 +6,8 @@ mod values;
 pub use app::{AppConfigExt, ConfigPlugin};
 pub use load::ConfigError;
 pub use sections::{
-    BudgetConfig, DatabaseConfig, LevelConfig, LogConfig, MovementConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PackConfig, PermissionConfig, PlayerPermission,
-    PlayerPermissionDetails, RedstoneConfig, ServerConfig, SnappyConfig, ZLibConfig,
+    BudgetConfig, DatabaseConfig, LevelConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PermissionConfig, PlayerPermission, PlayerPermissionDetails, ServerConfig, SnappyConfig,
+    ZLibConfig,
 };
 pub use values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, ThreadMode, Threads};
 
@@ -23,6 +23,7 @@ const CONFIG_PATH: &str = "chorus.toml";
 
 pub trait ConfigSection: Resource + Serialize + DeserializeOwned + Default {
     const NAME: &'static str;
+    const NESTED: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), String> {
         Ok(())
@@ -32,6 +33,7 @@ pub trait ConfigSection: Resource + Serialize + DeserializeOwned + Default {
 #[derive(Clone, Debug)]
 struct Registered {
     name: &'static str,
+    nested: &'static [&'static str],
     value: Option<toml::Value>,
 }
 
@@ -49,7 +51,7 @@ impl Config {
 
     pub fn with<T: ConfigSection>(mut self, section: T) -> Self {
         if let Ok(value) = toml::Value::try_from(&section) {
-            self.table.insert(T::NAME.to_owned(), value);
+            insert_at(&mut self.table, T::NAME, value, T::NESTED);
         }
         self
     }
@@ -59,9 +61,11 @@ impl Config {
     }
 
     pub fn try_get<T: ConfigSection>(&self) -> Result<T, ConfigError> {
-        match self.table.get(T::NAME) {
+        match value_at(&self.table, T::NAME) {
             None => Ok(T::default()),
-            Some(raw) => raw.clone().try_into().map_err(|source| ConfigError::Section { name: T::NAME.to_owned(), source }),
+            Some(raw) => without_nested(raw.clone(), T::NESTED)
+                .try_into()
+                .map_err(|source| ConfigError::Section { name: T::NAME.to_owned(), source }),
         }
     }
 
@@ -89,6 +93,7 @@ impl Config {
         if !self.registered.iter().any(|registered| registered.name == T::NAME) {
             self.registered.push(Registered {
                 name: T::NAME,
+                nested: T::NESTED,
                 value: toml::Value::try_from(&section).ok(),
             });
         }
@@ -101,7 +106,7 @@ impl Config {
         let mut table = self.table.clone();
         for registered in &self.registered {
             if let Some(value) = &registered.value {
-                table.insert(registered.name.to_owned(), value.clone());
+                insert_at(&mut table, registered.name, value.clone(), registered.nested);
             }
         }
         let Ok(text) = toml::to_string(&table) else { return };
@@ -111,9 +116,57 @@ impl Config {
         }
     }
 
-    pub(crate) fn unregistered(&self) -> impl Iterator<Item = &str> {
-        self.table.keys().map(String::as_str).filter(|name| !self.registered.iter().any(|registered| registered.name == *name))
+    pub(crate) fn unregistered(&self) -> Vec<String> {
+        let is_registered = |name: &str| self.registered.iter().any(|registered| registered.name == name);
+        let top = self.table.keys().filter(|name| !is_registered(name)).cloned();
+        let nested = self.registered.iter().flat_map(|registered| {
+            let present = value_at(&self.table, registered.name).and_then(toml::Value::as_table);
+            registered
+                .nested
+                .iter()
+                .filter(move |key| present.is_some_and(|table| table.contains_key(**key)))
+                .map(move |key| format!("{}.{key}", registered.name))
+        });
+        top.chain(nested.filter(|name| !is_registered(name))).collect()
     }
+}
+
+fn value_at<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
+    let (parent, key) = match path.rsplit_once('.') {
+        Some((parent, key)) => (value_at(table, parent)?.as_table()?, key),
+        None => (table, path),
+    };
+    parent.get(key)
+}
+
+fn without_nested(mut value: toml::Value, nested: &[&str]) -> toml::Value {
+    if let Some(table) = value.as_table_mut() {
+        table.retain(|key, _| !nested.contains(&key));
+    }
+    value
+}
+
+fn insert_at(table: &mut toml::Table, path: &str, mut value: toml::Value, nested: &[&str]) {
+    let (parent, key) = match path.rsplit_once('.') {
+        Some((parent_path, key)) => {
+            let Some(parent) = table_at(table, parent_path) else { return };
+            (parent, key)
+        }
+        None => (table, path),
+    };
+    if let (Some(old), Some(new)) = (parent.get(key).and_then(toml::Value::as_table), value.as_table_mut()) {
+        for name in nested {
+            if let Some(kept) = old.get(*name) {
+                new.insert((*name).to_owned(), kept.clone());
+            }
+        }
+    }
+    parent.insert(key.to_owned(), value);
+}
+
+fn table_at<'a>(table: &'a mut toml::Table, path: &str) -> Option<&'a mut toml::Table> {
+    path.split('.')
+        .try_fold(table, |table, key| table.entry(key.to_owned()).or_insert_with(|| toml::Value::Table(toml::Table::new())).as_table_mut())
 }
 
 #[cfg(test)]
@@ -200,12 +253,6 @@ tick_distance = 2"
     }
 
     #[test]
-    fn the_old_wire_network_limit_key_sets_the_wire_budget() {
-        let config = config("[redstone]\nwire_network_limit = 512");
-        assert_eq!(config.try_get::<RedstoneConfig>().unwrap().wires_per_tick, 512);
-    }
-
-    #[test]
     fn with_replaces_a_section() {
         let config = config("[example]\nlimit = 3").with(Example { enabled: true, limit: 9 });
 
@@ -217,7 +264,7 @@ tick_distance = 2"
         let mut config = config("[example]\nlimit = 3\n[netherent]\nsignaler = \"lan\"");
         config.register::<Example>().unwrap();
 
-        assert_eq!(config.unregistered().collect::<Vec<_>>(), ["netherent"]);
+        assert_eq!(config.unregistered(), ["netherent"]);
     }
 
     #[test]
@@ -301,43 +348,66 @@ tick_distance = 2"
         assert_eq!(network.limits.play.packet_burst, NetworkLimitsConfig::default().play.packet_burst);
     }
 
-    #[test]
-    fn movement_defaults_when_the_config_omits_it() {
-        let server = config("[server]\nname = \"x\"\n[server.movement]\nmax_violations = 5").try_get::<ServerConfig>().unwrap();
+    #[derive(Resource, Serialize, Deserialize, Default, PartialEq, Debug)]
+    #[serde(default, deny_unknown_fields)]
+    struct Parent {
+        name: String,
+    }
 
-        assert!(server.movement.enabled);
-        assert_eq!(server.movement.max_violations, 5);
-        assert_eq!(server.movement.burst_blocks, MovementConfig::default().burst_blocks);
+    impl ConfigSection for Parent {
+        const NAME: &'static str = "parent";
+        const NESTED: &'static [&'static str] = &["child"];
+    }
+
+    #[derive(Resource, Serialize, Deserialize, Default, PartialEq, Debug)]
+    #[serde(default, deny_unknown_fields)]
+    struct Child {
+        limit: u32,
+    }
+
+    impl ConfigSection for Child {
+        const NAME: &'static str = "parent.child";
     }
 
     #[test]
-    fn movement_limits_reject_nan_negative_and_zero_violations() {
-        let mut config = Config::default();
-        assert!(config.register::<ServerConfig>().is_ok());
-        assert!(
-            MovementConfig {
-                burst_blocks: f32::NAN,
-                ..MovementConfig::default()
-            }
-            .validate()
-            .is_err()
+    fn a_nested_section_is_read_from_the_table_inside_its_parent() {
+        let config = config(
+            "[parent]
+name = \"p\"
+[parent.child]
+limit = 4",
         );
-        assert!(
-            MovementConfig {
-                burst_blocks: -1.0,
-                ..MovementConfig::default()
-            }
-            .validate()
-            .is_err()
+
+        assert_eq!(config.get::<Parent>().name, "p");
+        assert_eq!(config.get::<Child>().limit, 4);
+    }
+
+    #[test]
+    fn an_unclaimed_nested_section_is_reported() {
+        let mut config = config(
+            "[parent.child]
+limit = 4",
         );
-        assert!(
-            MovementConfig {
-                max_violations: 0,
-                ..MovementConfig::default()
-            }
-            .validate()
-            .is_err()
-        );
-        assert!(config.get::<ServerConfig>().movement.validate().is_ok());
+        config.register::<Parent>().unwrap();
+        assert_eq!(config.unregistered(), ["parent.child"]);
+
+        config.register::<Child>().unwrap();
+        assert!(config.unregistered().is_empty());
+    }
+
+    #[test]
+    fn a_created_config_writes_nested_sections_inside_their_parent() {
+        let path = temp_path("nested");
+        let _ = std::fs::remove_file(&path);
+        let mut config = Config::open(&path).unwrap();
+        config.register::<Parent>().unwrap();
+        config.register::<Child>().unwrap();
+        config.create_missing();
+
+        let created: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert!(created["parent"].as_table().unwrap().contains_key("name"));
+        assert_eq!(created["parent"]["child"]["limit"].as_integer(), Some(0));
     }
 }

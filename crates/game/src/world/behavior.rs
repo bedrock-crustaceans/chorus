@@ -1,0 +1,328 @@
+use crate::block::BlockId;
+use crate::block::component::gravity_component::GravityComponent;
+use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent};
+use crate::block::component::placement_filter_component::PlacementFilterComponent;
+use crate::block::tick::TickComponent;
+use crate::level::BlockUpdated;
+use crate::level::DimensionId;
+use crate::level::generator::dimension::Dimension;
+use crate::level::level::Level;
+use crate::level::tick_world::TickChange;
+use crate::level::world_state::WorldState;
+use crate::registry::block_registry::BlockRegistry;
+use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
+use bevy_app::{App, Plugin};
+use bevy_ecs::message::MessageWriter;
+use bevy_ecs::prelude::{Res, ResMut, Resource};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::system::SystemParam;
+use glam::IVec3;
+use rustc_hash::FxHashMap;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use tracing::debug;
+
+pub const MAX_NEIGHBOR_UPDATES_PER_TICK: usize = 1024;
+pub const MAX_NEIGHBOR_DEPTH: u32 = 64;
+pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
+pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
+
+pub const NEIGHBOR_OFFSETS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+
+#[derive(Resource, Clone, Debug)]
+pub struct RandomTickRng {
+    state: u64,
+}
+
+impl RandomTickRng {
+    pub fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    pub fn state_mut(&mut self) -> &mut u64 {
+        &mut self.state
+    }
+}
+
+impl Default for RandomTickRng {
+    fn default() -> Self {
+        Self::new(rand::random())
+    }
+}
+
+pub struct NeighborContext<'a> {
+    pub dimension: &'a Dimension,
+    pub registry: &'a BlockRegistry,
+    pub position: IVec3,
+    pub block: BlockId,
+    edits: Vec<(IVec3, BlockId)>,
+    schedules: Vec<(IVec3, u64)>,
+}
+
+impl NeighborContext<'_> {
+    pub fn block_at(&self, position: IVec3) -> Option<BlockId> {
+        self.dimension.get_block(position.into(), 0)
+    }
+
+    pub fn is_air_at(&self, position: IVec3) -> bool {
+        self.block_at(position) == Some(self.registry.air())
+    }
+
+    pub fn set_block(&mut self, position: IVec3, block: BlockId) {
+        self.edits.push((position, block));
+    }
+
+    pub fn break_block(&mut self) {
+        self.set_block(self.position, self.registry.air());
+    }
+
+    pub fn schedule(&mut self, position: IVec3, delay: u64) {
+        self.schedules.push((position, delay));
+    }
+
+    pub fn schedule_tick(&mut self) {
+        if let Some(tick) = self.registry.component::<TickComponent>(self.block) {
+            self.schedule(self.position, tick.delay);
+        }
+    }
+}
+
+pub trait NeighborReaction: Send + Sync {
+    fn neighbor_changed(&self, context: &mut NeighborContext);
+}
+
+impl<F: Fn(&mut NeighborContext) + Send + Sync> NeighborReaction for F {
+    fn neighbor_changed(&self, context: &mut NeighborContext) {
+        self(context)
+    }
+}
+
+#[derive(Resource, Clone)]
+pub struct NeighborReactions {
+    reactions: FxHashMap<String, Arc<dyn NeighborReaction>>,
+}
+
+impl Default for NeighborReactions {
+    fn default() -> Self {
+        let mut reactions = Self { reactions: FxHashMap::default() };
+        reactions
+            .register(FALL_WHEN_UNSUPPORTED, fall_when_unsupported)
+            .register(BREAK_WHEN_UNSUPPORTED, break_when_unsupported);
+        reactions
+    }
+}
+
+impl NeighborReactions {
+    pub fn register(&mut self, key: impl Into<String>, reaction: impl NeighborReaction + 'static) -> &mut Self {
+        self.reactions.insert(key.into(), Arc::new(reaction));
+        self
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Arc<dyn NeighborReaction>> {
+        self.reactions.get(key)
+    }
+}
+
+fn fall_when_unsupported(context: &mut NeighborContext) {
+    if context.registry.component::<GravityComponent>(context.block).is_some() && context.is_air_at(context.position + IVec3::NEG_Y) {
+        context.schedule_tick();
+    }
+}
+
+fn break_when_unsupported(context: &mut NeighborContext) {
+    let Some(filter) = context.registry.component::<PlacementFilterComponent>(context.block).filter(|filter| filter.rechecked) else {
+        return;
+    };
+    let supported = filter.supported(|face| {
+        let support = context.block_at(context.position - face.normal())?;
+        context.registry.get_permutation(support).map(|permutation| permutation.get_identifier())
+    });
+    if !supported {
+        context.break_block();
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeighborUpdate {
+    pub dimension: DimensionId,
+    pub position: IVec3,
+    pub depth: u32,
+}
+
+#[derive(Resource, Default)]
+pub struct BlockUpdates {
+    queue: VecDeque<NeighborUpdate>,
+}
+
+impl BlockUpdates {
+    pub fn notify(&mut self, dimension: DimensionId, position: IVec3) {
+        self.enqueue(dimension, position, 0);
+    }
+
+    fn enqueue(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
+        if depth > MAX_NEIGHBOR_DEPTH {
+            debug!("dropping neighbor updates at {position} in dimension {dimension}: chain deeper than {MAX_NEIGHBOR_DEPTH}");
+            return;
+        }
+        for target in std::iter::once(position).chain(NEIGHBOR_OFFSETS.iter().map(|offset| position + offset)) {
+            if self.queue.len() >= MAX_QUEUED_NEIGHBOR_UPDATES {
+                debug!("dropping neighbor updates at {position} in dimension {dimension}: queue full");
+                return;
+            }
+            self.queue.push_back(NeighborUpdate { dimension, position: target, depth });
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<NeighborUpdate> {
+        self.queue.pop_front()
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+}
+
+struct Runner<'a> {
+    level: &'a mut Level,
+    registry: &'a BlockRegistry,
+    reactions: &'a NeighborReactions,
+    updates: &'a mut BlockUpdates,
+    changes: Vec<BlockUpdated>,
+}
+
+impl Runner<'_> {
+    fn run(mut self) -> Vec<BlockUpdated> {
+        for _ in 0..MAX_NEIGHBOR_UPDATES_PER_TICK {
+            let Some(update) = self.updates.pop() else {
+                break;
+            };
+            self.dispatch(update.dimension, update.position, update.depth);
+        }
+        self.changes
+    }
+
+    fn dispatch(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
+        let Some(dim) = self.level.dimension(dimension) else {
+            return;
+        };
+        let Some(block) = dim.get_block(position.into(), 0) else {
+            return;
+        };
+        let Some(component) = self.registry.component::<NeighborReactionComponent>(block) else {
+            return;
+        };
+        let mut context = NeighborContext {
+            dimension: dim,
+            registry: self.registry,
+            position,
+            block,
+            edits: Vec::new(),
+            schedules: Vec::new(),
+        };
+        for reaction in component.reactions.iter().filter_map(|key| self.reactions.get(key)) {
+            reaction.neighbor_changed(&mut context);
+        }
+        let NeighborContext { edits, schedules, .. } = context;
+        let Some(dim) = self.level.dimension_mut(dimension) else {
+            return;
+        };
+        for (target, delay) in schedules {
+            dim.schedule_block_tick(self.registry, target, Some(delay));
+        }
+        for (target, block) in edits {
+            if dim.set_block(target.into(), 0, block) {
+                self.changes.push(BlockUpdated {
+                    dimension,
+                    pos: target.into(),
+                    layer: 0,
+                    block,
+                });
+                self.updates.enqueue(dimension, target, depth + 1);
+            }
+        }
+    }
+}
+
+fn publish(dimension: DimensionId, changes: &[TickChange], updates: &mut BlockUpdates, writer: &mut MessageWriter<BlockUpdated>) {
+    for change in changes {
+        if change.notify {
+            updates.notify(dimension, change.pos);
+        }
+    }
+    writer.write_batch(changes.iter().map(|change| BlockUpdated {
+        dimension,
+        pos: change.pos.into(),
+        layer: change.layer,
+        block: BlockId(change.block),
+    }));
+}
+
+pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, reactions: &NeighborReactions, updates: &mut BlockUpdates) -> Vec<BlockUpdated> {
+    Runner {
+        level,
+        registry,
+        reactions,
+        updates,
+        changes: Vec::new(),
+    }
+    .run()
+}
+
+#[derive(SystemParam)]
+pub struct BlockUpdateParams<'w> {
+    registry: Res<'w, BlockRegistry>,
+    reactions: Res<'w, NeighborReactions>,
+    updates: ResMut<'w, BlockUpdates>,
+}
+
+pub fn run_scheduled_ticks(mut level: ResMut<Level>, registry: Res<BlockRegistry>, mut updates: ResMut<BlockUpdates>, mut rng: ResMut<RandomTickRng>, mut writer: MessageWriter<BlockUpdated>) {
+    for dimension in level.dimensions_mut() {
+        let id = dimension.id();
+        let changes = dimension.tick_scheduled(&registry, rng.state_mut());
+        publish(id, changes, &mut updates, &mut writer);
+    }
+}
+
+pub fn run_random_ticks(
+    mut level: ResMut<Level>,
+    registry: Res<BlockRegistry>,
+    mut updates: ResMut<BlockUpdates>,
+    mut rng: ResMut<RandomTickRng>,
+    world_state: Res<WorldState>,
+    mut writer: MessageWriter<BlockUpdated>,
+) {
+    let speed = world_state.rules.random_tick_speed;
+    if speed <= 0 {
+        return;
+    }
+    for dimension in level.dimensions_mut() {
+        let id = dimension.id();
+        let changes = dimension.random_ticks(&registry, speed, MAX_RANDOM_TICKS_PER_TICK, rng.state_mut());
+        publish(id, changes, &mut updates, &mut writer);
+    }
+}
+
+pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdated>) {
+    let BlockUpdateParams { registry, reactions, mut updates } = params;
+    let changes = process_block_behaviors(&mut level, &registry, &reactions, &mut updates);
+    writer.write_batch(changes);
+}
+
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BlockTickSystems;
+
+pub struct BlockBehaviorPlugin;
+
+impl Plugin for BlockBehaviorPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<BlockUpdates>()
+            .init_resource::<RandomTickRng>()
+            .init_resource::<NeighborReactions>()
+            .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).in_set(BlockTickSystems).before(run_scheduled_ticks))
+            .add_systems(Players, run_block_behaviors.in_set(PlayerStage::Move).before(crate::player::movement::MovementStage::Simulate));
+    }
+}

@@ -5,7 +5,7 @@ use bedrock::protocol::v800::packets::{BiomeDefinitionListPacket, BiomeEntry};
 use bedrock::protocol::v844::types::{BiomeDefinition, BiomeTagList};
 use serde::Deserialize;
 
-use chorus_core::protocol::BedrockProtocol;
+use bedrock::protocol::V2225 as BedrockProtocol;
 
 const BIOME_DEFINITIONS: &str = include_str!("../../resources/biome_definitions.json");
 

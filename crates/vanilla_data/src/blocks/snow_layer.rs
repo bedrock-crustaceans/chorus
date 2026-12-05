@@ -1,0 +1,73 @@
+use crate::block_id;
+use crate::placement;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::internal_friction_component::InternalFrictionComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::state::common::{COVERED_BIT, HEIGHT};
+use chorus_block::{const_block, const_permutation};
+use glam::Vec3;
+
+pub static SNOW_LAYER: BlockDefinition = const_block! {
+    identifier: block_id::SNOW_LAYER,
+    states: [COVERED_BIT, HEIGHT],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
+        InternalFrictionComponent { internal_friction: 0.95 },
+        LightDampeningComponent { dampening: 0 },
+        ReplaceableComponent { replaceable: true },
+        MineableComponent::hardness(0.2),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::enabled(false),
+        liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        SolidComponent { solid: false },
+        PlacementFilterComponent::with_denied(placement::SNOW_LAYER, placement::SNOW_LAYER_DENIED),
+    ],
+    permutations: [
+        const_permutation! {
+            condition: |it| (it["height"] == 3) || (it["height"] == 4) || (it["height"] == 5) || (it["height"] == 6) || (it["height"] == 7),
+            components: [InternalFrictionComponent { internal_friction: 1.0 }]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 7,
+            components: [ReplaceableComponent { replaceable: false }]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 1,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.125, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 2,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.25, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 3,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.375, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 4,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 5,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.625, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 6,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.75, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 7,
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.875, 1.0))]
+        },
+    ],
+};

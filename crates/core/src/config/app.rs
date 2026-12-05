@@ -1,4 +1,4 @@
-use super::{Config, ConfigSection, LevelConfig, LogConfig, NetworkConfig, PackConfig, PermissionConfig, RedstoneConfig, ServerConfig};
+use super::{Config, ConfigSection, LevelConfig, NetworkConfig, PermissionConfig, ServerConfig};
 use bevy_app::{App, Plugin, Startup};
 use bevy_ecs::prelude::Res;
 use std::process::exit;
@@ -19,10 +19,7 @@ impl Plugin for ConfigPlugin {
             .init_config::<ServerConfig>()
             .init_config::<NetworkConfig>()
             .init_config::<LevelConfig>()
-            .init_config::<PackConfig>()
-            .init_config::<LogConfig>()
-            .init_config::<PermissionConfig>()
-            .init_config::<RedstoneConfig>();
+            .init_config::<PermissionConfig>();
     }
 }
 

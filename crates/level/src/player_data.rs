@@ -142,7 +142,10 @@ pub struct PlayerData {
     pub spawn: Option<StoredSpawn>,
     pub effects: Vec<StoredEffect>,
     pub experience: StoredExperience,
+    pub components: nbtx::Compound,
 }
+
+const COMPONENTS_TAG: &str = "ChorusComponents";
 
 fn floats(values: &[f32]) -> nbtx::Value {
     nbtx::Value::List(nbtx::ValueList::Float(values.to_vec()))
@@ -291,6 +294,9 @@ impl PlayerData {
         if let Some(spawn) = &self.spawn {
             spawn.insert_into(&mut tag);
         }
+        if !self.components.is_empty() {
+            tag.insert(COMPONENTS_TAG.into(), nbtx::Value::Compound(self.components.clone()));
+        }
         nbtx::Value::Compound(tag)
     }
 
@@ -312,6 +318,10 @@ impl PlayerData {
             spawn: StoredSpawn::from_nbt(tag),
             effects: effects_from_nbt(tag),
             experience: StoredExperience::from_nbt(tag),
+            components: match tag.get(COMPONENTS_TAG.as_bytes()) {
+                Some(nbtx::Value::Compound(components)) => components.clone(),
+                _ => nbtx::Compound::new(),
+            },
         })
     }
 }
@@ -396,6 +406,7 @@ mod tests {
                 },
             ],
             experience: StoredExperience { level: 12, progress: 0.5, total: 160 },
+            components: nbtx::Compound::from([("game:coins".into(), nbtx::Value::Long(40))]),
         }
     }
 

@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::permutation_tables;
+use crate::signal;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT};
+
+pub static IRON_TRAPDOOR: BlockDefinition = const_block! {
+    identifier: block_id::IRON_TRAPDOOR,
+    states: [DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT],
+    components: [
+        signal::TRAPDOOR,
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(5.0),
+        liquid::CONTAINS_WATER,
+    ],
+    permutations: permutation_tables::trapdoor::PERMUTATIONS,
+};

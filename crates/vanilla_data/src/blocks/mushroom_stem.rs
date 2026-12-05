@@ -1,0 +1,18 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::HUGE_MUSHROOM_BITS;
+
+pub static MUSHROOM_STEM: BlockDefinition = const_block! {
+    identifier: block_id::MUSHROOM_STEM,
+    states: [HUGE_MUSHROOM_BITS],
+    components: [
+        MapColorComponent { r: 199, g: 199, b: 199, a: 255 },
+        MineableComponent::hardness(0.2),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

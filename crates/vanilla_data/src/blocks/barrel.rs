@@ -1,0 +1,26 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
+use chorus_block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
+use chorus_block::const_block;
+use chorus_block::state::common::{FACING_DIRECTION, OPEN_BIT};
+
+pub static BARREL: BlockDefinition = const_block! {
+    identifier: block_id::BARREL,
+    states: [FACING_DIRECTION, OPEN_BIT],
+    components: [
+        BlockEntityComponent::movable("Barrel"),
+        InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Own),
+        WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::OpenBit) },
+        PlacementComponent { orientation: PlacementOrientation::PitchFacing },
+        MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
+        MineableComponent::hardness(2.5),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

@@ -1,5 +1,5 @@
 use crate::shared::blocks::{AIR, BlockId, BlockTable};
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 
 const FOUNDATION_BLOCKS: [&str; 7] = [STONE, GRANITE, POLISHED_GRANITE, DIORITE, POLISHED_DIORITE, ANDESITE, POLISHED_ANDESITE];
 pub const TERRACOTTA_COLORS: usize = 16;

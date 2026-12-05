@@ -8,6 +8,8 @@ pub enum DimensionType {
 }
 
 impl DimensionType {
+    pub const ALL: [Self; 3] = [Self::Overworld, Self::Nether, Self::End];
+
     pub const fn from_id(id: i32) -> Option<Self> {
         match id {
             0 => Some(Self::Overworld),

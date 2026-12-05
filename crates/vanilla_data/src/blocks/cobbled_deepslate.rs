@@ -1,0 +1,17 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+
+pub static COBBLED_DEEPSLATE: BlockDefinition = const_block! {
+    identifier: block_id::COBBLED_DEEPSLATE,
+    states: [],
+    components: [
+        MapColorComponent { r: 100, g: 100, b: 100, a: 255 },
+        MineableComponent::hardness(3.5),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

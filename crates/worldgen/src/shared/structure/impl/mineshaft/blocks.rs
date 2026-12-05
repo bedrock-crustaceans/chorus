@@ -1,6 +1,6 @@
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::structure::palette::register_named;
-use chorus_block::block_id::BEDROCK;
+use chorus_vanilla_data::block_id::BEDROCK;
 
 const FENCE_SIDES: [(&str, u8); 4] = [("east", 1), ("north", 2), ("south", 4), ("west", 8)];
 const FENCE_VARIANTS: usize = 16;

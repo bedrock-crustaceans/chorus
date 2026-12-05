@@ -5,7 +5,7 @@ use tracing::debug;
 
 use super::survival::Support;
 use super::tags::Tag;
-use chorus_block::block_id::*;
+use chorus_block::BlockId as RuntimeId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch};
@@ -14,7 +14,8 @@ use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT};
-use chorus_block::tick::vanilla::liquid as vanilla_liquid;
+use chorus_vanilla_data::block_id::*;
+use chorus_vanilla_data::tick::liquid as vanilla_liquid;
 
 pub type BlockId = u16;
 
@@ -167,7 +168,7 @@ impl<'a> BlockTable<'a> {
             index: HashMap::new(),
             kinds: HashMap::new(),
         };
-        table.name(chorus_block::block_id::AIR);
+        table.name(chorus_vanilla_data::block_id::AIR);
         table
     }
 
@@ -217,7 +218,7 @@ impl<'a> BlockTable<'a> {
         let liquid = name.as_ref() == WATER || name.as_ref() == LAVA;
         let next_kind = self.kinds.len() as u16;
         let kind = *self.kinds.entry(name.clone()).or_insert(next_kind);
-        let components = self.registry.get_components(runtime);
+        let components = self.registry.get_components(RuntimeId(runtime));
         let face_support = components
             .and_then(|components| components.get::<SupportComponent>())
             .map_or(SupportFaces::None, |support| support.faces);
@@ -266,7 +267,7 @@ impl<'a> BlockTable<'a> {
             top_centre: face_support != SupportFaces::None,
             raised_top: face_support == SupportFaces::Top,
             liquid,
-            fluid: chorus_block::tick::liquid_of(self.registry, runtime),
+            fluid: chorus_block::tick::liquid_of(self.registry, RuntimeId(runtime)),
             waterloggable: components
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
                 .is_some_and(|rules| rules.can_contain(vanilla_liquid::WATER)),
@@ -292,7 +293,7 @@ impl<'a> BlockTable<'a> {
     pub fn finish(mut self) -> Blocks {
         for id in 0..self.entries.len() {
             let entry = &self.entries[id];
-            let canonical = self.registry.get_block_id_with_states(entry.name.as_ref(), &as_registry_states(&entry.states)) == Some(entry.runtime);
+            let canonical = self.registry.get_block_id_with_states(entry.name.as_ref(), &as_registry_states(&entry.states)) == Some(RuntimeId(entry.runtime));
             let flooded_key = index_key(entry.name.as_ref(), &entry.states, true);
             self.entries[id].canonical = canonical;
             self.entries[id].flooded_id = self.index.get(&flooded_key).copied().unwrap_or(id as BlockId);
@@ -407,15 +408,15 @@ fn as_registry_states(states: &[State]) -> Vec<(&str, BlockState)> {
 }
 
 fn resolve(registry: &BlockRegistry, name: &str, states: &[State]) -> i32 {
-    let air = registry.get_block_id(chorus_block::block_id::AIR).unwrap_or(0);
-    let Some(default) = registry.get_block_id(name) else {
+    let air = registry.get_block_id(chorus_vanilla_data::block_id::AIR).map_or(0, RuntimeId::raw);
+    let Some(default) = registry.get_block_id(name).map(RuntimeId::raw) else {
         debug!("no bedrock block for {name}, using air");
         return air;
     };
     if states.is_empty() {
         return default;
     }
-    registry.get_block_id_with_states(name, &as_registry_states(states)).unwrap_or_else(|| {
+    registry.get_block_id_with_states(name, &as_registry_states(states)).map(RuntimeId::raw).unwrap_or_else(|| {
         debug!("no {name} state matching {states:?}, using its default");
         default
     })

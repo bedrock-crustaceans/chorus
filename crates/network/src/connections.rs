@@ -1,26 +1,29 @@
 use crate::bandwidth::BandwidthTracker;
 use crate::login::auth::LoginAuthOIDC;
-use crate::session::state::{SessionState, SessionStateChangedMessage};
+use crate::protocol::ProtoVersion;
+use crate::protocol::routing::packet_router;
+use crate::protocol::{BedrockProtocol, SupportedVersions};
+use crate::session::state::{SessionState, SessionStateChanged};
 use crate::session::{LoginConfig, Session};
-use crate::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
+use crate::transport::{DisconnectRequest, SendBatchRequest, SessionId};
 use bedrock::network::info::MINECRAFT_EDITION_MOTD;
 use bedrock::network::motd::BedrockMOTD;
-use bedrock::protocol::ProtoVersion;
 use bevy_app::{App, Plugin, PreUpdate};
 use bevy_ecs::prelude::*;
 use chorus_core::config::{NetworkLimitsConfig, ServerConfig};
-use chorus_core::protocol::BedrockProtocol;
+use chorus_core::schedule::Receive;
 use std::collections::HashMap;
 use tracing::{debug, info};
 
 #[derive(Message)]
-pub struct PacketReceivedMessage {
+pub struct RawPacketReceived {
     pub entity: Entity,
     pub packet: BedrockProtocol,
 }
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NetworkSystems {
+    Route,
     Flush,
 }
 
@@ -31,11 +34,17 @@ impl Plugin for NetworkPlugin {
         app.add_plugins(LoginAuthOIDC)
             .init_resource::<BandwidthTracker>()
             .init_resource::<NetworkState>()
-            .add_message::<SendBatchMessage>()
-            .add_message::<DisconnectSessionMessage>()
-            .add_message::<PacketReceivedMessage>()
-            .add_message::<SessionStateChangedMessage>()
+            .init_resource::<SupportedVersions>()
+            .add_message::<SendBatchRequest>()
+            .add_message::<DisconnectRequest>()
+            .add_message::<RawPacketReceived>()
+            .add_message::<SessionStateChanged>()
             .add_systems(PreUpdate, enforce_timeouts);
+    }
+
+    fn finish(&self, app: &mut App) {
+        let router = packet_router(app.world_mut());
+        app.add_systems(Receive, router.in_set(NetworkSystems::Route));
     }
 }
 

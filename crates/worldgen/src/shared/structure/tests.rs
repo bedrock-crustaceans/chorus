@@ -130,7 +130,7 @@ fn a_registered_builder_declares_its_blocks_while_the_table_is_built() {
         catalogues: Default::default(),
     };
     let mut blocks = chorus_block::block_registry::BlockRegistry::new();
-    blocks.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
+    blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
     StructureBlocks::register(&mut BlockTable::new(&blocks), &data);
     assert_eq!(declared.load(Ordering::SeqCst), 1);
 }

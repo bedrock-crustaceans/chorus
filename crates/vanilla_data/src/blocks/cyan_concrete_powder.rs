@@ -1,0 +1,23 @@
+use crate::block_id;
+use crate::neighbor;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::gravity_component::GravityComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::tick::{FallingTick, TickComponent};
+
+pub static CYAN_CONCRETE_POWDER: BlockDefinition = const_block! {
+    identifier: block_id::CYAN_CONCRETE_POWDER,
+    states: [],
+    components: [
+        GravityComponent,
+        neighbor::FALLS,
+        TickComponent::new(2, &FallingTick),
+        MapColorComponent { r: 76, g: 127, b: 153, a: 255 },
+        MineableComponent::hardness(0.5),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

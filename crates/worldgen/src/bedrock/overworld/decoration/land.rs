@@ -8,7 +8,7 @@ use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::{Heightmap, Region};
 use crate::shared::survival::can_survive;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use serde_json::Value;
 

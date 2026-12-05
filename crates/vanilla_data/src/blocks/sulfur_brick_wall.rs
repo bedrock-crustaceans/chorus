@@ -1,0 +1,21 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT};
+
+pub static SULFUR_BRICK_WALL: BlockDefinition = const_block! {
+    identifier: block_id::SULFUR_BRICK_WALL,
+    states: [WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 229, g: 229, b: 51, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.5),
+    ],
+    permutations: permutation_tables::wall::PERMUTATIONS,
+};

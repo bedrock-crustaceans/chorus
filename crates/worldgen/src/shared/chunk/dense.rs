@@ -36,9 +36,9 @@ pub fn from_dense(position: (i32, i32), definition: DimensionDefinition, cells: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chorus_block::block_id::STONE;
     use chorus_block::block_registry::BlockRegistry;
-    use chorus_block::r#impl::DEFINITIONS;
+    use chorus_vanilla_data::DEFINITIONS;
+    use chorus_vanilla_data::block_id::STONE;
 
     use crate::shared::blocks::BlockTable;
 

@@ -5,7 +5,7 @@ use super::{Behaviour, Cursor, Sculk};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::survival::{Direction, multiface_bit};
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const GROWTH_SPAWN_COST: i32 = 50;

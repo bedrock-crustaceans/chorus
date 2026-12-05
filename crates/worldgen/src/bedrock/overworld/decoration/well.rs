@@ -2,7 +2,7 @@ use super::ore::Draw;
 use super::world::{is_air, read};
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const DESCENT_MARGIN: i32 = 2;

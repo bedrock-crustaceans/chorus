@@ -1,0 +1,17 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+
+pub static MYCELIUM: BlockDefinition = const_block! {
+    identifier: block_id::MYCELIUM,
+    states: [],
+    components: [
+        MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
+        MineableComponent::hardness(0.6),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

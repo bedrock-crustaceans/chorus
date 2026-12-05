@@ -114,7 +114,7 @@ impl MangroveRoots {
 
     fn can_place(&self, tree: &Tree, region: &Region, pos: IVec3) -> bool {
         let found = block(region, pos);
-        self.may_grow_through.allows(region.blocks, found) || tree.foliage.leaf_replaceable(region.blocks, found) || region.blocks.entry(found).name.as_ref() == chorus_block::block_id::WATER
+        self.may_grow_through.allows(region.blocks, found) || tree.foliage.leaf_replaceable(region.blocks, found) || region.blocks.entry(found).name.as_ref() == chorus_vanilla_data::block_id::WATER
     }
 
     fn next_positions<D: Draw>(&self, random: &mut D, at: IVec3, origin: IVec3, direction: IVec3) -> Vec<IVec3> {

@@ -223,7 +223,7 @@ mod tests {
 
     fn generator() -> NetherGenerator {
         let mut registry = BlockRegistry::new();
-        registry.register_all(chorus_block::r#impl::DEFINITIONS.iter().copied());
+        registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         NetherGenerator::new(1, &registry)
     }
 

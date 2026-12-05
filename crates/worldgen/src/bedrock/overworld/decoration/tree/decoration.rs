@@ -3,7 +3,7 @@ use super::site::{Foliage, SIDES, block, put};
 use crate::bedrock::overworld::decoration::ore::Draw;
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
-use chorus_block::block_id::VINE;
+use chorus_vanilla_data::block_id::VINE;
 use glam::IVec3;
 use serde_json::Value;
 

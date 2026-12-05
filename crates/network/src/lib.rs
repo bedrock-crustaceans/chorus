@@ -1,9 +1,10 @@
 pub mod bandwidth;
 pub mod login;
+pub mod protocol;
 pub mod session;
 pub mod transport;
 
 mod connections;
 
-pub use chorus_core::protocol::BedrockProtocol;
-pub use connections::{NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, motd};
+pub use crate::protocol::BedrockProtocol;
+pub use connections::{NetworkPlugin, NetworkState, NetworkSystems, RawPacketReceived, motd};

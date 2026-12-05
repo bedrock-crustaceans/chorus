@@ -1,7 +1,7 @@
 use super::{Region, SPAN};
 use crate::shared::blocks::{BlockId, Blocks};
 use crate::shared::tags::Tag;
-use chorus_block::block_id::SNOW_LAYER;
+use chorus_vanilla_data::block_id::SNOW_LAYER;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Heightmap {

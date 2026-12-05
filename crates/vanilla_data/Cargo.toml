@@ -1,0 +1,19 @@
+[package]
+name = "chorus_vanilla_data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chorus_block.workspace = true
+chorus_core.workspace = true
+chorus_item.workspace = true
+atomicow.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+glam.workspace = true
+tracing.workspace = true

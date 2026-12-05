@@ -29,3 +29,6 @@ tracing.workspace = true
 bevy_tasks.workspace = true
 crossbeam-channel.workspace = true
 slotmap.workspace = true
+
+[dev-dependencies]
+chorus_vanilla_data.workspace = true

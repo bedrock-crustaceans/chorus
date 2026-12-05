@@ -3,8 +3,8 @@ use crate::shared::blocks::{AIR, BlockId, BlockTable, Blocks, int, state, text};
 use crate::shared::chunk::region::{Heightmap, Region};
 use crate::shared::survival::{Fluid, fluid_at};
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{PILLAR_AXIS, VINE_DIRECTION_BITS};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 pub const SIDES: [IVec3; 4] = [IVec3::new(-1, 0, 0), IVec3::new(1, 0, 0), IVec3::new(0, 0, -1), IVec3::new(0, 0, 1)];

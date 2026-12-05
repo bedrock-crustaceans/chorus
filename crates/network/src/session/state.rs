@@ -9,7 +9,7 @@ pub enum SessionState {
 }
 
 #[derive(Message, Clone, Debug)]
-pub struct SessionStateChangedMessage {
+pub struct SessionStateChanged {
     pub entity: Entity,
     pub from: SessionState,
     pub to: SessionState,

@@ -1,4 +1,4 @@
-use chorus_block::block_id;
+use chorus_vanilla_data::block_id;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tag {

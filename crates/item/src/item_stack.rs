@@ -1,7 +1,7 @@
 use crate::item_data::ItemData;
 use bedrock::protocol::ProtoVersionTypes;
+use bedrock::protocol::V2225 as BedrockProtocol;
 use bedrock::protocol::v2168::types::{NetworkItemStackDescriptor, NetworkItemStackDescriptorV2};
-use chorus_core::protocol::BedrockProtocol;
 
 const EMPTY_USER_DATA: [u8; 10] = [0; 10];
 

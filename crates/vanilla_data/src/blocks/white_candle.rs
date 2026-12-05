@@ -1,0 +1,29 @@
+use crate::block_id;
+use crate::permutation_tables;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::internal_friction_component::InternalFrictionComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{CANDLES, LIT};
+
+pub static WHITE_CANDLE: BlockDefinition = const_block! {
+    identifier: block_id::WHITE_CANDLE,
+    states: [CANDLES, LIT],
+    components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 199, g: 199, b: 199, a: 255 },
+        InternalFrictionComponent { internal_friction: 0.95 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(0.1),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        liquid::CONTAINS_WATER,
+    ],
+    permutations: permutation_tables::candle::PERMUTATIONS,
+};

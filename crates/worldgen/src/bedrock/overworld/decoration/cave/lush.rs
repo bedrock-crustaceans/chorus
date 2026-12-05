@@ -7,8 +7,8 @@ use crate::shared::chunk::region::{Heightmap, Region};
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::Probed;
 use crate::shared::survival::can_survive;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{MINECRAFT_CARDINAL_DIRECTION, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use std::sync::Arc;
 

@@ -1,0 +1,21 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{FACING_DIRECTION, POWERED_BIT};
+
+pub static WAXED_OXIDIZED_LIGHTNING_ROD: BlockDefinition = const_block! {
+    identifier: block_id::WAXED_OXIDIZED_LIGHTNING_ROD,
+    states: [FACING_DIRECTION, POWERED_BIT],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(3.0),
+    ],
+    permutations: permutation_tables::rod::PERMUTATIONS,
+};

@@ -3,9 +3,6 @@ mod dimension;
 mod falling;
 mod flow;
 mod grass;
-#[cfg(test)]
-mod tests;
-pub mod vanilla;
 
 use crate::block_registry::BlockRegistry;
 use crate::component::block_component::BlockComponent;
@@ -20,7 +17,6 @@ pub use dimension::DimensionInfo;
 pub use falling::FallingTick;
 pub use flow::{DepthModel, FlowSpeed, FlowTick, Fluids, Hardening, Liquid, liquid_of};
 pub use grass::GrassSpreadTick;
-pub use vanilla::{LAVA_FLOW, VANILLA_DEPTHS, WATER_FLOW};
 
 pub fn splitmix64(state: &mut u64) -> u64 {
     *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);

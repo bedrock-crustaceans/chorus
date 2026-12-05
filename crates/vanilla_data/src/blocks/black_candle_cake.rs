@@ -1,0 +1,21 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::LIT;
+
+pub static BLACK_CANDLE_CAKE: BlockDefinition = const_block! {
+    identifier: block_id::BLACK_CANDLE_CAKE,
+    states: [LIT],
+    components: [
+        TransparentComponent { transparent: true },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(0.5),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+    ],
+    permutations: permutation_tables::candle_cake::PERMUTATIONS,
+};

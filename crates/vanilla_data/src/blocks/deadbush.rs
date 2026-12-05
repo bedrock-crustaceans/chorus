@@ -1,0 +1,34 @@
+use crate::block_id;
+use crate::placement;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::internal_friction_component::InternalFrictionComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+
+pub static DEADBUSH: BlockDefinition = const_block! {
+    identifier: block_id::DEADBUSH,
+    states: [],
+    components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
+        InternalFrictionComponent { internal_friction: 0.95 },
+        LightDampeningComponent { dampening: 0 },
+        ReplaceableComponent { replaceable: true },
+        MineableComponent::hardness(0.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::enabled(false),
+        liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        PlacementFilterComponent::new(placement::DRY_VEGETATION),
+    ],
+    permutations: [],
+};

@@ -1,0 +1,29 @@
+use crate::block_id;
+use crate::permutation_tables;
+use crate::signal;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::interactable_component::InteractableComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT};
+
+pub static OXIDIZED_COPPER_DOOR: BlockDefinition = const_block! {
+    identifier: block_id::OXIDIZED_COPPER_DOOR,
+    states: [DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT],
+    components: [
+        signal::DOOR,
+        InteractableComponent::always(),
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 22, g: 126, b: 134, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(3.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+    ],
+    permutations: permutation_tables::door::PERMUTATIONS,
+};

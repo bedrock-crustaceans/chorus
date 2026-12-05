@@ -9,8 +9,8 @@ use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
 use chorus_network::session::{NetworkLoad, Session};
-use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
-use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, motd};
+use chorus_network::transport::{DisconnectRequest, SendBatchRequest, SessionId};
+use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, RawPacketReceived, motd};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
@@ -187,7 +187,7 @@ fn receive(
     state: Res<NetworkState>,
     bandwidth: Res<BandwidthTracker>,
     mut sessions: Query<&mut Session>,
-    mut packets: MessageWriter<PacketReceivedMessage>,
+    mut packets: MessageWriter<RawPacketReceived>,
 ) {
     let mut received: Vec<(SessionId, Box<[u8]>)> = Vec::new();
     if let Some(mut lan) = lan {
@@ -210,12 +210,12 @@ fn receive(
         let Ok(mut session) = sessions.get_mut(entity) else { continue };
 
         for packet in session.receive(data.into_vec(), max_batch_size, now) {
-            packets.write(PacketReceivedMessage { entity, packet });
+            packets.write(RawPacketReceived { entity, packet });
         }
     }
 }
 
-fn send(lan: Option<ResMut<NetherServer>>, http: Option<ResMut<NetherHttpServer>>, mut batches: MessageReader<SendBatchMessage>, mut disconnects: MessageReader<DisconnectSessionMessage>) {
+fn send(lan: Option<ResMut<NetherServer>>, http: Option<ResMut<NetherHttpServer>>, mut batches: MessageReader<SendBatchRequest>, mut disconnects: MessageReader<DisconnectRequest>) {
     let (mut lan, mut http) = (lan, http);
 
     for message in batches.read() {

@@ -1,0 +1,22 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_emission_component::LightEmissionComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::BLOOM;
+
+pub static SCULK_CATALYST: BlockDefinition = const_block! {
+    identifier: block_id::SCULK_CATALYST,
+    states: [BLOOM],
+    components: [
+        MapColorComponent { r: 13, g: 18, b: 23, a: 255 },
+        LightEmissionComponent { emission: 6 },
+        MineableComponent::hardness(3.0),
+        MoveableComponent { movement: Movement::None, sticky: false },
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

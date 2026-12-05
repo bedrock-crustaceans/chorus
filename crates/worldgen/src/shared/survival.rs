@@ -3,9 +3,9 @@ use glam::IVec3;
 use super::blocks::{BlockId, Blocks};
 use super::chunk::region::BlockView;
 use super::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::component::placement_filter_component::PlacementFace;
 use chorus_block::state::common::{CORAL_DIRECTION, HANGING, HEIGHT};
+use chorus_vanilla_data::block_id::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Direction {

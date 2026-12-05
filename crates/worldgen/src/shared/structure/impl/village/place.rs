@@ -8,7 +8,7 @@ use crate::shared::structure::template::{StateKind, TemplateLibrary};
 use crate::shared::structure::{BoundingBox, CHESTS, Probed, StartProbe, StructureBlocks, is_falling_block};
 use crate::shared::tags::Tag;
 use crate::shared::{CHUNK_MASK, CHUNK_WIDTH};
-use chorus_block::block_id::{GRASS_BLOCK, RED_SAND, RED_SANDSTONE, SAND, SANDSTONE};
+use chorus_vanilla_data::block_id::{GRASS_BLOCK, RED_SAND, RED_SANDSTONE, SAND, SANDSTONE};
 
 const NAMESPACE: &str = "minecraft:";
 const NAMESPACE_LENGTH: usize = NAMESPACE.len();

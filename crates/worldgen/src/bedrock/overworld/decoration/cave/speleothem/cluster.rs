@@ -165,6 +165,11 @@ fn can_pool(family: &Family, region: &Region, pos: IVec3) -> bool {
     if block == family.base || is_wet(blocks, block) || family.is_spike(region, block) || is_wet(blocks, read(region, pos + IVec3::Y)) {
         return false;
     }
-    let holds = |block: BlockId| matches!(blocks.name_of(block), chorus_block::block_id::STONE | chorus_block::block_id::DEEPSLATE | chorus_block::block_id::TUFF) || is_wet(blocks, block);
+    let holds = |block: BlockId| {
+        matches!(
+            blocks.name_of(block),
+            chorus_vanilla_data::block_id::STONE | chorus_vanilla_data::block_id::DEEPSLATE | chorus_vanilla_data::block_id::TUFF
+        ) || is_wet(blocks, block)
+    };
     [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X, IVec3::NEG_Y].iter().all(|&offset| holds(read(region, pos + offset)))
 }

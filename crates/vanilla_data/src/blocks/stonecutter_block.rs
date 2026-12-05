@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
+use glam::Vec3;
+
+pub static STONECUTTER_BLOCK: BlockDefinition = const_block! {
+    identifier: block_id::STONECUTTER_BLOCK,
+    states: [MINECRAFT_CARDINAL_DIRECTION],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(3.5),
+        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5625, 1.0)),
+        liquid::CONTAINS_WATER,
+    ],
+    permutations: [],
+};

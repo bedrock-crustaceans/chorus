@@ -5,7 +5,7 @@ use super::noise::{GeodeNoise, inverse_sqrt};
 use crate::shared::blocks::{AIR, BlockId};
 use crate::shared::chunk::region::Region;
 use crate::shared::survival::Direction;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const FILLING_BITS: u32 = 0x3f44_57d1;

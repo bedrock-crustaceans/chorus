@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use tracing::{error, warn};
 
+use crate::DimensionId;
 use crate::chunk::Chunk;
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
@@ -14,10 +15,12 @@ use crate::storage::{LevelStorage, StorageResult, spawn_io};
 use crate::tick::{PendingTick, TickArea, TickScheduler};
 use crate::tick_probe::TickProbe;
 use crate::tick_world::{ChunkWorld, Gate, TickChange, chunk_is_tickable};
+use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::tick::DimensionInfo;
 use chorus_block::tick::TickComponent;
 use chorus_core::config::ChunkSaving;
+use chorus_core::math::BlockPos;
 use crossbeam_channel::{Receiver, Sender};
 
 const MAX_CHUNK_EVENTS: usize = 65536;
@@ -94,7 +97,7 @@ pub trait WorldGenerator: Send + Sync {
 pub struct Dimension {
     pub dimension_type: DimensionType,
     definition: DimensionDefinition,
-    world_id: i32,
+    world_id: DimensionId,
     keep_loaded: bool,
     generator: Box<dyn WorldGenerator>,
     chunks: HashMap<(i32, i32), Arc<Chunk>>,
@@ -136,7 +139,7 @@ impl Dimension {
         Self {
             dimension_type,
             definition,
-            world_id: dimension_type.id(),
+            world_id: DimensionId::from(dimension_type),
             keep_loaded: false,
             generator: Box::new(Engine::new(generator)),
             chunks: HashMap::new(),
@@ -245,7 +248,7 @@ impl Dimension {
         self
     }
 
-    pub fn with_world_id(mut self, world_id: i32) -> Self {
+    pub fn with_world_id(mut self, world_id: DimensionId) -> Self {
         self.world_id = world_id;
         self
     }
@@ -389,7 +392,7 @@ impl Dimension {
         }
     }
 
-    pub fn id(&self) -> i32 {
+    pub fn id(&self) -> DimensionId {
         self.world_id
     }
 
@@ -708,13 +711,13 @@ impl Dimension {
 
     pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, delay: Option<u64>) -> bool {
         let Some((block, component)) = (0..2).find_map(|layer| {
-            let block = self.get_block(pos.x, pos.y, pos.z, layer)?;
+            let block = self.get_block(pos.into(), layer)?;
             registry.component::<TickComponent>(block).map(|component| (block, component))
         }) else {
             return false;
         };
-        let scheduled = self.ticks.schedule_block(pos, delay.unwrap_or(component.delay), component.priority, Some(block), |scheduled| {
-            crate::tick_world::supersedes(registry, scheduled, Some(block))
+        let scheduled = self.ticks.schedule_block(pos, delay.unwrap_or(component.delay), component.priority, Some(block.raw()), |scheduled| {
+            crate::tick_world::supersedes(registry, scheduled, Some(block.raw()))
         });
         if scheduled {
             self.persist_scheduled(pos);
@@ -765,8 +768,12 @@ impl Dimension {
         self.chunks.get(&(x, z)).is_some_and(|held| Arc::ptr_eq(held, chunk))
     }
 
-    pub fn get_block(&self, x: i32, y: i32, z: i32, layer: usize) -> Option<i32> {
-        self.chunks.get(&(x >> 4, z >> 4)).and_then(|chunk| chunk.get_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer))
+    pub fn get_block(&self, pos: BlockPos, layer: usize) -> Option<BlockId> {
+        let BlockPos { x, y, z } = pos;
+        self.chunks
+            .get(&(x >> 4, z >> 4))
+            .and_then(|chunk| chunk.get_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer))
+            .map(BlockId)
     }
 
     pub fn insert_chunk(&mut self, x: i32, z: i32, chunk: Arc<Chunk>) {
@@ -781,27 +788,31 @@ impl Dimension {
         }
     }
 
-    pub fn get_block_entity(&self, x: i32, y: i32, z: i32) -> Option<&nbtx::Value> {
+    pub fn get_block_entity(&self, pos: BlockPos) -> Option<&nbtx::Value> {
+        let BlockPos { x, y, z } = pos;
         self.chunks.get(&(x >> 4, z >> 4))?.block_entity_at(x, y, z)
     }
 
-    pub fn set_block_entity(&mut self, x: i32, y: i32, z: i32, data: nbtx::Value) -> bool {
+    pub fn set_block_entity(&mut self, pos: BlockPos, data: nbtx::Value) -> bool {
+        let BlockPos { x, y, z } = pos;
         let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else { return false };
         Arc::make_mut(chunk).set_block_entity(x, y, z, data);
         true
     }
 
-    pub fn remove_block_entity(&mut self, x: i32, y: i32, z: i32) -> bool {
+    pub fn remove_block_entity(&mut self, pos: BlockPos) -> bool {
+        let BlockPos { x, y, z } = pos;
         let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else { return false };
         Arc::make_mut(chunk).remove_block_entity(x, y, z)
     }
 
-    pub fn set_block(&mut self, x: i32, y: i32, z: i32, layer: usize, block_id: i32) -> bool {
+    pub fn set_block(&mut self, pos: BlockPos, layer: usize, block_id: BlockId) -> bool {
+        let BlockPos { x, y, z } = pos;
         let position = (x >> 4, z >> 4);
         let Some(chunk) = self.chunks.get_mut(&position) else { return false };
-        let changed = Arc::make_mut(chunk).set_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer, block_id);
+        let changed = Arc::make_mut(chunk).set_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer, block_id.0);
         if changed && let Some(light) = &mut self.light {
-            light.block_changed(glam::IVec3::new(x, y, z));
+            light.block_changed(pos.into());
         }
         changed
     }

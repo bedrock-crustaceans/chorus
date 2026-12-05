@@ -4,7 +4,7 @@ use crate::shared::blocks::{AIR, BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::math::sine::{cos, sin};
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::{BLUE_ICE, ICE, PACKED_ICE, SNOW, SNOW_LAYER, WATER};
+use chorus_vanilla_data::block_id::{BLUE_ICE, ICE, PACKED_ICE, SNOW, SNOW_LAYER, WATER};
 use glam::IVec3;
 use std::f32::consts::{FRAC_PI_2, PI};
 

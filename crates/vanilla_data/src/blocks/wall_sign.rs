@@ -1,0 +1,26 @@
+use crate::block_id;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::FACING_DIRECTION;
+
+pub static WALL_SIGN: BlockDefinition = const_block! {
+    identifier: block_id::WALL_SIGN,
+    states: [FACING_DIRECTION],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::enabled(false),
+        liquid::CONTAINS_WATER,
+    ],
+    permutations: [],
+};

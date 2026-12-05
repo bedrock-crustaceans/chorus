@@ -12,7 +12,7 @@ use crate::shared::CHUNK_WIDTH;
 use crate::shared::blocks::Blocks;
 use crate::shared::chunk::proto::ProtoChunk;
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::MAGMA;
+use chorus_vanilla_data::block_id::MAGMA;
 
 const CHUNK_CENTRE: i32 = 8;
 const MESA_PROBE_Y: i32 = 0;

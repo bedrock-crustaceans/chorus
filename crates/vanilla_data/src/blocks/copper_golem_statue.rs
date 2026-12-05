@@ -1,0 +1,23 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
+use glam::Vec3;
+
+pub static COPPER_GOLEM_STATUE: BlockDefinition = const_block! {
+    identifier: block_id::COPPER_GOLEM_STATUE,
+    states: [MINECRAFT_CARDINAL_DIRECTION],
+    components: [
+        TransparentComponent { transparent: true },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.625, 0.875, 0.625)),
+    ],
+    permutations: [],
+};

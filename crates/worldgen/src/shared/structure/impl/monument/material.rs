@@ -1,5 +1,5 @@
 use crate::shared::blocks::{AIR, BlockId, BlockTable};
-use chorus_block::block_id::{DARK_PRISMARINE, GOLD_BLOCK, PRISMARINE, PRISMARINE_BRICKS, SEA_LANTERN, WATER, WET_SPONGE};
+use chorus_vanilla_data::block_id::{DARK_PRISMARINE, GOLD_BLOCK, PRISMARINE, PRISMARINE_BRICKS, SEA_LANTERN, WATER, WET_SPONGE};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(usize)]

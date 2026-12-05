@@ -4,8 +4,8 @@ use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::survival::can_survive;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{LEAF_LITTER, PINK_PETALS, WILDFLOWERS};
 use chorus_block::state::common::{GROWTH_8, MINECRAFT_CARDINAL_DIRECTION};
+use chorus_vanilla_data::block_id::{LEAF_LITTER, PINK_PETALS, WILDFLOWERS};
 use glam::IVec3;
 
 pub const FEATURES: [(&str, &str); 3] = [

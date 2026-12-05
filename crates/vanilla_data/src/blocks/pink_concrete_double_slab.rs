@@ -1,0 +1,18 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
+
+pub static PINK_CONCRETE_DOUBLE_SLAB: BlockDefinition = const_block! {
+    identifier: block_id::PINK_CONCRETE_DOUBLE_SLAB,
+    states: [MINECRAFT_VERTICAL_HALF],
+    components: [
+        MapColorComponent { r: 242, g: 127, b: 165, a: 255 },
+        MineableComponent::hardness(1.8),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

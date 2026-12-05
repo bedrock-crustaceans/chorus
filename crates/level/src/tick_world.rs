@@ -2,6 +2,7 @@ use crate::chunk::Chunk;
 use crate::light::LightEngine;
 use crate::tick::{ChunkPos, TickArea, TickGate, TickScheduler};
 use atomicow::CowArc;
+use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::tick::{DimensionInfo, RandomTickComponent, TickBehavior, TickComponent, TickContext, TickWorld, splitmix64};
 use glam::IVec3;
@@ -30,15 +31,15 @@ fn scheduled_block(world: &dyn TickWorld, pos: IVec3, scheduled: Option<i32>) ->
     let registry = world.registry();
     (0..2).find_map(|layer| {
         let block = world.get_block(pos, layer)?;
-        if scheduled.is_some_and(|scheduled| !registry.same_block_type(scheduled, block)) {
+        if scheduled.is_some_and(|scheduled| !registry.same_block_type(BlockId(scheduled), BlockId(block))) {
             return None;
         }
-        registry.component::<TickComponent>(block).map(|component| (block, component.behavior.clone()))
+        registry.component::<TickComponent>(BlockId(block)).map(|component| (block, component.behavior.clone()))
     })
 }
 
 pub(crate) fn supersedes(registry: &BlockRegistry, scheduled: Option<i32>, block: Option<i32>) -> bool {
-    scheduled.zip(block).is_some_and(|(scheduled, block)| !registry.same_block_type(scheduled, block))
+    scheduled.zip(block).is_some_and(|(scheduled, block)| !registry.same_block_type(BlockId(scheduled), BlockId(block)))
 }
 
 pub(crate) struct Gate<'a> {
@@ -99,9 +100,9 @@ impl<'a> ChunkWorld<'a> {
     pub fn random_tick(&mut self, pos: IVec3, random: &mut u64) {
         let Some(block) = self.get_block(pos, 0) else { return };
         let registry = self.registry;
-        let Some(component) = registry.component::<RandomTickComponent>(block) else { return };
+        let Some(component) = registry.component::<RandomTickComponent>(BlockId(block)) else { return };
         let behavior = component.behavior.clone();
-        self.notify = registry.component::<TickComponent>(block).is_none_or(|ticking| ticking.behavior.updates_neighbours());
+        self.notify = registry.component::<TickComponent>(BlockId(block)).is_none_or(|ticking| ticking.behavior.updates_neighbours());
         let mut seed = splitmix64(random);
         let dimension = self.dimension;
         behavior.random_tick(&mut TickContext::new(self, dimension, pos, block, &mut seed));

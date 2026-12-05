@@ -8,8 +8,8 @@ use super::r#impl::stronghold::StrongholdBlocks;
 use super::r#impl::village::VillageBlocks;
 use super::palette::PaletteBlocks;
 use crate::shared::blocks::{AIR, BlockId, BlockTable, state, text};
-use chorus_block::block_id::{CHEST, COBBLESTONE, DEEPSLATE, DIRT, LAVA, STONE, WATER};
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
+use chorus_vanilla_data::block_id::{CHEST, COBBLESTONE, DEEPSLATE, DIRT, LAVA, STONE, WATER};
 use std::sync::Arc;
 
 #[derive(Clone, Default)]

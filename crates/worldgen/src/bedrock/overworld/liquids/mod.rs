@@ -5,13 +5,13 @@ use crate::shared::CHUNK_WIDTH;
 use crate::shared::blocks::{BlockId, BlockTable, Blocks, flag, int, state};
 use crate::shared::chunk::proto::RoutedTick;
 use crate::shared::chunk::region::{Heightmap, Region};
-use chorus_block::block_id::*;
 use chorus_block::state::common::{DRAG_DOWN, LIQUID_DEPTH};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use kinds::Kinds;
 use std::sync::OnceLock;
 
-const DEPTHS: usize = chorus_block::tick::VANILLA_DEPTHS.max as usize + 1;
+const DEPTHS: usize = chorus_vanilla_data::tick::VANILLA_DEPTHS.max as usize + 1;
 const BLOCK_SOURCE_CLOCK: u64 = 1;
 const AQUIFER_TICK_DELAY: u64 = 1;
 const BORDER_TICK_DELAY: u64 = 1;

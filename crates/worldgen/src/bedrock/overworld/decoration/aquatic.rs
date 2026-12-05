@@ -4,8 +4,8 @@ use crate::bedrock::overworld::surface::temperature_at;
 use crate::shared::blocks::{BlockId, BlockTable, int, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::{KELP, MUD, SEAGRASS, WATER};
 use chorus_block::state::common::{KELP_AGE, MINECRAFT_VERTICAL_HALF, SEA_GRASS_TYPE, UPSIDE_DOWN_BIT};
+use chorus_vanilla_data::block_id::{KELP, MUD, SEAGRASS, WATER};
 use glam::IVec3;
 use serde_json::Value;
 

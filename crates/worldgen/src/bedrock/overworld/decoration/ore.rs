@@ -3,7 +3,7 @@ use crate::shared::blocks::{self, BlockId, BlockTable, State};
 use crate::shared::chunk::region::{BlockView, Region};
 use crate::shared::rng::mersenne::MersenneTwister;
 use atomicow::CowArc;
-use chorus_block::block_id::{ANDESITE, DIORITE, GRANITE, POLISHED_ANDESITE, POLISHED_DIORITE, POLISHED_GRANITE, STONE};
+use chorus_vanilla_data::block_id::{ANDESITE, DIORITE, GRANITE, POLISHED_ANDESITE, POLISHED_DIORITE, POLISHED_GRANITE, STONE};
 use glam::IVec3;
 use serde_json::Value;
 

@@ -1,4 +1,4 @@
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 pub(super) const REPLACEABLE: [&str; 54] = [

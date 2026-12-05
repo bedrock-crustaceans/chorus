@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::permutation_tables;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::FACING_DIRECTION;
+
+pub static DRAGON_HEAD: BlockDefinition = const_block! {
+    identifier: block_id::DRAGON_HEAD,
+    states: [FACING_DIRECTION],
+    components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        liquid::BROKEN_BY_WATER,
+    ],
+    permutations: permutation_tables::head::PERMUTATIONS,
+};

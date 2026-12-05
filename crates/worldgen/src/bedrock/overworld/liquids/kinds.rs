@@ -1,6 +1,6 @@
 use crate::shared::blocks::{BlockId, Blocks};
 use chorus_block::tick::Liquid;
-use chorus_block::tick::vanilla::liquid as vanilla_liquid;
+use chorus_vanilla_data::tick::liquid as vanilla_liquid;
 
 pub struct Kinds {
     liquid: Vec<Option<Liquid>>,

@@ -9,14 +9,14 @@ use glam::IVec3;
 impl Tree {
     pub(super) fn grows_through(&self, region: &Region, value: BlockId) -> bool {
         if self.may_grow_through.is_empty() {
-            return region.blocks.is_air(value) || region.blocks.entry(value).name.as_ref() == chorus_block::block_id::WATER;
+            return region.blocks.is_air(value) || region.blocks.entry(value).name.as_ref() == chorus_vanilla_data::block_id::WATER;
         }
         self.may_grow_through.contains(region.blocks, value) || self.may_replace.allows(region.blocks, value)
     }
 
     pub(super) fn valid_position(&self, region: &Region, pos: IVec3) -> bool {
         let found = block(region, pos);
-        self.may_replace.allows(region.blocks, found) || self.foliage.leaf_replaceable(region.blocks, found) || region.blocks.entry(found).name.as_ref() == chorus_block::block_id::WATER
+        self.may_replace.allows(region.blocks, found) || self.foliage.leaf_replaceable(region.blocks, found) || region.blocks.entry(found).name.as_ref() == chorus_vanilla_data::block_id::WATER
     }
 
     pub(super) fn place_base_block(&self, region: &mut Region, pos: IVec3) {
@@ -50,7 +50,7 @@ impl SimpleTrunk {
         let sinks = |region: &Region, pos: IVec3| {
             let found = block(region, pos);
             if tree.may_grow_through.is_empty() {
-                region.blocks.entry(found).name.as_ref() == chorus_block::block_id::WATER
+                region.blocks.entry(found).name.as_ref() == chorus_vanilla_data::block_id::WATER
             } else {
                 tree.may_grow_through.contains(region.blocks, found)
             }

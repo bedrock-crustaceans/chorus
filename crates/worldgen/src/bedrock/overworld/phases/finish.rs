@@ -8,10 +8,10 @@ use crate::shared::chunk::proto::{ProtoChunk, RoutedTick};
 use crate::shared::chunk::region::{BlockView, Changes};
 use crate::shared::decoration_class::is_class;
 use crate::shared::survival::Support;
-use chorus_block::block_id::{COCOA, GLOW_LICHEN, SCULK_VEIN, VINE};
 use chorus_level::chunk::Chunk;
 use chorus_level::generator::error::PhaseError;
 use chorus_level::generator::phase::{Dependency, Phase, PhaseContext, SAME_CELL};
+use chorus_vanilla_data::block_id::{COCOA, GLOW_LICHEN, SCULK_VEIN, VINE};
 use glam::{IVec2, IVec3};
 use std::sync::Arc;
 

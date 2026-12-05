@@ -5,8 +5,8 @@ use super::chunk::region::BlockView;
 use super::moss_carpet::MossCarpet;
 use super::survival::{Direction, can_survive, from_legacy_direction, multiface_bit, vine_bit};
 use super::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{DIRECTION, MULTI_FACE_DIRECTION_BITS, VINE_DIRECTION_BITS};
+use chorus_vanilla_data::block_id::*;
 
 fn broken(blocks: &Blocks, state: BlockId, water: BlockId) -> BlockId {
     if blocks.entry(state).flooded { water } else { AIR }

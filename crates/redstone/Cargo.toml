@@ -1,0 +1,27 @@
+[package]
+name = "chorus_redstone"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chorus_game.workspace = true
+chorus_vanilla_data.workspace = true
+
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+glam.workspace = true
+nbtx.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bedrock.workspace = true
+chorus_worldgen.workspace = true
+bevy_tasks.workspace = true
+toml.workspace = true

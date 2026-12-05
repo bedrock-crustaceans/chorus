@@ -1,0 +1,28 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+
+pub static UNDYED_SHULKER_BOX: BlockDefinition = const_block! {
+    identifier: block_id::UNDYED_SHULKER_BOX,
+    states: [],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(2.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(2.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+    ],
+    permutations: [],
+};

@@ -3,7 +3,6 @@ use super::values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, Thread
 use crate::permission::PermissionLevel;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -70,36 +69,6 @@ impl PermissionConfig {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct MovementConfig {
-    pub enabled: bool,
-    pub max_violations: u32,
-    pub burst_blocks: f32,
-}
-
-impl MovementConfig {
-    pub fn validate(&self) -> Result<(), String> {
-        if !self.burst_blocks.is_finite() || self.burst_blocks < 0.0 {
-            return Err(format!("movement.burst_blocks must be a finite number of at least 0, got {}", self.burst_blocks));
-        }
-        if self.max_violations == 0 {
-            return Err(String::from("movement.max_violations must be at least 1"));
-        }
-        Ok(())
-    }
-}
-
-impl Default for MovementConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            max_violations: 20,
-            burst_blocks: 10.0,
-        }
-    }
-}
-
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
@@ -108,7 +77,6 @@ pub struct ServerConfig {
     pub max_players: i32,
     pub authentication: bool,
     pub threads: Threads,
-    pub movement: MovementConfig,
 }
 
 impl Default for ServerConfig {
@@ -119,7 +87,6 @@ impl Default for ServerConfig {
             max_players: 20,
             authentication: true,
             threads: Threads::default(),
-            movement: MovementConfig::default(),
         }
     }
 }
@@ -297,50 +264,9 @@ impl Default for DatabaseConfig {
     }
 }
 
-#[derive(Resource, Serialize, Deserialize, Clone, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct PackConfig {
-    pub resource_directory: PathBuf,
-    pub behavior_directory: PathBuf,
-    pub force_accept: bool,
-    pub force_disable_vibrant_visuals: bool,
-}
-
-impl Default for PackConfig {
-    fn default() -> Self {
-        Self {
-            resource_directory: PathBuf::from("resource_packs"),
-            behavior_directory: PathBuf::from("behavior_packs"),
-            force_accept: false,
-            force_disable_vibrant_visuals: false,
-        }
-    }
-}
-
-#[derive(Resource, Serialize, Deserialize, Clone, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct LogConfig {
-    pub level: String,
-    pub to_file: bool,
-    pub directory: PathBuf,
-}
-
-impl Default for LogConfig {
-    fn default() -> Self {
-        Self {
-            level: String::from("info"),
-            to_file: true,
-            directory: PathBuf::from("logs"),
-        }
-    }
-}
-
 impl ConfigSection for ServerConfig {
-    fn validate(&self) -> Result<(), String> {
-        self.movement.validate()
-    }
-
     const NAME: &'static str = "server";
+    const NESTED: &'static [&'static str] = &["movement"];
 }
 
 impl ConfigSection for NetworkConfig {
@@ -351,37 +277,6 @@ impl ConfigSection for LevelConfig {
     const NAME: &'static str = "level";
 }
 
-impl ConfigSection for PackConfig {
-    const NAME: &'static str = "packs";
-}
-
-impl ConfigSection for LogConfig {
-    const NAME: &'static str = "log";
-}
-
 impl ConfigSection for PermissionConfig {
     const NAME: &'static str = "permissions";
-}
-
-#[derive(Resource, Serialize, Deserialize, Clone, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct RedstoneConfig {
-    pub enabled: bool,
-    pub updates_per_tick: usize,
-    #[serde(alias = "wire_network_limit")]
-    pub wires_per_tick: usize,
-}
-
-impl Default for RedstoneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            updates_per_tick: 4096,
-            wires_per_tick: 16384,
-        }
-    }
-}
-
-impl ConfigSection for RedstoneConfig {
-    const NAME: &'static str = "redstone";
 }

@@ -1,3 +1,3 @@
 pub mod enums;
 
-pub use chorus_math::Aabb;
+pub use chorus_math::{Aabb, BlockPos};

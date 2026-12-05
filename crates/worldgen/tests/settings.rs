@@ -46,7 +46,7 @@ fn count(dimension: &Dimension, region: &[(i32, i32)], registry: &BlockRegistry,
             (0..16u8)
                 .flat_map(|x| (0..16u8).map(move |z| (x, z)))
                 .flat_map(|(x, z)| heights.clone().map(move |y| (x, y, z)))
-                .filter(|&(x, y, z)| chunk.get_block(x, y, z, 0) == Some(wanted))
+                .filter(|&(x, y, z)| chunk.get_block(x, y, z, 0) == Some(wanted.raw()))
                 .count()
         })
         .sum()
@@ -78,11 +78,11 @@ fn every_preset_generates_and_changes_the_world() {
     let air = registry.air();
     let vanilla_world = generate(SEED, &REGION, &Preset::Default.settings(), &registry);
     let vanilla = fingerprint(&vanilla_world, &REGION);
-    let vanilla_top = highest_solid(&vanilla_world, &REGION, air);
+    let vanilla_top = highest_solid(&vanilla_world, &REGION, air.raw());
     for preset in [Preset::LargeBiomes, Preset::Amplified, Preset::AmplifiedLargeBiomes] {
         let dimension = generate(SEED, &REGION, &preset.settings(), &registry);
         assert_ne!(fingerprint(&dimension, &REGION), vanilla, "{preset:?}");
-        let top = highest_solid(&dimension, &REGION, air);
+        let top = highest_solid(&dimension, &REGION, air.raw());
         assert!(top > -64, "{preset:?}");
         if preset == Preset::Amplified {
             assert!(top > vanilla_top, "{top} against {vanilla_top}");
@@ -153,9 +153,9 @@ fn the_overworld_follows_a_custom_height() {
         let chunk = dimension.get_chunk(0, 0).expect("generated");
         assert_eq!(chunk.sub_chunk_count(), definition.sub_chunk_count(), "{min_y} {height}");
         assert_eq!(chunk.min_sub_chunk_y(), definition.min_sub_chunk_y(), "{min_y} {height}");
-        assert_eq!(chunk.get_block(0, min_y, 0, 0), Some(bedrock), "{min_y} {height}");
-        assert_eq!(chunk.get_block(0, definition.max_y(), 0, 0), Some(air), "{min_y} {height}");
-        let solid = highest_solid(&dimension, &region, air);
+        assert_eq!(chunk.get_block(0, min_y, 0, 0), Some(bedrock.raw()), "{min_y} {height}");
+        assert_eq!(chunk.get_block(0, definition.max_y(), 0, 0), Some(air.raw()), "{min_y} {height}");
+        let solid = highest_solid(&dimension, &region, air.raw());
         assert!(solid > min_y + 8 && solid < definition.max_y(), "{min_y} {height}: {solid}");
     }
 }
@@ -189,10 +189,10 @@ fn the_nether_follows_a_custom_height() {
             (definition.sub_chunk_count(), definition.min_sub_chunk_y()),
             "{min_y} {height}"
         );
-        assert_eq!(chunk.get_block(0, 0, 0, 0), Some(bedrock), "{min_y} {height}");
-        assert_eq!(chunk.get_block(0, 127, 0, 0), Some(bedrock), "{min_y} {height}");
-        assert_eq!(chunk.get_block(0, definition.max_y(), 0, 0), Some(air), "{min_y} {height}");
-        let solid = highest_solid(&dimension, &region, air);
+        assert_eq!(chunk.get_block(0, 0, 0, 0), Some(bedrock.raw()), "{min_y} {height}");
+        assert_eq!(chunk.get_block(0, 127, 0, 0), Some(bedrock.raw()), "{min_y} {height}");
+        assert_eq!(chunk.get_block(0, definition.max_y(), 0, 0), Some(air.raw()), "{min_y} {height}");
+        let solid = highest_solid(&dimension, &region, air.raw());
         assert!(solid > 8 && solid <= 127, "{min_y} {height}: {solid}");
     }
 }
@@ -215,9 +215,9 @@ fn the_end_follows_a_custom_height() {
         );
         let stone = (0..16u8)
             .flat_map(|x| (0..16u8).map(move |z| (x, z)))
-            .filter(|&(x, z)| (min_y..definition.top()).any(|y| chunk.get_block(x, y, z, 0) == Some(end_stone)))
+            .filter(|&(x, z)| (min_y..definition.top()).any(|y| chunk.get_block(x, y, z, 0) == Some(end_stone.raw())))
             .count();
         assert!(stone > 0, "{min_y} {height}");
-        assert!(highest_solid(&dimension, &region, air) < definition.top(), "{min_y} {height}");
+        assert!(highest_solid(&dimension, &region, air.raw()) < definition.top(), "{min_y} {height}");
     }
 }

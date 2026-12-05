@@ -1,0 +1,18 @@
+[package]
+name = "chorus_actor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chorus_level.workspace = true
+chorus_network.workspace = true
+bedrock.workspace = true
+bevy_ecs.workspace = true
+glam.workspace = true
+nbtx.workspace = true
+rustc-hash.workspace = true

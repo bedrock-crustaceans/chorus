@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use chorus_block::block_id::{BEDROCK, CHORUS_FLOWER, CHORUS_PLANT, END_GATEWAY, END_STONE, FRAME, IRON_BARS, OBSIDIAN};
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::state::block_state::BlockState;
 use chorus_block::state::common::{AGE_6, FACING_DIRECTION, INFINIBURN_BIT, ITEM_FRAME_MAP_BIT, ITEM_FRAME_PHOTO_BIT};
 use chorus_level::chunk::Chunk;
 use chorus_level::generator::dimension::Generator;
 use chorus_level::generator::engine::LocateJob;
+use chorus_vanilla_data::block_id::{BEDROCK, CHORUS_FLOWER, CHORUS_PLANT, END_GATEWAY, END_STONE, FRAME, IRON_BARS, OBSIDIAN};
 
 use super::phases::ChunkPhase;
 use super::terrain::{EndNoises, IslandSource};

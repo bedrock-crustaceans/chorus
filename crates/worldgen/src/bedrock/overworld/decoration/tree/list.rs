@@ -1,6 +1,6 @@
 use crate::shared::blocks::{BlockId, BlockTable, Blocks};
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use serde_json::Value;
 
 const TAGS_KEY: &str = "tags";

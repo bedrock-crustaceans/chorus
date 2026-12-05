@@ -3,6 +3,11 @@ use crate::component::block_component::BlockComponent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LiquidType(pub &'static str);
 
+impl LiquidType {
+    pub const WATER: Self = Self("water");
+    pub const LAVA: Self = Self("lava");
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiquidTouch {
     Blocking,

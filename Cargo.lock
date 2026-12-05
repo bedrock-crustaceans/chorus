@@ -1568,15 +1568,14 @@ dependencies = [
 name = "chorus"
 version = "0.0.1"
 dependencies = [
- "atomicow",
- "base64 0.23.1",
  "bedrock",
  "bevy_app",
  "bevy_ecs",
  "bevy_tasks",
+ "chorus_actor",
  "chorus_block",
  "chorus_core",
- "chorus_entity",
+ "chorus_game",
  "chorus_interaction",
  "chorus_item",
  "chorus_level",
@@ -1584,34 +1583,29 @@ dependencies = [
  "chorus_movement",
  "chorus_nethernet",
  "chorus_network",
+ "chorus_redstone",
+ "chorus_server",
+ "chorus_vanilla",
+ "chorus_vanilla_data",
  "chorus_worldgen",
- "chrono",
- "crossbeam-channel",
- "crossterm",
- "facet 0.50.0-rc.7",
- "facet-json",
  "glam 0.34.3",
- "indexmap",
- "indicatif",
- "libc",
  "nbtx",
- "rand",
- "rustc-hash 2.1.3",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "signal-hook 0.4.6",
- "spin_sleep",
  "toml",
  "tracing",
- "tracing-appender",
- "tracing-log",
- "tracing-subscriber",
  "uuid",
- "windows-sys 0.61.2",
- "xxhash-rust",
- "zip",
+]
+
+[[package]]
+name = "chorus_actor"
+version = "0.0.1"
+dependencies = [
+ "bedrock",
+ "bevy_ecs",
+ "chorus_level",
+ "chorus_network",
+ "glam 0.34.3",
+ "nbtx",
+ "rustc-hash 2.1.3",
 ]
 
 [[package]]
@@ -1619,10 +1613,10 @@ name = "chorus_block"
 version = "0.0.1"
 dependencies = [
  "atomicow",
- "bedrock",
  "bevy_ecs",
  "chorus_block_schema",
  "chorus_core",
+ "chorus_vanilla_data",
  "glam 0.34.3",
  "nbtx",
  "rand",
@@ -1644,7 +1638,6 @@ dependencies = [
 name = "chorus_core"
 version = "0.0.1"
 dependencies = [
- "bedrock",
  "bevy_app",
  "bevy_ecs",
  "chorus_math",
@@ -1660,11 +1653,45 @@ dependencies = [
 ]
 
 [[package]]
-name = "chorus_entity"
+name = "chorus_game"
 version = "0.0.1"
 dependencies = [
+ "atomicow",
+ "base64 0.23.1",
+ "bedrock",
+ "bevy_app",
  "bevy_ecs",
+ "bevy_tasks",
+ "chorus_actor",
+ "chorus_block",
+ "chorus_core",
+ "chorus_interaction",
+ "chorus_item",
+ "chorus_level",
+ "chorus_macros",
+ "chorus_math",
+ "chorus_movement",
+ "chorus_network",
+ "chorus_server",
+ "chorus_vanilla_data",
+ "chorus_worldgen",
+ "crossbeam-channel",
+ "facet 0.50.0-rc.7",
+ "facet-json",
  "glam 0.34.3",
+ "indexmap",
+ "indicatif",
+ "nbtx",
+ "rand",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "xxhash-rust",
+ "zip",
 ]
 
 [[package]]
@@ -1684,9 +1711,11 @@ dependencies = [
  "bevy_ecs",
  "chorus_block",
  "chorus_core",
+ "chorus_vanilla_data",
  "glam 0.34.3",
  "indexmap",
  "nbtx",
+ "rustc-hash 2.1.3",
  "serde",
  "serde_json",
  "tracing",
@@ -1704,6 +1733,7 @@ dependencies = [
  "bevy_tasks",
  "chorus_block",
  "chorus_core",
+ "chorus_vanilla_data",
  "crossbeam-channel",
  "glam 0.34.3",
  "indexmap",
@@ -1714,6 +1744,15 @@ dependencies = [
  "serde_json",
  "slotmap",
  "tracing",
+]
+
+[[package]]
+name = "chorus_macros"
+version = "0.0.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1774,11 +1813,95 @@ dependencies = [
 ]
 
 [[package]]
+name = "chorus_redstone"
+version = "0.0.1"
+dependencies = [
+ "bedrock",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_tasks",
+ "chorus_game",
+ "chorus_vanilla_data",
+ "chorus_worldgen",
+ "glam 0.34.3",
+ "nbtx",
+ "rustc-hash 2.1.3",
+ "serde",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "chorus_server"
+version = "0.0.1"
+dependencies = [
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_tasks",
+ "chorus_core",
+ "chorus_network",
+ "chrono",
+ "crossbeam-channel",
+ "crossterm",
+ "facet 0.50.0-rc.7",
+ "facet-json",
+ "indicatif",
+ "libc",
+ "semver",
+ "serde",
+ "sha2",
+ "signal-hook 0.4.6",
+ "spin_sleep",
+ "tracing",
+ "tracing-appender",
+ "tracing-log",
+ "tracing-subscriber",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "chorus_structure_data"
 version = "0.0.1"
 dependencies = [
  "bedrock_vanilla",
  "nbtx",
+]
+
+[[package]]
+name = "chorus_vanilla"
+version = "0.0.1"
+dependencies = [
+ "atomicow",
+ "bedrock",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_tasks",
+ "chorus_game",
+ "chorus_vanilla_data",
+ "chorus_worldgen",
+ "glam 0.34.3",
+ "nbtx",
+ "rand",
+ "serde",
+ "serde_json",
+ "toml",
+ "tracing",
+]
+
+[[package]]
+name = "chorus_vanilla_data"
+version = "0.0.1"
+dependencies = [
+ "atomicow",
+ "bevy_app",
+ "bevy_ecs",
+ "chorus_block",
+ "chorus_core",
+ "chorus_item",
+ "glam 0.34.3",
+ "tracing",
 ]
 
 [[package]]
@@ -1792,6 +1915,7 @@ dependencies = [
  "chorus_block",
  "chorus_level",
  "chorus_structure_data",
+ "chorus_vanilla_data",
  "glam 0.34.3",
  "md-5 0.11.0",
  "molangx",

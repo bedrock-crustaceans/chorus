@@ -1,0 +1,23 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING};
+
+pub static DARK_OAK_HANGING_SIGN: BlockDefinition = const_block! {
+    identifier: block_id::DARK_OAK_HANGING_SIGN,
+    states: [ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 102, g: 76, b: 51, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+    ],
+    permutations: permutation_tables::hanging_sign::PERMUTATIONS,
+};

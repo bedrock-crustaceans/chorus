@@ -79,7 +79,7 @@ impl BlockSet {
         let mut kinds = Vec::new();
         for name in names.and_then(Value::as_array).into_iter().flatten().filter_map(Self::name_of) {
             kinds.push(table.kind(name));
-            if name == chorus_block::block_id::STONE {
+            if name == chorus_vanilla_data::block_id::STONE {
                 kinds.extend(STONE_VARIANTS.iter().map(|variant| table.kind(*variant)));
             }
         }
@@ -92,7 +92,7 @@ impl BlockSet {
             Value::Object(map) => map.get("name")?.as_str()?,
             _ => return None,
         };
-        Some(if name == LEGACY_GRASS { chorus_block::block_id::GRASS_BLOCK } else { name })
+        Some(if name == LEGACY_GRASS { chorus_vanilla_data::block_id::GRASS_BLOCK } else { name })
     }
 
     pub fn from_names(table: &mut BlockTable, names: &[&'static str]) -> Self {
@@ -119,7 +119,7 @@ impl BlockSet {
 }
 
 const LEGACY_GRASS: &str = "minecraft:grass";
-const STONE_VARIANTS: [&str; 3] = [chorus_block::block_id::GRANITE, chorus_block::block_id::DIORITE, chorus_block::block_id::ANDESITE];
+const STONE_VARIANTS: [&str; 3] = [chorus_vanilla_data::block_id::GRANITE, chorus_vanilla_data::block_id::DIORITE, chorus_vanilla_data::block_id::ANDESITE];
 
 pub trait CaveDraw: Draw {
     fn gaussian(&mut self) -> f32;

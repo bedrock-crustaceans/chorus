@@ -5,8 +5,8 @@ use super::reef::Reef;
 use super::{CORAL_COLORS, DOWN, EAST, FACES, FAN_DIRECTIONS, NORTH, SOUTH, WEST};
 use crate::shared::blocks::{BlockId, BlockTable, int, state};
 use crate::shared::chunk::region::Region;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{CORAL_DIRECTION, CORAL_FAN_DIRECTION};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const CORAL_DEPTH: i32 = 4;

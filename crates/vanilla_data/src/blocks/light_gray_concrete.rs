@@ -1,0 +1,17 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+
+pub static LIGHT_GRAY_CONCRETE: BlockDefinition = const_block! {
+    identifier: block_id::LIGHT_GRAY_CONCRETE,
+    states: [],
+    components: [
+        MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
+        MineableComponent::hardness(1.8),
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

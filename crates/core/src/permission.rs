@@ -1,5 +1,3 @@
-use bedrock::protocol::v662::enums::CommandPermissionLevel;
-use bedrock::protocol::v898::packets::CommandPermissionLevelString;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
@@ -25,32 +23,6 @@ impl PermissionLevel {
             Self::Host => "host",
             Self::Owner => "owner",
             Self::Internal => "internal",
-        }
-    }
-}
-
-impl From<PermissionLevel> for CommandPermissionLevelString {
-    fn from(level: PermissionLevel) -> Self {
-        match level {
-            PermissionLevel::Member => Self::Any,
-            PermissionLevel::Operator => Self::GameDirectors,
-            PermissionLevel::Admin => Self::Admin,
-            PermissionLevel::Host => Self::Host,
-            PermissionLevel::Owner => Self::Owner,
-            PermissionLevel::Internal => Self::Internal,
-        }
-    }
-}
-
-impl From<PermissionLevel> for CommandPermissionLevel {
-    fn from(level: PermissionLevel) -> Self {
-        match level {
-            PermissionLevel::Member => Self::Any,
-            PermissionLevel::Operator => Self::GameDirectors,
-            PermissionLevel::Admin => Self::Admin,
-            PermissionLevel::Host => Self::Host,
-            PermissionLevel::Owner => Self::Owner,
-            PermissionLevel::Internal => Self::Internal,
         }
     }
 }

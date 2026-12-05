@@ -9,7 +9,7 @@ use crate::shared::chunk::biome_volume::{BiomeVolume, SAMPLE_SPACING, sample_cou
 use crate::shared::chunk::proto::ProtoChunk;
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use std::sync::Arc;
 

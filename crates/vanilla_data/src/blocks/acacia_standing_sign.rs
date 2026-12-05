@@ -1,0 +1,24 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::GROUND_SIGN_DIRECTION;
+
+pub static ACACIA_STANDING_SIGN: BlockDefinition = const_block! {
+    identifier: block_id::ACACIA_STANDING_SIGN,
+    states: [GROUND_SIGN_DIRECTION],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.0),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::enabled(false),
+    ],
+    permutations: [],
+};

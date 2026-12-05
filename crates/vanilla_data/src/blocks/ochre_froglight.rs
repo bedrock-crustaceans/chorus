@@ -1,0 +1,18 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_emission_component::LightEmissionComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::PILLAR_AXIS;
+
+pub static OCHRE_FROGLIGHT: BlockDefinition = const_block! {
+    identifier: block_id::OCHRE_FROGLIGHT,
+    states: [PILLAR_AXIS],
+    components: [
+        MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
+        LightEmissionComponent { emission: 15 },
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

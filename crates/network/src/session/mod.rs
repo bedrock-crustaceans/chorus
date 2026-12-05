@@ -1,17 +1,18 @@
+use crate::protocol::BedrockProtocol;
+use crate::protocol::version::{self, CANONICAL_PALETTE_VERSION, ProtocolVersion, VersionAdapter};
 use crate::session::limits::{Expiry, OutgoingBudget, PacketBudget, budget_for, expiry};
-use crate::session::state::{SessionState, SessionStateChangedMessage};
+use crate::session::state::{SessionState, SessionStateChanged};
 use crate::transport::SessionId;
 use bedrock::auth::Login;
-use bedrock::network::codec::{UnreadBytes, decode_packets, encode_packets};
 use bedrock::network::compression::Compression;
 use bedrock::network::encryption::Encryption;
 use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::packets::PlayStatusPacket;
-use bedrock::protocol::v712::packets::{DisconnectMessage, DisconnectPacket};
+use bedrock::protocol::v712::packets::DisconnectMessage;
+use bedrock::protocol::v712::packets::DisconnectPacket;
 use bedrock::protocol::v2225::enums::ConnectionFailReason;
 use bevy_ecs::prelude::{Component, Entity, MessageWriter};
 use chorus_core::config::NetworkLimitsConfig;
-use chorus_core::protocol::BedrockProtocol;
 use std::collections::HashMap;
 use std::mem::take;
 use std::time::Instant;
@@ -48,6 +49,8 @@ pub struct Session {
     setup_responded: bool,
     state: SessionState,
     login: LoginFlow,
+    version: ProtocolVersion,
+    adapter: Option<Box<dyn VersionAdapter>>,
 
     compression: Option<Compression>,
     encryption: Option<Encryption>,
@@ -77,6 +80,8 @@ impl Session {
             setup_responded: false,
             state: SessionState::Negotiating,
             login: LoginFlow::new(login),
+            version: ProtocolVersion::CANONICAL,
+            adapter: None,
 
             compression: None,
             encryption: None,
@@ -126,8 +131,8 @@ impl Session {
     }
 
     pub fn decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Vec<BedrockProtocol> {
-        match decode_packets(stream, self.compression.as_ref(), self.encryption.as_mut(), max_batch_size, UnreadBytes::default()) {
-            Ok(packets) => packets.into_iter().map(|(_, packet)| packet).collect(),
+        match version::decode(stream, &mut self.adapter, self.compression.as_ref(), self.encryption.as_mut(), max_batch_size) {
+            Ok(packets) => packets,
             Err(err) => {
                 error!("error decoding packets, dropping batch {:?}", err);
                 vec![]
@@ -152,7 +157,7 @@ impl Session {
     }
 
     fn encode_now(&mut self, packets: Vec<BedrockProtocol>, immediate: bool) {
-        match encode_packets(&packets, self.compression.as_ref(), self.encryption.as_mut()) {
+        match version::encode(&packets, &mut self.adapter, self.compression.as_ref(), self.encryption.as_mut()) {
             Ok(data) => {
                 let within_budget = self.outgoing.add(data.len(), self.limits.max_outgoing_queue);
                 self.pending_wire.push(Batch { data, immediate });
@@ -189,6 +194,18 @@ impl Session {
         take(&mut self.pending_wire)
     }
 
+    pub fn version(&self) -> ProtocolVersion {
+        self.version
+    }
+
+    pub fn set_version_adapter(&mut self, adapter: Option<Box<dyn VersionAdapter>>) {
+        self.adapter = adapter;
+    }
+
+    pub fn palette_version(&self) -> u32 {
+        CANONICAL_PALETTE_VERSION
+    }
+
     pub fn network_load(&self) -> NetworkLoad {
         self.network_load
     }
@@ -211,12 +228,12 @@ impl Session {
         self.encryption = encryption;
     }
 
-    pub fn set_state(&mut self, state: SessionState, writer: &mut MessageWriter<SessionStateChangedMessage>) {
+    pub fn set_state(&mut self, state: SessionState, writer: &mut MessageWriter<SessionStateChanged>) {
         if state == self.state {
             return;
         }
 
-        writer.write(SessionStateChangedMessage {
+        writer.write(SessionStateChanged {
             entity: self.entity,
             from: self.state.clone(),
             to: state.clone(),

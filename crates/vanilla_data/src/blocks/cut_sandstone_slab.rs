@@ -1,0 +1,21 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
+
+pub static CUT_SANDSTONE_SLAB: BlockDefinition = const_block! {
+    identifier: block_id::CUT_SANDSTONE_SLAB,
+    states: [MINECRAFT_VERTICAL_HALF],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
+        LightDampeningComponent { dampening: 15 },
+        MineableComponent::hardness(2.0),
+    ],
+    permutations: permutation_tables::slab::PERMUTATIONS,
+};

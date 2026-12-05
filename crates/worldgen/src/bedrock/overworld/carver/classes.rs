@@ -1,5 +1,5 @@
 use crate::shared::blocks::{BlockId, BlockTable, Blocks};
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 
 const CAVE_REPLACEABLE_FLAG: u8 = 1;
 const CANYON_REPLACEABLE_FLAG: u8 = 2;

@@ -3,7 +3,7 @@ use crate::shared::biome::Biome;
 use crate::shared::biome_documents::ROOT;
 use crate::shared::blocks::{AIR, BlockId, BlockTable};
 use crate::shared::rng::xoroshiro::PositionalFactory;
-use chorus_block::block_id::{COARSE_DIRT, DIRT, HARDENED_CLAY, STONE, WATER};
+use chorus_vanilla_data::block_id::{COARSE_DIRT, DIRT, HARDENED_CLAY, STONE, WATER};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 

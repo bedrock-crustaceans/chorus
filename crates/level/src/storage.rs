@@ -6,6 +6,7 @@ use crate::sub_chunk::SubChunk;
 use crate::tick::PendingTick;
 use crate::world_state::{Difficulty, GameRules, TICKS_PER_DAY, Weather, WorldState};
 use bedrock::level::db::{CompactionMode, Database, OpenOptions, WriteBatch};
+use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::block_upgrade::{UpgradedBlockState, upgrade_block_state};
 use chorus_block::hash::HashUtils;
@@ -304,7 +305,7 @@ impl LevelStorage {
         let mut default_block_ids = HashMap::new();
         for id in registry.get_all_block_ids() {
             if let Some(permutation) = registry.get_permutation(id) {
-                default_block_ids.entry(permutation.get_identifier().to_owned()).or_insert(id);
+                default_block_ids.entry(permutation.get_identifier().to_owned()).or_insert(id.raw());
             }
         }
 
@@ -315,8 +316,8 @@ impl LevelStorage {
             flushing: AtomicBool::new(false),
             compacting: AtomicBool::new(false),
             compaction: Mutex::new(CompactionProgress::default()),
-            air_id: registry.air(),
-            unknown_id: registry.get_block_id("minecraft:unknown").unwrap_or(-2),
+            air_id: registry.air().raw(),
+            unknown_id: registry.get_block_id("minecraft:unknown").map_or(-2, BlockId::raw),
             permutations: registry.permutation_table(),
             default_block_ids,
             block_nbt: registry.permutations().map(|permutation| (permutation.get_hash(), OnceLock::new())).collect(),
@@ -1021,7 +1022,7 @@ fn decode_biomes(data: &[u8], count: usize) -> StorageResult<Vec<[i32; 4096]>> {
 mod tests {
     use super::*;
     use crate::test_util::Lcg;
-    use chorus_block::r#impl::DEFINITIONS;
+    use chorus_vanilla_data::DEFINITIONS;
 
     struct TempWorld(PathBuf);
 
@@ -1046,7 +1047,7 @@ mod tests {
     }
 
     fn pool(registry: &BlockRegistry, size: usize) -> Vec<i32> {
-        let mut ids = registry.get_all_block_ids();
+        let mut ids: Vec<i32> = registry.get_all_block_ids().into_iter().map(BlockId::raw).collect();
         ids.sort_unstable();
         ids.truncate(size);
         ids
@@ -1090,15 +1091,15 @@ mod tests {
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
         let definition = DimensionDefinition::new(-32, 160);
-        let mut chunk = Chunk::new(0, 0, definition.min_sub_chunk_y(), definition.sub_chunk_count(), air, 1);
-        chunk.set_block(3, -20, 4, 0, stone);
-        chunk.set_block(5, 100, 6, 0, stone);
+        let mut chunk = Chunk::new(0, 0, definition.min_sub_chunk_y(), definition.sub_chunk_count(), air.raw(), 1);
+        chunk.set_block(3, -20, 4, 0, stone.raw());
+        chunk.set_block(5, 100, 6, 0, stone.raw());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
         let loaded = storage.load_chunk(DimensionType::Overworld, definition, 0, 0).unwrap().expect("chunk was saved");
         assert_eq!((loaded.min_sub_chunk_y(), loaded.sub_chunk_count()), (-2, 10));
-        assert_eq!(loaded.get_block(3, -20, 4, 0), Some(stone));
-        assert_eq!(loaded.get_block(5, 100, 6, 0), Some(stone));
+        assert_eq!(loaded.get_block(3, -20, 4, 0), Some(stone.raw()));
+        assert_eq!(loaded.get_block(5, 100, 6, 0), Some(stone.raw()));
     }
 
     #[test]
@@ -1139,7 +1140,7 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
         let mut rng = Lcg::new(99);
 
-        let originals: Vec<Chunk> = (0..3).map(|i| filled_chunk(&mut rng, air, &blocks, &[1, 2, 7, 39], i, -i)).collect();
+        let originals: Vec<Chunk> = (0..3).map(|i| filled_chunk(&mut rng, air.raw(), &blocks, &[1, 2, 7, 39], i, -i)).collect();
         for chunk in &originals {
             storage.save_chunk(DimensionType::Overworld, chunk, 0).unwrap();
         }
@@ -1163,10 +1164,10 @@ mod tests {
         let water = registry.get_block_id("minecraft:water").unwrap();
         let lava = registry.get_block_id("minecraft:lava").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
-        let mut chunk = Chunk::new(2, -3, -4, 24, air, 1);
+        let mut chunk = Chunk::new(2, -3, -4, 24, air.raw(), 1);
         let (water_at, lava_at) = (IVec3::new(35, 20, -40), IVec3::new(37, -50, -41));
-        chunk.set_block(3, 20, 8, 0, water);
-        chunk.set_block(5, -50, 7, 0, lava);
+        chunk.set_block(3, 20, 8, 0, water.raw());
+        chunk.set_block(5, -50, 7, 0, lava.raw());
         chunk.set_pending_ticks(vec![PendingTick { pos: water_at, delay: 5, block: None }, PendingTick { pos: lava_at, delay: 30, block: None }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
@@ -1195,7 +1196,7 @@ mod tests {
         assert_eq!(ticks.len(), 2);
         assert_eq!((ticks[0].pos, ticks[0].delay), (water_at, 5));
         assert_eq!((ticks[1].pos, ticks[1].delay), (lava_at, 30));
-        assert_eq!((ticks[0].block, ticks[1].block), (Some(water), Some(lava)));
+        assert_eq!((ticks[0].block, ticks[1].block), (Some(water.raw()), Some(lava.raw())));
 
         chunk.set_pending_ticks(Vec::new());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
@@ -1211,10 +1212,10 @@ mod tests {
         let water = registry.get_block_id("minecraft:water").unwrap();
         let carpet = registry.get_block_id("minecraft:blue_carpet").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
-        let mut chunk = Chunk::new(2, -3, -4, 24, air, 1);
+        let mut chunk = Chunk::new(2, -3, -4, 24, air.raw(), 1);
         let at = IVec3::new(35, 20, -40);
-        chunk.set_block(3, 20, 8, 0, carpet);
-        chunk.set_block(3, 20, 8, 1, water);
+        chunk.set_block(3, 20, 8, 0, carpet.raw());
+        chunk.set_block(3, 20, 8, 1, water.raw());
         chunk.set_pending_ticks(vec![PendingTick { pos: at, delay: 5, block: None }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
@@ -1236,8 +1237,8 @@ mod tests {
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3)
             .unwrap()
             .expect("chunk was saved");
-        assert_eq!(loaded.get_block(3, 20, 8, 0), Some(carpet));
-        assert_eq!(loaded.get_block(3, 20, 8, 1), Some(water));
+        assert_eq!(loaded.get_block(3, 20, 8, 0), Some(carpet.raw()));
+        assert_eq!(loaded.get_block(3, 20, 8, 1), Some(water.raw()));
         assert_eq!(loaded.take_pending_ticks().len(), 1);
     }
 
@@ -1248,7 +1249,7 @@ mod tests {
         let air = registry.air();
         let blocks = pool(&registry, 12);
         let mut rng = Lcg::new(5);
-        let original = filled_chunk(&mut rng, air, &blocks, &[1, 4], 7, 8);
+        let original = filled_chunk(&mut rng, air.raw(), &blocks, &[1, 4], 7, 8);
 
         {
             let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
@@ -1272,8 +1273,8 @@ mod tests {
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut original = Chunk::new(0, 0, -4, 24, air, 1);
-        original.set_block(3, 40, 9, 0, stone);
+        let mut original = Chunk::new(0, 0, -4, 24, air.raw(), 1);
+        original.set_block(3, 40, 9, 0, stone.raw());
         storage.save_chunk(DimensionType::Overworld, &original, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1289,7 +1290,7 @@ mod tests {
         let air = registry.air();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let original = Chunk::new(0, 0, -4, 24, air, 1);
+        let original = Chunk::new(0, 0, -4, 24, air.raw(), 1);
         storage.save_chunk(DimensionType::Overworld, &original, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1315,7 +1316,7 @@ mod tests {
         let air = registry.air();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut chunk = Chunk::new(2, -1, -4, 24, air, 1);
+        let mut chunk = Chunk::new(2, -1, -4, 24, air.raw(), 1);
         chunk.set_block_entity(33, 70, -9, block_entity(33, 70, -9, 1));
         chunk.set_block_entity(34, -20, -10, block_entity(34, -20, -10, 2));
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
@@ -1346,8 +1347,8 @@ mod tests {
     fn dimensions_keep_their_chunks_apart() {
         let world = TempWorld::new("dimensions");
         let registry = registry();
-        let air = registry.air();
-        let stone = registry.get_block_id("minecraft:stone").unwrap();
+        let air = registry.air().raw();
+        let stone = registry.get_block_id("minecraft:stone").unwrap().raw();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let mut blocks = [air; 4096];
@@ -1373,13 +1374,13 @@ mod tests {
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
-        chunk.set_block(1, 100, 3, 0, stone);
+        let mut chunk = Chunk::new(0, 0, -4, 24, air.raw(), 1);
+        chunk.set_block(1, 100, 3, 0, stone.raw());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
-        assert_eq!(loaded.get_block(1, 100, 3, 0), Some(stone));
+        assert_eq!(loaded.get_block(1, 100, 3, 0), Some(stone.raw()));
     }
 
     #[test]
@@ -1390,17 +1391,17 @@ mod tests {
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
-        chunk.set_block(0, 100, 0, 0, stone);
+        let mut chunk = Chunk::new(0, 0, -4, 24, air.raw(), 1);
+        chunk.set_block(0, 100, 0, 0, stone.raw());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
-        chunk.set_block(0, 100, 0, 0, air);
+        chunk.set_block(0, 100, 0, 0, air.raw());
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
-        assert_eq!(loaded.get_block(0, 100, 0, 0), Some(air));
+        assert_eq!(loaded.get_block(0, 100, 0, 0), Some(air.raw()));
         assert_eq!(loaded.highest_non_air_sub_chunk_y_relative(), -4);
     }
 
@@ -1446,18 +1447,18 @@ mod tests {
         let sand = registry.get_block_id("minecraft:sand").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut chunk = Chunk::new(2, -3, -4, 24, air, 1);
-        chunk.set_block(1, 70, 8, 0, sand);
+        let mut chunk = Chunk::new(2, -3, -4, 24, air.raw(), 1);
+        chunk.set_block(1, 70, 8, 0, sand.raw());
         let ticks = vec![
             PendingTick {
                 pos: IVec3::new(33, 70, -40),
                 delay: 30,
-                block: Some(sand),
+                block: Some(sand.raw()),
             },
             PendingTick {
                 pos: IVec3::new(34, 5, -41),
                 delay: 0,
-                block: Some(air),
+                block: Some(air.raw()),
             },
         ];
         chunk.set_pending_ticks(ticks.clone());
@@ -1498,12 +1499,12 @@ mod tests {
         let sand = registry.get_block_id("minecraft:sand").unwrap();
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
-        let mut chunk = Chunk::new(0, 0, -4, 24, air, 1);
-        chunk.set_block(1, 10, 1, 0, sand);
+        let mut chunk = Chunk::new(0, 0, -4, 24, air.raw(), 1);
+        chunk.set_block(1, 10, 1, 0, sand.raw());
         chunk.set_pending_ticks(vec![PendingTick {
             pos: IVec3::new(1, 10, 1),
             delay: 5,
-            block: Some(sand),
+            block: Some(sand.raw()),
         }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
@@ -1512,7 +1513,7 @@ mod tests {
         storage.put(key(0, 0, 0, TAG_PENDING_TICKS, None), vec![1, 2, 3]);
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();
         assert!(loaded.pending_ticks().is_empty());
-        assert_eq!(loaded.get_block(1, 10, 1, 0), Some(sand));
+        assert_eq!(loaded.get_block(1, 10, 1, 0), Some(sand.raw()));
     }
 
     #[test]
@@ -1582,8 +1583,8 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let id = read_palette_block(&storage, "minecraft:tripWire", 0x0112_0A01, &[]);
-        assert_eq!(Some(id), registry.get_block_id("minecraft:trip_wire"));
-        assert!(registry.get_permutation(id).is_some());
+        assert_eq!(Some(id), registry.get_block_id("minecraft:trip_wire").map(BlockId::raw));
+        assert!(registry.get_permutation(BlockId(id)).is_some());
     }
 
     #[test]
@@ -1593,7 +1594,7 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let id = read_palette_block(&storage, "minecraft:wool", 0x0113_3C00, &[("color", nbtx::Value::String("silver".into()))]);
-        assert_eq!(Some(id), registry.get_block_id("minecraft:light_gray_wool"));
+        assert_eq!(Some(id), registry.get_block_id("minecraft:light_gray_wool").map(BlockId::raw));
     }
 
     #[test]
@@ -1614,7 +1615,7 @@ mod tests {
                 &[("upside_down_bit", false.into()), ("weirdo_direction", 1.into()), ("minecraft:corner", "none".into())],
             )
             .unwrap();
-        assert_eq!(id, expected);
+        assert_eq!(id, expected.raw());
     }
 
     #[test]
@@ -1625,8 +1626,8 @@ mod tests {
         let unknown = registry.get_block_id("minecraft:unknown").unwrap();
 
         let id = read_palette_block(&storage, "minecraft:not_a_block", 0x0112_0A01, &[("mystery", nbtx::Value::Int(3))]);
-        assert_eq!(id, unknown);
-        assert_eq!(registry.get_permutation(id).unwrap().get_identifier(), "minecraft:unknown");
+        assert_eq!(id, unknown.raw());
+        assert_eq!(registry.get_permutation(BlockId(id)).unwrap().get_identifier(), "minecraft:unknown");
         assert!(storage.unresolved.lock().unwrap().reported_unknown.contains("minecraft:not_a_block"));
     }
 
@@ -1638,8 +1639,8 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let id = read_palette_block(&storage, "minecraft:concretePowder", 0x0112_0A01, &[]);
-        assert_ne!(id, air);
-        assert_eq!(id, registry.get_block_id("minecraft:unknown").unwrap());
+        assert_ne!(id, air.raw());
+        assert_eq!(id, registry.get_block_id("minecraft:unknown").unwrap().raw());
     }
 
     #[test]
@@ -1649,7 +1650,7 @@ mod tests {
         let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
 
         let id = read_palette_block(&storage, "minecraft:concretePowder", 0x0112_0A01, &[("color", nbtx::Value::String("white".into()))]);
-        assert_eq!(Some(id), registry.get_block_id("minecraft:white_concrete_powder"));
+        assert_eq!(Some(id), registry.get_block_id("minecraft:white_concrete_powder").map(BlockId::raw));
     }
 
     #[test]
@@ -1664,7 +1665,7 @@ mod tests {
             chorus_core::info::BLOCK_STATE_VERSION,
             &[("upside_down_bit", nbtx::Value::Byte(0)), ("weirdo_direction", nbtx::Value::Int(99))],
         );
-        assert_eq!(Some(id), registry.get_block_id("minecraft:oak_stairs"));
+        assert_eq!(Some(id), registry.get_block_id("minecraft:oak_stairs").map(BlockId::raw));
         assert!(storage.unresolved.lock().unwrap().reported_state_fallback.contains("minecraft:oak_stairs"));
     }
 
@@ -1685,7 +1686,7 @@ mod tests {
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
             .unwrap()
             .expect("chunk was written");
-        assert_eq!(chunk.get_block(0, 0, 0, 0), registry.get_block_id("minecraft:trip_wire"));
+        assert_eq!(chunk.get_block(0, 0, 0, 0), registry.get_block_id("minecraft:trip_wire").map(BlockId::raw));
     }
 }
 #[cfg(test)]

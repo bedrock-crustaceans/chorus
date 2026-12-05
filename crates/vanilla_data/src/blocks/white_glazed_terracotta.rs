@@ -1,0 +1,20 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::FACING_DIRECTION;
+
+pub static WHITE_GLAZED_TERRACOTTA: BlockDefinition = const_block! {
+    identifier: block_id::WHITE_GLAZED_TERRACOTTA,
+    states: [FACING_DIRECTION],
+    components: [
+        MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
+        MineableComponent::hardness(1.4),
+        MoveableComponent { movement: Movement::Both, sticky: false },
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

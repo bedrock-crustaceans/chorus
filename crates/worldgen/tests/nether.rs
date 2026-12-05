@@ -41,7 +41,7 @@ fn the_nether_dimension_carries_its_biomes_without_block_entities() {
     let reference = NetherGenerator::new(DIMENSION_SEED, &registry);
     let dimension = generated(&registry, &DIMENSION_CHUNKS);
     assert_eq!(dimension.name(), DimensionType::Nether.name());
-    assert_eq!(dimension.id(), DimensionType::Nether.id());
+    assert_eq!(dimension.id(), chorus_level::DimensionId::from(DimensionType::Nether));
     assert!(DIMENSION_CHUNKS.iter().all(|&(x, z)| dimension.get_chunk(x, z).is_some_and(|chunk| chunk.block_entities().is_empty())));
     assert!(
         locate(DIMENSION_SEED, "fortress", FORTRESS_CHUNK.0 * 16, FORTRESS_CHUNK.1 * 16) == Some(FORTRESS_CHUNK),

@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::{HEAD_PIECE_BIT, MINECRAFT_CARDINAL_DIRECTION, OCCUPIED_BIT};
+use glam::Vec3;
+
+pub static STRAW_BED: BlockDefinition = const_block! {
+    identifier: block_id::STRAW_BED,
+    states: [HEAD_PIECE_BIT, MINECRAFT_CARDINAL_DIRECTION, OCCUPIED_BIT],
+    components: [
+        TransparentComponent { transparent: true },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(0.2),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+        CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5625, 1.0)),
+        liquid::BROKEN_BY_WATER,
+    ],
+    permutations: [],
+};

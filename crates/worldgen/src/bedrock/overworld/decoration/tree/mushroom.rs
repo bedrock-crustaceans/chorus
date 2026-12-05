@@ -6,8 +6,8 @@ use crate::shared::blocks::{BlockId, BlockTable, int, state};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::tags::Tag;
-use chorus_block::block_id::*;
 use chorus_block::state::common::HUGE_MUSHROOM_BITS;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 pub const FEATURE: &str = "minecraft:huge_mushroom_feature";

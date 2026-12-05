@@ -1,0 +1,25 @@
+use crate::block_id;
+use crate::permutation_tables;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::light_emission_component::LightEmissionComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::HANGING;
+
+pub static WAXED_COPPER_LANTERN: BlockDefinition = const_block! {
+    identifier: block_id::WAXED_COPPER_LANTERN,
+    states: [HANGING],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
+        LightEmissionComponent { emission: 15 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(3.5),
+        MoveableComponent { movement: Movement::Break, sticky: false },
+    ],
+    permutations: permutation_tables::lantern::PERMUTATIONS,
+};

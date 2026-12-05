@@ -3,8 +3,8 @@ use super::world::{is_air, is_solid, read};
 use crate::shared::blocks::{BlockId, BlockTable, state, text};
 use crate::shared::chunk::proto::BlockEntity;
 use crate::shared::chunk::region::Region;
-use chorus_block::block_id::*;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 pub(super) const BOX_XZ: i32 = 16;

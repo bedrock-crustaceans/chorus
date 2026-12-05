@@ -4,8 +4,8 @@ use crate::bedrock::overworld::surface::info_noise;
 use crate::shared::blocks::{BlockId, BlockTable, flag, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::survival::can_survive;
-use chorus_block::block_id::*;
 use chorus_block::state::common::{BAMBOO_LEAF_SIZE, UPPER_BLOCK_BIT};
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
 const CACTUS_ATTEMPTS: usize = 10;

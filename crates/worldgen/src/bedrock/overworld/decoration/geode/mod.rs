@@ -4,8 +4,8 @@ use crate::shared::blocks::{BlockId, BlockTable, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::structure::Probed;
 use crate::shared::survival::Direction;
-use chorus_block::block_id::*;
 use chorus_block::state::common::MINECRAFT_BLOCK_FACE;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use serde_json::Value;
 

@@ -1,0 +1,141 @@
+use crate::block_edit;
+use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
+use crate::schedule::{BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage};
+use crate::{Priority, Scheduler};
+use bedrock::protocol::v662::packets::ClientCacheStatusPacket;
+use bedrock::protocol::v1001::packets::ClientCacheBlobStatusPacket;
+use bedrock::protocol::v1001::packets::SubChunkRequestPacket;
+use bevy_app::{App, Plugin};
+use bevy_ecs::schedule::IntoScheduleConfigs;
+
+pub mod announce;
+pub mod bed;
+pub mod behavior;
+pub mod block_entity;
+pub mod blocks;
+pub mod chunks;
+pub mod instances;
+pub mod jukebox;
+pub mod presentation;
+pub mod scoreboard;
+pub mod tick_area;
+pub mod time;
+pub mod tnt;
+pub mod weather;
+pub mod workbench;
+
+pub struct WorldPlugin;
+
+impl Plugin for WorldPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::Player, crate::block_edit::BlockBreaking>();
+        Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::net::transmit_pending_chunks);
+        app.add_message::<crate::player::wear::ItemWearRequest>()
+            .add_message::<workbench::OpenWorkbenchRequest>()
+            .add_message::<bed::SleepRequest>()
+            .route_packet::<ClientCacheStatusPacket>()
+            .route_packet::<ClientCacheBlobStatusPacket>()
+            .route_packet::<SubChunkRequestPacket<BedrockProtocol>>()
+            .insert_resource(chunks::ChunkPipeline::new(chunks::net::build_payload))
+            .add_observer(chunks::net::track_world_state)
+            .add_systems(Receive, chunks::blob_cache::handle_cache_status.in_set(ReceiveStage::Connect))
+            .add_systems(Receive, chunks::blob_cache::handle_blob_status.in_set(ReceiveStage::Decode))
+            .add_systems(
+                Dimensions,
+                (chunks::net::send_dimension_switches, chunks::net::send_view_updates).chain().in_set(chunks::ChunkStage::Notify),
+            )
+            .add_systems(Dimensions, chunks::net::handle_sub_chunk_request.in_set(chunks::ChunkStage::Respond));
+        app.init_resource::<scoreboard::Scoreboard>()
+            .init_resource::<instances::WorldInstances>()
+            .init_resource::<weather::WeatherRng>()
+            .add_message::<block_edit::BlockActionRequest>()
+            .add_message::<block_edit::BlockEffectRequest>()
+            .add_message::<block_edit::BlockEditRejected>()
+            .add_message::<block_edit::BlockDestroyed>()
+            .add_message::<block_edit::block_use::BlockUsed>()
+            .add_message::<chunks::ViewChanged>()
+            .add_message::<chunks::DimensionSwitched>()
+            .add_message::<block_edit::BlockBroken>()
+            .add_message::<block_edit::BlockPlaced>()
+            .add_message::<presentation::PlaySoundRequest>()
+            .add_message::<presentation::ParticleRequest>()
+            .add_message::<presentation::TitleRequest>()
+            .configure_sets(
+                Dimensions,
+                (
+                    chunks::ChunkStage::Order,
+                    chunks::ChunkStage::Notify,
+                    chunks::ChunkStage::Request,
+                    chunks::ChunkStage::Unload,
+                    chunks::ChunkStage::Respond,
+                )
+                    .chain()
+                    .in_set(DimensionStage::Stream),
+            )
+            .configure_sets(
+                Players,
+                (block_edit::BlockEditStage::Review, block_edit::BlockEditStage::Apply, block_edit::BlockEditStage::Done)
+                    .chain()
+                    .in_set(PlayerStage::Edit),
+            )
+            .init_resource::<tick_area::TickingChunks>()
+            .add_systems(
+                Blocks,
+                (
+                    (
+                        tick_area::update_tick_areas.in_set(tick_area::TickingChunkSystems),
+                        tick_area::update_ticking_chunks.in_set(tick_area::TickingChunkSystems),
+                        tick_area::apply_light_changes,
+                    )
+                        .chain()
+                        .in_set(BlockStage::Load),
+                    behavior::run_scheduled_ticks.in_set(BlockStage::Tick).in_set(behavior::BlockTickSystems),
+                    crate::actor::ticking::update_ticking.in_set(BlockStage::Flag),
+                ),
+            )
+            .add_systems(
+                Dimensions,
+                (
+                    (time::advance_world_time, weather::advance_weather, crate::block_edit::net::broadcast_block_updates)
+                        .chain()
+                        .in_set(DimensionStage::World),
+                    chunks::update_chunk_order.in_set(chunks::ChunkStage::Order),
+                    chunks::request_view_chunks.in_set(chunks::ChunkStage::Request),
+                    chunks::unload_distant_chunks.in_set(chunks::ChunkStage::Unload),
+                ),
+            )
+            .add_systems(
+                Players,
+                (
+                    block_edit::review_block_actions
+                        .run_if(bevy_ecs::schedule::common_conditions::on_message::<block_edit::BlockActionRequest>)
+                        .in_set(block_edit::BlockEditStage::Review),
+                    (block_edit::handle_block_actions, block_edit::consume_placed_items).chain().in_set(block_edit::BlockEditStage::Apply),
+                    (block_edit::wear_tools_on_break, block_edit::update_block_breaking, crate::block_edit::net::resync_rejected_edits)
+                        .chain()
+                        .in_set(block_edit::BlockEditStage::Done),
+                ),
+            )
+            .add_systems(Dimensions, announce::broadcast_rule_changes.in_set(DimensionStage::World))
+            .add_systems(
+                Finish,
+                (
+                    presentation::sync::send_sounds,
+                    presentation::sync::send_particles,
+                    presentation::sync::send_titles,
+                    scoreboard::sync::sync_scoreboard,
+                )
+                    .in_set(FinishStage::Send),
+            )
+            .add_systems(
+                Finish,
+                (
+                    crate::block_edit::net::translate_block_effects,
+                    crate::block_edit::net::broadcast_level_events,
+                    crate::block_edit::net::broadcast_level_sounds,
+                )
+                    .chain()
+                    .in_set(FinishStage::Send),
+            );
+    }
+}

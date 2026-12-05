@@ -1,18 +1,18 @@
 use bedrock::network::raknet::RakNetGamePacket;
-use bedrock::protocol::ProtoVersion;
 use bevy_app::{App, Plugin, PostUpdate, PreUpdate, Startup};
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use bevy_raknet::prelude::{RakDisconnectReason, RakPriority, RakReliability, RakServer, RakServerConfig, RakServerEvent, RakServerPlugin, RakServerSet, RakSessionId};
 use chorus_core::config::{AppConfigExt, ConfigSection, NetworkConfig, ServerConfig};
-use chorus_core::protocol::BedrockProtocol;
 use chorus_core::schedule::{Budget, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
+use chorus_network::protocol::BedrockProtocol;
+use chorus_network::protocol::ProtoVersion;
 use chorus_network::session::{NetworkLoad, Session};
-use chorus_network::transport::{DisconnectSessionMessage, SendBatchMessage, SessionId};
-use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, PacketReceivedMessage, motd};
+use chorus_network::transport::{DisconnectRequest, SendBatchRequest, SessionId};
+use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, RawPacketReceived, motd};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
@@ -141,7 +141,7 @@ fn receive(
     state: Res<NetworkState>,
     bandwidth: Res<BandwidthTracker>,
     mut sessions: Query<&mut Session>,
-    mut packets: MessageWriter<PacketReceivedMessage>,
+    mut packets: MessageWriter<RawPacketReceived>,
 ) {
     let Some(mut server) = server else { return };
 
@@ -161,7 +161,7 @@ fn receive(
         let Ok(mut session) = sessions.get_mut(entity) else { continue };
 
         for packet in session.receive(batch.into(), max_batch_size, now) {
-            packets.write(PacketReceivedMessage { entity, packet });
+            packets.write(RawPacketReceived { entity, packet });
         }
     }
 }
@@ -190,7 +190,7 @@ fn load_for_capacity(capacity: usize) -> NetworkLoad {
     if capacity > 0 { NetworkLoad::Low } else { NetworkLoad::Medium }
 }
 
-fn send(server: Option<ResMut<RakServer>>, mut batches: MessageReader<SendBatchMessage>, mut disconnects: MessageReader<DisconnectSessionMessage>) {
+fn send(server: Option<ResMut<RakServer>>, mut batches: MessageReader<SendBatchRequest>, mut disconnects: MessageReader<DisconnectRequest>) {
     let Some(mut server) = server else { return };
 
     for message in batches.read().filter(|message| message.id.transport == NAME) {

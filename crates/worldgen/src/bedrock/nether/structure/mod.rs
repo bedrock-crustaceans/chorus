@@ -137,7 +137,7 @@ impl<'a> FortressCanvas<'a> {
     }
 
     pub fn chest_at(&self, x: i32, y: i32, z: i32) -> bool {
-        self.blocks.name_of(self.get(x, y, z)) == chorus_block::block_id::CHEST
+        self.blocks.name_of(self.get(x, y, z)) == chorus_vanilla_data::block_id::CHEST
     }
 }
 
@@ -162,7 +162,7 @@ fn stair_facing(ids: &NetherBlocks, block: BlockId) -> Option<(i32, i32)> {
 }
 
 fn fence_joins(blocks: &Blocks, ids: &NetherBlocks, block: BlockId, (dx, dz): (i32, i32)) -> bool {
-    if blocks.name_of(block) == chorus_block::block_id::NETHER_BRICK_FENCE {
+    if blocks.name_of(block) == chorus_vanilla_data::block_id::NETHER_BRICK_FENCE {
         return true;
     }
     stair_facing(ids, block).is_some_and(|facing| facing == (-dx, -dz)) || full_cube(blocks, ids, block)
@@ -206,7 +206,7 @@ fn section_may_join(chunk: &NetherChunk, section: usize, ids: &NetherBlocks, blo
     chunk.section_palette(section).is_none_or(|palette| {
         palette.iter().any(|&value| {
             let block = value as BlockId;
-            blocks.name_of(block) == chorus_block::block_id::NETHER_BRICK_FENCE || stair_facing(ids, block).is_some()
+            blocks.name_of(block) == chorus_vanilla_data::block_id::NETHER_BRICK_FENCE || stair_facing(ids, block).is_some()
         })
     })
 }
@@ -229,7 +229,7 @@ impl NetherStructures {
                     for x in 0..CHUNK_WIDTH {
                         let (world_x, world_z) = (chunk_x * CHUNK_WIDTH + x, chunk_z * CHUNK_WIDTH + z);
                         let block = chunk.get(x, y, z);
-                        if blocks.name_of(block) == chorus_block::block_id::NETHER_BRICK_FENCE {
+                        if blocks.name_of(block) == chorus_vanilla_data::block_id::NETHER_BRICK_FENCE {
                             let code = CONNECTION_SIDES
                                 .iter()
                                 .enumerate()

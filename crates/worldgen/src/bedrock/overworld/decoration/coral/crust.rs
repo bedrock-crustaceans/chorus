@@ -7,7 +7,7 @@ use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::structure::Rotation;
 use crate::shared::structure::{StateKind, StructureData, TemplateLibrary};
-use chorus_block::block_id::*;
+use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 use std::sync::LazyLock;
 

@@ -1,0 +1,30 @@
+use crate::block_id;
+use crate::signal;
+use crate::tick::liquid;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::const_block;
+use chorus_block::state::common::FACING_DIRECTION;
+
+pub static STICKY_PISTON: BlockDefinition = const_block! {
+    identifier: block_id::STICKY_PISTON,
+    states: [FACING_DIRECTION],
+    components: [
+        BlockEntityComponent::movable("PistonArm"),
+        signal::STICKY_PISTON,
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
+        LightDampeningComponent { dampening: 15 },
+        MineableComponent::hardness(1.5),
+        liquid::CONTAINS_WATER,
+        SupportComponent::ALL,
+    ],
+    permutations: [],
+};

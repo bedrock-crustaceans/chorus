@@ -1,4 +1,5 @@
 pub mod armor;
+pub mod component;
 pub mod durability;
 pub mod item_data;
 pub mod item_entity;
@@ -9,11 +10,12 @@ pub mod smelting;
 pub mod stack_size;
 
 use bevy_ecs::prelude::{Entity, Message};
+use chorus_core::DimensionId;
 
 #[derive(Message, Clone, Debug)]
-pub struct ItemTakenMessage {
+pub struct ItemTaken {
     pub item_entity: Entity,
-    pub dimension_id: i32,
+    pub dimension_id: DimensionId,
     pub item_unique_id: i64,
     pub item_runtime_id: u64,
     pub player_runtime_id: u64,

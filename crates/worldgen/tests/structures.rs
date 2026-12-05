@@ -1,5 +1,6 @@
 mod common;
 
+use chorus_block::BlockId;
 use chorus_worldgen::bedrock::overworld::OverworldGenerator;
 use common::seeds::GENERAL_1;
 
@@ -20,7 +21,7 @@ fn mansion_is_built_at_its_start() {
                     .filter(|&(bx, y, bz)| {
                         chunk
                             .get_block(bx, y, bz, 0)
-                            .and_then(|id| registry.get_permutation(id))
+                            .and_then(|id| registry.get_permutation(BlockId(id)))
                             .is_some_and(|permutation| permutation.get_identifier() == identifier)
                     })
                     .count()

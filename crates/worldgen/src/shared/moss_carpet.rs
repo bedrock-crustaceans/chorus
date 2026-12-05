@@ -3,9 +3,9 @@ use glam::IVec3;
 use super::blocks::{AIR, BlockId, BlockTable, flag, state, text};
 use super::chunk::region::BlockView;
 use super::survival::{Direction, can_survive};
-use chorus_block::block_id::PALE_MOSS_CARPET;
 use chorus_block::state::block_state::BlockStateDefinition;
 use chorus_block::state::common::{PALE_MOSS_CARPET_SIDE_EAST, PALE_MOSS_CARPET_SIDE_NORTH, PALE_MOSS_CARPET_SIDE_SOUTH, PALE_MOSS_CARPET_SIDE_WEST, UPPER_BLOCK_BIT};
+use chorus_vanilla_data::block_id::PALE_MOSS_CARPET;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
