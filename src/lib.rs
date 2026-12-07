@@ -69,6 +69,9 @@ pub use plugins::{DefaultPlugins, MinimalPlugins, ServerPlugins, VanillaContentP
 pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
     let _tag = tracing::info_span!("shutdown").entered();
     let compact = world.get_resource::<LevelConfig>().is_some_and(|level| level.database.shutdown_compaction);
+    if save::resume_saves(world) {
+        info!("resumed held saves before exiting");
+    }
     if let Some(saved) = save::save_world(world, save::SaveMode::Blocking) {
         info!("saved {saved} chunks before exiting");
         if compact {

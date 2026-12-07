@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::{debug, error, info, warn};
@@ -30,6 +30,9 @@ const FINALIZED: i32 = 2;
 const PLAINS: i32 = 1;
 const POOL_COMPACTION_SLICE: Duration = Duration::from_millis(50);
 const TICK_COMPACTION_BUDGET: Duration = Duration::from_millis(10);
+const SEALING: u8 = 0;
+const SEALED: u8 = 1;
+const SEAL_FAILED: u8 = 2;
 
 const TAG_DATA_3D: u8 = 0x2b;
 const TAG_VERSION: u8 = 0x2c;
@@ -208,6 +211,14 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
 }
 
 type PendingWrite = (Vec<u8>, Option<Arc<[u8]>>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldState {
+    Released,
+    Saving,
+    Ready,
+    Failed,
+}
 type PendingWrites = HashMap<Vec<u8>, Option<Arc<[u8]>>>;
 
 fn io_pool() -> Option<&'static bevy_tasks::TaskPool> {
@@ -280,7 +291,12 @@ pub struct LevelStorage {
     pending: Mutex<PendingWrites>,
     flushing: AtomicBool,
     compacting: AtomicBool,
+    compaction_running: AtomicBool,
     compaction: Mutex<CompactionProgress>,
+    held: AtomicBool,
+    holds: AtomicU32,
+    seal: AtomicU8,
+    held_level_data: Mutex<Option<LevelData>>,
     air_id: i32,
     unknown_id: i32,
     permutations: Arc<chorus_block::block_registry::PermutationTable>,
@@ -315,7 +331,12 @@ impl LevelStorage {
             pending: Mutex::new(HashMap::new()),
             flushing: AtomicBool::new(false),
             compacting: AtomicBool::new(false),
+            compaction_running: AtomicBool::new(false),
             compaction: Mutex::new(CompactionProgress::default()),
+            held: AtomicBool::new(false),
+            holds: AtomicU32::new(0),
+            seal: AtomicU8::new(SEALING),
+            held_level_data: Mutex::new(None),
             air_id: registry.air().raw(),
             unknown_id: registry.get_block_id("minecraft:unknown").map_or(-2, BlockId::raw),
             permutations: registry.permutation_table(),
@@ -396,7 +417,7 @@ impl LevelStorage {
     }
 
     pub fn schedule_flush(self: &Arc<Self>) {
-        if self.pending().is_empty() || self.flushing.swap(true, Ordering::AcqRel) {
+        if self.is_held() || self.pending().is_empty() || self.flushing.swap(true, Ordering::AcqRel) {
             return;
         }
         let storage = self.clone();
@@ -409,6 +430,10 @@ impl LevelStorage {
                     error!("failed to write to disk: {err}");
                     return;
                 }
+                if storage.is_held() {
+                    storage.seal();
+                    return;
+                }
                 if storage.pending().is_empty() || storage.flushing.swap(true, Ordering::AcqRel) {
                     return;
                 }
@@ -416,23 +441,115 @@ impl LevelStorage {
         });
     }
 
+    pub fn hold(self: &Arc<Self>) {
+        if self.held.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.holds.fetch_add(1, Ordering::AcqRel);
+        self.seal.store(SEALING, Ordering::Release);
+        self.seal();
+    }
+
+    fn seal(self: &Arc<Self>) {
+        if self.flushing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let storage = self.clone();
+        spawn_io(move || {
+            let hold = storage.holds.load(Ordering::Acquire);
+            let result = storage.flush();
+            storage.flushing.store(false, Ordering::Release);
+            if let Err(err) = &result {
+                let _tag = tracing::info_span!("level").entered();
+                error!("failed to write {} to disk before holding it: {err}", storage.path.display());
+            }
+            if storage.holds.load(Ordering::Acquire) != hold {
+                if storage.is_held() {
+                    storage.seal();
+                }
+                return;
+            }
+            storage.seal.store(if result.is_ok() { SEALED } else { SEAL_FAILED }, Ordering::Release);
+        });
+    }
+
+    pub fn release(self: &Arc<Self>) {
+        if !self.held.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let deferred = self.held_level_data.lock().expect("held level data lock poisoned").take();
+        if let Some(data) = deferred
+            && let Err(err) = self.write_level_data(&data)
+        {
+            error!("failed to write the level data of {}: {err}", self.path.display());
+        }
+        self.schedule_flush();
+        if self.is_compacting() {
+            self.run_compaction();
+        }
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held.load(Ordering::Acquire)
+    }
+
+    pub fn hold_state(&self) -> HoldState {
+        if !self.is_held() {
+            return HoldState::Released;
+        }
+        match self.seal.load(Ordering::Acquire) {
+            SEAL_FAILED => HoldState::Failed,
+            SEALED if !self.compaction_running.load(Ordering::Acquire) && !self.flushing.load(Ordering::Acquire) => HoldState::Ready,
+            _ => HoldState::Saving,
+        }
+    }
+
+    pub fn files(&self) -> std::io::Result<Vec<(PathBuf, u64)>> {
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(self.path.join("db"))? {
+            let path = entry?.path();
+            let metadata = std::fs::metadata(&path)?;
+            if metadata.is_file() && path.file_name().is_some_and(|name| name != "LOCK") {
+                files.push((path, metadata.len()));
+            }
+        }
+        for name in ["level.dat", "level.dat_old", "levelname.txt"] {
+            let path = self.path.join(name);
+            match std::fs::metadata(&path) {
+                Ok(metadata) => files.push((path, metadata.len())),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+        }
+        files.sort();
+        Ok(files)
+    }
+
     pub fn schedule_compaction(self: &Arc<Self>) -> bool {
         if self.compacting.swap(true, Ordering::AcqRel) {
             return false;
         }
-        if io_pool().is_none() {
-            return true;
+        self.run_compaction();
+        true
+    }
+
+    fn run_compaction(self: &Arc<Self>) {
+        if io_pool().is_none() || self.is_held() || self.compaction_running.swap(true, Ordering::AcqRel) {
+            return;
         }
         let storage = self.clone();
         spawn_io(move || {
-            loop {
+            while !storage.is_held() {
                 storage.flush_if_idle();
                 if !storage.compact_step(POOL_COMPACTION_SLICE) {
                     break;
                 }
             }
+            storage.compaction_running.store(false, Ordering::Release);
+            if !storage.is_held() && storage.is_compacting() {
+                storage.run_compaction();
+            }
         });
-        true
     }
 
     pub fn is_compacting(&self) -> bool {
@@ -452,18 +569,21 @@ impl LevelStorage {
     }
 
     #[tracing::instrument(name = "level", skip_all)]
-    fn flush_if_idle(&self) {
-        if self.pending().is_empty() || self.flushing.swap(true, Ordering::AcqRel) {
+    fn flush_if_idle(self: &Arc<Self>) {
+        if self.is_held() || self.pending().is_empty() || self.flushing.swap(true, Ordering::AcqRel) {
             return;
         }
         if let Err(err) = self.flush() {
             error!("failed to write to disk: {err}");
         }
         self.flushing.store(false, Ordering::Release);
+        if self.is_held() {
+            self.seal();
+        }
     }
 
     pub fn step_compaction(&self) {
-        if io_pool().is_none() && self.compacting.load(Ordering::Acquire) {
+        if io_pool().is_none() && !self.is_held() && self.compacting.load(Ordering::Acquire) {
             self.compact_step(TICK_COMPACTION_BUDGET);
         }
     }
@@ -501,6 +621,9 @@ impl LevelStorage {
 
     #[tracing::instrument(name = "level", skip_all)]
     pub fn compact_blocking(&self) -> StorageResult<()> {
+        if self.is_held() {
+            return Ok(());
+        }
         self.flush_blocking()?;
         let started = std::time::Instant::now();
         self.db.lock().expect("level database lock poisoned").compact().map_err(database_error)?;
@@ -509,6 +632,9 @@ impl LevelStorage {
     }
 
     pub fn flush_blocking(&self) -> StorageResult<()> {
+        if self.is_held() {
+            return Ok(());
+        }
         while self.flushing.swap(true, Ordering::AcqRel) {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -518,6 +644,9 @@ impl LevelStorage {
     }
 
     pub fn read_level_data(&self) -> StorageResult<Option<LevelData>> {
+        if let Some(data) = self.held_level_data.lock().expect("held level data lock poisoned").clone() {
+            return Ok(Some(data));
+        }
         let path = self.path.join("level.dat");
         if !path.exists() {
             return Ok(None);
@@ -536,6 +665,10 @@ impl LevelStorage {
     }
 
     pub fn write_level_data(&self, data: &LevelData) -> StorageResult<()> {
+        if self.is_held() {
+            *self.held_level_data.lock().expect("held level data lock poisoned") = Some(data.clone());
+            return Ok(());
+        }
         let path = self.path.join("level.dat");
         let existing = std::fs::read(&path).ok().filter(|bytes| decode_level_data(bytes).is_ok());
         let encoded = encode_level_data(existing.as_deref(), data)?;
@@ -1063,6 +1196,15 @@ mod tests {
         }
     }
 
+    fn hold_settled(storage: &Arc<LevelStorage>) -> HoldState {
+        storage.hold();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while storage.hold_state() == HoldState::Saving && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        storage.hold_state()
+    }
+
     fn registry() -> BlockRegistry {
         let mut registry = BlockRegistry::new();
         registry.register_all(DEFINITIONS.iter().copied());
@@ -1152,6 +1294,94 @@ mod tests {
         data.chorus.clear();
         storage.write_level_data(&data).unwrap();
         assert!(storage.read_level_data().unwrap().unwrap().chorus.is_empty());
+    }
+
+    fn level_data(name: &str) -> LevelData {
+        LevelData {
+            name: name.into(),
+            seed: 1,
+            spawn: IVec3::ZERO,
+            start_count: 0,
+            chorus: nbtx::Compound::new(),
+            state: WorldState::default(),
+        }
+    }
+
+    fn stone_chunk(registry: &BlockRegistry, x: i32) -> Chunk {
+        let mut chunk = Chunk::new(x, 0, -4, 24, registry.air().raw(), 1);
+        chunk.set_block(1, 10, 1, 0, registry.get_block_id("minecraft:stone").unwrap().raw());
+        chunk
+    }
+
+    #[test]
+    fn listed_files_have_the_length_written_so_far_while_the_database_is_open() {
+        let world = TempWorld::new("listed-lengths");
+        let registry = registry();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        storage.save_chunk(DimensionType::Overworld, &stone_chunk(&registry, 0), 0).unwrap();
+        storage.flush_blocking().unwrap();
+        for (path, length) in storage.files().unwrap() {
+            assert_eq!(std::fs::read(&path).unwrap().len() as u64, length, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_held_storage_keeps_its_writes_in_memory_until_it_is_released() {
+        let world = TempWorld::new("hold");
+        let registry = registry();
+        let storage = Arc::new(LevelStorage::open(&world.0, &registry, 4).unwrap());
+        storage.write_level_data(&level_data("before")).unwrap();
+        storage.save_chunk(DimensionType::Overworld, &stone_chunk(&registry, 0), 0).unwrap();
+        assert_eq!(storage.hold_state(), HoldState::Released);
+
+        assert_eq!(hold_settled(&storage), HoldState::Ready);
+        assert_eq!(storage.pending_writes(), 0);
+        let files = storage.files().unwrap();
+        assert!(files.iter().any(|(path, _)| path.ends_with("level.dat")));
+        assert!(files.iter().all(|(path, _)| !path.ends_with("LOCK")));
+
+        storage.save_chunk(DimensionType::Overworld, &stone_chunk(&registry, 1), 0).unwrap();
+        storage.schedule_flush();
+        storage.flush_blocking().unwrap();
+        storage.write_level_data(&level_data("during")).unwrap();
+        assert!(storage.pending_writes() > 0);
+        assert_eq!(storage.files().unwrap(), files);
+        assert_eq!(storage.read_level_data().unwrap().unwrap().name, "during");
+        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 1, 0).unwrap().is_some());
+
+        storage.release();
+        assert_eq!(storage.hold_state(), HoldState::Released);
+        storage.flush_blocking().unwrap();
+        assert_eq!(storage.pending_writes(), 0);
+        assert_ne!(storage.files().unwrap(), files);
+        drop(storage);
+        let reopened = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        assert_eq!(reopened.read_level_data().unwrap().unwrap().name, "during");
+        assert!(reopened.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 1, 0).unwrap().is_some());
+    }
+
+    #[test]
+    fn compaction_waits_until_the_hold_is_released() {
+        let world = TempWorld::new("hold-compaction");
+        let registry = registry();
+        let storage = Arc::new(LevelStorage::open(&world.0, &registry, 4).unwrap());
+        storage.save_chunk(DimensionType::Overworld, &stone_chunk(&registry, 0), 0).unwrap();
+        assert_eq!(hold_settled(&storage), HoldState::Ready);
+        let files = storage.files().unwrap();
+
+        assert!(storage.schedule_compaction());
+        for _ in 0..4 {
+            storage.step_compaction();
+        }
+        storage.compact_blocking().unwrap();
+        assert!(storage.is_compacting());
+        assert_eq!(storage.hold_state(), HoldState::Ready);
+        assert_eq!(storage.files().unwrap(), files);
+
+        storage.release();
+        while storage.is_compacting() {
+            storage.step_compaction();
+        }
     }
 
     #[test]

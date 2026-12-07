@@ -91,6 +91,7 @@ pub enum StartupStage {
 
 impl Plugin for Registry {
     fn build(&self, app: &mut App) {
+        app.init_resource::<crate::save::SaveHold>();
         Scheduler::register::<SpawnSearchTask, _>(app.world_mut(), Priority::Background, search_spawn);
         Scheduler::register::<PollGenerationTask, _>(app.world_mut(), Priority::Background, Level::poll_generation);
         Scheduler::register::<ReleaseGenerationTask, _>(app.world_mut(), Priority::Background, Level::release_generation);

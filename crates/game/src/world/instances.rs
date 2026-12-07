@@ -9,11 +9,12 @@ use crate::level::storage::{LevelStorage, StorageResult};
 use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::save::SaveHold;
 use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::warn;
 
@@ -115,6 +116,7 @@ pub struct Worlds<'w, 's> {
     instances: ResMut<'w, WorldInstances>,
     block_entities: Option<ResMut<'w, ActiveBlockEntities>>,
     items: Option<Res<'w, ItemRegistry>>,
+    hold: Option<ResMut<'w, SaveHold>>,
     occupants: Query<'w, 's, (Entity, &'static DimensionId, Has<Player>)>,
     commands: Commands<'w, 's>,
 }
@@ -125,7 +127,7 @@ impl Worlds<'_, '_> {
     }
 
     pub fn create<G: Generator>(&mut self, builder: WorldBuilder<G>) -> StorageResult<DimensionId> {
-        let storage = builder.folder.as_ref().map(|folder| self.level.open_world_storage(folder, &self.blocks)).transpose()?;
+        let storage = builder.folder.as_deref().map(|folder| self.open_storage(folder)).transpose()?;
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
         self.instances.live.push(id);
@@ -136,6 +138,17 @@ impl Worlds<'_, '_> {
             }
         }
         Ok(id)
+    }
+
+    fn open_storage(&mut self, folder: &Path) -> StorageResult<Arc<LevelStorage>> {
+        if let Some(storage) = self.hold.as_deref().and_then(|hold| hold.storage_at(folder)) {
+            return Ok(storage);
+        }
+        let storage = self.level.open_world_storage(folder, &self.blocks)?;
+        if let Some(hold) = self.hold.as_deref_mut() {
+            hold.include(&storage);
+        }
+        Ok(storage)
     }
 
     pub fn unload(&mut self, id: DimensionId) -> bool {
@@ -263,6 +276,43 @@ mod tests {
             .unwrap()
             .expect("the edited chunk was saved");
         assert_eq!(chunk.get_block(3, 70, 11, 0), Some(stone.raw()));
+    }
+
+    #[test]
+    fn a_stored_world_unloaded_during_a_hold_keeps_its_writes_until_resume() {
+        let folder = TempFolder::new("held");
+        let mut world = level_world();
+        world.init_resource::<SaveHold>();
+        let blocks = world.resource::<BlockRegistry>();
+        let (air, stone) = (blocks.air(), blocks.get_block_id("minecraft:stone").unwrap());
+        let id = create_stored(&mut world, &folder.0);
+        let storage = world.resource::<Level>().dimension(id).unwrap().storage().cloned().unwrap();
+        assert!(crate::save::hold_saves(&mut world));
+        let started = std::time::Instant::now();
+        while !matches!(world.resource::<SaveHold>().query(), crate::save::SaveQuery::Ready(_)) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        let files = storage.files().unwrap();
+        {
+            let mut level = world.resource_mut::<Level>();
+            let chunk = Chunk::new(2, 2, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
+            level.dimension_mut(id).unwrap().insert_chunk(2, 2, Arc::new(chunk));
+            level.dimension_mut(id).unwrap().set_block(BlockPos::new(33, 70, 33), 0, stone);
+        }
+        assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+        assert!(storage.pending_writes() > 0);
+        assert_eq!(storage.files().unwrap(), files);
+
+        let reopened = create_stored(&mut world, &folder.0);
+        assert!(Arc::ptr_eq(world.resource::<Level>().dimension(reopened).unwrap().storage().unwrap(), &storage));
+        assert!(crate::save::resume_saves(&mut world));
+        let started = std::time::Instant::now();
+        while storage.pending_writes() > 0 {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::yield_now();
+        }
+        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, 2).unwrap().is_some());
     }
 
     #[test]
