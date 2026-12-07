@@ -518,6 +518,7 @@ mod tests {
                     position: self.target,
                     face: 1,
                     slot: Some(0),
+                    predicted: true,
                 });
                 schedule.run(&mut self.world);
             }

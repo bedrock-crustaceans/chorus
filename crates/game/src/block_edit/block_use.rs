@@ -55,7 +55,7 @@ pub(crate) enum Interaction {
     Use(BlockUsed),
 }
 
-pub(crate) fn interact_command(mut attempt: BlockInteractAttempt, interaction: Interaction) -> impl Command {
+pub(crate) fn interact_command(mut attempt: BlockInteractAttempt, interaction: Interaction, predicted: bool) -> impl Command {
     move |world: &mut World| {
         world.trigger_ref(&mut attempt);
         let Some(reason) = attempt.cancelled else {
@@ -81,6 +81,7 @@ pub(crate) fn interact_command(mut attempt: BlockInteractAttempt, interaction: I
             target: attempt.position,
             kind: BlockActionKind::Place,
             reason: RejectReason::Vetoed,
+            predicted,
         });
         if let Some(text) = reason {
             world.write_message(PlayerTextRequest { entity: attempt.entity, text });

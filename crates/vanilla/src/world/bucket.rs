@@ -522,6 +522,7 @@ mod tests {
                     position,
                     face: BlockFace::Up as i32,
                     slot: Some(0),
+                    predicted: true,
                 });
                 self.world.run_system_once(request_bucket_use).expect("bucket requests run");
                 self.world.run_system_once(apply_bucket_requests).expect("bucket requests apply");

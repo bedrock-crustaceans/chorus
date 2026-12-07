@@ -91,6 +91,7 @@ pub struct BlockActionRequest {
     pub position: IVec3,
     pub face: i32,
     pub slot: Option<u8>,
+    pub predicted: bool,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -144,15 +145,17 @@ pub struct BlockEditRejected {
     pub target: IVec3,
     pub kind: BlockActionKind,
     pub reason: RejectReason,
+    pub predicted: bool,
 }
 
-fn reject(writer: &mut MessageWriter<BlockEditRejected>, entity: Entity, position: IVec3, target: IVec3, kind: BlockActionKind, reason: RejectReason) {
+fn reject(writer: &mut MessageWriter<BlockEditRejected>, entity: Entity, position: IVec3, target: IVec3, kind: BlockActionKind, reason: RejectReason, predicted: bool) {
     writer.write(BlockEditRejected {
         entity,
         position,
         target,
         kind,
         reason,
+        predicted,
     });
 }
 
@@ -192,7 +195,7 @@ impl EditTrace<'_> {
             predicted,
             reason.client_predicted(),
         );
-        reject(writer, self.entity, self.cell, self.action.position, self.kind, reason);
+        reject(writer, self.entity, self.cell, self.action.position, self.kind, reason, self.action.predicted);
     }
 }
 
@@ -218,11 +221,12 @@ fn reject_action(action: &BlockActionRequest, gamemode: Gamemode, writer: &mut M
                     action.position,
                     BlockActionKind::Place,
                     RejectReason::NotAllowed,
+                    action.predicted,
                 );
             }
         }
         BlockAction::FinishBreak => {
-            reject(writer, action.entity, action.position, action.position, BlockActionKind::Break, RejectReason::NotAllowed);
+            reject(writer, action.entity, action.position, action.position, BlockActionKind::Break, RejectReason::NotAllowed, action.predicted);
         }
         _ => {}
     }
@@ -387,6 +391,7 @@ pub fn review_block_edit(world: &mut World, edit: &mut BlockEdit) -> bool {
         target: edit.target,
         kind: edit.kind,
         reason,
+        predicted: true,
     });
     false
 }
@@ -423,7 +428,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             registry.get_permutation(edit.block_id).map_or("unknown", |permutation| permutation.get_identifier()),
             block_name(level, registry, edit.dimension, position),
         );
-        reject(rejected, edit.entity, position, edit.target, edit.kind, reason);
+        reject(rejected, edit.entity, position, edit.target, edit.kind, reason, true);
     };
     if let Some(reason) = edit.rejection {
         refuse(rejected, level, reason);
@@ -583,7 +588,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         }
         if matches!(action.action, BlockAction::Place) && !in_reach(transform, action.position, &reach) {
             debug!("block Place out of reach: player={:?} target={} face={}", action.entity, action.position, action.face);
-            reject(&mut rejected, action.entity, action.position, action.position, BlockActionKind::Place, RejectReason::OutOfReach);
+            reject(&mut rejected, action.entity, action.position, action.position, BlockActionKind::Place, RejectReason::OutOfReach, action.predicted);
             continue;
         }
         if matches!(action.action, BlockAction::Place) && gamemode.allows_interaction() {
@@ -631,7 +636,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     held.unwrap_or("none")
                 );
                 let attempt = BlockInteractAttempt::new(action.entity, dimension, action.position, action.face, block, inventory.held_item().clone());
-                commands.queue(interact_command(attempt, interaction));
+                commands.queue(interact_command(attempt, interaction, action.predicted));
                 continue;
             }
         }
@@ -726,7 +731,7 @@ fn place_block(
     rejected: &mut MessageWriter<BlockEditRejected>,
 ) {
     let Ok(face) = BlockFace::from_index(action.face as usize) else {
-        reject(rejected, player_entity, action.position, action.position, BlockActionKind::Place, RejectReason::Stale);
+        reject(rejected, player_entity, action.position, action.position, BlockActionKind::Place, RejectReason::Stale, action.predicted);
         return;
     };
     let position = placement_position(level, queued, registry, dimension, action.position, face);
@@ -1140,6 +1145,7 @@ pub fn review_block_actions(world: &mut World, mut cursor: Local<bevy_ecs::messa
                 target: action.position,
                 kind,
                 reason: RejectReason::Vetoed,
+                predicted: action.predicted,
             });
         }
         if let Some(reason) = reason {
@@ -1175,6 +1181,7 @@ pub(crate) mod tests {
                 position: IVec3::new(x, 0, 0),
                 face: 1,
                 slot: None,
+                predicted: true,
             });
         }
         let review = world.register_system(review_block_actions);

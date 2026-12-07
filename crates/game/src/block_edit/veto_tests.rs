@@ -115,6 +115,7 @@ impl Harness {
             position,
             face: UP,
             slot: Some(0),
+            predicted: true,
         });
         self.world.run_system_once(handle_block_actions).expect("block actions run");
         self.world.flush();

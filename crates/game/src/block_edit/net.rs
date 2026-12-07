@@ -63,6 +63,7 @@ pub fn decode_block_actions(
                     position: IVec3::new(position.x, position.y, position.z),
                     face: ev.packet.face,
                     slot: None,
+                    predicted: true,
                 },
             ));
         }
@@ -79,6 +80,7 @@ pub fn decode_block_actions(
                     position: IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
                     face: data.block_face as i32,
                     slot: u8::try_from(data.hotbar_slot).ok(),
+                    predicted: data.client_prediction == 1,
                 },
             ));
         }
@@ -97,6 +99,7 @@ pub fn decode_block_actions(
                     position: IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
                     face: data.block_face as i32,
                     slot: u8::try_from(data.hotbar_slot).ok(),
+                    predicted: data.client_prediction == 1,
                 },
             ));
         }
@@ -114,6 +117,7 @@ pub fn decode_block_actions(
                     position: IVec3::new(action.position.x, action.position.y, action.position.z),
                     face: action.facing,
                     slot: None,
+                    predicted: true,
                 },
             ));
         }
@@ -164,38 +168,38 @@ pub fn broadcast_level_sounds(mut reader: MessageReader<LevelSoundRequest>, mut 
     }
 }
 
-const RESYNC_LAYERS: [usize; 2] = [0, 1];
-const RESYNC_NEIGHBOURS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+const RESYNC_FLAGS: u32 = 3;
+const BROADCAST_FLAGS: u32 = 0xB;
 
 pub fn resync_cells(rejection: &BlockEditRejected) -> Vec<IVec3> {
-    let mut cells = vec![rejection.position, rejection.target];
-    for offset in RESYNC_NEIGHBOURS {
-        let neighbour = rejection.position + offset;
-        if !cells.contains(&neighbour) {
-            cells.push(neighbour);
+    let mut cells = Vec::with_capacity(6);
+    for anchor in [rejection.target, rejection.position] {
+        for offset in [IVec3::ZERO, IVec3::Y, IVec3::NEG_Y] {
+            let cell = anchor + offset;
+            if !cells.contains(&cell) {
+                cells.push(cell);
+            }
         }
     }
-    cells.dedup();
     cells
 }
 
 pub fn authoritative_blocks(level: &Level, dimension: DimensionId, cells: &[IVec3]) -> Vec<BlockUpdated> {
     cells
         .iter()
-        .flat_map(|cell| RESYNC_LAYERS.map(|layer| (*cell, layer)))
-        .filter_map(|(cell, layer)| {
-            let block_id = level.get_block(dimension, cell.into(), layer)?;
+        .filter_map(|cell| {
+            let block_id = level.get_block(dimension, (*cell).into(), 0)?;
             Some(BlockUpdated {
                 dimension,
-                pos: cell.into(),
-                layer,
+                pos: (*cell).into(),
+                layer: 0,
                 block: block_id,
             })
         })
         .collect()
 }
 
-fn update_block_packet(message: &BlockUpdated) -> BedrockProtocol {
+fn update_block_packet(message: &BlockUpdated, flags: u32) -> BedrockProtocol {
     BedrockProtocol::UpdateBlockPacket(
         UpdateBlockPacket {
             block_position: NetworkBlockPosition {
@@ -204,7 +208,7 @@ fn update_block_packet(message: &BlockUpdated) -> BedrockProtocol {
                 z: message.pos.z,
             },
             block_runtime_id: message.block.raw() as u32,
-            flags: 0xB,
+            flags,
             layer: message.layer as u32,
         }
         .into(),
@@ -213,7 +217,7 @@ fn update_block_packet(message: &BlockUpdated) -> BedrockProtocol {
 
 pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level: Res<Level>, mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>) {
     let mut held_resynced = Vec::new();
-    for rejection in reader.read() {
+    for rejection in reader.read().filter(|rejection| rejection.predicted) {
         let Ok((mut session, view, inventory)) = players.get_mut(rejection.entity) else {
             continue;
         };
@@ -231,7 +235,7 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
             blocks.len()
         );
         for block in &blocks {
-            session.send(update_block_packet(block));
+            session.send(update_block_packet(block, RESYNC_FLAGS));
         }
     }
 }
@@ -242,7 +246,7 @@ pub fn broadcast_block_updates(mut reader: MessageReader<BlockUpdated>, mut quer
             if view.dimension != msg.dimension {
                 continue;
             }
-            session.send(update_block_packet(msg));
+            session.send(update_block_packet(msg, BROADCAST_FLAGS));
         }
     }
 }
@@ -277,6 +281,7 @@ mod tests {
             target,
             kind: BlockActionKind::Place,
             reason: RejectReason::Occupied,
+            predicted: true,
         }
     }
 
@@ -352,6 +357,31 @@ mod tests {
         assert_eq!(decoded, vec![(1, true), (2, false), (3, false), (4, true)]);
     }
 
+    #[test]
+    fn an_item_use_the_client_did_not_predict_decodes_as_unpredicted() {
+        use crate::network::handler::RawPacketReceived;
+        use crate::protocol::PacketRoutingAppExt;
+        use bevy_app::{App, Update};
+        use bevy_ecs::message::Messages;
+
+        let mut app = App::new();
+        app.add_message::<RawPacketReceived>()
+            .add_message::<BlockActionRequest>()
+            .route_packet::<PlayerActionPacket<BedrockProtocol>>()
+            .route_packet::<InventoryTransactionPacket<BedrockProtocol>>()
+            .route_packet::<PlayerAuthInputPacket<BedrockProtocol>>();
+        let router = chorus_network::protocol::routing::packet_router(app.world_mut());
+        app.add_systems(Update, (router, decode_block_actions).chain());
+        let player = app.world_mut().spawn_empty().id();
+        for packet in [place(1), start_break(2)] {
+            app.world_mut().write_message(RawPacketReceived { entity: player, packet });
+        }
+        app.update();
+
+        let predicted: Vec<bool> = app.world().resource::<Messages<BlockActionRequest>>().iter_current_update_messages().map(|message| message.predicted).collect();
+        assert_eq!(predicted, vec![false, true]);
+    }
+
     fn registry() -> BlockRegistry {
         let mut registry = BlockRegistry::new();
         registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
@@ -359,34 +389,41 @@ mod tests {
     }
 
     #[test]
-    fn a_rejection_resyncs_the_cell_the_target_and_the_neighbours() {
+    fn a_rejection_resyncs_the_clicked_block_and_the_cell_with_the_blocks_above_and_below() {
         let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8)));
-        assert_eq!(cells.len(), 7);
+        assert_eq!(
+            cells,
+            [
+                IVec3::new(8, 3, 8),
+                IVec3::new(8, 4, 8),
+                IVec3::new(8, 2, 8),
+                IVec3::new(8, 5, 8),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_horizontally_offset_cell_adds_its_own_column() {
+        let cells = resync_cells(&rejection(IVec3::new(9, 4, 8), IVec3::new(8, 4, 8)));
+        assert_eq!(cells.len(), 6);
         assert_eq!(cells[0], IVec3::new(8, 4, 8));
-        assert!(cells.contains(&IVec3::new(8, 3, 8)));
-        assert!(cells.contains(&IVec3::new(9, 4, 8)));
-        assert_eq!(cells.iter().filter(|cell| **cell == IVec3::new(8, 3, 8)).count(), 1);
+        assert_eq!(cells[3], IVec3::new(9, 4, 8));
+        assert!(!cells.contains(&IVec3::new(8, 4, 9)));
     }
 
     #[test]
-    fn a_replaced_target_is_not_listed_twice() {
-        let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 4, 8)));
-        assert_eq!(cells.len(), 7);
-    }
-
-    #[test]
-    fn the_authoritative_blocks_cover_both_layers_of_every_loaded_cell() {
+    fn the_authoritative_blocks_cover_only_layer_zero_of_every_loaded_cell() {
         let registry = registry();
         let level = crate::block_edit::tests::flat_level(&registry);
-        let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8)));
+        let cells = resync_cells(&rejection(IVec3::new(9, 4, 8), IVec3::new(8, 3, 8)));
         let blocks = authoritative_blocks(&level, DimensionId(0), &cells);
         let stone = registry.get_block_id("minecraft:stone").unwrap();
         let air = registry.air();
-        let at = |position: IVec3, layer: usize| blocks.iter().find(|block| IVec3::from(block.pos) == position && block.layer == layer).map(|block| block.block);
-        assert_eq!(at(IVec3::new(8, 4, 8), 0), Some(air));
-        assert_eq!(at(IVec3::new(8, 3, 8), 0), Some(stone));
-        assert_eq!(at(IVec3::new(8, 4, 8), 1), Some(air));
-        assert_eq!(blocks.len(), cells.len() * 2);
+        let at = |position: IVec3| blocks.iter().find(|block| IVec3::from(block.pos) == position).map(|block| block.block);
+        assert_eq!(at(IVec3::new(9, 4, 8)), Some(air));
+        assert_eq!(at(IVec3::new(8, 3, 8)), Some(stone));
+        assert_eq!(blocks.len(), cells.len());
+        assert!(blocks.iter().all(|block| block.layer == 0));
     }
 
     #[test]

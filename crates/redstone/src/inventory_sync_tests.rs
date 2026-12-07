@@ -151,6 +151,7 @@ impl Harness {
             position: TARGET,
             face: UP,
             slot: Some(slot),
+            predicted: true,
         });
         self.world.run_system_once(crate::block_edit::handle_block_actions).unwrap();
         self.world.flush();
