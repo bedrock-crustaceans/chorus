@@ -71,10 +71,12 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
     let compact = world.get_resource::<LevelConfig>().is_some_and(|level| level.database.shutdown_compaction);
     if let Some(saved) = save::save_world(world, save::SaveMode::Blocking) {
         info!("saved {saved} chunks before exiting");
-        if compact && let Some(storage) = world.resource::<level::Level>().storage() {
-            info!("compacting the level database before exiting");
-            if let Err(err) = storage.compact_blocking() {
-                warn!("failed to compact the level database: {err}");
+        if compact {
+            for storage in world.resource::<level::Level>().storages() {
+                info!("compacting {} before exiting", storage.path().display());
+                if let Err(err) = storage.compact_blocking() {
+                    warn!("failed to compact {}: {err}", storage.path().display());
+                }
             }
         }
     }

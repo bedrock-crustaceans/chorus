@@ -262,6 +262,10 @@ impl Dimension {
         self
     }
 
+    pub fn storage(&self) -> Option<&Arc<LevelStorage>> {
+        self.storage.as_ref()
+    }
+
     pub fn set_current_tick(&mut self, tick: i64) {
         self.current_tick = tick;
     }
@@ -358,12 +362,16 @@ impl Dimension {
     }
 
     pub fn save(&mut self) -> usize {
-        let dirty: Vec<(i32, i32)> = self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()).map(|(&position, _)| position).collect();
-        let saved = dirty.into_iter().filter(|&position| self.save_chunk(position)).count();
+        let saved = self.write_dirty_chunks();
         if let Some(storage) = &self.storage {
             storage.schedule_flush();
         }
         saved
+    }
+
+    pub fn write_dirty_chunks(&mut self) -> usize {
+        let dirty: Vec<(i32, i32)> = self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()).map(|(&position, _)| position).collect();
+        dirty.into_iter().filter(|&position| self.save_chunk(position)).count()
     }
 
     fn save_chunk(&mut self, position: (i32, i32)) -> bool {

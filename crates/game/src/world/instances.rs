@@ -5,13 +5,15 @@ use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::Generator;
 use crate::level::generator::stock::void::VoidGenerator;
 use crate::level::level::Level;
-use crate::level::storage::LevelStorage;
+use crate::level::storage::{LevelStorage, StorageResult};
 use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
-use crate::world::block_entity::ActiveBlockEntities;
+use crate::registry::item_registry::ItemRegistry;
+use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tracing::warn;
 
@@ -56,6 +58,7 @@ pub struct WorldBuilder<G: Generator> {
     pub dimension_type: DimensionType,
     pub generator: G,
     pub template: Option<WorldTemplate>,
+    pub folder: Option<PathBuf>,
 }
 
 impl<G: Generator> WorldBuilder<G> {
@@ -64,11 +67,17 @@ impl<G: Generator> WorldBuilder<G> {
             dimension_type,
             generator,
             template: None,
+            folder: None,
         }
     }
 
     pub fn from_template(mut self, template: &WorldTemplate) -> Self {
         self.template = Some(template.clone());
+        self
+    }
+
+    pub fn stored_in(mut self, folder: impl Into<PathBuf>) -> Self {
+        self.folder = Some(folder.into());
         self
     }
 }
@@ -105,6 +114,7 @@ pub struct Worlds<'w, 's> {
     blocks: Res<'w, BlockRegistry>,
     instances: ResMut<'w, WorldInstances>,
     block_entities: Option<ResMut<'w, ActiveBlockEntities>>,
+    items: Option<Res<'w, ItemRegistry>>,
     occupants: Query<'w, 's, (Entity, &'static DimensionId, Has<Player>)>,
     commands: Commands<'w, 's>,
 }
@@ -114,17 +124,18 @@ impl Worlds<'_, '_> {
         &self.blocks
     }
 
-    pub fn create<G: Generator>(&mut self, builder: WorldBuilder<G>) -> DimensionId {
+    pub fn create<G: Generator>(&mut self, builder: WorldBuilder<G>) -> StorageResult<DimensionId> {
+        let storage = builder.folder.as_ref().map(|folder| self.level.open_world_storage(folder, &self.blocks)).transpose()?;
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
         self.instances.live.push(id);
-        let dimension = self.level.insert_world(id, builder.dimension_type, builder.generator);
+        let dimension = self.level.insert_world(id, builder.dimension_type, builder.generator, storage);
         if let Some(template) = builder.template {
             for (x, z, chunk) in template.chunks {
                 dimension.insert_chunk(x, z, chunk);
             }
         }
-        id
+        Ok(id)
     }
 
     pub fn unload(&mut self, id: DimensionId) -> bool {
@@ -145,6 +156,11 @@ impl Worlds<'_, '_> {
             }
         }
         if let Some(block_entities) = self.block_entities.as_deref_mut() {
+            if let Some(items) = self.items.as_deref()
+                && self.level.dimension(id).is_some_and(|dimension| dimension.is_persistent())
+            {
+                persist_leaving(block_entities, &mut self.level, &self.blocks, items, id, |_, _| true);
+            }
             block_entities.remove_dimension(id);
         }
         self.level.remove_dimension(id);
@@ -164,10 +180,90 @@ impl Worlds<'_, '_> {
 mod tests {
     use super::*;
     use crate::entity::components::transform::Transform;
+    use crate::math::BlockPos;
     use crate::player::PendingTeleport;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_ecs::world::World;
     use chorus_vanilla_data::VanillaBlocks;
+    use std::path::Path;
+
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("chorus_stored_world_{name}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn level_world() -> World {
+        bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        let mut world = World::new();
+        world.insert_resource(BlockRegistry::vanilla());
+        world.insert_resource(Level::in_memory("test", 0));
+        world.init_resource::<WorldInstances>();
+        world
+    }
+
+    fn create_stored(world: &mut World, folder: &Path) -> DimensionId {
+        let folder = folder.to_path_buf();
+        world
+            .run_system_once(move |mut worlds: Worlds| {
+                let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks()).stored_in(folder.clone());
+                worlds.create(builder)
+            })
+            .unwrap()
+            .expect("the world folder opens")
+    }
+
+    #[test]
+    fn a_new_world_folder_is_created_as_a_world_and_opens_again() {
+        let folder = TempFolder::new("new");
+        let mut world = level_world();
+        let id = create_stored(&mut world, &folder.0);
+        assert!(world.resource::<Level>().dimension(id).unwrap().is_persistent());
+        assert!(folder.0.join("db").is_dir());
+        let data = world.resource::<Level>().dimension(id).unwrap().storage().unwrap().read_level_data().unwrap().expect("a level.dat");
+        assert_eq!(data.name, folder.0.file_name().unwrap().to_string_lossy());
+        assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+        let reopened = create_stored(&mut world, &folder.0);
+        assert_ne!(reopened, id);
+        assert!(world.resource::<Level>().dimension(reopened).unwrap().is_persistent());
+    }
+
+    #[test]
+    fn chunks_edited_in_a_stored_world_survive_unloading_and_reopening() {
+        let folder = TempFolder::new("edits");
+        let mut world = level_world();
+        let blocks = world.resource::<BlockRegistry>();
+        let (air, stone) = (blocks.air(), blocks.get_block_id("minecraft:stone").unwrap());
+        let id = create_stored(&mut world, &folder.0);
+        let position = BlockPos::new(3, 70, -5);
+        {
+            let mut level = world.resource_mut::<Level>();
+            let dimension = level.dimension_mut(id).unwrap();
+            let chunk = Chunk::new(0, -1, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
+            dimension.insert_chunk(0, -1, Arc::new(chunk));
+            assert!(dimension.set_block(position, 0, stone));
+            assert_eq!(dimension.unsaved_count(), 1);
+        }
+        assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+        let reopened = create_stored(&mut world, &folder.0);
+        let level = world.resource::<Level>();
+        let storage = level.dimension(reopened).unwrap().storage().unwrap();
+        let chunk = storage
+            .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, -1)
+            .unwrap()
+            .expect("the edited chunk was saved");
+        assert_eq!(chunk.get_block(3, 70, 11, 0), Some(stone.raw()));
+    }
 
     #[test]
     fn a_world_is_created_and_unloading_it_moves_players_out_and_despawns_the_rest() {
@@ -181,6 +277,7 @@ mod tests {
                 let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks());
                 worlds.create(builder)
             })
+            .unwrap()
             .unwrap();
         assert_eq!(id, FIRST_INSTANCE_ID);
         assert!(world.resource::<Level>().has_dimension(id));

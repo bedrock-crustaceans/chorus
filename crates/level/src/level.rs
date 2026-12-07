@@ -1,7 +1,7 @@
 use crate::dimension_type::DimensionType;
 use crate::generator::dimension::{Dimension, Generator};
 use crate::light::{Light, LightTable, sky_darken, time_of_day};
-use crate::storage::{LevelData, LevelStorage};
+use crate::storage::{LevelData, LevelStorage, StorageResult};
 use crate::world_state::WorldState;
 use crate::{BlockUpdated, DimensionId};
 use chorus_block::BlockId;
@@ -23,6 +23,7 @@ use std::time::Duration;
 use tracing::{error, info, warn};
 
 const IDLE_POLL_WAIT: Duration = Duration::from_micros(500);
+const DEFAULT_COMPRESSION_LEVEL: u8 = 6;
 
 pub struct PollGenerationTask;
 
@@ -40,6 +41,7 @@ pub struct Level {
     world_state: WorldState,
     dimensions: BTreeMap<DimensionId, Dimension>,
     storage: Option<Arc<LevelStorage>>,
+    compression_level: u8,
     chunk_saving: ChunkSaving,
     retention_budget: f64,
     lookahead: i32,
@@ -81,6 +83,7 @@ impl Level {
         }
         level.start_count += 1;
         level.storage = Some(storage);
+        level.compression_level = compression_level;
         level.light_table = Some(Arc::new(LightTable::from_registry(registry)));
         level
     }
@@ -95,6 +98,7 @@ impl Level {
             world_state: WorldState::default(),
             dimensions: BTreeMap::new(),
             storage: None,
+            compression_level: DEFAULT_COMPRESSION_LEVEL,
             chunk_saving: ChunkSaving::default(),
             retention_budget: 8.0,
             lookahead: 0,
@@ -188,6 +192,34 @@ impl Level {
         self.storage.as_ref()
     }
 
+    pub fn storages(&self) -> Vec<&Arc<LevelStorage>> {
+        let mut storages: Vec<&Arc<LevelStorage>> = self.storage.iter().collect();
+        for storage in self.dimensions.values().filter_map(Dimension::storage) {
+            if !storages.iter().any(|known| Arc::ptr_eq(known, storage)) {
+                storages.push(storage);
+            }
+        }
+        storages
+    }
+
+    pub fn open_world_storage(&self, path: impl AsRef<Path>, registry: &BlockRegistry) -> StorageResult<Arc<LevelStorage>> {
+        let path = path.as_ref();
+        let storage = LevelStorage::open(path, registry, self.compression_level)?;
+        if storage.read_level_data()?.is_none() {
+            let name = path.file_name().map_or_else(|| self.name.clone(), |name| name.to_string_lossy().into_owned());
+            storage.write_level_data(&LevelData {
+                name,
+                seed: self.seed,
+                spawn: self.spawn,
+                start_count: 0,
+                chorus: nbtx::Compound::new(),
+                state: WorldState::default(),
+            })?;
+            info!("created world at {}", path.display());
+        }
+        Ok(Arc::new(storage))
+    }
+
     pub fn resolve_block_tag(&self, tag: &nbtx::Compound) -> Option<i32> {
         match &self.storage {
             Some(storage) => storage.resolve_block_tag(tag),
@@ -220,9 +252,16 @@ impl Level {
         self.dimensions.entry(id).or_insert(dimension)
     }
 
-    pub fn insert_world<G: Generator>(&mut self, world_id: DimensionId, dimension_type: DimensionType, generator: G) -> &mut Dimension {
+    pub fn insert_world<G: Generator>(&mut self, world_id: DimensionId, dimension_type: DimensionType, generator: G, storage: Option<Arc<LevelStorage>>) -> &mut Dimension {
         let mut dimension = Dimension::new(dimension_type, generator).with_world_id(world_id);
-        dimension.set_keep_loaded(true);
+        match storage {
+            Some(storage) => {
+                dimension = dimension.with_storage(storage);
+                dimension.set_chunk_saving(self.chunk_saving);
+                dimension.set_chunk_cache(self.chunk_cache);
+            }
+            None => dimension.set_keep_loaded(true),
+        }
         dimension.set_retention_budget(self.retention_budget);
         dimension.set_lookahead(self.lookahead);
         dimension.set_current_tick(self.world_state.world_ticks);
@@ -239,7 +278,18 @@ impl Level {
 
     pub fn remove_dimension(&mut self, id: DimensionId) -> Option<Dimension> {
         let mut dimension = self.dimensions.remove(&id)?;
-        dimension.save();
+        let separate = dimension.storage().filter(|storage| !self.storage.as_ref().is_some_and(|own| Arc::ptr_eq(own, storage))).cloned();
+        match separate {
+            Some(storage) => {
+                dimension.write_dirty_chunks();
+                if let Err(err) = storage.flush_blocking() {
+                    error!("failed to write {} to disk: {err}", storage.path().display());
+                }
+            }
+            None => {
+                dimension.save();
+            }
+        }
         Some(dimension)
     }
 
@@ -320,10 +370,10 @@ impl Level {
     #[tracing::instrument(name = "level", skip_all)]
     pub fn save_blocking(&mut self) -> usize {
         let saved = self.save();
-        if let Some(storage) = &self.storage
-            && let Err(err) = storage.flush_blocking()
-        {
-            error!("failed to write level to disk: {err}");
+        for storage in self.storages() {
+            if let Err(err) = storage.flush_blocking() {
+                error!("failed to write {} to disk: {err}", storage.path().display());
+            }
         }
         saved
     }

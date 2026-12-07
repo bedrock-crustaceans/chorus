@@ -123,10 +123,15 @@ fn interval_elapsed(last: &mut Option<Instant>, interval: Interval) -> bool {
 }
 
 fn compact_level(level: Option<Res<Level>>, settings: Res<LevelConfig>, mut last: Local<Option<Instant>>) {
-    let Some(storage) = level.as_ref().and_then(|level| level.storage()) else { return };
-    storage.step_compaction();
+    let Some(level) = level else { return };
+    let storages = level.storages();
+    for storage in &storages {
+        storage.step_compaction();
+    }
     if interval_elapsed(&mut last, settings.database.auto_compaction) {
-        let _ = storage.schedule_compaction();
+        for storage in storages {
+            let _ = storage.schedule_compaction();
+        }
     }
 }
 

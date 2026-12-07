@@ -657,6 +657,29 @@ impl LevelStorage {
         Ok(Arc::clone(cell.get_or_init(|| bytes.into())))
     }
 
+    pub fn chunk_positions(&self, dimension: DimensionType) -> StorageResult<Vec<(i32, i32)>> {
+        let id = dimension.id();
+        let tag_index = if id == 0 { 8 } else { 12 };
+        let position = |key: &[u8]| {
+            let matches = key.len() == tag_index + 1 && key[tag_index] == TAG_VERSION && (id == 0 || key[8..12] == id.to_le_bytes());
+            matches.then(|| (i32::from_le_bytes([key[0], key[1], key[2], key[3]]), i32::from_le_bytes([key[4], key[5], key[6], key[7]])))
+        };
+        let mut positions = HashSet::new();
+        {
+            let db = self.db.lock().expect("level database lock poisoned");
+            let mut keys = db.keys().map_err(database_error)?;
+            positions.extend((&mut keys).filter_map(|entry| position(&entry.key())));
+        }
+        for (key, value) in self.pending().iter() {
+            match (position(key), value) {
+                (Some(chunk), Some(_)) => positions.insert(chunk),
+                (Some(chunk), None) => positions.remove(&chunk),
+                (None, _) => false,
+            };
+        }
+        Ok(positions.into_iter().collect())
+    }
+
     pub fn load_chunk(&self, dimension: DimensionType, definition: DimensionDefinition, x: i32, z: i32) -> StorageResult<Option<Chunk>> {
         let id = dimension.id();
         if self.get(&key(id, x, z, TAG_VERSION, None))?.is_none() {
@@ -1687,6 +1710,24 @@ mod tests {
             .unwrap()
             .expect("chunk was written");
         assert_eq!(chunk.get_block(0, 0, 0, 0), registry.get_block_id("minecraft:trip_wire").map(BlockId::raw));
+    }
+
+    #[test]
+    fn chunk_positions_list_the_saved_chunks_of_one_dimension() {
+        let world = TempWorld::new("chunk-positions");
+        let registry = registry();
+        let storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+        let air = registry.air().raw();
+        for (x, z) in [(0, 0), (-3, 7)] {
+            storage.save_chunk(DimensionType::Overworld, &Chunk::new(x, z, -4, 24, air, 1), 0).unwrap();
+        }
+        storage.save_chunk(DimensionType::Nether, &Chunk::new(5, 5, 0, 8, air, 1), 0).unwrap();
+        storage.flush_blocking().unwrap();
+        storage.save_chunk(DimensionType::Overworld, &Chunk::new(1, -1, -4, 24, air, 1), 0).unwrap();
+        let mut overworld = storage.chunk_positions(DimensionType::Overworld).unwrap();
+        overworld.sort_unstable();
+        assert_eq!(overworld, [(-3, 7), (0, 0), (1, -1)]);
+        assert_eq!(storage.chunk_positions(DimensionType::Nether).unwrap(), [(5, 5)]);
     }
 }
 #[cfg(test)]

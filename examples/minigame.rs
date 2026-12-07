@@ -33,10 +33,13 @@ fn open_menu(input: In<CommandInput<ArenaArgs>>, mut worlds: Worlds, mut arena: 
     if input.is_console() {
         return Err("players only".into());
     }
-    let id = *arena.get_or_insert_with(|| {
-        let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks());
-        worlds.create(builder)
-    });
+    let id = match *arena {
+        Some(id) => id,
+        None => {
+            let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks());
+            *arena.insert(worlds.create(builder).map_err(|err| err.to_string())?)
+        }
+    };
     let height = input.args.height.unwrap_or(64);
     let form = Form::Simple(SimpleForm {
         title: "Arena".into(),
