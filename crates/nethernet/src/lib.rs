@@ -50,6 +50,19 @@ impl Signaler {
 #[serde(default, deny_unknown_fields)]
 pub struct NetherNetConfig {
     pub signaler: Signaler,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_ip: Option<IpAddr>,
+}
+
+impl NetherNetConfig {
+    fn media(&self, signaling: SocketAddr) -> MediaConfig {
+        MediaConfig {
+            media_addr: Some(SocketAddr::new(signaling.ip(), self.media_port.unwrap_or(signaling.port()))),
+            advertised_ip: self.public_ip,
+        }
+    }
 }
 
 impl ConfigSection for NetherNetConfig {
@@ -134,12 +147,18 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<Level
         commands.insert_resource(lan);
     }
     if signaler.http() {
-        let mut http = NetherHttpServer::bind(bind_addr, |_| {}).expect("failed to bind nethernet http signaler");
+        let mut http = NetherHttpServer::bind_with(bind_addr, nethernet.media(bind_addr), |_| {}).expect("failed to bind nethernet http signaler");
         http.set_server_data(data);
         let store = IdentityStore::load_or_generate(IDENTITY_PATH).expect("failed to prepare nethernet identity");
         http.set_identity(store.identity().expect("nethernet identity was just validated"));
         commands.insert_resource(NetherIdentity(store));
         info!("listening for nethernet http signaling on {bind_addr}");
+        if let Ok(media_addr) = http.media_addr() {
+            match nethernet.public_ip {
+                Some(public_ip) => info!("nethernet media on udp {media_addr}, advertised as {public_ip}"),
+                None => info!("nethernet media on udp {media_addr}"),
+            }
+        }
         commands.insert_resource(http);
     }
 }
@@ -283,5 +302,49 @@ signaler = \"lan\"",
         let section = config.get::<NetherNetConfig>();
 
         assert!(section.signaler.lan() && !section.signaler.http());
+    }
+
+    #[test]
+    fn media_shares_the_signaling_port_unless_configured() {
+        let signaling = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 19132));
+        let media = NetherNetConfig::default().media(signaling);
+
+        assert_eq!(media.media_addr, Some(signaling));
+        assert_eq!(media.advertised_ip, None);
+    }
+
+    #[test]
+    fn the_media_port_and_public_ip_are_read_from_the_plugin_section() {
+        let config = Config::from_table(
+            toml::from_str(
+                "[nethernet]
+media_port = 19133
+public_ip = \"203.0.113.7\"",
+            )
+            .unwrap(),
+        );
+        let media = config.get::<NetherNetConfig>().media(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 19132)));
+
+        assert_eq!(media.media_addr, Some(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 19133))));
+        assert_eq!(media.advertised_ip, Some(IpAddr::from([203, 0, 113, 7])));
+    }
+
+    #[test]
+    fn a_section_without_the_media_keys_still_loads() {
+        let config = Config::from_table(
+            toml::from_str(
+                "[nethernet]
+signaler = \"both\"",
+            )
+            .unwrap(),
+        );
+        let section = config.get::<NetherNetConfig>();
+
+        assert_eq!((section.media_port, section.public_ip), (None, None));
+        assert_eq!(
+            toml::to_string(&section).unwrap(),
+            "signaler = \"both\"
+"
+        );
     }
 }
