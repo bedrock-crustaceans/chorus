@@ -3,7 +3,7 @@ use crate::block::component::bucket_component::BucketComponent;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
 use crate::block_edit::is_replaceable;
-use crate::block_edit::{BlockAction, BlockActionRequest, BlockEditStage, BlockPlaced, placement_free, resync_block};
+use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, BlockEditStage, BlockPlaced, placement_free, resync_block, reviewed_edit_command};
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
@@ -191,7 +191,7 @@ pub fn request_bucket_use(
     registry: Res<BlockRegistry>,
     buckets: Res<Buckets>,
     rules: Res<InteractionRules>,
-    mut requests: MessageWriter<BucketRequest>,
+    mut commands: Commands,
 ) {
     let clicks = actions
         .read()
@@ -234,12 +234,23 @@ pub fn request_bucket_use(
         let Some(position) = target.filter(|&position| rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative)) else {
             continue;
         };
-        let action = match (action, cell_at(&level, &registry, dimension, position)) {
-            (BucketAction::Fill(_), Cell::Liquid { kind, depth: 0 }) if buckets.fluid(kind).is_some() => BucketAction::Fill(Some(kind)),
+        let (action, kind, block) = match (action, cell_at(&level, &registry, dimension, position)) {
+            (BucketAction::Fill(_), Cell::Liquid { kind, depth: 0 }) if buckets.fluid(kind).is_some() => {
+                let Some(block) = level.get_block(dimension, position.into(), 0) else { continue };
+                (BucketAction::Fill(Some(kind)), BlockActionKind::Break, block)
+            }
             (BucketAction::Fill(_), _) => continue,
-            (empty, _) => empty,
+            (BucketAction::Empty(kind), _) => {
+                let Some(fluid) = buckets.fluid(kind) else { continue };
+                (BucketAction::Empty(kind), BlockActionKind::Place, fluid.source)
+            }
         };
-        requests.write(BucketRequest { entity, dimension, position, action });
+        let (target, face) = clicked.unwrap_or((position, BlockFace::Up as i32));
+        let edit = BlockEdit::new(entity, kind, dimension, position, block, face).targeting(target).holding(inventory.held_item().clone());
+        let request = BucketRequest { entity, dimension, position, action };
+        commands.queue(reviewed_edit_command(edit, move |world, _| {
+            world.write_message(request);
+        }));
     }
 }
 
@@ -425,5 +436,160 @@ mod tests {
     fn rays_list_each_cell_once_in_order_up_to_the_reach() {
         let cells = ray_cells(Vec3::new(0.5, 1.5, 0.5), Vec3::X, 3.0);
         assert_eq!(cells, vec![IVec3::new(0, 1, 0), IVec3::new(1, 1, 0), IVec3::new(2, 1, 0), IVec3::new(3, 1, 0)]);
+    }
+
+    mod veto {
+        use super::*;
+        use crate::block_edit::{BlockEditRejected, RejectReason};
+        use crate::tests::flat_level;
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::observer::On;
+        use bevy_ecs::prelude::World;
+        use bevy_ecs::system::RunSystemOnce;
+
+        const FLOOR: IVec3 = IVec3::new(1, 9, 1);
+        const CELL: IVec3 = IVec3::new(1, 10, 1);
+
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(BlockActionKind, BlockId, i16, IVec3)>);
+
+        struct Harness {
+            world: World,
+            player: Entity,
+        }
+
+        fn harness() -> Harness {
+            let mut blocks = BlockRegistry::new();
+            blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+            let mut level = flat_level(&blocks);
+            level.dimension_mut(DimensionId(0)).unwrap().set_block(FLOOR.into(), 0, blocks.get_block_id("minecraft:stone").unwrap());
+            let mut world = World::new();
+            world.run_system_once(ItemRegistry::init).expect("item registry loads");
+            let buckets = Buckets::from_registries(&blocks, world.resource::<ItemRegistry>());
+            world.insert_resource(buckets);
+            world.insert_resource(blocks);
+            world.insert_resource(level);
+            world.insert_resource(InteractionRules::default());
+            world.init_resource::<BlockUpdates>();
+            world.init_resource::<Seen>();
+            world.init_resource::<Messages<BlockActionRequest>>();
+            world.init_resource::<Messages<ItemUsed>>();
+            world.init_resource::<Messages<BucketRequest>>();
+            world.init_resource::<Messages<BlockUpdated>>();
+            world.init_resource::<Messages<LevelSoundRequest>>();
+            world.init_resource::<Messages<BlockPlaced>>();
+            world.init_resource::<Messages<BlockEditRejected>>();
+            let player = world
+                .spawn((Transform::at(Vec3::new(1.5, 11.6, 0.5)), PlayerInventory::default(), ChunkView::default(), Gamemode::Survival))
+                .id();
+            world.add_observer(|edit: On<BlockEdit>, mut seen: ResMut<Seen>| {
+                seen.0.push((edit.kind, edit.block_id, edit.item.id, edit.position));
+            });
+            Harness { world, player }
+        }
+
+        impl Harness {
+            fn item(&self, name: &str) -> i16 {
+                self.world.resource::<ItemRegistry>().get(name).expect(name)
+            }
+
+            fn block(&self, name: &str) -> BlockId {
+                self.world.resource::<BlockRegistry>().get_block_id(name).expect(name)
+            }
+
+            fn hold(&mut self, name: &str) {
+                let stack = stack_of(self.item(name));
+                self.world.get_mut::<PlayerInventory>(self.player).unwrap().main_mut().set(0, stack);
+            }
+
+            fn held(&self) -> i16 {
+                self.world.get::<PlayerInventory>(self.player).unwrap().held_item().id
+            }
+
+            fn set(&mut self, position: IVec3, name: &str) {
+                let block = self.block(name);
+                self.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, block);
+            }
+
+            fn at(&self, position: IVec3) -> BlockId {
+                self.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0).expect("loaded")
+            }
+
+            fn click(&mut self, position: IVec3) {
+                self.world.write_message(BlockActionRequest {
+                    entity: self.player,
+                    action: BlockAction::Place,
+                    position,
+                    face: BlockFace::Up as i32,
+                    slot: Some(0),
+                });
+                self.world.run_system_once(request_bucket_use).expect("bucket requests run");
+                self.world.run_system_once(apply_bucket_requests).expect("bucket requests apply");
+            }
+
+            fn rejections(&mut self) -> Vec<(IVec3, BlockActionKind, RejectReason)> {
+                self.world
+                    .resource_mut::<Messages<BlockEditRejected>>()
+                    .drain()
+                    .map(|rejection| (rejection.position, rejection.kind, rejection.reason))
+                    .collect()
+            }
+        }
+
+        fn cancel_edits(mut edit: On<BlockEdit>) {
+            edit.cancel();
+        }
+
+        #[test]
+        fn an_unvetoed_empty_places_the_fluid_and_empties_the_bucket() {
+            let mut harness = harness();
+            harness.hold("minecraft:water_bucket");
+            harness.click(FLOOR);
+            let water = harness.block("minecraft:water");
+            assert_eq!(harness.at(CELL), water);
+            assert_eq!(harness.held(), harness.item("minecraft:bucket"));
+            assert_eq!(harness.world.resource::<Seen>().0, vec![(BlockActionKind::Place, water, harness.item("minecraft:water_bucket"), CELL)]);
+            assert_eq!(harness.world.resource::<Messages<BlockPlaced>>().len(), 1);
+            assert!(harness.rejections().is_empty());
+        }
+
+        #[test]
+        fn a_vetoed_empty_keeps_the_level_and_the_full_bucket() {
+            let mut harness = harness();
+            harness.hold("minecraft:water_bucket");
+            harness.world.add_observer(cancel_edits);
+            harness.click(FLOOR);
+            assert_eq!(harness.at(CELL), harness.world.resource::<BlockRegistry>().air());
+            assert_eq!(harness.held(), harness.item("minecraft:water_bucket"));
+            assert!(harness.world.resource::<Messages<BlockPlaced>>().is_empty());
+            assert!(harness.world.resource::<Messages<LevelSoundRequest>>().is_empty());
+            assert_eq!(harness.rejections(), vec![(CELL, BlockActionKind::Place, RejectReason::Vetoed)]);
+        }
+
+        #[test]
+        fn an_unvetoed_fill_takes_the_source_and_fills_the_bucket() {
+            let mut harness = harness();
+            harness.set(CELL, "minecraft:water");
+            harness.hold("minecraft:bucket");
+            harness.click(CELL);
+            let water = harness.block("minecraft:water");
+            assert_eq!(harness.at(CELL), harness.world.resource::<BlockRegistry>().air());
+            assert_eq!(harness.held(), harness.item("minecraft:water_bucket"));
+            assert_eq!(harness.world.resource::<Seen>().0, vec![(BlockActionKind::Break, water, harness.item("minecraft:bucket"), CELL)]);
+            assert!(harness.rejections().is_empty());
+        }
+
+        #[test]
+        fn a_vetoed_fill_keeps_the_source_and_the_empty_bucket() {
+            let mut harness = harness();
+            harness.set(CELL, "minecraft:water");
+            harness.hold("minecraft:bucket");
+            harness.world.add_observer(cancel_edits);
+            harness.click(CELL);
+            assert_eq!(harness.at(CELL), harness.block("minecraft:water"));
+            assert_eq!(harness.held(), harness.item("minecraft:bucket"));
+            assert!(harness.world.resource::<Messages<LevelSoundRequest>>().is_empty());
+            assert_eq!(harness.rejections(), vec![(CELL, BlockActionKind::Break, RejectReason::Vetoed)]);
+        }
     }
 }

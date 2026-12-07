@@ -9,7 +9,8 @@ pub use crate::schedule::{
 
 pub use crate::actor::display::{DisplayActor, DisplayActorCommandsExt, Equipment, Placement};
 pub use crate::block::BlockId;
-pub use crate::block_edit::{BlockActionAttempt, BlockBroken, BlockEditStage, BlockPlaced};
+pub use crate::block_edit::block_use::BlockInteractAttempt;
+pub use crate::block_edit::{BlockActionAttempt, BlockBroken, BlockEdit, BlockEditStage, BlockPlaced};
 pub use crate::chat::{Chat, ChatAttempt, ChatCommandsExt, ChatStage, PlayerChatted};
 pub use crate::command::args::CommandArgs;
 pub use crate::command::command_result::CommandResult;

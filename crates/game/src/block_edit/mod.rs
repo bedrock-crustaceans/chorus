@@ -4,7 +4,7 @@ use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
 use crate::block::support;
-use crate::block_edit::block_use::BlockUsed;
+use crate::block_edit::block_use::{BlockInteractAttempt, BlockUsed, Interaction, interact_command};
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::interaction::BlockReach;
@@ -42,6 +42,8 @@ use tracing::{debug, warn};
 pub mod block_use;
 pub mod breaking;
 pub mod net;
+#[cfg(test)]
+mod veto_tests;
 
 pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 
@@ -281,6 +283,7 @@ pub struct BlockEdit {
     pub face: i32,
     pub target: IVec3,
     pub consumed_slot: Option<u8>,
+    pub item: ItemStack,
     rejection: Option<RejectReason>,
 }
 
@@ -295,8 +298,14 @@ impl BlockEdit {
             face,
             target: position,
             consumed_slot: None,
+            item: ItemStack::air(),
             rejection: None,
         }
+    }
+
+    pub fn holding(mut self, item: ItemStack) -> Self {
+        self.item = item;
+        self
     }
 
     pub fn targeting(mut self, target: IVec3) -> Self {
@@ -360,6 +369,33 @@ pub(crate) fn edit_command(mut edit: BlockEdit) -> impl Command {
             }
             state.0.apply(world);
         });
+    }
+}
+
+pub fn review_block_edit(world: &mut World, edit: &mut BlockEdit) -> bool {
+    world.trigger_ref(edit);
+    let Some(reason) = edit.rejection else {
+        return true;
+    };
+    debug!(
+        "block {:?} rejected ({:?}) on review: player={:?} target={} cell={} held={}",
+        edit.kind, reason, edit.entity, edit.target, edit.position, edit.item.id
+    );
+    world.write_message(BlockEditRejected {
+        entity: edit.entity,
+        position: edit.position,
+        target: edit.target,
+        kind: edit.kind,
+        reason,
+    });
+    false
+}
+
+pub fn reviewed_edit_command(mut edit: BlockEdit, apply: impl FnOnce(&mut World, BlockEdit) + Send + 'static) -> impl Command {
+    move |world: &mut World| {
+        if review_block_edit(world, &mut edit) {
+            apply(world, edit);
+        }
     }
 }
 
@@ -508,10 +544,6 @@ pub struct BlockActionParams<'w, 's> {
     commands: Commands<'w, 's>,
     event_writer: MessageWriter<'w, BlockEffectRequest>,
     rejected: MessageWriter<'w, BlockEditRejected>,
-    workbench_requests: MessageWriter<'w, OpenWorkbenchRequest>,
-    window_requests: MessageWriter<'w, OpenWindowRequest>,
-    sleep_requests: MessageWriter<'w, SleepRequest>,
-    uses: MessageWriter<'w, BlockUsed>,
 }
 
 pub fn handle_block_actions(params: BlockActionParams) {
@@ -528,10 +560,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
         mut commands,
         mut event_writer,
         mut rejected,
-        mut workbench_requests,
-        mut window_requests,
-        mut sleep_requests,
-        mut uses,
     } = params;
     reserved.clear();
     queued.0.clear();
@@ -561,48 +589,49 @@ pub fn handle_block_actions(params: BlockActionParams) {
         if matches!(action.action, BlockAction::Place) && gamemode.allows_interaction() {
             let clicked = queued.block(&level, dimension, action.position);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
-            if !places_instead && clicked.is_some_and(|block| is_workbench(&registry, block)) {
-                debug!("block Place routed to workbench: player={:?} target={} face={}", action.entity, action.position, action.face);
-                workbench_requests.write(OpenWorkbenchRequest {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                });
-                continue;
-            }
-            if !places_instead && clicked.is_some_and(|block| has_window(&registry, block)) {
-                debug!("block Place routed to window: player={:?} target={} face={}", action.entity, action.position, action.face);
-                window_requests.write(OpenWindowRequest {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                });
-                continue;
-            }
-            if !places_instead && clicked.is_some_and(|block| is_bed(&registry, block)) {
-                debug!("block Place routed to bed: player={:?} target={} face={}", action.entity, action.position, action.face);
-                sleep_requests.write(SleepRequest {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                });
-                continue;
-            }
             let held = items.identifier(inventory.held_item().id);
-            if !places_instead && clicked.is_some_and(|block| responds_to_use(&registry, block, held)) {
+            let interaction = clicked.filter(|_| !places_instead).and_then(|block| {
+                let interaction = if is_workbench(&registry, block) {
+                    Interaction::Workbench(OpenWorkbenchRequest {
+                        entity: action.entity,
+                        dimension,
+                        position: action.position,
+                    })
+                } else if has_window(&registry, block) {
+                    Interaction::Window(OpenWindowRequest {
+                        entity: action.entity,
+                        dimension,
+                        position: action.position,
+                    })
+                } else if is_bed(&registry, block) {
+                    Interaction::Sleep(SleepRequest {
+                        entity: action.entity,
+                        dimension,
+                        position: action.position,
+                    })
+                } else if responds_to_use(&registry, block, held) {
+                    Interaction::Use(BlockUsed {
+                        entity: action.entity,
+                        dimension,
+                        position: action.position,
+                        face: action.face,
+                    })
+                } else {
+                    return None;
+                };
+                Some((block, interaction))
+            });
+            if let Some((block, interaction)) = interaction {
                 debug!(
-                    "block Place routed to use: player={:?} target={} face={} held={}",
+                    "block Place routed to {:?}: player={:?} target={} face={} held={}",
+                    interaction,
                     action.entity,
                     action.position,
                     action.face,
                     held.unwrap_or("none")
                 );
-                uses.write(BlockUsed {
-                    entity: action.entity,
-                    dimension,
-                    position: action.position,
-                    face: action.face,
-                });
+                let attempt = BlockInteractAttempt::new(action.entity, dimension, action.position, action.face, block, inventory.held_item().clone());
+                commands.queue(interact_command(attempt, interaction));
                 continue;
             }
         }
@@ -665,6 +694,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         &mut commands,
                         &mut rejected,
                         items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
+                        inventory.held_item(),
                         *gamemode,
                     );
                 }
@@ -769,7 +799,9 @@ fn place_block(
         trace.block_name(position),
     );
 
-    let mut edit = BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face).targeting(action.position);
+    let mut edit = BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)
+        .targeting(action.position)
+        .holding(inventory.held_item().clone());
     if consumes {
         *reservation += 1;
         edit = edit.consuming(slot);
@@ -895,6 +927,7 @@ fn break_block(
     commands: &mut Commands,
     rejected: &mut MessageWriter<BlockEditRejected>,
     held: Option<&str>,
+    item: &ItemStack,
     gamemode: Gamemode,
 ) {
     let position = action.position;
@@ -949,7 +982,8 @@ fn break_block(
         held.unwrap_or("none"),
     );
 
-    queued.queue(commands, BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face), air_id);
+    let edit = BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face).holding(item.clone());
+    queued.queue(commands, edit, air_id);
 }
 
 pub fn consume_held_item(inventory: &mut PlayerInventory) {

@@ -1,4 +1,5 @@
 pub mod container;
+pub mod craft;
 pub mod messages;
 pub mod net;
 pub mod pick;
@@ -8,6 +9,7 @@ pub mod stack_request;
 pub mod systems;
 pub mod window;
 
+pub use craft::{CraftAttempt, CraftStation};
 pub use messages::{InventoryActivity, InventoryChanged};
 pub use pick::picked_item;
 pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, RequestTag};
@@ -35,7 +37,10 @@ impl bevy_app::Plugin for InventoryPlugin {
                 crate::schedule::Players,
                 (InventoryStage::Handle, InventoryStage::Encode).chain().in_set(crate::schedule::PlayerStage::Request),
             )
-            .add_systems(crate::schedule::Players, systems::handle_inventory_requests.in_set(InventoryStage::Handle));
+            .add_systems(
+                crate::schedule::Players,
+                (craft::review_crafts, systems::handle_inventory_requests).chain().in_set(InventoryStage::Handle),
+            );
         app.route_packet::<InteractPacket<BedrockProtocol>>()
             .route_packet::<ContainerClosePacket<BedrockProtocol>>()
             .route_packet::<MobEquipmentPacket<BedrockProtocol>>()

@@ -1,5 +1,5 @@
 use crate::block_edit::{BlockAction, BlockActionRequest};
-use crate::block_edit::{BlockActionKind, BlockEditRejected, BlockEffect, BlockEffectRequest};
+use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest};
 use crate::inventory::PlayerInventory;
 use crate::inventory::net::send_slot;
 use crate::level::DimensionId;
@@ -217,7 +217,7 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
         let Ok((mut session, view, inventory)) = players.get_mut(rejection.entity) else {
             continue;
         };
-        if rejection.kind == BlockActionKind::Place && !held_resynced.contains(&rejection.entity) {
+        if !held_resynced.contains(&rejection.entity) {
             held_resynced.push(rejection.entity);
             send_slot(&mut session, inventory, ContainerID::INVENTORY, inventory.held_slot() as usize);
         }

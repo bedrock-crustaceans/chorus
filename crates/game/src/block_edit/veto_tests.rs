@@ -1,0 +1,259 @@
+use super::block_use::{BlockInteractAttempt, BlockUsed};
+use super::net::resync_rejected_edits;
+use super::*;
+use crate::chat::PlayerTextRequest;
+use crate::core::config::NetworkLimitsConfig;
+use crate::network::session::login::LoginConfig;
+use crate::network::session::state::SessionStateChanged;
+use crate::network::transport::SessionId;
+use crate::protocol::BedrockProtocol;
+use bedrock::network::login::{LoginOptions, NetworkSettings};
+use bevy_ecs::message::Messages;
+use bevy_ecs::observer::On;
+use bevy_ecs::system::RunSystemOnce;
+use std::sync::Arc;
+
+const TARGET: IVec3 = IVec3::new(8, 3, 8);
+const ABOVE: IVec3 = IVec3::new(8, 4, 8);
+const UP: i32 = 1;
+
+struct Harness {
+    world: World,
+    player: Entity,
+}
+
+#[derive(Resource, Default)]
+struct Seen(Vec<(BlockActionKind, BlockId, i16, i32)>);
+
+fn harness(gamemode: Gamemode) -> Harness {
+    let mut blocks = BlockRegistry::new();
+    blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+    let level = tests::flat_level(&blocks);
+    let mut world = World::new();
+    world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    world.insert_resource(blocks);
+    world.insert_resource(level);
+    world.insert_resource(InteractionRules::default());
+    world.init_resource::<BlockUpdates>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Messages<BlockActionRequest>>();
+    world.init_resource::<Messages<BlockEffectRequest>>();
+    world.init_resource::<Messages<BlockUpdated>>();
+    world.init_resource::<Messages<BlockBroken>>();
+    world.init_resource::<Messages<BlockPlaced>>();
+    world.init_resource::<Messages<BlockEditRejected>>();
+    world.init_resource::<Messages<OpenWorkbenchRequest>>();
+    world.init_resource::<Messages<OpenWindowRequest>>();
+    world.init_resource::<Messages<SleepRequest>>();
+    world.init_resource::<Messages<BlockUsed>>();
+    world.init_resource::<Messages<PlayerTextRequest>>();
+    world.init_resource::<Messages<SessionStateChanged>>();
+    let session = Session::new(
+        Entity::PLACEHOLDER,
+        SessionId {
+            transport: "test",
+            key: Arc::from("player"),
+            encryption: false,
+        },
+        LoginConfig {
+            options: LoginOptions::default(),
+            settings: NetworkSettings::default(),
+            encryption: false,
+        },
+        &NetworkLimitsConfig::default(),
+    );
+    let player = world
+        .spawn((
+            session,
+            Transform::at(Vec3::new(8.5, 5.6, 6.5)),
+            BlockBreaking::default(),
+            PlayerInventory::default(),
+            ChunkView::default(),
+            gamemode,
+            PlayerFlags::default(),
+            Effects::default(),
+            DimensionId(0),
+        ))
+        .id();
+    world
+        .run_system_once(|mut sessions: Query<&mut Session>, mut writer: MessageWriter<SessionStateChanged>| {
+            for mut session in &mut sessions {
+                session.set_state(SessionState::Play, &mut writer);
+            }
+        })
+        .expect("sessions enter play");
+    world.get_mut::<Session>(player).unwrap().take_outgoing();
+    world.add_observer(|edit: On<BlockEdit>, mut seen: ResMut<Seen>| {
+        seen.0.push((edit.kind, edit.block_id, edit.item.id, edit.face));
+    });
+    Harness { world, player }
+}
+
+impl Harness {
+    fn block(&self, name: &str) -> BlockId {
+        self.world.resource::<BlockRegistry>().get_block_id(name).expect(name)
+    }
+
+    fn hold(&mut self, name: &str, count: u16) -> ItemStack {
+        let id = self.world.resource::<ItemRegistry>().get(name).expect(name);
+        let stack = ItemStack { id, count, ..ItemStack::default() };
+        let mut inventory = self.world.get_mut::<PlayerInventory>(self.player).unwrap();
+        inventory.main_mut().set(0, stack.clone());
+        inventory.set_held_slot(0);
+        stack
+    }
+
+    fn set(&mut self, position: IVec3, name: &str) {
+        let block = self.block(name);
+        self.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, block);
+    }
+
+    fn act(&mut self, action: BlockAction, position: IVec3) {
+        self.world.write_message(BlockActionRequest {
+            entity: self.player,
+            action,
+            position,
+            face: UP,
+            slot: Some(0),
+        });
+        self.world.run_system_once(handle_block_actions).expect("block actions run");
+        self.world.flush();
+        self.world.run_system_once(consume_placed_items).expect("consumption runs");
+        self.world.run_system_once(resync_rejected_edits).expect("resync runs");
+        self.world.resource_mut::<Messages<BlockActionRequest>>().clear();
+    }
+
+    fn at(&self, position: IVec3) -> BlockId {
+        self.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0).expect("loaded")
+    }
+
+    fn rejections(&mut self) -> Vec<(IVec3, BlockActionKind, RejectReason)> {
+        self.world
+            .resource_mut::<Messages<BlockEditRejected>>()
+            .drain()
+            .map(|rejection| (rejection.position, rejection.kind, rejection.reason))
+            .collect()
+    }
+
+    fn resent_blocks(&self) -> Vec<(IVec3, u32)> {
+        self.world
+            .get::<Session>(self.player)
+            .unwrap()
+            .queued()
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::UpdateBlockPacket(update) if update.layer == 0 => {
+                    Some((IVec3::new(update.block_position.x, update.block_position.y, update.block_position.z), update.block_runtime_id))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn resent_slots(&self) -> usize {
+        let session = self.world.get::<Session>(self.player).unwrap();
+        session.queued().iter().filter(|packet| matches!(packet, BedrockProtocol::InventorySlotPacket(_))).count()
+    }
+
+    fn held_count(&self) -> u16 {
+        self.world.get::<PlayerInventory>(self.player).unwrap().held_item().count
+    }
+}
+
+fn cancel_edits(mut edit: On<BlockEdit>) {
+    edit.cancel();
+}
+
+#[test]
+fn a_vetoed_placement_keeps_the_level_and_the_item_and_resyncs_the_client() {
+    let mut harness = harness(Gamemode::Survival);
+    let stack = harness.hold("minecraft:stone", 2);
+    harness.world.add_observer(cancel_edits);
+    harness.act(BlockAction::Place, TARGET);
+
+    let (stone, air) = (harness.block("minecraft:stone"), harness.world.resource::<BlockRegistry>().air());
+    assert_eq!(harness.world.resource::<Seen>().0, vec![(BlockActionKind::Place, stone, stack.id, UP)]);
+    assert_eq!(harness.at(ABOVE), air);
+    assert_eq!(harness.held_count(), 2);
+    assert!(harness.world.resource::<Messages<BlockPlaced>>().is_empty());
+    assert_eq!(harness.rejections(), vec![(ABOVE, BlockActionKind::Place, RejectReason::Vetoed)]);
+    assert_eq!(harness.resent_slots(), 1);
+    assert!(harness.resent_blocks().contains(&(ABOVE, air.raw() as u32)));
+}
+
+#[test]
+fn an_unvetoed_placement_consumes_the_item() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 2);
+    harness.act(BlockAction::Place, TARGET);
+    assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
+    assert_eq!(harness.held_count(), 1);
+    assert!(harness.rejections().is_empty());
+}
+
+#[test]
+fn a_vetoed_break_keeps_the_block_and_resends_it() {
+    let mut harness = harness(Gamemode::Creative);
+    let stack = harness.hold("minecraft:diamond_pickaxe", 1);
+    harness.world.add_observer(cancel_edits);
+    harness.act(BlockAction::FinishBreak, TARGET);
+
+    let stone = harness.block("minecraft:stone");
+    assert_eq!(harness.world.resource::<Seen>().0, vec![(BlockActionKind::Break, stone, stack.id, UP)]);
+    assert_eq!(harness.at(TARGET), stone);
+    assert!(harness.world.resource::<Messages<BlockBroken>>().is_empty());
+    assert_eq!(harness.rejections(), vec![(TARGET, BlockActionKind::Break, RejectReason::Vetoed)]);
+    assert_eq!(harness.resent_slots(), 1);
+    assert!(harness.resent_blocks().contains(&(TARGET, stone.raw() as u32)));
+}
+
+#[test]
+fn a_vetoed_interaction_never_reaches_the_block_and_tells_the_player() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.set(ABOVE, "minecraft:lever");
+    let stack = harness.hold("minecraft:stone", 3);
+    harness.world.add_observer(|mut attempt: On<BlockInteractAttempt>, mut seen: ResMut<Seen>| {
+        seen.0.push((BlockActionKind::Place, attempt.block, attempt.item.id, attempt.face));
+        attempt.cancel_with("no");
+    });
+    harness.act(BlockAction::Place, ABOVE);
+
+    let lever = harness.block("minecraft:lever");
+    assert_eq!(harness.world.resource::<Seen>().0, vec![(BlockActionKind::Place, lever, stack.id, UP)]);
+    assert!(harness.world.resource::<Messages<BlockUsed>>().is_empty());
+    assert_eq!(harness.at(ABOVE), lever);
+    assert_eq!(harness.held_count(), 3);
+    assert_eq!(harness.rejections(), vec![(ABOVE, BlockActionKind::Place, RejectReason::Vetoed)]);
+    assert_eq!(harness.world.resource::<Messages<PlayerTextRequest>>().len(), 1);
+    assert_eq!(harness.resent_slots(), 1);
+    assert!(harness.resent_blocks().contains(&(ABOVE, lever.raw() as u32)));
+}
+
+#[test]
+fn an_unvetoed_interaction_is_routed_to_the_block() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.set(ABOVE, "minecraft:lever");
+    harness.set(ABOVE + IVec3::X, "minecraft:crafting_table");
+    harness.set(ABOVE - IVec3::X, "minecraft:chest");
+    harness.hold("minecraft:stone", 3);
+    harness.act(BlockAction::Place, ABOVE);
+    harness.act(BlockAction::Place, ABOVE + IVec3::X);
+    harness.act(BlockAction::Place, ABOVE - IVec3::X);
+    assert_eq!(harness.world.resource::<Messages<BlockUsed>>().len(), 1);
+    assert_eq!(harness.world.resource::<Messages<OpenWorkbenchRequest>>().len(), 1);
+    assert_eq!(harness.world.resource::<Messages<OpenWindowRequest>>().len(), 1);
+    assert!(harness.world.resource::<Seen>().0.is_empty());
+    assert!(harness.rejections().is_empty());
+}
+
+#[test]
+fn a_vetoed_window_open_is_dropped() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.set(ABOVE, "minecraft:chest");
+    harness.world.add_observer(|mut attempt: On<BlockInteractAttempt>| attempt.cancel());
+    harness.act(BlockAction::Place, ABOVE);
+    assert!(harness.world.resource::<Messages<OpenWindowRequest>>().is_empty());
+    assert!(harness.world.resource::<Messages<BlockUsed>>().is_empty());
+    assert_eq!(harness.rejections(), vec![(ABOVE, BlockActionKind::Place, RejectReason::Vetoed)]);
+    assert!(harness.world.resource::<Messages<PlayerTextRequest>>().is_empty());
+}

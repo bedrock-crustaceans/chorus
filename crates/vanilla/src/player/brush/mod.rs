@@ -2,7 +2,7 @@ pub mod vanilla;
 
 use crate::block::BlockId;
 use crate::block::state::block_state::BlockState;
-use crate::block_edit::{BlockAction, BlockActionRequest};
+use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, reviewed_edit_command};
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
@@ -18,8 +18,8 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::world::block_entity::BlockEntityKey;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource, With};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource, With};
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 
@@ -131,6 +131,15 @@ pub struct BrushedBlocks(pub HashMap<BlockEntityKey, BrushState>);
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct BrushSoundCooldown(pub i64);
 
+#[derive(Message, Clone, Copy, Debug)]
+pub struct BrushFinishRequest {
+    pub entity: Entity,
+    pub dimension: DimensionId,
+    pub position: IVec3,
+    pub block: BlockId,
+    pub slot: u8,
+}
+
 fn centre(position: IVec3) -> Vec3 {
     position.as_vec3() + Vec3::splat(0.5)
 }
@@ -168,9 +177,7 @@ pub fn brush_blocks(
     mut brushed: ResMut<BrushedBlocks>,
     mut players: Query<Brushing, With<Player>>,
     mut sounds: MessageWriter<LevelSoundRequest>,
-    mut events: MessageWriter<LevelEventRequest>,
     mut updates: MessageWriter<BlockUpdated>,
-    mut wear: MessageWriter<ItemWearRequest>,
     mut commands: Commands,
 ) {
     let Some(mut level) = level else { return };
@@ -197,33 +204,21 @@ pub fn brush_blocks(
         }
         let identifier = blocks.get_permutation(block).map(|permutation| permutation.get_identifier().to_owned());
         let key = BlockEntityKey::new(*dimension, position);
-        if let Some(completed) = brushed_into(block, &blocks) {
+        if brushed_into(block, &blocks).is_some() {
             let state = brushed.0.entry(key).or_default();
             if state.stroke(now, action.face.clamp(0, 5) as u8, &rules) == Some(true) {
-                brushed.0.remove(&key);
-                let held = inventory.main().get(slot as usize).map_or(0, |stack| stack.id);
-                if held != 0 && rules.durability > 0 && !creative {
-                    wear.write(ItemWearRequest {
-                        entity: action.entity,
-                        target: WearTarget::Main(slot as usize),
-                        amount: rules.durability,
-                    });
-                }
-                sounds.write(LevelSoundRequest {
+                let held = inventory.main().get(slot as usize).cloned().unwrap_or_else(ItemStack::air);
+                let edit = BlockEdit::new(action.entity, BlockActionKind::Break, *dimension, position, block, action.face).holding(held);
+                let request = BrushFinishRequest {
+                    entity: action.entity,
                     dimension: *dimension,
-                    name: rules.completed_sound,
-                    position: centre(position),
-                    data: -1,
-                });
-                events.write(LevelEventRequest {
-                    dimension: *dimension,
-                    event_id: rules.completed_event,
-                    position: centre(position),
-                    data: block.raw(),
-                });
-                if let Some(replacement) = blocks.get_block_id(completed) {
-                    level.set_block(*dimension, position.into(), 0, replacement, &mut updates);
-                }
+                    position,
+                    block,
+                    slot,
+                };
+                commands.queue(reviewed_edit_command(edit, move |world, _| {
+                    world.write_message(request);
+                }));
             } else if let Some(state) = brushed.0.get_mut(&key) {
                 let stage = rules.stage(state.strokes);
                 if stage != state.stage {
@@ -259,6 +254,55 @@ pub fn brush_blocks(
                     commands.entity(action.entity).insert(BrushSoundCooldown(now + rules.sound_interval));
                 }
             }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn finish_brushing(
+    mut requests: MessageReader<BrushFinishRequest>,
+    rules: Res<BrushRules>,
+    blocks: Res<BlockRegistry>,
+    level: Option<ResMut<Level>>,
+    mut brushed: ResMut<BrushedBlocks>,
+    players: Query<(&Gamemode, &PlayerInventory)>,
+    mut sounds: MessageWriter<LevelSoundRequest>,
+    mut events: MessageWriter<LevelEventRequest>,
+    mut updates: MessageWriter<BlockUpdated>,
+    mut wear: MessageWriter<ItemWearRequest>,
+) {
+    let Some(mut level) = level else { return };
+    for request in requests.read() {
+        let (dimension, position, block) = (request.dimension, request.position, request.block);
+        let Some(completed) = brushed_into(block, &blocks).filter(|_| level.get_block(dimension, position.into(), 0) == Some(block)) else {
+            continue;
+        };
+        brushed.0.remove(&BlockEntityKey::new(dimension, position));
+        if let Ok((gamemode, inventory)) = players.get(request.entity)
+            && *gamemode != Gamemode::Creative
+            && rules.durability > 0
+            && inventory.main().get(request.slot as usize).is_some_and(|stack| !stack.is_empty())
+        {
+            wear.write(ItemWearRequest {
+                entity: request.entity,
+                target: WearTarget::Main(request.slot as usize),
+                amount: rules.durability,
+            });
+        }
+        sounds.write(LevelSoundRequest {
+            dimension,
+            name: rules.completed_sound,
+            position: centre(position),
+            data: -1,
+        });
+        events.write(LevelEventRequest {
+            dimension,
+            event_id: rules.completed_event,
+            position: centre(position),
+            data: block.raw(),
+        });
+        if let Some(replacement) = blocks.get_block_id(completed) {
+            level.set_block(dimension, position.into(), 0, replacement, &mut updates);
         }
     }
 }
@@ -307,10 +351,15 @@ pub struct BrushPlugin;
 
 impl Plugin for BrushPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(vanilla::vanilla_brush_rules()).init_resource::<BrushedBlocks>().add_systems(
-            crate::schedule::Players,
-            (brush_blocks, decay_brushed_blocks, forget_replaced_blocks).chain().in_set(crate::schedule::PlayerStage::Act),
-        );
+        app.insert_resource(vanilla::vanilla_brush_rules())
+            .init_resource::<BrushedBlocks>()
+            .add_message::<BrushFinishRequest>()
+            .add_systems(
+                crate::schedule::Players,
+                (brush_blocks, finish_brushing, decay_brushed_blocks, forget_replaced_blocks)
+                    .chain()
+                    .in_set(crate::schedule::PlayerStage::Act),
+            );
     }
 }
 
@@ -385,12 +434,18 @@ mod tests {
         assert_eq!(stages, vec![0, 1, 1, 2, 2, 2, 3, 3]);
     }
 
-    #[test]
-    fn ten_strokes_turn_suspicious_sand_into_sand_and_cost_one_durability() {
-        use crate::server::Server;
+    struct Brushing {
+        world: bevy_ecs::prelude::World,
+        player: Entity,
+        target: IVec3,
+        sand: BlockId,
+    }
+
+    fn brushing() -> Brushing {
+        use crate::block_edit::BlockEditRejected;
         use crate::tests::flat_level;
         use bevy_ecs::message::Messages;
-        use bevy_ecs::prelude::{Schedule, World};
+        use bevy_ecs::prelude::World;
         use bevy_ecs::system::RunSystemOnce;
 
         let mut world = World::new();
@@ -406,6 +461,8 @@ mod tests {
         world.init_resource::<Messages<LevelSoundRequest>>();
         world.init_resource::<Messages<LevelEventRequest>>();
         world.init_resource::<Messages<ItemWearRequest>>();
+        world.init_resource::<Messages<BrushFinishRequest>>();
+        world.init_resource::<Messages<BlockEditRejected>>();
         world.insert_resource(level);
         world
             .run_system_once(move |mut level: ResMut<Level>, mut writer: MessageWriter<BlockUpdated>| {
@@ -439,30 +496,83 @@ mod tests {
                 Gamemode::Survival,
             ))
             .id();
-        let mut schedule = Schedule::default();
-        schedule.add_systems(brush_blocks);
-        for _ in 0..10 {
+        Brushing { world, player, target, sand }
+    }
+
+    impl Brushing {
+        fn brush_ten_times(&mut self) {
+            use crate::server::Server;
+            use bevy_ecs::message::Messages;
+            use bevy_ecs::prelude::Schedule;
+            use bevy_ecs::system::RunSystemOnce;
+
+            let mut schedule = Schedule::default();
+            schedule.add_systems((brush_blocks, finish_brushing).chain());
             for _ in 0..10 {
-                world.run_system_once(Server::start_tick).expect("tick advances");
+                for _ in 0..10 {
+                    self.world.run_system_once(Server::start_tick).expect("tick advances");
+                }
+                self.world.resource_mut::<Messages<BlockActionRequest>>().write(BlockActionRequest {
+                    entity: self.player,
+                    action: BlockAction::Place,
+                    position: self.target,
+                    face: 1,
+                    slot: Some(0),
+                });
+                schedule.run(&mut self.world);
             }
-            world.resource_mut::<Messages<BlockActionRequest>>().write(BlockActionRequest {
-                entity: player,
-                action: BlockAction::Place,
-                position: target,
-                face: 1,
-                slot: Some(0),
-            });
-            schedule.run(&mut world);
         }
-        let level = world.resource::<Level>();
-        assert_eq!(level.get_block(DimensionId(0), target.into(), 0), Some(sand));
-        let worn: Vec<i32> = world.resource_mut::<Messages<ItemWearRequest>>().drain().map(|message| message.amount).collect();
+
+        fn block(&self) -> Option<BlockId> {
+            self.world.resource::<Level>().get_block(DimensionId(0), self.target.into(), 0)
+        }
+
+        fn drain<M: bevy_ecs::message::Message>(&mut self) -> Vec<M> {
+            self.world.resource_mut::<bevy_ecs::message::Messages<M>>().drain().collect()
+        }
+    }
+
+    #[test]
+    fn ten_strokes_turn_suspicious_sand_into_sand_and_cost_one_durability() {
+        let mut brushing = brushing();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
+        brushing.world.add_observer(move |edit: bevy_ecs::observer::On<BlockEdit>| {
+            assert_eq!(edit.kind, BlockActionKind::Break);
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        brushing.brush_ten_times();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert_eq!(brushing.block(), Some(brushing.sand));
+        let worn: Vec<i32> = brushing.drain::<ItemWearRequest>().into_iter().map(|message| message.amount).collect();
         assert_eq!(worn, vec![1]);
-        let sounds: Vec<&str> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name).collect();
+        let sounds: Vec<&str> = brushing.drain::<LevelSoundRequest>().into_iter().map(|sound| sound.name).collect();
         assert_eq!(sounds.iter().filter(|name| **name == "brush_completed").count(), 1);
         assert!(sounds.iter().filter(|name| **name == "brush").count() >= 9);
-        let events: Vec<i32> = world.resource_mut::<Messages<LevelEventRequest>>().drain().map(|event| event.event_id).collect();
+        let events: Vec<i32> = brushing.drain::<LevelEventRequest>().into_iter().map(|event| event.event_id).collect();
         assert_eq!(events, vec![2021]);
-        assert!(world.get::<ItemInUse>(player).is_some_and(|using| using.0.is_some()));
+        assert!(brushing.world.get::<ItemInUse>(brushing.player).is_some_and(|using| using.0.is_some()));
+        assert!(brushing.world.resource::<BrushedBlocks>().0.is_empty());
+    }
+
+    #[test]
+    fn a_vetoed_finish_keeps_the_suspicious_block_and_the_brush_unworn() {
+        use crate::block_edit::{BlockEditRejected, RejectReason};
+
+        let mut brushing = brushing();
+        brushing.world.add_observer(|mut edit: bevy_ecs::observer::On<BlockEdit>| edit.cancel());
+        brushing.brush_ten_times();
+        let block = brushing.block().unwrap();
+        assert_ne!(block, brushing.sand);
+        assert_eq!(brushed_into(block, brushing.world.resource::<BlockRegistry>()), Some(SAND));
+        assert!(brushing.drain::<ItemWearRequest>().is_empty());
+        assert!(brushing.drain::<LevelSoundRequest>().iter().all(|sound| sound.name != "brush_completed"));
+        assert!(brushing.drain::<LevelEventRequest>().is_empty());
+        let rejections: Vec<_> = brushing
+            .drain::<BlockEditRejected>()
+            .into_iter()
+            .map(|rejection| (rejection.position, rejection.kind, rejection.reason))
+            .collect();
+        assert_eq!(rejections, vec![(brushing.target, BlockActionKind::Break, RejectReason::Vetoed)]);
     }
 }
