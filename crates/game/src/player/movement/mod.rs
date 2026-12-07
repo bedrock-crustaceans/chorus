@@ -34,6 +34,7 @@ use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{PlayerStage, Players, Receive, ReceiveStage};
 use crate::server::ServerState;
+use crate::world::chunks::net::ClientWorldState;
 use bedrock::protocol::v975::packets::MovementPredictionSyncPacket;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
 use bevy_app::{App, Plugin};
@@ -42,6 +43,7 @@ use bevy_ecs::observer::On;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
+use strategy::MovementSubjectItem;
 use tracing::debug;
 
 const MAX_QUEUED_INPUTS: usize = 40;
@@ -109,6 +111,15 @@ impl AuthoritativeMovement {
         }
     }
 
+    pub fn halt_at(&mut self, eye: Vec3) {
+        self.queue.clear();
+        self.reported.clear();
+        self.state.position = self.state.feet_from_eye(eye);
+        self.state.velocity = Vec3::ZERO;
+        self.state.on_ground = false;
+        self.state.acceptance.pause();
+    }
+
     pub fn knockback(&mut self, velocity: Vec3) {
         self.state.velocity = velocity;
         self.state.acceptance.pause();
@@ -171,6 +182,7 @@ impl Plugin for MovementPlugin {
                     .in_set(ReceiveStage::Decode),
             )
             .add_systems(Players, net::apply_equipment.after(MovementAbilitySystems).before(MovementStage::Simulate).in_set(PlayerStage::Move))
+            .add_systems(Players, resume_after_loading.before(MovementStage::Simulate).in_set(PlayerStage::Move))
             .add_systems(
                 Players,
                 ((net::send_corrections, net::send_resyncs).run_if(movement_enabled), net::send_movement_kicks).in_set(MovementStage::Encode),
@@ -200,14 +212,45 @@ fn strategy_for(mode: MovementMode) -> &'static dyn MovementStrategy {
     }
 }
 
-fn ingest_input(mut reader: MessageReader<MovementInputReceived>, config: Res<ServerAuthConfig>, mut subjects: Query<MovementSubject>) {
+fn resume_after_loading(server_state: Res<ServerState>, mut players: Query<(&mut ClientWorldState, &mut AuthoritativeMovement, &Transform)>) {
+    for (mut world_state, mut movement, transform) in &mut players {
+        if world_state.take_finished(server_state.tick()) {
+            movement.halt_at(transform.position);
+        }
+    }
+}
+
+fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool) -> bool {
+    if subject.world_state.is_some_and(|state| state.is_loading(tick)) {
+        subject.review.restart();
+        return false;
+    }
+    let was_pending = subject.pending.is_pending();
+    if !subject.pending.admits(handled_teleport) {
+        subject.review.restart();
+        if subject.pending.take_resend() {
+            subject.resync_teleport();
+        }
+        return false;
+    }
+    if was_pending {
+        subject.movement.halt_at(subject.transform.position);
+    }
+    true
+}
+
+fn ingest_input(mut reader: MessageReader<MovementInputReceived>, config: Res<ServerAuthConfig>, server_state: Res<ServerState>, mut subjects: Query<MovementSubject>) {
     let strategy = strategy_for(config.movement.mode);
+    let tick = server_state.tick();
     for message in reader.read() {
         let Ok(mut subject) = subjects.get_mut(message.entity) else {
             continue;
         };
         if !is_valid_input(&message.input) {
             debug!("ignoring invalid movement from {}: {} {}", subject.identity.name(), message.input.eye_position, message.input.rotation);
+            continue;
+        }
+        if !admit_input(&mut subject, tick, message.input.flags.handled_teleport) {
             continue;
         }
         strategy.ingest(&mut subject, sanitized_input(message.input));
@@ -259,5 +302,19 @@ mod tests {
         movement.knockback(Vec3::new(0.0, 1.0, 2.0));
         assert_eq!(movement.state.velocity, Vec3::new(0.0, 1.0, 2.0));
         assert_eq!(movement.motion.drain().collect::<Vec<_>>(), vec![(119, Vec3::new(0.0, 1.0, 2.0))]);
+    }
+
+    #[test]
+    fn halting_keeps_the_correction_history() {
+        let mut movement = AuthoritativeMovement::new(Vec3::ZERO, input_queue::InputQueue::new(4, 4));
+        movement.correction = policy::CorrectionHistory {
+            tick: 50,
+            last_correction: Some(48),
+            last_external: Some(40),
+            divergence: 3,
+        };
+        let before = movement.correction;
+        movement.halt_at(Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(movement.correction, before);
     }
 }

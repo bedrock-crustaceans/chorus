@@ -16,6 +16,7 @@ use crate::player::server_auth::MovementConfig;
 use crate::player::wear::ItemWearRequest;
 use crate::player::{PendingTeleport, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
+use crate::world::chunks::net::ClientWorldState;
 use bevy_ecs::change_detection::{DetectChangesMut, Mut};
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::MessageWriter;
@@ -45,6 +46,14 @@ pub struct MovementSubject {
     pub identity: &'static PlayerIdentity,
     pub dead: Has<Dead>,
     pub frozen: Has<Frozen>,
+    pub world_state: Option<&'static ClientWorldState>,
+}
+
+impl MovementSubjectItem<'_, '_> {
+    pub fn resync_teleport(&mut self) {
+        self.pending.resync(&self.transform);
+        self.movement.halt_at(self.transform.position);
+    }
 }
 
 #[derive(SystemParam)]

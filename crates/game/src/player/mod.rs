@@ -52,8 +52,6 @@ pub const PLAYER_EYE_HEIGHT: f32 = 1.62;
 pub const PLAYER_WIDTH: f32 = 0.6;
 pub const PLAYER_HEIGHT: f32 = 1.8;
 
-const TELEPORT_ARRIVAL_DISTANCE: f32 = 1.0;
-
 pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
@@ -136,7 +134,7 @@ impl PlayerFlags {
             }
         };
         self.sneaking = input.sneaking || input.sneak_down;
-        self.sprinting = toggled(self.sprinting, input.start_sprinting || input.sprinting, input.stop_sprinting);
+        self.sprinting = toggled(self.sprinting, input.start_sprinting, input.stop_sprinting);
         self.swimming = toggled(self.swimming, input.start_swimming, input.stop_swimming);
         self.gliding = toggled(self.gliding, input.start_gliding, input.stop_gliding);
         self.crawling = toggled(self.crawling, input.start_crawling, input.stop_crawling);
@@ -229,7 +227,6 @@ const TELEPORT_RESEND_INPUTS: u32 = 40;
 pub struct PendingTeleport {
     destination: Option<Vec3>,
     waited: u32,
-    teleported: bool,
     outgoing: Vec<OutgoingTeleport>,
 }
 
@@ -243,16 +240,13 @@ impl PendingTeleport {
     pub fn to(destination: Vec3) -> Self {
         Self {
             destination: Some(destination),
-            waited: 0,
-            teleported: true,
-            outgoing: Vec::new(),
+            ..Self::default()
         }
     }
 
     pub(crate) fn announce(&mut self, eye: Vec3, rotation: Vec2) {
         self.destination = Some(eye);
         self.waited = 0;
-        self.teleported = true;
         self.outgoing.push(OutgoingTeleport { eye, rotation });
     }
 
@@ -276,26 +270,17 @@ impl PendingTeleport {
         self.destination
     }
 
-    pub(crate) fn accepts(&mut self, reported: Vec3) -> bool {
-        match self.destination {
-            Some(destination) if reported.distance_squared(destination) > TELEPORT_ARRIVAL_DISTANCE * TELEPORT_ARRIVAL_DISTANCE => {
-                self.waited += 1;
-                false
-            }
-            Some(_) => {
-                *self = Self {
-                    teleported: self.teleported,
-                    outgoing: std::mem::take(&mut self.outgoing),
-                    ..Self::default()
-                };
-                true
-            }
-            None => true,
+    pub(crate) fn admits(&mut self, handled_teleport: bool) -> bool {
+        if self.destination.is_none() {
+            return true;
         }
-    }
-
-    pub(crate) fn take_teleported(&mut self) -> bool {
-        std::mem::take(&mut self.teleported)
+        if handled_teleport {
+            self.destination = None;
+            self.waited = 0;
+            return true;
+        }
+        self.waited += 1;
+        false
     }
 
     pub(crate) fn take_resend(&mut self) -> bool {
@@ -518,27 +503,27 @@ mod tests {
     }
 
     #[test]
-    fn a_teleport_stays_marked_for_the_next_step_after_its_ack_is_read() {
+    fn inputs_pass_only_once_the_client_reports_the_teleport_handled() {
         let destination = Vec3::new(0.0, 80.0, 0.0);
         let mut pending = PendingTeleport::to(destination);
-        assert!(pending.accepts(destination));
+        assert!(!pending.admits(false));
+        assert!(pending.is_pending());
+        assert!(pending.admits(true));
         assert!(!pending.is_pending());
-        assert!(pending.take_teleported());
-        assert!(!pending.take_teleported());
+        assert!(pending.admits(false));
     }
 
     #[test]
     fn an_unacknowledged_teleport_is_sent_again() {
-        let destination = Vec3::new(0.0, 80.0, 0.0);
-        let mut pending = PendingTeleport::to(destination);
+        let mut pending = PendingTeleport::to(Vec3::new(0.0, 80.0, 0.0));
         for _ in 0..TELEPORT_RESEND_INPUTS - 1 {
-            assert!(!pending.accepts(Vec3::ZERO));
+            assert!(!pending.admits(false));
         }
         assert!(!pending.take_resend());
-        assert!(!pending.accepts(Vec3::ZERO));
+        assert!(!pending.admits(false));
         assert!(pending.take_resend());
         assert!(!pending.take_resend());
-        assert!(pending.accepts(destination));
+        assert!(pending.admits(true));
         assert!(!pending.is_pending());
     }
 
@@ -564,6 +549,22 @@ mod tests {
             ..InputFlags::default()
         });
         assert!(!flags.sneaking && !flags.swimming);
+    }
+
+    #[test]
+    fn a_held_sprint_key_does_not_sprint_until_the_client_starts_sprinting() {
+        let mut flags = PlayerFlags::default();
+        flags.apply_input(&InputFlags {
+            sprinting: true,
+            ..InputFlags::default()
+        });
+        assert!(!flags.sprinting);
+        flags.apply_input(&InputFlags {
+            sprinting: true,
+            start_sprinting: true,
+            ..InputFlags::default()
+        });
+        assert!(flags.sprinting);
     }
 
     #[test]

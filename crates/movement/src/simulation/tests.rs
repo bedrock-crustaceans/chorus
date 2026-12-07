@@ -535,6 +535,60 @@ fn flying_drags_vertically_and_has_no_gravity() {
 }
 
 #[test]
+fn the_tick_that_starts_flight_is_simulated_flying() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        may_fly: true,
+        ..state_at(Vec3::new(0.5, 50.0, 0.5), false)
+    };
+    let takeoff = with_flags(InputFlags {
+        start_flying: true,
+        ascend: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &takeoff, &world);
+    assert_eq!(state.travel, TravelType::Flying);
+    assert!(close(state.position.y, 50.15));
+    assert!(close(state.velocity.y, 0.15 * 0.6));
+}
+
+#[test]
+fn the_tick_that_stops_flight_is_simulated_falling() {
+    let world = TestWorld::default();
+    let mut state = MovementState {
+        flying: true,
+        may_fly: true,
+        ..state_at(Vec3::new(0.5, 50.0, 0.5), false)
+    };
+    let landing = with_flags(InputFlags {
+        stop_flying: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &landing, &world);
+    assert_eq!(state.travel, TravelType::Air);
+    assert!(state.velocity.y < 0.0);
+}
+
+#[test]
+fn a_flying_player_on_the_ground_does_not_jump() {
+    let world = TestWorld::floor(0);
+    let mut state = MovementState {
+        flying: true,
+        may_fly: true,
+        jump_delay: 5,
+        ..state_at(Vec3::new(0.5, 0.0, 0.5), true)
+    };
+    let ascend = with_flags(InputFlags {
+        ascend: true,
+        jump_held: true,
+        ..InputFlags::default()
+    });
+    simulator().step(&mut state, &ascend, &world);
+    assert!(close(state.position.y, 0.15));
+    assert_eq!(state.jump_delay, 0);
+}
+
+#[test]
 fn idle_creative_flight_uses_the_friction_override() {
     let world = TestWorld::default();
     let mut state = MovementState {

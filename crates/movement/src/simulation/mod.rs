@@ -132,6 +132,7 @@ impl ParametricSimulator {
                 bounds: state.dimensions.bounds(),
                 delta,
                 on_ground: state.on_ground,
+                flying: state.flying,
                 sneak_edge,
                 step_height: parameters.body.step_height,
                 depenetration: state.depenetration.limit(&parameters.collision, parameters.body.depenetration_floor),
@@ -235,8 +236,6 @@ impl MovementSimulator for ParametricSimulator {
         input::jump(parameters, state, flags, sensing, world);
         input::swim_control(parameters, state, flags);
 
-        let output = self.travel(state, flags, local, sensing, friction_override, world, start);
-        state.apply_ability_requests(flags);
-        output
+        self.travel(state, flags, local, sensing, friction_override, world, start)
     }
 }

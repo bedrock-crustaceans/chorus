@@ -151,6 +151,7 @@ mod tests {
                     bounds: Bounds { half_width: 0.3, height: 1.8 },
                     delta: Vec3::ZERO,
                     on_ground: false,
+                    flying: false,
                     sneak_edge: false,
                     step_height: 0.0,
                     depenetration,

@@ -20,6 +20,7 @@ pub struct MovementCorrection {
     pub entity: Entity,
     pub eye_position: Vec3,
     pub velocity: Vec3,
+    pub rotation: Vec2,
     pub on_ground: bool,
     pub tick: u64,
 }

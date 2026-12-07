@@ -38,6 +38,7 @@ pub struct InputFlags {
     pub down_right: bool,
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
+    pub handled_teleport: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,12 +267,18 @@ impl MovementState {
         if flags.stop_sprinting {
             self.sprinting = false;
         }
-        self.sneaking = (flags.sneaking || flags.sneak_down) && !self.flying;
         if !self.may_fly {
             self.flying = false;
         } else if flags.start_flying || flags.stop_flying {
             self.fall_distance = 0.0;
+            if flags.start_flying {
+                self.flying = true;
+            }
+            if flags.stop_flying {
+                self.flying = false;
+            }
         }
+        self.sneaking = (flags.sneaking || flags.sneak_down) && !self.flying;
         if flags.start_gliding && !self.on_ground {
             self.gliding = true;
         }
@@ -289,18 +296,6 @@ impl MovementState {
         }
         if flags.stop_crawling {
             self.crawling = false;
-        }
-    }
-
-    pub fn apply_ability_requests(&mut self, flags: &InputFlags) {
-        if !self.may_fly {
-            return;
-        }
-        if flags.start_flying {
-            self.flying = true;
-        }
-        if flags.stop_flying {
-            self.flying = false;
         }
     }
 }
@@ -329,9 +324,13 @@ mod tests {
     }
 
     #[test]
-    fn flight_toggles_wait_for_the_ability_request() {
+    fn flight_toggles_apply_on_their_own_tick() {
         let start = InputFlags {
             start_flying: true,
+            ..InputFlags::default()
+        };
+        let stop = InputFlags {
+            stop_flying: true,
             ..InputFlags::default()
         };
         let mut state = MovementState {
@@ -340,9 +339,9 @@ mod tests {
             ..MovementState::default()
         };
         state.apply_flags(&start);
-        assert!(!state.flying);
-        assert_eq!(state.fall_distance, 0.0);
-        state.apply_ability_requests(&start);
         assert!(state.flying);
+        assert_eq!(state.fall_distance, 0.0);
+        state.apply_flags(&stop);
+        assert!(!state.flying);
     }
 }

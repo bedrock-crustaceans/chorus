@@ -2,7 +2,6 @@ use crate::form::PendingForms;
 use crate::movement::Landing;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
-use crate::player::PendingTeleport;
 use crate::player::PlayerFlags;
 use crate::player::effect::{JUMP_RISE_PER_LEVEL, MoveAllowance};
 use crate::player::movement::MovementAbilities;
@@ -61,12 +60,11 @@ pub enum MoveVerdict {
     Kick,
 }
 
-pub enum MoveReview {
-    AwaitingTeleport,
-    Verdict(MoveVerdict),
-}
-
 impl MovementState {
+    pub fn restart(&mut self) {
+        self.last_tick = None;
+    }
+
     pub fn violations(&self) -> usize {
         self.violations.len()
     }
@@ -88,13 +86,8 @@ impl MovementState {
         }
     }
 
-    pub fn review(&mut self, pending: &mut PendingTeleport, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool, allowance: MoveAllowance) -> MoveReview {
-        if !pending.accepts(to) {
-            self.last_tick = None;
-            return MoveReview::AwaitingTeleport;
-        }
-
-        MoveReview::Verdict(evaluate_move_with(self, limits, from, to, tick, flight, allowance))
+    pub fn review(&mut self, limits: &MovementConfig, from: Vec3, to: Vec3, tick: i64, flight: bool, allowance: MoveAllowance) -> MoveVerdict {
+        evaluate_move_with(self, limits, from, to, tick, flight, allowance)
     }
 }
 
@@ -237,23 +230,6 @@ mod tests {
             walk(&mut state, &mut position, Vec3::ZERO, tick, false);
         }
         assert_eq!(walk(&mut state, &mut position, Vec3::new(30.0, 0.0, 0.0), 1000, false), MoveVerdict::Rejected);
-    }
-
-    #[test]
-    fn a_teleport_in_flight_is_not_counted() {
-        let mut state = MovementState::default();
-        let mut pending = PendingTeleport::to(Vec3::new(500.0, 70.0, 500.0));
-        let from = Vec3::new(500.0, 70.0, 500.0);
-
-        for tick in 0..50 {
-            let review = state.review(&mut pending, &limits(), from, Vec3::new(0.0, 64.0, 0.0), tick, false, MoveAllowance::default());
-            assert!(matches!(review, MoveReview::AwaitingTeleport));
-        }
-        assert_eq!(state.violations(), 0);
-
-        let review = state.review(&mut pending, &limits(), from, Vec3::new(500.2, 70.0, 500.0), 51, false, MoveAllowance::default());
-        assert!(matches!(review, MoveReview::Verdict(MoveVerdict::Accepted)));
-        assert!(!pending.is_pending());
     }
 
     #[test]

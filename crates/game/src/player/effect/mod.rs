@@ -214,6 +214,10 @@ impl EffectKind {
         matches!(self, Self::InstantHealth | Self::InstantDamage)
     }
 
+    pub const fn pauses_movement_corrections(self) -> bool {
+        matches!(self, Self::Speed | Self::Slowness | Self::JumpBoost | Self::Levitation | Self::SlowFalling | Self::Weaving)
+    }
+
     const fn touches_movement(self) -> bool {
         matches!(self, Self::Speed | Self::Slowness)
     }
@@ -1096,6 +1100,15 @@ mod tests {
         assert_eq!(effects.reduce_damage(DamageSource::Fall, 10.0), 0.0);
         effects.set(EffectKind::Resistance, ActiveEffect::new(9, 100));
         assert_eq!(effects.reduce_damage(DamageSource::Fall, 10.0), 0.0);
+    }
+
+    #[test]
+    fn only_the_movement_effects_pause_movement_corrections() {
+        let pausing: Vec<_> = EffectKind::ALL.into_iter().filter(|kind| kind.pauses_movement_corrections()).collect();
+        assert_eq!(
+            pausing,
+            [EffectKind::Speed, EffectKind::Slowness, EffectKind::JumpBoost, EffectKind::Levitation, EffectKind::SlowFalling, EffectKind::Weaving]
+        );
     }
 
     #[test]

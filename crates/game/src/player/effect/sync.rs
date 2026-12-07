@@ -117,7 +117,9 @@ pub fn sync_effects(state: Res<ServerState>, mut targets: Query<Syncing>) {
                 (_, None) => continue,
             };
             session.send(packet);
-            if let Some(movement) = movement.as_mut() {
+            if kind.pauses_movement_corrections()
+                && let Some(movement) = movement.as_mut()
+            {
                 movement.correction.note_external();
             }
         }

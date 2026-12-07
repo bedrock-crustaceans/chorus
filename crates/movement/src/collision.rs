@@ -120,13 +120,21 @@ impl Shapes {
         sweep
     }
 
-    pub fn standing_on(&self, aabb: &Aabb, epsilon: f32) -> Option<IVec3> {
-        let feet = aabb.feet();
+    fn under<'a>(&'a self, aabb: &'a Aabb, epsilon: f32) -> impl Iterator<Item = &'a Shape> {
         self.shapes
             .iter()
+            .filter(move |shape| (shape.aabb.max.y - aabb.min.y).abs() <= epsilon)
+            .filter(|shape| [0, 2].into_iter().all(|axis| shape.aabb.min[axis] < aabb.max[axis] && aabb.min[axis] < shape.aabb.max[axis]))
+    }
+
+    pub fn supports(&self, aabb: &Aabb, epsilon: f32) -> bool {
+        self.under(aabb, epsilon).next().is_some()
+    }
+
+    pub fn standing_on(&self, aabb: &Aabb, epsilon: f32) -> Option<IVec3> {
+        let feet = aabb.feet();
+        self.under(aabb, epsilon)
             .filter_map(|shape| shape.block.map(|block| (block, shape)))
-            .filter(|(_, shape)| (shape.aabb.max.y - aabb.min.y).abs() <= epsilon)
-            .filter(|(_, shape)| [0, 2].into_iter().all(|axis| shape.aabb.min[axis] < aabb.max[axis] && aabb.min[axis] < shape.aabb.max[axis]))
             .min_by(|a, b| {
                 let distance = |block: IVec3| (block.as_vec3() + Vec3::splat(0.5) - feet).with_y(0.0).length_squared();
                 distance(a.0).total_cmp(&distance(b.0))
@@ -214,6 +222,7 @@ pub struct MoveRequest {
     pub bounds: Bounds,
     pub delta: Vec3,
     pub on_ground: bool,
+    pub flying: bool,
     pub sneak_edge: bool,
     pub step_height: f32,
     pub depenetration: Vec3,
@@ -300,7 +309,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
     let (mut aabb, mut moved, penetration) = (sweep.aabb, sweep.moved, sweep.penetration);
     let mut stepped = false;
     let clipped_horizontally = requested.x != moved.x || requested.z != moved.z;
-    if step > 0.0 && clipped_horizontally && (request.on_ground || (requested.y != moved.y && requested.y < 0.0)) {
+    if step > 0.0 && clipped_horizontally && (request.flying || request.on_ground || (requested.y != moved.y && requested.y < 0.0)) {
         let ceiling_free = Shapes {
             shapes: shapes.shapes.iter().copied().filter(|shape| shape.aabb.min.y < before.max.y).collect(),
             unloaded: shapes.unloaded,
@@ -458,6 +467,7 @@ mod tests {
                 bounds: PLAYER,
                 delta: Vec3::ZERO,
                 on_ground: false,
+                flying: false,
                 sneak_edge: false,
                 step_height: parameters.body.step_height,
                 depenetration: Vec3::ZERO,
@@ -504,6 +514,10 @@ mod tests {
     }
 
     fn run(world: &TestWorld, position: Vec3, delta: Vec3, on_ground: bool, sneak_edge: bool) -> Collision {
+        run_with_flying(world, position, delta, on_ground, false, sneak_edge)
+    }
+
+    fn run_with_flying(world: &TestWorld, position: Vec3, delta: Vec3, on_ground: bool, flying: bool, sneak_edge: bool) -> Collision {
         let parameters = vanilla::parameters();
         collide(
             world,
@@ -513,6 +527,7 @@ mod tests {
                 bounds: PLAYER,
                 delta,
                 on_ground,
+                flying,
                 sneak_edge,
                 step_height: parameters.body.step_height,
                 depenetration: Vec3::ZERO,
@@ -557,6 +572,17 @@ mod tests {
         assert!(result.stepped);
         assert_eq!(result.position.y, 0.5);
         assert!(result.position.x > 0.9);
+    }
+
+    #[test]
+    fn a_flying_body_steps_onto_a_slab_in_the_air() {
+        let mut world = TestWorld::default();
+        world.slab(IVec3::new(1, 0, 0));
+        let walking = run(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), false, false);
+        assert!(!walking.stepped);
+        let flying = run_with_flying(&world, Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.5, 0.0, 0.0), false, true, false);
+        assert!(flying.stepped);
+        assert_eq!(flying.position.y, 0.5);
     }
 
     #[test]

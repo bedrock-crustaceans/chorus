@@ -149,6 +149,9 @@ impl ActorItem<'_, '_> {
         self.transform.position = eye;
         if let Some(pending) = self.pending.as_deref_mut() {
             pending.announce(eye, self.transform.rotation);
+            if let Some(movement) = self.movement.as_deref_mut() {
+                movement.halt_at(eye);
+            }
         }
     }
 }

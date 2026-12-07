@@ -144,6 +144,7 @@ pub struct ClientWorldState {
     network_dimension: i32,
     loading_screens: i32,
     open_loading_screen: Option<(i32, i64)>,
+    finished: bool,
 }
 
 impl ClientWorldState {
@@ -153,6 +154,22 @@ impl ClientWorldState {
 
     pub fn is_loading(&self, tick: i64) -> bool {
         self.open_loading_screen.is_some_and(|(_, opened)| tick - opened < LOADING_SCREEN_TIMEOUT_TICKS)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn loading_since(tick: i64) -> Self {
+        Self {
+            open_loading_screen: Some((1, tick)),
+            ..Self::default()
+        }
+    }
+
+    pub fn take_finished(&mut self, tick: i64) -> bool {
+        if self.open_loading_screen.is_some() && !self.is_loading(tick) {
+            self.open_loading_screen = None;
+            self.finished = true;
+        }
+        std::mem::take(&mut self.finished)
     }
 }
 
@@ -164,6 +181,7 @@ pub fn handle_loading_screens(mut reader: MessageReader<PacketReceived<ServerBou
         let Ok(mut state) = states.get_mut(message.entity) else { continue };
         if state.open_loading_screen.is_some_and(|(id, _)| message.packet.loading_screen_id.is_none_or(|ended| ended >= id)) {
             state.open_loading_screen = None;
+            state.finished = true;
         }
     }
 }

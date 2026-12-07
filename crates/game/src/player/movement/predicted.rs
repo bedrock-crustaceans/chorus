@@ -23,11 +23,7 @@ pub struct PredictedMovement;
 impl MovementStrategy for PredictedMovement {
     fn ingest(&self, subject: &mut MovementSubjectItem<'_, '_>, input: MovementInput) {
         if !subject.dead {
-            if subject.pending.accepts(input.eye_position) {
-                apply_input_flags(&mut subject.flags, &input.flags);
-            } else if subject.pending.take_resend() {
-                subject.pending.resync(&subject.transform);
-            }
+            apply_input_flags(&mut subject.flags, &input.flags);
         }
         subject.movement.queue.push(input);
         subject.movement.initialized = true;
@@ -46,6 +42,12 @@ impl MovementStrategy for PredictedMovement {
         let locomotion = &mut *subject.locomotion;
 
         if !movement.initialized {
+            return;
+        }
+
+        if subject.pending.is_pending() || subject.world_state.is_some_and(|state| state.is_loading(environment.tick)) {
+            movement.queue.clear();
+            movement.state.velocity = Vec3::ZERO;
             return;
         }
 
@@ -68,21 +70,6 @@ impl MovementStrategy for PredictedMovement {
         subject.effects.apply_to_movement(&mut movement.state.effects);
         if flight.held {
             movement.state.flying = true;
-        }
-
-        if subject.pending.take_teleported() {
-            movement.state.acceptance.pause();
-            movement.state.position = movement.state.feet_from_eye(transform.position);
-            movement.state.velocity = Vec3::ZERO;
-            movement.state.on_ground = false;
-        }
-        if let Some(destination) = subject.pending.destination() {
-            movement.state.position = movement.state.feet_from_eye(destination);
-            movement.state.velocity = Vec3::ZERO;
-            movement.state.on_ground = false;
-            movement.queue.clear();
-            transform.position = destination;
-            return;
         }
 
         let world = LevelCollision {
@@ -182,6 +169,7 @@ impl MovementStrategy for PredictedMovement {
                         entity,
                         eye_position: movement.state.eye_position(),
                         velocity: output.velocity,
+                        rotation: output.rotation,
                         on_ground: output.on_ground,
                         tick: input.tick,
                     });
@@ -234,6 +222,7 @@ fn hold_frozen(entity: Entity, movement: &mut AuthoritativeMovement, transform: 
                 entity,
                 eye_position: movement.state.eye_position(),
                 velocity: Vec3::ZERO,
+                rotation: input.rotation,
                 on_ground: movement.state.on_ground,
                 tick: input.tick,
             });

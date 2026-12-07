@@ -113,6 +113,7 @@ pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Movement
             stop_swimming: has(PlayerAuthInputData::StopSwimming),
             start_crawling: has(PlayerAuthInputData::StartCrawling),
             stop_crawling: has(PlayerAuthInputData::StopCrawling),
+            handled_teleport: has(PlayerAuthInputData::HandleTeleport),
         },
     }
 }
@@ -123,7 +124,7 @@ pub fn correction_packet(message: &MovementCorrection) -> BedrockProtocol {
             prediction_type: PredictionType::Player,
             position: (message.eye_position.x, message.eye_position.y, message.eye_position.z),
             velocity: (message.velocity.x, message.velocity.y, message.velocity.z),
-            rotation: (0.0, 0.0),
+            rotation: (message.rotation.x, message.rotation.y),
             vehicle_angular_velocity: None,
             on_ground: message.on_ground,
             tick: message.tick,
@@ -407,5 +408,21 @@ mod tests {
         let names: Vec<&str> = movement.attribute_modifiers.iter().map(|modifier| modifier.name.as_str()).collect();
         assert_eq!(names, [SPRINT_MODIFIER_NAME, SPEED_MODIFIER_NAME, SLOWNESS_MODIFIER_NAME]);
         assert!((movement.current_value - 0.1 * 1.3 * 1.4 * 0.85).abs() < 1e-6, "{}", movement.current_value);
+    }
+
+    #[test]
+    fn a_correction_carries_the_server_rotation() {
+        let message = MovementCorrection {
+            entity: Entity::PLACEHOLDER,
+            eye_position: Vec3::new(1.0, 2.0, 3.0),
+            velocity: Vec3::ZERO,
+            rotation: glam::Vec2::new(12.5, -90.0),
+            on_ground: true,
+            tick: 7,
+        };
+        let BedrockProtocol::CorrectPlayerMovePredictionPacket(packet) = correction_packet(&message) else {
+            panic!("a correction packet");
+        };
+        assert_eq!(packet.rotation, (12.5, -90.0));
     }
 }

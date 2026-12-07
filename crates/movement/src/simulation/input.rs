@@ -107,7 +107,7 @@ pub(super) fn jump(parameters: &MovementParameters, state: &mut MovementState, f
     if state.jump_delay > 0 {
         state.jump_delay -= 1;
     }
-    if flags.jump_held {
+    if flags.jump_held && !state.flying {
         mob_jump(parameters, state, flags, sensing, world);
     } else {
         state.jump_delay = 0;

@@ -135,7 +135,12 @@ pub fn accept(request: &AcceptanceRequest, shapes: &Shapes, aabb: Aabb, requeste
     }
 
     let mut requested = requested;
-    let grows = [!request.report.horizontal_collision, !request.report.vertical_collision, !request.report.horizontal_collision];
+    let unsupported_landing = request.report.vertical_collision && requested.y < 0.0 && accepted.y > 0.0 && !shapes.supports(&aabb, epsilon);
+    let grows = [
+        !request.report.horizontal_collision,
+        !request.report.vertical_collision || unsupported_landing,
+        !request.report.horizontal_collision,
+    ];
     for axis in 0..3 {
         if grows[axis] {
             requested[axis] += accepted[axis];
@@ -221,5 +226,41 @@ mod tests {
             1e-7,
         );
         assert_eq!(idle.budget, 0.5);
+    }
+
+    fn landing(shapes: &Shapes, client_y: f32, moved_y: f32) -> Accepted {
+        let parameters = vanilla::parameters().acceptance;
+        let aabb = (crate::collision::Bounds { half_width: 0.3, height: 1.8 }).at_feet(Vec3::new(0.5, 1.0, 0.5));
+        let request = AcceptanceRequest {
+            parameters,
+            report: ClientMove {
+                position: Vec3::new(0.5, client_y, 0.5),
+                vertical_collision: true,
+                ..ClientMove::default()
+            },
+            budget: 0.5,
+        };
+        accept(&request, shapes, aabb, Vec3::new(0.0, -0.2, 0.0), Vec3::new(0.0, moved_y, 0.0), 1e-7)
+    }
+
+    #[test]
+    fn a_reported_landing_without_server_support_keeps_falling() {
+        let accepted = landing(&Shapes::default(), 1.2, -0.2);
+        assert!((accepted.aabb.feet().y - 1.2).abs() < 1e-6);
+        assert_eq!(accepted.requested.y, accepted.moved.y);
+    }
+
+    #[test]
+    fn a_reported_landing_on_a_server_block_stays_a_collision() {
+        let block = crate::collision::Shape {
+            aabb: Aabb::new(Vec3::ZERO, Vec3::ONE),
+            block: Some(glam::IVec3::ZERO),
+        };
+        let shapes = Shapes {
+            shapes: vec![block],
+            unloaded: false,
+        };
+        let accepted = landing(&shapes, 1.06, 0.0);
+        assert!(accepted.requested.y < accepted.moved.y);
     }
 }

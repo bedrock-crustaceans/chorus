@@ -2,25 +2,30 @@ use glam::Vec3;
 
 const DIVERGENCE_EPSILON_SQ: f32 = 1.0e-7;
 const EXTERNAL_CORRECTION_TICKS: u64 = 21;
+const PERSUASION_DIVISOR: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CorrectionPolicy {
     pub threshold_sq: f32,
-    pub persuasion: f32,
     pub min_delay: u64,
     pub max_divergence: u8,
     pub strict: bool,
 }
 
 impl CorrectionPolicy {
+    pub fn persuasion(&self) -> f32 {
+        self.threshold_sq / PERSUASION_DIVISOR
+    }
+
     pub fn acceptance_sq(&self) -> f32 {
-        self.persuasion * self.persuasion
+        let persuasion = self.persuasion();
+        persuasion * persuasion
     }
 
     pub fn judge(&self, history: &mut CorrectionHistory, tick: u64, server: Vec3, client: Vec3) -> Verdict {
         history.tick = tick;
         if history.last_correction.is_some_and(|last| tick.saturating_sub(last) <= self.min_delay) {
-            return Verdict::Hold;
+            return history.hold();
         }
         let difference = client - server;
         let distance_sq = difference.length_squared();
@@ -28,18 +33,19 @@ impl CorrectionPolicy {
             return history.send(tick);
         }
         if history.last_external.is_some_and(|last| tick.saturating_sub(last) < EXTERNAL_CORRECTION_TICKS) {
-            return Verdict::Hold;
+            return history.hold();
         }
         if distance_sq >= self.acceptance_sq() {
             if self.strict {
                 return history.send(tick);
             }
-            if self.persuasion > 0.0 && distance_sq > DIVERGENCE_EPSILON_SQ {
+            let persuasion = self.persuasion();
+            if persuasion > 0.0 && distance_sq > DIVERGENCE_EPSILON_SQ {
                 let distance = distance_sq.sqrt();
                 history.divergence = history.divergence.saturating_add(1);
-                return Verdict::Nudge(server + difference * (self.persuasion.min(distance) / distance));
+                return Verdict::Nudge(server + difference * (persuasion.min(distance) / distance));
             }
-            return Verdict::Hold;
+            return history.hold();
         }
         history.divergence = 0;
         Verdict::Accept(client)
@@ -61,6 +67,11 @@ impl CorrectionHistory {
 
     pub fn ticks_until_allowed(&self, tick: u64, policy: &CorrectionPolicy) -> u64 {
         self.last_correction.map_or(0, |last| (last + policy.min_delay + 1).saturating_sub(tick))
+    }
+
+    fn hold(&mut self) -> Verdict {
+        self.divergence = 0;
+        Verdict::Hold
     }
 
     fn send(&mut self, tick: u64) -> Verdict {
@@ -93,7 +104,6 @@ mod tests {
 
     const POLICY: CorrectionPolicy = CorrectionPolicy {
         threshold_sq: 0.5,
-        persuasion: 0.005,
         min_delay: 5,
         max_divergence: 10,
         strict: false,
@@ -155,6 +165,30 @@ mod tests {
         assert_eq!(judge(&mut history, 120, Vec3::new(0.1, 0.0, 0.0)), Verdict::Hold);
         assert_eq!(judge(&mut history, 120, Vec3::X), Verdict::Send);
         assert!(matches!(judge(&mut history, 127, Vec3::new(0.1, 0.0, 0.0)), Verdict::Nudge(_)));
+    }
+
+    #[test]
+    fn every_hold_restarts_the_divergence_count() {
+        let mut history = CorrectionHistory::default();
+        for tick in 1..=9 {
+            assert!(matches!(judge(&mut history, tick, Vec3::new(0.1, 0.0, 0.0)), Verdict::Nudge(_)));
+        }
+        assert_eq!(history.divergence, 9);
+        history.last_correction = Some(9);
+        assert_eq!(judge(&mut history, 10, Vec3::new(0.1, 0.0, 0.0)), Verdict::Hold);
+        assert_eq!(history.divergence, 0);
+
+        history.divergence = 9;
+        history.last_correction = None;
+        history.last_external = Some(10);
+        assert_eq!(judge(&mut history, 11, Vec3::new(0.1, 0.0, 0.0)), Verdict::Hold);
+        assert_eq!(history.divergence, 0);
+
+        let unpersuaded = CorrectionPolicy { threshold_sq: 0.0, ..POLICY };
+        history.last_external = None;
+        history.divergence = 9;
+        assert_eq!(unpersuaded.judge(&mut history, 40, Vec3::ZERO, Vec3::ZERO), Verdict::Hold);
+        assert_eq!(history.divergence, 0);
     }
 
     #[test]
