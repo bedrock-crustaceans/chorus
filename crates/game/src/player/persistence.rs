@@ -513,7 +513,14 @@ mod tests {
         inventory.main_mut().set(2, stone_stack.clone());
         inventory.main_mut().set(20, apple_stack.clone());
         inventory.offhand_mut().set(0, apple_stack.clone());
-        inventory.armor_mut().set(1, apple_stack.clone());
+        let chestplate = ItemStack {
+            id: world.resource::<ItemRegistry>().get("minecraft:leather_chestplate").unwrap(),
+            count: 1,
+            data: Some(Box::new(ItemData::default().dyed(0xB02E26))),
+            ..ItemStack::default()
+        };
+        inventory.armor_mut().set(1, chestplate.clone());
+        inventory.armor_mut().set(2, apple_stack.clone());
         inventory.set_held_slot(2);
         let transform = Transform {
             position: Vec3::new(10.5, 80.62, -4.5),
@@ -561,7 +568,9 @@ mod tests {
         assert_eq!(joined.inventory.main().get(2), Some(&stone_stack));
         assert_eq!(joined.inventory.main().get(20), Some(&apple_stack));
         assert_eq!(joined.inventory.offhand().get(0), Some(&apple_stack));
-        assert_eq!(joined.inventory.armor().get(1), Some(&apple_stack));
+        assert_eq!(joined.inventory.armor().get(1), Some(&chestplate));
+        assert_eq!(joined.inventory.armor().get(1).and_then(ItemStack::color), Some(0xB02E26));
+        assert_eq!(joined.inventory.armor().get(2), Some(&apple_stack));
         assert!(joined.inventory.main().get(0).unwrap().is_empty());
         assert_eq!(joined.health.current(), 7.5);
         assert_eq!(joined.spawn, Some(spawn));

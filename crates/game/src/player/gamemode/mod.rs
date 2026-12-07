@@ -23,6 +23,26 @@ impl Default for FlySpeed {
     }
 }
 
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MayFly {
+    pub held: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flight {
+    pub allowed: bool,
+    pub held: bool,
+}
+
+impl Flight {
+    pub fn of(gamemode: &Gamemode, may_fly: Option<&MayFly>) -> Self {
+        Self {
+            allowed: gamemode.allows_flying() || may_fly.is_some(),
+            held: !gamemode.has_collision() || may_fly.is_some_and(|may_fly| may_fly.held),
+        }
+    }
+}
+
 impl Gamemode {
     pub fn from_alias(alias: &str) -> Option<Self> {
         match alias.to_lowercase().as_str() {

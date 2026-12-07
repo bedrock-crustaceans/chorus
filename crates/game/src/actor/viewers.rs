@@ -9,11 +9,14 @@ use crate::server::ServerState;
 use crate::world::chunks::DimensionSwitched;
 use crate::world::chunks::net::ClientWorldState;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, With, Without};
 use std::collections::HashSet;
 
 #[derive(Component, Default, Debug)]
 pub struct Viewers(pub HashSet<Entity>);
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Hidden;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct NetworkOffset(pub f32);
@@ -75,7 +78,7 @@ pub fn forget_actors_after_dimension_switch(mut switched: MessageReader<Dimensio
 }
 
 pub fn update_viewers(
-    mut actors: Query<(Entity, &Transform, &DimensionId, &ActorId, &mut Viewers), Without<Despawn>>,
+    mut actors: Query<(Entity, &Transform, &DimensionId, &ActorId, &mut Viewers, Has<Hidden>), Without<Despawn>>,
     sessions: Query<&Session>,
     server: Res<ServerState>,
     loading: Query<&ClientWorldState>,
@@ -99,7 +102,7 @@ pub fn update_viewers(
         })
         .collect();
 
-    for (actor_entity, transform, dimension, actor, mut viewers) in &mut actors {
+    for (actor_entity, transform, dimension, actor, mut viewers, concealed) in &mut actors {
         let chunk = ((transform.position.x.floor() as i32) >> 4, (transform.position.z.floor() as i32) >> 4);
         let visible = views.get(actor_entity).map_or(true, |(.., gamemode)| gamemode.visible());
         wanted.clear();
@@ -108,6 +111,7 @@ pub fn update_viewers(
                 .iter()
                 .filter(|watcher| {
                     watcher.entity != actor_entity
+                        && !concealed
                         && (visible || watcher.sees_hidden)
                         && watcher.dimension == *dimension
                         && (chunk.0 - watcher.center.0).pow(2) + (chunk.1 - watcher.center.1).pow(2) <= watcher.radius * watcher.radius
@@ -149,7 +153,9 @@ pub fn despawn_actors(despawning: Query<(Entity, &ActorId, Option<&Viewers>), Wi
 mod tests {
     use super::*;
     use bevy_app::App;
+    use bevy_ecs::message::Messages;
     use bevy_ecs::system::RunSystemOnce;
+    use glam::Vec3;
 
     #[test]
     fn a_player_who_switches_dimension_sees_every_actor_again() {
@@ -161,5 +167,112 @@ mod tests {
         app.world_mut().write_message(DimensionSwitched { entity: player, network_id: 0 });
         app.world_mut().run_system_once(forget_actors_after_dimension_switch).unwrap();
         assert_eq!(app.world().get::<Viewers>(actor).unwrap().0, HashSet::from([other]));
+    }
+
+    fn viewing_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(ServerState::new())
+            .add_message::<ActorShown>()
+            .add_message::<ActorHidden>()
+            .add_message::<crate::network::session::state::SessionStateChanged>();
+        app
+    }
+
+    fn spawn_player(app: &mut App, unique_id: i64, gamemode: Gamemode) -> Entity {
+        let session = Session::new(
+            Entity::PLACEHOLDER,
+            crate::network::transport::SessionId {
+                transport: "test",
+                key: std::sync::Arc::from(unique_id.to_string()),
+                encryption: false,
+            },
+            crate::network::session::login::LoginConfig {
+                options: bedrock::network::login::LoginOptions::default(),
+                settings: bedrock::network::login::NetworkSettings::default(),
+                encryption: false,
+            },
+            &crate::core::config::NetworkLimitsConfig::default(),
+        );
+        let entity = app
+            .world_mut()
+            .spawn((
+                session,
+                ActorId {
+                    unique_id,
+                    runtime_id: unique_id as u64,
+                },
+                Transform::at(Vec3::new(0.0, 64.0, 0.0)),
+                DimensionId(0),
+                ChunkView {
+                    center: Some((0, 0)),
+                    radius: 4,
+                    ..ChunkView::default()
+                },
+                gamemode,
+                Viewers::default(),
+            ))
+            .id();
+        app.world_mut()
+            .run_system_once(
+                move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChanged>| {
+                    sessions.get_mut(entity).unwrap().set_state(SessionState::Play, &mut writer);
+                },
+            )
+            .unwrap();
+        entity
+    }
+
+    fn update(app: &mut App) -> (Vec<(Entity, Entity)>, Vec<(Entity, i64)>) {
+        app.world_mut().run_system_once(update_viewers).unwrap();
+        let shown = app.world_mut().resource_mut::<Messages<ActorShown>>().drain().map(|shown| (shown.actor, shown.viewer)).collect();
+        let hidden = app
+            .world_mut()
+            .resource_mut::<Messages<ActorHidden>>()
+            .drain()
+            .map(|hidden| (hidden.viewer, hidden.unique_id))
+            .collect();
+        (shown, hidden)
+    }
+
+    #[test]
+    fn a_hidden_player_is_never_shown_but_still_sees_others() {
+        let mut app = viewing_app();
+        let hidden = spawn_player(&mut app, 1, Gamemode::Survival);
+        app.world_mut().entity_mut(hidden).insert(Hidden);
+        let watcher = spawn_player(&mut app, 2, Gamemode::Survival);
+        let spectator = spawn_player(&mut app, 3, Gamemode::Spectator);
+        let (shown, _) = update(&mut app);
+        assert!(shown.iter().all(|(actor, _)| *actor != hidden));
+        assert!(shown.contains(&(watcher, hidden)));
+        assert!(app.world().get::<Viewers>(hidden).unwrap().0.is_empty());
+        assert!(!app.world().get::<Viewers>(spectator).unwrap().0.contains(&hidden));
+    }
+
+    #[test]
+    fn hiding_a_player_removes_it_from_every_viewer() {
+        let mut app = viewing_app();
+        let player = spawn_player(&mut app, 1, Gamemode::Survival);
+        let watcher = spawn_player(&mut app, 2, Gamemode::Survival);
+        update(&mut app);
+        assert!(app.world().get::<Viewers>(player).unwrap().0.contains(&watcher));
+        app.world_mut().entity_mut(player).insert(Hidden);
+        let (shown, hidden) = update(&mut app);
+        assert!(shown.is_empty());
+        assert_eq!(hidden, vec![(watcher, 1)]);
+        assert!(app.world().get::<Viewers>(player).unwrap().0.is_empty());
+        assert_eq!(app.world().get::<Gamemode>(player), Some(&Gamemode::Survival));
+    }
+
+    #[test]
+    fn revealing_a_player_spawns_it_again() {
+        let mut app = viewing_app();
+        let player = spawn_player(&mut app, 1, Gamemode::Survival);
+        app.world_mut().entity_mut(player).insert(Hidden);
+        let watcher = spawn_player(&mut app, 2, Gamemode::Survival);
+        update(&mut app);
+        app.world_mut().entity_mut(player).remove::<Hidden>();
+        let (shown, hidden) = update(&mut app);
+        assert_eq!(shown, vec![(player, watcher)]);
+        assert!(hidden.is_empty());
     }
 }

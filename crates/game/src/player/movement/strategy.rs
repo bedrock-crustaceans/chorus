@@ -1,5 +1,5 @@
-use super::AuthoritativeMovement;
 use super::message::{ClientResyncRequest, MovementCorrection, MovementKickRequest};
+use super::{AuthoritativeMovement, Frozen};
 use crate::actor::physics::MovingShapes;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
@@ -7,7 +7,7 @@ use crate::level::Level;
 use crate::movement::{InputFlags, MovementInput, MovementSimulator};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::effect::Effects;
-use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::gamemode::{FlySpeed, Gamemode, MayFly};
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::movement::limits::MovementLimitsConfig as LimitConfig;
@@ -36,6 +36,7 @@ pub struct MovementSubject {
     pub dimension: &'static DimensionId,
     pub gamemode: &'static Gamemode,
     pub fly_speed: &'static FlySpeed,
+    pub may_fly: Option<&'static MayFly>,
     pub pending: &'static mut PendingTeleport,
     pub locomotion: &'static mut Locomotion,
     pub review: &'static mut ReviewState,
@@ -43,6 +44,7 @@ pub struct MovementSubject {
     pub effects: &'static Effects,
     pub identity: &'static PlayerIdentity,
     pub dead: Has<Dead>,
+    pub frozen: Has<Frozen>,
 }
 
 #[derive(SystemParam)]

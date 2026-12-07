@@ -60,7 +60,11 @@ impl Plugin for PlayerPlugin {
             .add_systems(Receive, skin::handle_skin_changes.in_set(ReceiveStage::Connect))
             .add_systems(
                 Players,
-                (gamemode::sync::sync_gamemode, gamemode::sync::sync_fly_speed, input_lock::sync::sync_input_locks)
+                (
+                    (gamemode::sync::sync_gamemode, gamemode::sync::sync_may_fly).chain(),
+                    gamemode::sync::sync_fly_speed,
+                    input_lock::sync::sync_input_locks,
+                )
                     .after(CommandStage::Done)
                     .in_set(PlayerStage::Act),
             )
@@ -72,6 +76,9 @@ impl Plugin for PlayerPlugin {
 #[derive(Component, Default)]
 #[require(DimensionId, ChunkView, Gamemode, FlySpeed, PendingTeleport, InputLocks, PlayerFlags, MovementAbilities)]
 pub struct Player;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct NoPickup;
 
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayerFlags {

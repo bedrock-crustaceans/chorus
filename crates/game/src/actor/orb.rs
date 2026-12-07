@@ -16,12 +16,12 @@ use crate::level::DimensionId;
 use crate::level::world_state::WorldState;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
-use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::experience::{Experience, split_orb_values};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealt, Dead, DeathTime, PlayerDied, body_expired};
 use crate::player::tool::mining;
+use crate::player::{NoPickup, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -202,7 +202,7 @@ pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), (Without<Despawn>
 type Attracting = (ActorView, &'static ChunkView, &'static Gamemode);
 type Drifting = (&'static mut Transform, &'static DimensionId);
 type Attractable = (With<ExperienceOrb>, Without<Despawn>, With<Ticking>);
-type Attractor = (With<Player>, Without<Dead>, Without<ExperienceOrb>);
+type Attractor = (With<Player>, Without<Dead>, Without<ExperienceOrb>, Without<NoPickup>);
 
 pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attracting, Attractor>) {
     for (mut transform, dimension) in &mut orbs {
@@ -266,7 +266,7 @@ type Collectable<'a> = (Entity, &'a ExperienceOrb, &'a ActorId, &'a Transform, &
 type Collecting = (Entity, &'static mut Experience, &'static ActorId, ActorView, &'static ChunkView, &'static Gamemode);
 
 pub fn handle_orb_pickup(
-    mut players: Query<Collecting, (With<Player>, Without<Dead>)>,
+    mut players: Query<Collecting, (With<Player>, Without<Dead>, Without<NoPickup>)>,
     orbs: Query<Collectable, Without<Despawn>>,
     sessions: Query<&Session>,
     mut taken: MessageWriter<ItemTaken>,

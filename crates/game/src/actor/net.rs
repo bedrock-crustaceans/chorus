@@ -3,7 +3,7 @@ use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry};
 use crate::actor::orb::{ExperienceCollected, ExperienceOrb, ExperienceOrbChanged};
 use crate::actor::properties::ActorProperties;
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::viewers::{ActorBurningChanged, ActorHidden, ActorRemoved, ActorShown, ActorSwung, Audience, NetworkOffset, Viewers};
+use crate::actor::viewers::{ActorBurningChanged, ActorHidden, ActorRemoved, ActorShown, ActorSwung, Audience, Hidden, NetworkOffset, Viewers};
 use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -59,7 +59,7 @@ use bedrock::protocol::v2225::packets::AnimatePacket;
 use bedrock::protocol::v2225::packets::PlayerListEntry;
 use bedrock::protocol::v2225::packets::PlayerListPacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Changed, Entity, EntityRef, Has, Query, Res, With, Without};
+use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
 use glam::Vec3;
 
 type ActorEventPacket = <BedrockProtocol as ProtoVersionPackets>::ActorEventPacket;
@@ -159,26 +159,40 @@ fn list_packet(entries: Vec<PlayerListEntry<BedrockProtocol>>) -> BedrockProtoco
     BedrockProtocol::PlayerListPacket(PlayerListPacket { entries }.into())
 }
 
-pub fn send_player_lists_on_join(mut joins: MessageReader<PlayerConnectionChanged>, players: Query<(Entity, &PlayerIdentity, &ActorId, &PlayerAppearance)>, mut sessions: Query<&mut Session>) {
+pub fn send_player_lists_on_join(
+    mut joins: MessageReader<PlayerConnectionChanged>,
+    players: Query<(Entity, &PlayerIdentity, &ActorId, &PlayerAppearance, Has<Hidden>)>,
+    mut sessions: Query<&mut Session>,
+) {
     for message in joins.read() {
         let PlayerConnectionChanged::Joined { entity, .. } = message else { continue };
-        let Ok((_, identity, actor, appearance)) = players.get(*entity) else { continue };
-        let joined = list_packet(vec![list_entry(identity, actor, appearance)]);
-        for (other, ..) in &players {
-            if other != *entity
-                && let Ok(mut session) = sessions.get_mut(other)
-                && session.get_state() == SessionState::Play
-            {
-                session.send(joined.clone());
-            }
+        let Ok((_, identity, actor, appearance, hidden)) = players.get(*entity) else { continue };
+        if !hidden {
+            send_to_playing(
+                players.iter().map(|(other, ..)| other),
+                *entity,
+                &mut sessions,
+                &list_packet(vec![list_entry(identity, actor, appearance)]),
+            );
         }
         let others = players
             .iter()
-            .filter(|(other, ..)| *other != *entity)
-            .map(|(_, identity, actor, appearance)| list_entry(identity, actor, appearance))
+            .filter(|(other, .., hidden)| *other != *entity && !hidden)
+            .map(|(_, identity, actor, appearance, _)| list_entry(identity, actor, appearance))
             .collect();
         if let Ok(mut session) = sessions.get_mut(*entity) {
             session.send(list_packet(others));
+        }
+    }
+}
+
+fn send_to_playing(recipients: impl Iterator<Item = Entity>, except: Entity, sessions: &mut Query<&mut Session>, packet: &BedrockProtocol) {
+    for other in recipients {
+        if other != except
+            && let Ok(mut session) = sessions.get_mut(other)
+            && session.get_state() == SessionState::Play
+        {
+            session.send(packet.clone());
         }
     }
 }
@@ -386,25 +400,36 @@ pub fn broadcast_gamemode_changes(changed: Query<(&ActorId, &Gamemode, &Viewers)
 
 pub fn send_player_lists_on_quit(
     mut quits: MessageReader<PlayerConnectionChanged>,
-    leaving: Query<(&ActorId, &PlayerAppearance, Option<&Viewers>)>,
+    leaving: Query<(&ActorId, &PlayerAppearance, Option<&Viewers>, Has<Hidden>)>,
     players: Query<Entity, With<PlayerIdentity>>,
     mut sessions: Query<&mut Session>,
 ) {
     for message in quits.read() {
         let PlayerConnectionChanged::Quit { entity, .. } = message else { continue };
-        let Ok((actor, appearance, viewers)) = leaving.get(*entity) else { continue };
+        let Ok((actor, appearance, viewers, hidden)) = leaving.get(*entity) else { continue };
         if let Some(viewers) = viewers {
             send_to_viewers(viewers, &mut sessions, &remove_packet(actor.unique_id));
         }
-        let unlisted = list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]);
-        for player in &players {
-            if player != *entity
-                && let Ok(mut session) = sessions.get_mut(player)
-                && session.get_state() == SessionState::Play
-            {
-                session.send(unlisted.clone());
-            }
+        if hidden {
+            continue;
         }
+        send_to_playing(players.iter(), *entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]));
+    }
+}
+
+pub fn send_hidden_player_lists(
+    hidden: Query<(Entity, &PlayerAppearance), Added<Hidden>>,
+    mut shown: RemovedComponents<Hidden>,
+    listed: Query<(&PlayerIdentity, &ActorId, &PlayerAppearance), Without<Hidden>>,
+    players: Query<Entity, With<PlayerIdentity>>,
+    mut sessions: Query<&mut Session>,
+) {
+    for (entity, appearance) in &hidden {
+        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]));
+    }
+    for entity in shown.read() {
+        let Ok((identity, actor, appearance)) = listed.get(entity) else { continue };
+        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![list_entry(identity, actor, appearance)]));
     }
 }
 
@@ -833,5 +858,96 @@ mod tests {
             let queued = world.get::<Session>(viewer).unwrap().queued();
             assert!(matches!(queued, [BedrockProtocol::ActorEventPacket(packet)] if matches!(packet.event_id, ActorEvent::Feed) && packet.data == 258 << 16));
         }
+    }
+
+    fn listed_player(world: &mut bevy_ecs::world::World, name: &str, unique_id: i64) -> Entity {
+        use bevy_ecs::system::RunSystemOnce;
+        let entity = world
+            .spawn((
+                session(name),
+                PlayerIdentity::new(name.into(), String::new(), None),
+                ActorId {
+                    unique_id,
+                    runtime_id: unique_id as u64,
+                },
+                PlayerAppearance {
+                    uuid: uuid::Uuid::from_u128(unique_id as u128),
+                    skin: crate::player::skin::default_skin(),
+                    play_fab_id: String::new(),
+                    device_id: String::new(),
+                },
+            ))
+            .id();
+        world
+            .run_system_once(
+                move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChanged>| {
+                    sessions.get_mut(entity).unwrap().set_state(SessionState::Play, &mut writer);
+                },
+            )
+            .unwrap();
+        entity
+    }
+
+    fn list_changes(world: &bevy_ecs::world::World, entity: Entity) -> Vec<(bool, u128)> {
+        world
+            .get::<Session>(entity)
+            .unwrap()
+            .queued()
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::PlayerListPacket(packet) => Some(packet),
+                _ => None,
+            })
+            .flat_map(|packet| packet.entries.clone())
+            .map(|entry| match entry {
+                PlayerListEntry::Add(entry) => (true, entry.uuid.as_u128()),
+                PlayerListEntry::Remove { uuid } => (false, uuid.as_u128()),
+            })
+            .collect()
+    }
+
+    fn list_world() -> bevy_ecs::world::World {
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<PlayerConnectionChanged>>();
+        world
+    }
+
+    #[test]
+    fn hidden_players_stay_off_the_player_list_of_joiners_and_others() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = list_world();
+        let hidden = listed_player(&mut world, "hidden", 1);
+        world.entity_mut(hidden).insert(Hidden);
+        let other = listed_player(&mut world, "other", 2);
+        let joiner = listed_player(&mut world, "joiner", 3);
+        world.write_message(PlayerConnectionChanged::Joined {
+            entity: joiner,
+            name: "joiner".into(),
+        });
+        world.write_message(PlayerConnectionChanged::Joined {
+            entity: hidden,
+            name: "hidden".into(),
+        });
+        world.run_system_once(send_player_lists_on_join).unwrap();
+        assert_eq!(list_changes(&world, joiner), vec![(true, 2)]);
+        assert_eq!(list_changes(&world, other), vec![(true, 3)]);
+        assert_eq!(list_changes(&world, hidden), vec![(true, 3), (true, 2), (true, 3)]);
+    }
+
+    #[test]
+    fn hiding_unlists_the_player_and_revealing_lists_it_again() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = list_world();
+        let player = listed_player(&mut world, "player", 1);
+        let other = listed_player(&mut world, "other", 2);
+        world.entity_mut(player).insert(Hidden);
+        world.run_system_once(send_hidden_player_lists).unwrap();
+        assert_eq!(list_changes(&world, other), vec![(false, 1)]);
+        assert!(list_changes(&world, player).is_empty());
+        world.entity_mut(player).remove::<Hidden>();
+        world.run_system_once(send_hidden_player_lists).unwrap();
+        assert_eq!(list_changes(&world, other), vec![(false, 1), (true, 1)]);
+        assert!(list_changes(&world, player).is_empty());
     }
 }

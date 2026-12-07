@@ -13,7 +13,7 @@ use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::PlayerFlags;
 use crate::player::experience::Experience;
 use crate::player::experience::sync::experience_attributes;
-use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::gamemode::{Flight, FlySpeed, Gamemode, MayFly};
 use crate::player::health::{Health, RespawnPointRequest, RespawnRequest};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
@@ -53,6 +53,7 @@ type Entering = (
     &'static Health,
     &'static Hunger,
     &'static Experience,
+    Option<&'static MayFly>,
 );
 
 pub fn on_enter_play(
@@ -68,7 +69,7 @@ pub fn on_enter_play(
         if ev.to != SessionState::Play {
             continue;
         }
-        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience, may_fly)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -89,7 +90,8 @@ pub fn on_enter_play(
 
         entities.entity(ev.entity).insert(crate::player::gamemode::sync::SentGamemode(*gamemode));
         session.send(gamemode.actor_data_packet(actor));
-        session.send(gamemode.abilities_packet(actor, permission, Some(!gamemode.has_collision()), *fly_speed));
+        let flight = Flight::of(gamemode, may_fly);
+        session.send(gamemode.abilities_packet(actor, permission, flight, Some(flight.held), *fly_speed));
 
         let movement = crate::movement::MovementAttributes::default();
         let attribute = |name: &str, min: f32, max: f32, value: f32, default: f32| AttributeData {

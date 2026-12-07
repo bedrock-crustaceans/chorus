@@ -489,3 +489,5 @@ session_without! {
 mod explosions;
 
 mod teleport;
+
+mod flight;

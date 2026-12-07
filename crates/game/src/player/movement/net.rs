@@ -8,7 +8,7 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::PlayerFlags;
 use crate::player::effect::{SLOWNESS_PER_LEVEL, SPEED_PER_LEVEL};
-use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::gamemode::{Flight, FlySpeed, Gamemode, MayFly};
 use crate::player::movement::MovementAbilities;
 use crate::player::movement::locomotion::FEET_ARMOR_SLOT;
 use crate::player::movement::{AuthoritativeMovement, ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest};
@@ -321,9 +321,9 @@ pub fn apply_equipment(items: Res<ItemRegistry>, mut players: Query<(&PlayerInve
     }
 }
 
-pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players: Query<(&mut Session, &ActorId, &Gamemode, &FlySpeed, &CommandPermission, &AuthoritativeMovement)>) {
+pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players: Query<(&mut Session, &ActorId, &Gamemode, &FlySpeed, &CommandPermission, &AuthoritativeMovement, Option<&MayFly>)>) {
     for message in reader.read() {
-        let Ok((mut session, actor, gamemode, fly_speed, permission, movement)) = players.get_mut(message.entity) else {
+        let Ok((mut session, actor, gamemode, fly_speed, permission, movement, may_fly)) = players.get_mut(message.entity) else {
             continue;
         };
         if message.discrepancy.attributes {
@@ -331,7 +331,7 @@ pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players:
             session.send(movement_attributes_packet(actor, &state.attributes, state.sprinting, &state.effects, state.soul_speed_boost));
         }
         if message.discrepancy.flying {
-            session.send(gamemode.abilities_packet(actor, permission.0, Some(movement.state.flying), *fly_speed));
+            session.send(gamemode.abilities_packet(actor, permission.0, Flight::of(gamemode, may_fly), Some(movement.state.flying), *fly_speed));
         }
         if message.discrepancy.status {
             session.send(gamemode.actor_data_packet(actor));

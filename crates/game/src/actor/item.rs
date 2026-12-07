@@ -19,11 +19,11 @@ use crate::level::level::Level;
 use crate::level::world_state::WorldState;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
-use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealt, Dead, PlayerDied};
 use crate::player::tool::mining;
+use crate::player::{NoPickup, Player};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -378,7 +378,7 @@ type PickupPlayer = (Entity, &'static mut PlayerInventory, &'static ActorId, Act
 type PickupItem = (Entity, &'static ItemEntity, &'static ActorId, &'static Transform, &'static DimensionId);
 
 pub fn handle_item_pickup(
-    mut players: Query<PickupPlayer, Without<Dead>>,
+    mut players: Query<PickupPlayer, (Without<Dead>, Without<NoPickup>)>,
     items: Query<PickupItem, Without<Despawn>>,
     registry: Res<ItemRegistry>,
     sessions: Query<&Session>,
@@ -539,5 +539,46 @@ mod tests {
         assert!(world.get::<Despawn>(source).is_some());
         assert!(world.get::<Despawn>(nether).is_none());
         assert!(world.get::<Despawn>(far).is_none());
+    }
+
+    #[test]
+    fn a_player_marked_no_pickup_leaves_items_on_the_ground() {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.init_resource::<bevy_ecs::message::Messages<ItemTaken>>();
+        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
+        let stick = world.resource::<ItemRegistry>().get("minecraft:stick").unwrap();
+        let item = world
+            .spawn((
+                ItemEntity::restore(
+                    ItemStack {
+                        id: stick,
+                        count: 1,
+                        ..ItemStack::default()
+                    },
+                    0,
+                    0,
+                ),
+                ActorId { unique_id: 2, runtime_id: 2 },
+                Transform::at(Vec3::new(0.5, 64.0, 0.5)),
+                DimensionId(0),
+            ))
+            .id();
+        let player = world
+            .spawn((
+                Player,
+                NoPickup,
+                ActorId { unique_id: 1, runtime_id: 1 },
+                Transform::at(Vec3::new(0.5, 64.0, 0.5)),
+                PlayerInventory::default(),
+            ))
+            .id();
+
+        world.run_system_once(handle_item_pickup).unwrap();
+        assert!(world.get::<Despawn>(item).is_none());
+
+        world.entity_mut(player).remove::<NoPickup>();
+        world.run_system_once(handle_item_pickup).unwrap();
+        assert!(world.get::<Despawn>(item).is_some());
     }
 }

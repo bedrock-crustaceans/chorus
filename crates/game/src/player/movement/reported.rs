@@ -4,9 +4,12 @@ use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, St
 use crate::movement::{InputFlags, MovementInput};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::fall::is_standing;
+use crate::player::gamemode::Flight;
 use crate::player::movement::locomotion::{MoveReview, MoveVerdict, glide_allowance};
 use glam::Vec3;
 use tracing::{debug, info};
+
+const FROZEN_DRIFT: f32 = 0.05;
 
 pub struct ReportedMovement;
 
@@ -29,8 +32,13 @@ impl MovementStrategy for ReportedMovement {
             let position = input.eye_position;
             let limits = environment.limits;
 
+            if subject.frozen {
+                hold_frozen(subject, &input);
+                continue;
+            }
+
             if limits.enabled {
-                let flight = subject.gamemode.allows_flying() || subject.flags.gliding;
+                let flight = Flight::of(subject.gamemode, subject.may_fly).allowed || subject.flags.gliding;
                 let allowance = glide_allowance(subject.effects.move_allowance(), subject.flags.gliding);
                 let review = subject
                     .review
@@ -78,6 +86,19 @@ impl MovementStrategy for ReportedMovement {
                 subject.flags.gliding = false;
             }
         }
+    }
+}
+
+fn hold_frozen(subject: &mut MovementSubjectItem<'_, '_>, input: &MovementInput) {
+    if !subject.pending.accepts(input.eye_position) {
+        if subject.pending.take_resend() {
+            subject.pending.resync(&subject.transform);
+        }
+        return;
+    }
+    subject.transform.rotation = input.rotation;
+    if input.eye_position.distance_squared(subject.transform.position) > FROZEN_DRIFT * FROZEN_DRIFT {
+        subject.pending.resync(&subject.transform);
     }
 }
 
@@ -269,5 +290,76 @@ mod tests {
         send(&mut app, entity, Vec3::new(0.3, 65.62, 0.4));
         assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(0.0, 65.62, 0.0));
         assert!(app.world().get::<AuthoritativeMovement>(entity).unwrap().initialized);
+    }
+
+    fn send_input(app: &mut bevy_app::App, entity: Entity, input: MovementInput) {
+        app.world_mut().resource_mut::<Messages<MovementInputReceived>>().write(MovementInputReceived { entity, input });
+        app.world_mut().run_schedule(Tick);
+    }
+
+    #[test]
+    fn a_frozen_player_is_resynced_to_where_it_froze_but_may_look_around() {
+        let mut app = app(LimitConfig::default());
+        let start = Vec3::new(0.0, 65.62, 0.0);
+        let entity = spawn_player(&mut app, start);
+        app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);
+        let rotation = glam::Vec2::new(10.0, 90.0);
+        send_input(
+            &mut app,
+            entity,
+            MovementInput {
+                eye_position: Vec3::new(0.3, 65.62, 0.0),
+                rotation,
+                ..MovementInput::default()
+            },
+        );
+        let transform = *app.world().get::<Transform>(entity).unwrap();
+        assert_eq!((transform.position, transform.rotation), (start, rotation));
+        let outgoing: Vec<_> = app.world_mut().get_mut::<PendingTeleport>(entity).unwrap().drain_outgoing().collect();
+        assert_eq!(outgoing.len(), 1);
+        assert_eq!((outgoing[0].eye, outgoing[0].rotation), (start, rotation));
+    }
+
+    #[test]
+    fn a_frozen_player_standing_still_is_left_alone_and_thawing_lets_it_move() {
+        let mut app = app(LimitConfig::default());
+        let start = Vec3::new(0.0, 65.62, 0.0);
+        let entity = spawn_player(&mut app, start);
+        app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);
+        send(&mut app, entity, start);
+        assert!(!app.world().get::<PendingTeleport>(entity).unwrap().is_pending());
+        app.world_mut().entity_mut(entity).remove::<crate::player::movement::Frozen>();
+        send(&mut app, entity, Vec3::new(0.3, 65.62, 0.0));
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(0.3, 65.62, 0.0));
+    }
+
+    #[test]
+    fn a_frozen_player_is_corrected_back_under_vanilla_movement() {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+        let mut blocks = crate::registry::block_registry::BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        app.insert_resource(blocks).insert_resource(crate::level::Level::in_memory("test", 0));
+        let start = Vec3::new(0.5, 65.62, 0.5);
+        let entity = spawn_player(&mut app, start);
+        app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);
+        let rotation = glam::Vec2::new(0.0, 45.0);
+        send_input(
+            &mut app,
+            entity,
+            MovementInput {
+                eye_position: Vec3::new(3.5, 65.62, 0.5),
+                rotation,
+                tick: 1,
+                ..MovementInput::default()
+            },
+        );
+        let corrections: Vec<_> = app.world_mut().resource_mut::<Messages<crate::player::movement::MovementCorrection>>().drain().collect();
+        assert_eq!(corrections.len(), 1);
+        assert!(corrections[0].eye_position.distance(start) < 1e-4);
+        assert_eq!(corrections[0].velocity, Vec3::ZERO);
+        let transform = *app.world().get::<Transform>(entity).unwrap();
+        assert!(transform.position.distance(start) < 1e-4);
+        assert_eq!(transform.rotation, rotation);
     }
 }

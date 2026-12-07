@@ -41,8 +41,22 @@ const CAN_DESTROY: &str = "CanDestroy";
 const ITEM_LOCK: &str = "minecraft:item_lock";
 const KEEP_ON_DEATH: &str = "minecraft:keep_on_death";
 const UNBREAKABLE: &str = "Unbreakable";
+const CUSTOM_COLOR: &str = "customColor";
 
-const KNOWN_KEYS: [&str; 9] = [DAMAGE, ENCHANTMENTS, DISPLAY, REPAIR_COST, CAN_PLACE_ON, CAN_DESTROY, ITEM_LOCK, KEEP_ON_DEATH, UNBREAKABLE];
+const KNOWN_KEYS: [&str; 10] = [
+    DAMAGE,
+    ENCHANTMENTS,
+    DISPLAY,
+    REPAIR_COST,
+    CAN_PLACE_ON,
+    CAN_DESTROY,
+    ITEM_LOCK,
+    KEEP_ON_DEATH,
+    UNBREAKABLE,
+    CUSTOM_COLOR,
+];
+const OPAQUE: u32 = 0xFF00_0000;
+const RGB: u32 = 0x00FF_FFFF;
 
 const USER_DATA_WITH_NBT: [u8; 3] = [0xFF, 0xFF, 1];
 const USER_DATA_WITHOUT_NBT: [u8; 2] = [0, 0];
@@ -94,6 +108,7 @@ pub struct ItemData {
     pub lock: ItemLock,
     pub keep_on_death: bool,
     pub unbreakable: bool,
+    pub custom_color: Option<u32>,
     pub extra: Option<Value>,
 }
 
@@ -140,6 +155,19 @@ impl ItemData {
     pub fn made_unbreakable(mut self, unbreakable: bool) -> Self {
         self.unbreakable = unbreakable;
         self
+    }
+
+    pub fn dyed(mut self, rgb: u32) -> Self {
+        self.dye(Some(rgb));
+        self
+    }
+
+    pub fn dye(&mut self, rgb: Option<u32>) {
+        self.custom_color = rgb.map(|rgb| OPAQUE | (rgb & RGB));
+    }
+
+    pub fn color(&self) -> Option<u32> {
+        self.custom_color.map(|argb| argb & RGB)
     }
 
     pub fn may_place_on(&self, block: &str) -> bool {
@@ -216,6 +244,9 @@ impl ItemData {
         if self.unbreakable {
             tag.insert(UNBREAKABLE.into(), Value::Byte(1));
         }
+        if let Some(argb) = self.custom_color {
+            tag.insert(CUSTOM_COLOR.into(), Value::Int(argb as i32));
+        }
         tag
     }
 
@@ -228,6 +259,7 @@ impl ItemData {
             lock: ItemLock::from_byte(read_number(tag.get(ITEM_LOCK.as_bytes())).unwrap_or(0)),
             keep_on_death: read_number(tag.get(KEEP_ON_DEATH.as_bytes())).is_some_and(|value| value != 0),
             unbreakable: read_number(tag.get(UNBREAKABLE.as_bytes())).is_some_and(|value| value != 0),
+            custom_color: read_number(tag.get(CUSTOM_COLOR.as_bytes())).map(|argb| argb as u32),
             ..Self::default()
         };
 
@@ -360,6 +392,7 @@ mod tests {
             lock: ItemLock::InInventory,
             keep_on_death: true,
             unbreakable: true,
+            custom_color: Some(0xFFB0_2E26),
             extra: Some(Value::Compound(unknown)),
         }
     }
@@ -393,6 +426,19 @@ mod tests {
         assert_eq!(tag.get("minecraft:item_lock".as_bytes()), Some(&Value::Byte(2)));
         assert_eq!(tag.get("minecraft:keep_on_death".as_bytes()), Some(&Value::Byte(1)));
         assert_eq!(tag.get("Unbreakable".as_bytes()), Some(&Value::Byte(1)));
+    }
+
+    #[test]
+    fn leather_colour_is_an_opaque_argb_int_under_the_vanilla_key() {
+        let data = ItemData::default().dyed(0x3AB3DA);
+        assert_eq!(data.color(), Some(0x3AB3DA));
+        let tag = data.to_tag();
+        assert_eq!(tag.get("customColor".as_bytes()), Some(&Value::Int(0xFF3A_B3DAu32 as i32)));
+        assert_eq!(ItemData::from_tag(&tag), data);
+        assert_eq!(ItemData::from_user_data(&data.to_user_data()), Some(data.clone()));
+        let mut cleared = data;
+        cleared.dye(None);
+        assert!(cleared.is_empty());
     }
 
     #[test]

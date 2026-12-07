@@ -1,13 +1,15 @@
+use super::AuthoritativeMovement;
 use super::diagnostics::{CorrectionReport, StepAction, StepRecord};
 use super::message::{ClientResyncRequest, MovementCorrection};
-use super::policy::Verdict;
+use super::policy::{CorrectionPolicy, Verdict};
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use super::world::LevelCollision;
+use crate::entity::components::transform::Transform;
 use crate::movement::collision::fits;
 use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 use crate::movement::{CollisionWorld, Discrepancy, MovementInput};
 use crate::network::handler::play::PlayerInputReceived;
-use crate::player::gamemode::Gamemode;
+use crate::player::gamemode::{Flight, Gamemode};
 use crate::player::movement::locomotion::FEET_ARMOR_SLOT;
 use crate::player::wear::{ItemWearRequest, WearTarget};
 use bevy_ecs::entity::Entity;
@@ -57,13 +59,14 @@ impl MovementStrategy for PredictedMovement {
         }
 
         let no_clip = !subject.gamemode.has_collision();
-        movement.state.may_fly = subject.gamemode.allows_flying();
+        let flight = Flight::of(subject.gamemode, subject.may_fly);
+        movement.state.may_fly = flight.allowed;
         movement.state.no_clip = no_clip;
         movement.state.fly_speed = FLY_SPEED * subject.fly_speed.horizontal;
         movement.state.vertical_fly_speed = VERTICAL_FLY_SPEED * subject.fly_speed.vertical;
         movement.state.creative = *subject.gamemode == Gamemode::Creative;
         subject.effects.apply_to_movement(&mut movement.state.effects);
-        if no_clip {
+        if flight.held {
             movement.state.flying = true;
         }
 
@@ -90,6 +93,11 @@ impl MovementStrategy for PredictedMovement {
             moving: environment.moving,
             collidables: environment.collidables,
         };
+
+        if subject.frozen {
+            hold_frozen(entity, movement, transform, CorrectionPolicy { strict: true, ..policy }, outputs);
+            return;
+        }
 
         let soul_speed_before = movement.state.soul_speed_boost;
         for input in movement.queue.take_due() {
@@ -213,6 +221,26 @@ impl MovementStrategy for PredictedMovement {
             });
         }
     }
+}
+
+fn hold_frozen(entity: Entity, movement: &mut AuthoritativeMovement, transform: &mut Transform, policy: CorrectionPolicy, outputs: &mut MovementOutputs<'_>) {
+    movement.state.velocity = Vec3::ZERO;
+    for input in movement.queue.take_due() {
+        movement.input_tick = input.tick;
+        transform.rotation = input.rotation;
+        let reported = movement.state.feet_from_eye(input.eye_position);
+        if policy.judge(&mut movement.correction, input.tick, movement.state.position, reported) == Verdict::Send {
+            outputs.corrections.write(MovementCorrection {
+                entity,
+                eye_position: movement.state.eye_position(),
+                velocity: Vec3::ZERO,
+                on_ground: movement.state.on_ground,
+                tick: input.tick,
+            });
+        }
+    }
+    transform.position = movement.state.eye_position();
+    transform.velocity = Vec3::ZERO;
 }
 
 fn action_message(entity: Entity, sprinting_before: bool, sprinting_after: bool, jumped: bool) -> Option<PlayerInputReceived> {

@@ -42,6 +42,14 @@ impl ItemStack {
         self.data.as_ref().map_or(0, |data| data.enchantment_level(id))
     }
 
+    pub fn color(&self) -> Option<u32> {
+        self.data.as_ref().and_then(|data| data.color())
+    }
+
+    pub fn set_color(&mut self, rgb: Option<u32>) {
+        self.edit_data(|data| data.dye(rgb));
+    }
+
     pub fn edit_data(&mut self, edit: impl FnOnce(&mut ItemData)) {
         let mut data = self.data.take().map(|data| *data).unwrap_or_default();
         edit(&mut data);
@@ -161,5 +169,28 @@ mod tests {
             vec![0; 10]
         );
         assert_eq!(stack.to_actor_descriptor().user_data_buffer, descriptor.user_data_buffer);
+    }
+
+    #[test]
+    fn a_dyed_stack_keeps_its_colour_over_the_network() {
+        let mut chestplate = ItemStack {
+            id: 7,
+            count: 1,
+            ..ItemStack::default()
+        };
+        assert_eq!(chestplate.color(), None);
+        chestplate.set_color(Some(0x1D1D21));
+        assert_eq!(chestplate.color(), Some(0x1D1D21));
+        let descriptor = chestplate.to_actor_descriptor();
+        let decoded = ItemStack::from_network(
+            descriptor.id,
+            descriptor.stack_size,
+            descriptor.aux_value,
+            descriptor.block_runtime_id as i32,
+            &descriptor.user_data_buffer,
+        );
+        assert_eq!(decoded.color(), Some(0x1D1D21));
+        chestplate.set_color(None);
+        assert_eq!(chestplate.data, None);
     }
 }

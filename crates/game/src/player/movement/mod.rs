@@ -53,6 +53,9 @@ pub enum MovementStage {
     Encode,
 }
 
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Frozen;
+
 #[derive(Component)]
 pub struct AuthoritativeMovement {
     pub state: MovementState,

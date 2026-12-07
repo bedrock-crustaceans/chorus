@@ -2,7 +2,7 @@ use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::network::session::Session;
-use crate::player::gamemode::{FlySpeed, Gamemode};
+use crate::player::gamemode::{Flight, FlySpeed, Gamemode, MayFly};
 use crate::protocol::BedrockProtocol;
 use bedrock::protocol::v662::enums::GameType;
 use bedrock::protocol::v662::packets::SetActorDataPacket;
@@ -48,10 +48,10 @@ impl Gamemode {
             Self::Spectator => GameType::Spectator,
         }
     }
-    fn ability_values(&self, flying: bool) -> u32 {
+    fn ability_values(&self, flight: Flight, flying: bool) -> u32 {
         let bit = |ability: AbilitiesIndex| 1u32 << ability as u32;
         let mut values = 0;
-        if self.allows_flying() {
+        if flight.allowed {
             values |= bit(AbilitiesIndex::MayFly);
             if flying {
                 values |= bit(AbilitiesIndex::Flying);
@@ -88,14 +88,14 @@ impl Gamemode {
     }
     /// The abilities the client should run with in this mode. Pass `flying` when the player should
     /// already be in the air, a spectator always is.
-    pub fn abilities_packet(&self, actor: &ActorId, permission: PermissionLevel, flying: Option<bool>, fly_speed: FlySpeed) -> BedrockProtocol {
+    pub fn abilities_packet(&self, actor: &ActorId, permission: PermissionLevel, flight: Flight, flying: Option<bool>, fly_speed: FlySpeed) -> BedrockProtocol {
         let bit = |ability: AbilitiesIndex| 1u32 << ability as u32;
         let abilities_set = if flying.is_some() { 0xFFFFF } else { 0xFFFFF & !bit(AbilitiesIndex::Flying) };
         let mut layers = vec![
             SerializedLayer {
                 serialized_layer: SerializedAbilitiesLayer::Base,
                 abilities_set,
-                ability_values: self.ability_values(flying.unwrap_or(false)),
+                ability_values: self.ability_values(flight, flying.unwrap_or(false)),
                 fly_speed: FlySpeed::BASE_HORIZONTAL,
                 vertical_fly_speed: FlySpeed::BASE_VERTICAL,
                 walk_speed: 0.1,
@@ -109,7 +109,7 @@ impl Gamemode {
                 walk_speed: 0.1,
             },
         ];
-        if !self.has_collision() {
+        if flight.held {
             layers.push(SerializedLayer {
                 serialized_layer: SerializedAbilitiesLayer::Spectator,
                 abilities_set: bit(AbilitiesIndex::Flying),
@@ -150,8 +150,40 @@ impl Gamemode {
     }
 }
 
-pub fn sync_gamemode(mut players: Query<(&Gamemode, &mut SentGamemode, &mut Session, &ActorId, &Transform, &FlySpeed, &CommandPermission), Changed<Gamemode>>) {
-    for (gamemode, mut sent, mut session, actor, transform, fly_speed, permission) in &mut players {
+fn lift_packet(actor: &ActorId, transform: &Transform) -> BedrockProtocol {
+    let position = transform.position;
+    BedrockProtocol::MovePlayerPacket(
+        MovePlayerPacket {
+            player_runtime_id: ActorRuntimeID(actor.runtime_id),
+            position: (position.x, position.y, position.z),
+            rotation: (transform.rotation.x, transform.rotation.y),
+            y_head_rotation: transform.rotation.y,
+            position_mode: PlayerPositionMode::Teleport,
+            on_ground: false,
+            riding_runtime_id: ActorRuntimeID(0),
+            teleport_data: Some(MovePlayerTeleportData {
+                teleportation_cause: 0,
+                source_actor_type: 0,
+            }),
+            tick: 0,
+        }
+        .into(),
+    )
+}
+
+type GamemodeSubject = (
+    &'static Gamemode,
+    &'static mut SentGamemode,
+    &'static mut Session,
+    &'static ActorId,
+    &'static Transform,
+    &'static FlySpeed,
+    &'static CommandPermission,
+    Option<&'static MayFly>,
+);
+
+pub fn sync_gamemode(mut players: Query<GamemodeSubject, Changed<Gamemode>>) {
+    for (gamemode, mut sent, mut session, actor, transform, fly_speed, permission, may_fly) in &mut players {
         if sent.0 == *gamemode {
             continue;
         }
@@ -165,38 +197,52 @@ pub fn sync_gamemode(mut players: Query<(&Gamemode, &mut SentGamemode, &mut Sess
             .into(),
         ));
 
-        let flying = gamemode.allows_flying() && (!gamemode.has_collision() || !previous.has_collision());
-        session.send(gamemode.abilities_packet(actor, permission.0, Some(flying), *fly_speed));
+        let flight = Flight::of(gamemode, may_fly);
+        let flying = flight.allowed && (flight.held || !previous.has_collision());
+        session.send(gamemode.abilities_packet(actor, permission.0, flight, Some(flying), *fly_speed));
         session.send(gamemode.actor_data_packet(actor));
 
         if !gamemode.has_collision() {
             // a client standing on the ground when it turns spectator can't sprint while flying,
             // moving it in place lifts it off the ground first
-            let position = transform.position;
-            session.send(BedrockProtocol::MovePlayerPacket(
-                MovePlayerPacket {
-                    player_runtime_id: ActorRuntimeID(actor.runtime_id),
-                    position: (position.x, position.y, position.z),
-                    rotation: (transform.rotation.x, transform.rotation.y),
-                    y_head_rotation: transform.rotation.y,
-                    position_mode: PlayerPositionMode::Teleport,
-                    on_ground: false,
-                    riding_runtime_id: ActorRuntimeID(0),
-                    teleport_data: Some(MovePlayerTeleportData {
-                        teleportation_cause: 0,
-                        source_actor_type: 0,
-                    }),
-                    tick: 0,
-                }
-                .into(),
-            ));
+            session.send(lift_packet(actor, transform));
         }
     }
 }
 
-pub fn sync_fly_speed(mut players: Query<(&Gamemode, &mut Session, &ActorId, &FlySpeed, &CommandPermission), (Changed<FlySpeed>, With<SentGamemode>)>) {
-    for (gamemode, mut session, actor, fly_speed, permission) in &mut players {
-        session.send(gamemode.abilities_packet(actor, permission.0, None, *fly_speed));
+pub fn sync_fly_speed(mut players: Query<(&Gamemode, &mut Session, &ActorId, &FlySpeed, &CommandPermission, Option<&MayFly>), (Changed<FlySpeed>, With<SentGamemode>)>) {
+    for (gamemode, mut session, actor, fly_speed, permission, may_fly) in &mut players {
+        session.send(gamemode.abilities_packet(actor, permission.0, Flight::of(gamemode, may_fly), None, *fly_speed));
+    }
+}
+
+type FlightSubject = (
+    &'static Gamemode,
+    &'static mut Session,
+    &'static ActorId,
+    &'static Transform,
+    &'static FlySpeed,
+    &'static CommandPermission,
+);
+
+pub fn sync_may_fly(
+    mut granted: Query<(FlightSubject, &MayFly), (Changed<MayFly>, With<SentGamemode>)>,
+    mut removed: RemovedComponents<MayFly>,
+    mut revoked: Query<FlightSubject, (Without<MayFly>, With<SentGamemode>)>,
+) {
+    for ((gamemode, mut session, actor, transform, fly_speed, permission), may_fly) in &mut granted {
+        let flight = Flight::of(gamemode, Some(may_fly));
+        session.send(gamemode.abilities_packet(actor, permission.0, flight, may_fly.held.then_some(true), *fly_speed));
+        if may_fly.held && gamemode.has_collision() {
+            session.send(lift_packet(actor, transform));
+        }
+    }
+    for entity in removed.read() {
+        let Ok((gamemode, mut session, actor, _, fly_speed, permission)) = revoked.get_mut(entity) else {
+            continue;
+        };
+        let flight = Flight::of(gamemode, None);
+        session.send(gamemode.abilities_packet(actor, permission.0, flight, (!flight.allowed).then_some(false), *fly_speed));
     }
 }
 
@@ -219,7 +265,12 @@ mod tests {
     }
 
     fn packet(gamemode: Gamemode, flying: Option<bool>, fly_speed: FlySpeed) -> Vec<SerializedLayer> {
-        layers(gamemode.abilities_packet(&ActorId { unique_id: 1, runtime_id: 1 }, PermissionLevel::Operator, flying, fly_speed))
+        packet_with(gamemode, None, flying, fly_speed)
+    }
+
+    fn packet_with(gamemode: Gamemode, may_fly: Option<MayFly>, flying: Option<bool>, fly_speed: FlySpeed) -> Vec<SerializedLayer> {
+        let flight = Flight::of(&gamemode, may_fly.as_ref());
+        layers(gamemode.abilities_packet(&ActorId { unique_id: 1, runtime_id: 1 }, PermissionLevel::Operator, flight, flying, fly_speed))
     }
 
     #[test]
@@ -284,6 +335,26 @@ mod tests {
         assert_eq!((held.abilities_set, held.ability_values), (flying, flying));
         let creative = packet(Gamemode::Creative, None, FlySpeed::default());
         assert!(!creative.iter().any(|layer| matches!(layer.serialized_layer, SerializedAbilitiesLayer::Spectator)));
+    }
+
+    #[test]
+    fn may_fly_lets_any_game_mode_fly() {
+        let may_fly = 1u32 << AbilitiesIndex::MayFly as u32;
+        for mode in [Gamemode::Survival, Gamemode::Adventure] {
+            let granted = packet_with(mode, Some(MayFly::default()), None, FlySpeed::default());
+            assert_ne!(layer(&granted, SerializedAbilitiesLayer::Base).ability_values & may_fly, 0, "{mode:?}");
+            assert!(!granted.iter().any(|layer| matches!(layer.serialized_layer, SerializedAbilitiesLayer::Spectator)), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn held_flight_keeps_an_adventure_player_in_the_air() {
+        let flying = 1u32 << AbilitiesIndex::Flying as u32;
+        let layers = packet_with(Gamemode::Adventure, Some(MayFly { held: true }), Some(true), FlySpeed::default());
+        let base = layer(&layers, SerializedAbilitiesLayer::Base);
+        assert_ne!(base.ability_values & flying, 0);
+        let held = layer(&layers, SerializedAbilitiesLayer::Spectator);
+        assert_eq!((held.abilities_set, held.ability_values), (flying, flying));
     }
 
     #[test]

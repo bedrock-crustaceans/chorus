@@ -1,3 +1,4 @@
+use crate::actor::viewers::Hidden;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::protocol::BedrockProtocol;
@@ -16,7 +17,7 @@ use bedrock::protocol::v2225::types::PieceTintColorsEntry;
 use bedrock::protocol::v2225::types::SerializedSkin;
 use bedrock::protocol::v2225::types::SerializedSkinAnimationFrame;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Query};
+use bevy_ecs::prelude::{Component, Entity, Has, Query};
 use uuid::Uuid;
 
 #[derive(Component, Clone, Debug)]
@@ -64,13 +65,13 @@ pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
 
 pub fn handle_skin_changes(
     mut reader: MessageReader<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>,
-    mut appearances: Query<&mut PlayerAppearance>,
-    mut sessions: Query<&mut Session>,
+    mut appearances: Query<(&mut PlayerAppearance, Has<Hidden>)>,
+    mut sessions: Query<(Entity, &mut Session)>,
     mut changed: MessageWriter<PlayerSkinChanged>,
 ) {
     for ev in reader.read() {
         let packet = &ev.packet;
-        let Ok(mut appearance) = appearances.get_mut(ev.entity) else { continue };
+        let Ok((mut appearance, hidden)) = appearances.get_mut(ev.entity) else { continue };
         if !skin_is_valid(&packet.serialized_skin) {
             appearance.skin = default_skin();
             continue;
@@ -85,8 +86,8 @@ pub fn handle_skin_changes(
             }
             .into(),
         );
-        for mut session in &mut sessions {
-            if session.get_state() == SessionState::Play {
+        for (entity, mut session) in &mut sessions {
+            if session.get_state() == SessionState::Play && (!hidden || entity == ev.entity) {
                 session.send(update.clone());
             }
         }
