@@ -28,7 +28,7 @@ impl PendingForms {
     }
 
     pub fn open_with(&mut self, form: &Form, context: FormContext, responder: Option<FormResponder>) -> Option<(u32, String)> {
-        let json = facet_json::to_string(form).ok()?;
+        let json = bedrock::form::facet::to_string(form).ok()?;
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         self.pending.insert(id, (context, responder));

@@ -3,7 +3,7 @@ use crate::item_stack::ItemStack;
 use crate::recipe::{self, Recipe};
 use crate::smelting::SmeltingTable;
 use bedrock::protocol::ProtoVersionPackets;
-use bedrock::protocol::V2225 as BedrockProtocol;
+use bedrock::protocol::V2259 as BedrockProtocol;
 use bevy_ecs::prelude::{Commands, Res, Resource};
 use tracing::{info, warn};
 
