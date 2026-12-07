@@ -15,6 +15,7 @@ pub mod behavior;
 pub mod block_entity;
 pub mod blocks;
 pub mod chunks;
+pub mod explosion;
 pub mod instances;
 pub mod jukebox;
 pub mod presentation;
@@ -63,6 +64,23 @@ impl Plugin for WorldPlugin {
             .add_message::<presentation::PlaySoundRequest>()
             .add_message::<presentation::ParticleRequest>()
             .add_message::<presentation::TitleRequest>()
+            .add_message::<presentation::LevelEventDataRequest>()
+            .add_message::<explosion::ExplosionRequest>()
+            .add_message::<explosion::Exploded>()
+            .init_resource::<explosion::ExplosionQueue>()
+            .init_resource::<explosion::ExplosionRules>()
+            .init_resource::<crate::actor::ai::AiRng>()
+            .add_systems(
+                crate::schedule::Actors,
+                (
+                    explosion::gather_explosion_resistances,
+                    explosion::plan_explosions,
+                    explosion::review_explosions,
+                    explosion::apply_explosions,
+                )
+                    .chain()
+                    .in_set(crate::player::health::DamageStage::Request),
+            )
             .configure_sets(
                 Dimensions,
                 (
@@ -126,6 +144,7 @@ impl Plugin for WorldPlugin {
                     presentation::sync::send_sounds,
                     presentation::sync::send_particles,
                     presentation::sync::send_titles,
+                    presentation::sync::send_level_event_data,
                     scoreboard::sync::sync_scoreboard,
                 )
                     .in_set(FinishStage::Send),

@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -13,6 +14,7 @@ pub static COPPER_GOLEM_STATUE: BlockDefinition = const_block! {
     identifier: block_id::COPPER_GOLEM_STATUE,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.0),

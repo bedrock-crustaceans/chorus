@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static BREWING_STAND: BlockDefinition = const_block! {
     identifier: block_id::BREWING_STAND,
     states: [BREWING_STAND_SLOT_A_BIT, BREWING_STAND_SLOT_B_BIT, BREWING_STAND_SLOT_C_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 1 },

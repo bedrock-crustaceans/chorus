@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -11,6 +12,7 @@ pub static ELEMENT_85: BlockDefinition = const_block! {
     identifier: block_id::ELEMENT_85,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),

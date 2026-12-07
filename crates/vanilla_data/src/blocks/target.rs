@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -12,6 +13,7 @@ pub static TARGET: BlockDefinition = const_block! {
     identifier: block_id::TARGET,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
         LightDampeningComponent { dampening: 15 },

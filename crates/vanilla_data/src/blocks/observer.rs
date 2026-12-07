@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -11,6 +12,7 @@ pub static OBSERVER: BlockDefinition = const_block! {
     identifier: block_id::OBSERVER,
     states: [MINECRAFT_FACING_DIRECTION, POWERED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         signal::OBSERVER,
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),

@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static SOUL_LANTERN: BlockDefinition = const_block! {
     identifier: block_id::SOUL_LANTERN,
     states: [HANGING],
     components: [
+        ExplosionResistanceComponent { resistance: 3.5 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 10 },

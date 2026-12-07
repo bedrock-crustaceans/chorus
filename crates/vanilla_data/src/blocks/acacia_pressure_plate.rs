@@ -5,6 +5,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -20,6 +21,7 @@ pub static ACACIA_PRESSURE_PLATE: BlockDefinition = const_block! {
     identifier: block_id::ACACIA_PRESSURE_PLATE,
     states: [REDSTONE_SIGNAL],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         signal::WOODEN_PRESSURE_PLATE,
         attachment::FLOOR,
         neighbor::NEEDS_SUPPORT,

@@ -2,6 +2,7 @@ use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bounce_component::BounceComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::friction_component::FrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -17,6 +18,7 @@ pub static HONEY_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::HONEY_BLOCK,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         FrictionComponent { friction: 0.8 },
         BounceComponent { bounciness: -1.0 },
         MovementComponent { prevents_jumping: true, stand_on_slowdown: true, side_slide: true, ..MovementComponent::DEFAULT },

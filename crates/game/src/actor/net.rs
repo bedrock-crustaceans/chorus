@@ -60,6 +60,7 @@ use bedrock::protocol::v2225::packets::PlayerListEntry;
 use bedrock::protocol::v2225::packets::PlayerListPacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Changed, Entity, EntityRef, Has, Query, Res, With, Without};
+use glam::Vec3;
 
 type ActorEventPacket = <BedrockProtocol as ProtoVersionPackets>::ActorEventPacket;
 
@@ -471,7 +472,8 @@ fn default_metadata(kind: &ActorKind) -> Vec<DataItem<BedrockProtocol>> {
 
 fn add_actor_packet(kind: &ActorKind, entity: EntityRef, extra_data: Option<DataItem<BedrockProtocol>>) -> Option<BedrockProtocol> {
     let (actor, transform) = (entity.get::<ActorId>()?, entity.get::<Transform>()?);
-    let (position, velocity, rotation) = (transform.position, transform.velocity, transform.rotation);
+    let offset = entity.get::<NetworkOffset>().map_or(0.0, |offset| offset.0);
+    let (position, velocity, rotation) = (transform.position + Vec3::Y * offset, transform.velocity, transform.rotation);
     let mut actor_data = default_metadata(kind);
     actor_data.extend(extra_data);
     Some(BedrockProtocol::AddActorPacket(
@@ -663,6 +665,24 @@ pub fn send_burning_changes(mut reader: MessageReader<ActorBurningChanged>, acto
             SetActorDataPacket {
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 actor_data: vec![data_item(ActorDataIDs::Reserved0, DataItemType::Int64(flags))],
+                synced_properties: PropertySyncData {
+                    int_entries_list: vec![],
+                    float_entries_list: vec![],
+                },
+                tick: 0,
+            }
+            .into(),
+        );
+        send_to_viewers(viewers, &mut sessions, &packet);
+    }
+}
+
+pub fn send_fuse_times(primed: Query<(&ActorId, &PrimedTnt, &Viewers), Changed<PrimedTnt>>, mut sessions: Query<&mut Session>) {
+    for (actor, tnt, viewers) in &primed {
+        let packet = BedrockProtocol::SetActorDataPacket(
+            SetActorDataPacket {
+                target_runtime_id: ActorRuntimeID(actor.runtime_id),
+                actor_data: vec![data_item(ActorDataIDs::FuseTime, DataItemType::Int(tnt.fuse as i32))],
                 synced_properties: PropertySyncData {
                     int_entries_list: vec![],
                     float_entries_list: vec![],

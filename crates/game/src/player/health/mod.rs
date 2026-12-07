@@ -107,6 +107,7 @@ pub enum DamageSource {
     Thorns(Entity),
     Fireworks(Entity),
     MaceSmash(Entity),
+    Explosion(Option<Entity>),
 }
 
 pub mod cause {
@@ -137,7 +138,7 @@ impl DamageSource {
     }
 
     pub fn reduced_by_armor(self) -> bool {
-        matches!(self, Self::Player(_) | Self::Mob(_) | Self::Projectile(_) | Self::MaceSmash(_))
+        matches!(self, Self::Player(_) | Self::Mob(_) | Self::Projectile(_) | Self::MaceSmash(_) | Self::Explosion(_))
     }
 
     pub fn attacker(self) -> Option<Entity> {
@@ -149,7 +150,8 @@ impl DamageSource {
             | Self::Contact(attacker)
             | Self::Thorns(attacker)
             | Self::Fireworks(attacker)
-            | Self::MaceSmash(attacker) => Some(attacker),
+            | Self::MaceSmash(attacker)
+            | Self::Explosion(Some(attacker)) => Some(attacker),
             _ => None,
         }
     }
@@ -169,6 +171,8 @@ impl DamageSource {
             Self::Thorns(_) => cause::THORNS,
             Self::Fireworks(_) => cause::FIREWORKS,
             Self::MaceSmash(_) => cause::MACE_SMASH,
+            Self::Explosion(Some(_)) => cause::ENTITY_EXPLOSION,
+            Self::Explosion(None) => cause::BLOCK_EXPLOSION,
         }
     }
 
@@ -217,6 +221,8 @@ impl DamageSource {
             Self::Thorns(_) => "death.attack.thorns",
             Self::Fireworks(_) => "death.attack.fireworks",
             Self::MaceSmash(_) => "death.attack.mace_smash",
+            Self::Explosion(Some(_)) => "death.attack.explosion.player",
+            Self::Explosion(None) => "death.attack.explosion",
         }
     }
 }
@@ -397,9 +403,10 @@ impl DamageRequest {
     }
 
     pub fn cause_id(&self) -> u8 {
-        match (self.explosion, self.damager) {
-            (true, Some(_)) => cause::ENTITY_EXPLOSION,
-            (true, None) => cause::BLOCK_EXPLOSION,
+        match (self.source, self.explosion, self.damager) {
+            (DamageSource::Explosion(_), ..) => self.source.cause_id(),
+            (_, true, Some(_)) => cause::ENTITY_EXPLOSION,
+            (_, true, None) => cause::BLOCK_EXPLOSION,
             _ => self.source.cause_id(),
         }
     }
@@ -926,22 +933,26 @@ pub fn announce_death(
 ) {
     for death in reader.read() {
         let mut names = vec![death.name.clone()];
-        if let Some(attacker) = death.source.attacker() {
-            names.extend(
-                identities
-                    .get(attacker)
-                    .map(|identity| identity.name().to_string())
-                    .ok()
-                    .or_else(|| kinds.get(attacker).ok().map(|kind| mob_name(kind.0))),
-            );
+        let mut source = death.source;
+        if let Some(attacker) = source.attacker() {
+            let name = identities
+                .get(attacker)
+                .map(|identity| identity.name().to_string())
+                .ok()
+                .or_else(|| kinds.get(attacker).ok().map(|kind| mob_name(kind.0)));
+            match name {
+                Some(name) => names.push(name),
+                None if matches!(source, DamageSource::Explosion(_)) => source = DamageSource::Explosion(None),
+                None => {}
+            }
         }
         announced.write(DeathAnnounced {
             entity: death.entity,
-            key: death.source.death_message_key(),
+            key: source.death_message_key(),
             names: names.clone(),
         });
 
-        broadcast.write(BroadcastRequest::translate(format!("%{}", death.source.death_message_key()), names));
+        broadcast.write(BroadcastRequest::translate(format!("%{}", source.death_message_key()), names));
     }
 }
 
@@ -1300,6 +1311,41 @@ mod tests {
         let dealt: Vec<_> = app.world_mut().resource_mut::<Messages<DamageDealt>>().drain().collect();
         assert_eq!(dealt.len(), 1);
         assert!(dealt[0].lethal);
+    }
+
+    fn explosion_death(attacker_named: bool) -> DeathAnnounced {
+        let mut app = test_app();
+        app.add_message::<BroadcastRequest>();
+        let bomber = if attacker_named {
+            app.world_mut().spawn((Player, PlayerIdentity::new("Alex".to_string(), String::new(), None))).id()
+        } else {
+            app.world_mut().spawn_empty().id()
+        };
+        let killer = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen = killer.clone();
+        app.world_mut().add_observer(move |dying: On<ActorDying>| *seen.lock().unwrap() = dying.killer);
+        let player = spawn_player(&mut app, Gamemode::Survival);
+        let id = app.world_mut().resource_mut::<DamageIds>().allocate();
+        app.world_mut()
+            .write_message(DamageRequest::new(id, player, 100.0, DamageSource::Explosion(Some(bomber))).explosion(true));
+        app.world_mut().run_schedule(Actors);
+        let announced = app.world_mut().resource_mut::<Messages<DeathAnnounced>>().drain().next().unwrap();
+        assert_eq!(*killer.lock().unwrap(), Some(bomber));
+        announced
+    }
+
+    #[test]
+    fn explosion_deaths_credit_and_name_the_attacker() {
+        let announced = explosion_death(true);
+        assert_eq!(announced.key, "death.attack.explosion.player");
+        assert_eq!(announced.names, vec!["Steve".to_string(), "Alex".to_string()]);
+    }
+
+    #[test]
+    fn an_unnamed_explosion_attacker_falls_back_to_the_plain_message() {
+        let announced = explosion_death(false);
+        assert_eq!(announced.key, "death.attack.explosion");
+        assert_eq!(announced.names, vec!["Steve".to_string()]);
     }
 
     #[test]

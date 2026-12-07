@@ -136,6 +136,7 @@ impl Plugin for ActorPlugin {
                     net::broadcast_swings,
                     net::send_actor_swings,
                     net::send_burning_changes,
+                    net::send_fuse_times,
                     net::send_orb_value_changes,
                     net::send_experience_collected,
                     net::send_item_taken,

@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static ANVIL: BlockDefinition = const_block! {
     identifier: block_id::ANVIL,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1200.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },

@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,6 +17,7 @@ pub static DAYLIGHT_DETECTOR_INVERTED: BlockDefinition = const_block! {
     identifier: block_id::DAYLIGHT_DETECTOR_INVERTED,
     states: [REDSTONE_SIGNAL],
     components: [
+        ExplosionResistanceComponent { resistance: 0.2 },
         signal::INVERTED_DAYLIGHT_DETECTOR,
         InteractableComponent::always(),
         SolidComponent { solid: false },

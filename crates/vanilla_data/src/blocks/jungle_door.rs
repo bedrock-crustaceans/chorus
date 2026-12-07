@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -17,6 +18,7 @@ pub static JUNGLE_DOOR: BlockDefinition = const_block! {
     identifier: block_id::JUNGLE_DOOR,
     states: [DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         signal::DOOR,
         InteractableComponent::always(),
         SolidComponent { solid: false },

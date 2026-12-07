@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -14,6 +15,7 @@ pub static SCULK_SHRIEKER: BlockDefinition = const_block! {
     identifier: block_id::SCULK_SHRIEKER,
     states: [ACTIVE, CAN_SUMMON],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 13, g: 18, b: 23, a: 255 },
         LightDampeningComponent { dampening: 0 },

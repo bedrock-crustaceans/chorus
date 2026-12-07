@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -11,6 +12,7 @@ pub static CARVED_PUMPKIN: BlockDefinition = const_block! {
     identifier: block_id::CARVED_PUMPKIN,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1.0 },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         MineableComponent::hardness(1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },

@@ -485,3 +485,5 @@ session_without! {
     the_session_runs_without_brush: crate::player::brush::BrushPlugin,
     the_session_runs_without_redstone: crate::redstone::RedstonePlugin,
 }
+
+mod explosions;

@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -16,6 +17,7 @@ pub static SPRUCE_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::SPRUCE_FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         signal::FENCE_GATE,
         InteractableComponent::always(),
         TransparentComponent { transparent: true },

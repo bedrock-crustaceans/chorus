@@ -54,7 +54,10 @@ pub fn armor_wear(incoming: f32) -> i32 {
 }
 
 pub fn wears_armor(source: DamageSource) -> bool {
-    matches!(source, DamageSource::Generic | DamageSource::Player(_) | DamageSource::Mob(_) | DamageSource::MaceSmash(_))
+    matches!(
+        source,
+        DamageSource::Generic | DamageSource::Player(_) | DamageSource::Mob(_) | DamageSource::MaceSmash(_) | DamageSource::Explosion(_)
+    )
 }
 
 pub fn wear_armor(mut dealt: MessageReader<DamageDealt>, players: Query<&PlayerInventory>, items: Res<ItemRegistry>, mut writer: MessageWriter<ItemWearRequest>) {
@@ -147,6 +150,7 @@ mod tests {
     #[test]
     fn only_combat_style_damage_wears_armor() {
         assert!(wears_armor(DamageSource::Generic));
+        assert!(wears_armor(DamageSource::Explosion(None)));
         assert!(wears_armor(DamageSource::Mob(Entity::PLACEHOLDER)));
         assert!(!wears_armor(DamageSource::Void));
         assert!(!wears_armor(DamageSource::Fall));

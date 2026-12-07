@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -13,6 +14,7 @@ pub static ENCHANTING_TABLE: BlockDefinition = const_block! {
     identifier: block_id::ENCHANTING_TABLE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 1200.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         LightEmissionComponent { emission: 7 },

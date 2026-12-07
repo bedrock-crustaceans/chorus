@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -14,6 +15,7 @@ pub static MAGENTA_WOOL_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::MAGENTA_WOOL_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        ExplosionResistanceComponent { resistance: 0.16 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 178, g: 76, b: 216, a: 255 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },

@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -10,6 +11,7 @@ pub static POLISHED_GRANITE_DOUBLE_SLAB: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_GRANITE_DOUBLE_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
         MineableComponent::hardness(2.0),
         SupportComponent::ALL,

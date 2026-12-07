@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -11,6 +12,7 @@ pub static STRIPPED_SPRUCE_WOOD: BlockDefinition = const_block! {
     identifier: block_id::STRIPPED_SPRUCE_WOOD,
     states: [PILLAR_AXIS],
     components: [
+        ExplosionResistanceComponent { resistance: 2.0 },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 10 },
         MineableComponent::hardness(2.0),

@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
@@ -10,6 +11,7 @@ pub static CLAY: BlockDefinition = const_block! {
     identifier: block_id::CLAY,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.6 },
         NoteInstrumentComponent { instrument: Instrument::Flute },
         MapColorComponent { r: 164, g: 168, b: 184, a: 255 },
         MineableComponent::hardness(0.6),

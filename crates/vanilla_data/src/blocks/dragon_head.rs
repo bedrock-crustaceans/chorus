@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -14,6 +15,7 @@ pub static DRAGON_HEAD: BlockDefinition = const_block! {
     identifier: block_id::DRAGON_HEAD,
     states: [FACING_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },

@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -15,6 +16,7 @@ pub static IRON_DOOR: BlockDefinition = const_block! {
     identifier: block_id::IRON_DOOR,
     states: [DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 5.0 },
         signal::DOOR,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

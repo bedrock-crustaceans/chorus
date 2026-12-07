@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static EXPOSED_COPPER_BULB: BlockDefinition = const_block! {
     identifier: block_id::EXPOSED_COPPER_BULB,
     states: [LIT, POWERED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         signal::COPPER_BULB,
         MapColorComponent { r: 135, g: 107, b: 98, a: 255 },
         LightEmissionComponent { emission: 12 },

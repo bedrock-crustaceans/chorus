@@ -3,6 +3,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -18,6 +19,7 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
     identifier: block_id::TRIP_WIRE,
     states: [ATTACHED_BIT, DISARMED_BIT, POWERED_BIT, SUSPENDED_BIT, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE,
         TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },

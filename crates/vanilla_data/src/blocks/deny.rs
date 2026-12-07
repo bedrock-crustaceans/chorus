@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -10,6 +11,7 @@ pub static DENY: BlockDefinition = const_block! {
     identifier: block_id::DENY,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 3600.0 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },

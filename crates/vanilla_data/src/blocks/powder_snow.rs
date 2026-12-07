@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -17,6 +18,7 @@ pub static POWDER_SNOW: BlockDefinition = const_block! {
     identifier: block_id::POWDER_SNOW,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.25 },
         VelocityScaleComponent { scale: Vec3::new(0.9, 1.5, 0.9) },
         MovementComponent { climbable_with_powder_snow_gear: true, ..MovementComponent::DEFAULT },
         FallDamageComponent { multiplier: 0.0 },

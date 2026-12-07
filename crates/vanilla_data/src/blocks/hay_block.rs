@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -13,6 +14,7 @@ pub static HAY_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::HAY_BLOCK,
     states: [DEPRECATED, PILLAR_AXIS],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         FallDamageComponent { multiplier: 0.2 },
         NoteInstrumentComponent { instrument: Instrument::Banjo },
         MapColorComponent { r: 229, g: 229, b: 51, a: 255 },

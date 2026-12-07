@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static POPLAR_HANGING_SIGN: BlockDefinition = const_block! {
     identifier: block_id::POPLAR_HANGING_SIGN,
     states: [ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING],
     components: [
+        ExplosionResistanceComponent { resistance: 1.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
         LightDampeningComponent { dampening: 0 },

@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static POLISHED_BLACKSTONE_BRICK_SLAB: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_BLACKSTONE_BRICK_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         LightDampeningComponent { dampening: 15 },

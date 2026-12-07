@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -14,6 +15,7 @@ pub static STRAW_BED: BlockDefinition = const_block! {
     identifier: block_id::STRAW_BED,
     states: [HEAD_PIECE_BIT, MINECRAFT_CARDINAL_DIRECTION, OCCUPIED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.2 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),

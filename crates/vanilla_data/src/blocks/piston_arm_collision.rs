@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -15,6 +16,7 @@ pub static PISTON_ARM_COLLISION: BlockDefinition = const_block! {
     identifier: block_id::PISTON_ARM_COLLISION,
     states: [FACING_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1.5 },
         signal::PISTON_ARM,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

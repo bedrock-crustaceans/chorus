@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -9,6 +10,7 @@ pub static INFESTED_COBBLESTONE: BlockDefinition = const_block! {
     identifier: block_id::INFESTED_COBBLESTONE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.75 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(1.0),
         SupportComponent::ALL,

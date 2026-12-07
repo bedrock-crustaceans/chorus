@@ -658,6 +658,19 @@ mod tests {
     }
 
     #[test]
+    fn explosions_are_reduced_by_armor_and_blast_protection() {
+        let mut blast = ItemStack::default();
+        blast.edit_data(|data| data.enchant(enchantment::BLAST_PROTECTION, 4));
+        let armor = [blast];
+        for source in [DamageSource::Explosion(None), DamageSource::Explosion(Some(Entity::PLACEHOLDER))] {
+            assert!(source.reduced_by_armor());
+            assert!((reduce_for_enchantments(10.0, &armor, source) - 6.8).abs() < 1e-5);
+        }
+        assert_eq!(reduce_for_enchantments(10.0, &armor, DamageSource::Generic), 10.0);
+        assert!(!DamageSource::Generic.reduced_by_armor());
+    }
+
+    #[test]
     fn reach_measures_to_the_nearest_point_of_the_box() {
         let (min, max) = (Vec3::new(-0.3, 0.0, 2.0), Vec3::new(0.3, 1.8, 2.6));
         assert!((distance_to_box(Vec3::new(0.0, 1.62, 0.0), min, max) - 2.0).abs() < 1e-5);

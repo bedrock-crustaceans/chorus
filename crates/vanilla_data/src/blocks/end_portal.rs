@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static END_PORTAL: BlockDefinition = const_block! {
     identifier: block_id::END_PORTAL,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 3600000.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },

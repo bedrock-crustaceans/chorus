@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -18,6 +19,7 @@ pub static SOUL_FIRE: BlockDefinition = const_block! {
     identifier: block_id::SOUL_FIRE,
     states: [AGE_16],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 102, g: 153, b: 216, a: 255 },

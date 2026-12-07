@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -14,6 +15,7 @@ pub static EXPOSED_COPPER_GRATE: BlockDefinition = const_block! {
     identifier: block_id::EXPOSED_COPPER_GRATE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         SolidComponent { solid: true },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 135, g: 107, b: 98, a: 255 },

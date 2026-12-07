@@ -3,6 +3,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -16,6 +17,7 @@ pub static STICKY_PISTON: BlockDefinition = const_block! {
     identifier: block_id::STICKY_PISTON,
     states: [FACING_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1.5 },
         BlockEntityComponent::movable("PistonArm"),
         signal::STICKY_PISTON,
         SolidComponent { solid: false },

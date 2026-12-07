@@ -4,6 +4,7 @@ use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -22,6 +23,7 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
     identifier: block_id::SWEET_BERRY_BUSH,
     states: [GROWTH_8],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         neighbor::NEEDS_SUPPORT,
         VelocityScaleComponent { scale: Vec3::new(0.8, 0.75, 0.8) },
         SolidComponent { solid: false },

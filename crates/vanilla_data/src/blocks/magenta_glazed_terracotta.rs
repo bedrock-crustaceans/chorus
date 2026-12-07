@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -11,6 +12,7 @@ pub static MAGENTA_GLAZED_TERRACOTTA: BlockDefinition = const_block! {
     identifier: block_id::MAGENTA_GLAZED_TERRACOTTA,
     states: [FACING_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 1.4 },
         MapColorComponent { r: 178, g: 76, b: 216, a: 255 },
         MineableComponent::hardness(1.4),
         MoveableComponent { movement: Movement::Both, sticky: false },

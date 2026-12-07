@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static SPRUCE_LEAVES: BlockDefinition = const_block! {
     identifier: block_id::SPRUCE_LEAVES,
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.2 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 1 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },

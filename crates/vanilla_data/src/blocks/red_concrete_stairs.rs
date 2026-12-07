@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static RED_CONCRETE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::RED_CONCRETE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        ExplosionResistanceComponent { resistance: 0.35999998 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         LightDampeningComponent { dampening: 15 },

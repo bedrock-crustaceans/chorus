@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -10,6 +11,7 @@ pub static RED_MUSHROOM_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::RED_MUSHROOM_BLOCK,
     states: [HUGE_MUSHROOM_BITS],
     components: [
+        ExplosionResistanceComponent { resistance: 0.2 },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         MineableComponent::hardness(0.2),
         SupportComponent::ALL,

@@ -4,6 +4,7 @@ use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -17,6 +18,7 @@ pub static TALL_DRY_GRASS: BlockDefinition = const_block! {
     identifier: block_id::TALL_DRY_GRASS,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

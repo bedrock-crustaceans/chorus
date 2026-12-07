@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::explosive_component::ExplosiveComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
@@ -15,6 +16,7 @@ pub static UNDERWATER_TNT: BlockDefinition = const_block! {
     identifier: block_id::UNDERWATER_TNT,
     states: [EXPLODE_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         ExplosiveComponent { radius: 4.0, fuse: 80 },
         PlacedByItemComponent { item: "minecraft:underwater_tnt" },
         InteractableComponent::with_items(&["minecraft:flint_and_steel", "minecraft:fire_charge"]),

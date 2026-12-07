@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static TRAPDOOR: BlockDefinition = const_block! {
     identifier: block_id::TRAPDOOR,
     states: [DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         signal::TRAPDOOR,
         InteractableComponent::always(),
         TransparentComponent { transparent: true },

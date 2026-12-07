@@ -1,13 +1,9 @@
-use crate::actor::item::{block_drop, spawn_item};
-use crate::actor::kind::{ActorFlag, ActorKind, SpawnContext, base_tag, read_spawn_context};
+use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::orb::ExperienceOrb;
-use crate::actor::physics::Physics;
-use crate::actor::query::Actor;
+use crate::actor::physics::{BlockCollision, MovingShapes, OwnMotion, Physics};
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::Despawn;
+use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::explosive_component::ExplosiveComponent;
-use crate::block::component::solid_component::SolidComponent;
-use crate::block::tick::liquid_of;
 use crate::block_edit::block_use::BlockUsed;
 use crate::block_edit::consume_held_item;
 use crate::entity::components::actor_id::ActorId;
@@ -16,41 +12,53 @@ use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::level::Level;
-use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
+use crate::level::{BlockUpdated, DimensionId, LevelEventRequest};
+use crate::math::Aabb;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::DamageStage;
-use crate::player::health::{DamageIds, DamageRequest, DamageSource, Health};
+use crate::player::shield::Shield;
 use crate::player::wear::{ItemWearRequest, WearTarget};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{ActorStage, Actors, PlayerStage, Players};
 use crate::server::ServerState;
-use crate::world::behavior::BlockUpdates;
+use bedrock::protocol::v766::enums::LevelEvent;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, With, World};
+use bevy_ecs::message::{MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Commands, Component, Entity, On, Query, Res, ResMut, With, World};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
-use chorus_vanilla_data::tick::liquid;
 use glam::{IVec3, Vec3};
 
+pub use chorus_game::world::explosion::*;
 pub use chorus_game::world::tnt::*;
 
-const HEIGHT_OFFSET: f32 = 0.5;
-const DAMAGE_SCALING_EPSILON: f32 = 1.0e-5;
-const SOUND_EXPLODE: &str = "explode";
+const HEIGHT_OFFSET: f32 = PRIMED_SIZE / 2.0;
+const EXPLOSION_OFFSET: f32 = PRIMED_SIZE / 16.0;
+const BOUNCE: f32 = -0.5;
+const GROUND_FRICTION: f32 = 0.7;
+const SPREAD: f32 = 0.02;
+const FIRE: &str = "minecraft:fire";
+const BLAST_HEALTH: f32 = 5.0;
 
 pub struct TntPlugin;
 
 impl Plugin for TntPlugin {
     fn build(&self, app: &mut App) {
+        app.world_mut().get_resource_or_init::<ActorRegistry>().register(PRIMED_TNT);
         app.add_message::<Ignition>()
-            .add_message::<ExplosionRequest>()
+            .insert_resource(ExplosionRules { fire: Some(FIRE) })
+            .register_required_components_with::<ItemEntity, BlastHealth>(|| BlastHealth(BLAST_HEALTH))
+            .register_required_components_with::<ExperienceOrb, BlastHealth>(|| BlastHealth(BLAST_HEALTH))
+            .add_observer(halve_blocked_knockback)
             .add_systems(Players, (light_with_items, light_ignitions).chain().in_set(PlayerStage::Act))
-            .add_systems(Actors, (burn_fuses.in_set(ActorStage::Tick), explode.in_set(DamageStage::Request)).chain());
+            .add_systems(Actors, (move_primed_tnt, burn_fuses).chain().in_set(ActorStage::Tick).before(DamageStage::Request))
+            .add_systems(Actors, chain_exploded.after(DamageStage::Request).before(DamageStage::Resolve));
     }
 }
 
 const DEFAULT_FUSE: u32 = 80;
+const CHAIN_FUSE_SECONDS: (f32, f32) = (0.5, 2.0);
+const TICKS_PER_SECOND: f32 = 20.0;
 const DEFAULT_RADIUS: f32 = 4.0;
 const PRIMED_IDENTIFIER: &str = "minecraft:tnt";
 const PRIMED_SIZE: f32 = 0.98;
@@ -86,220 +94,195 @@ fn load_primed(world: &mut World, nbt: &nbtx::Value, dimension: DimensionId) -> 
 
 pub const PRIMED_TNT: ActorKind = ActorKind::new(PRIMED_IDENTIFIER, PRIMED_SIZE, PRIMED_SIZE)
     .physics(PRIMED_GRAVITY, PRIMED_DRAG)
-    .components(&[&PrimedTnt {
-        fuse: DEFAULT_FUSE,
-        radius: DEFAULT_RADIUS,
-    }])
+    .components(&[
+        &PrimedTnt {
+            fuse: DEFAULT_FUSE,
+            radius: DEFAULT_RADIUS,
+        },
+        &OwnMotion,
+        &NetworkOffset(HEIGHT_OFFSET),
+    ])
     .hidden()
     .flags(&[ActorFlag::Ignited, ActorFlag::Gravity])
     .storage(save_primed, load_primed);
 
-#[derive(Message, Clone, Copy, Debug, PartialEq)]
-pub struct ExplosionRequest {
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TntOwner(pub Entity);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrimedTntSpawn {
     pub dimension: DimensionId,
-    pub center: Vec3,
+    pub feet: Vec3,
+    pub fuse: u32,
     pub radius: f32,
-    pub damage_scaling: f32,
-    pub knockback_scaling: f32,
-    pub breaks_blocks: bool,
+    pub owner: Option<Entity>,
 }
 
-impl ExplosionRequest {
-    pub fn new(dimension: DimensionId, center: Vec3, radius: f32) -> Self {
+impl PrimedTntSpawn {
+    pub fn new(dimension: DimensionId, feet: Vec3) -> Self {
         Self {
             dimension,
-            center,
-            radius,
-            damage_scaling: 1.0,
-            knockback_scaling: 1.0,
-            breaks_blocks: true,
+            feet,
+            fuse: DEFAULT_FUSE,
+            radius: DEFAULT_RADIUS,
+            owner: None,
         }
     }
 
-    pub fn burst(dimension: DimensionId, center: Vec3, radius: f32, knockback_scaling: f32) -> Self {
+    pub fn at_block(dimension: DimensionId, position: IVec3, explosive: ExplosiveComponent) -> Self {
         Self {
-            damage_scaling: 0.0,
-            knockback_scaling,
-            breaks_blocks: false,
-            ..Self::new(dimension, center, radius)
+            fuse: explosive.fuse,
+            radius: explosive.radius,
+            ..Self::new(dimension, position.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
         }
     }
+
+    pub fn fuse(mut self, fuse: u32) -> Self {
+        self.fuse = fuse;
+        self
+    }
+
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    pub fn owner(mut self, owner: Option<Entity>) -> Self {
+        self.owner = owner;
+        self
+    }
+}
+
+pub fn spawn_motion(angle: f32) -> Vec3 {
+    Vec3::new(-SPREAD * angle.sin(), HOP, -SPREAD * angle.cos())
+}
+
+pub fn spawn_primed_tnt(commands: &mut Commands, server_state: &mut ServerState, spawn: PrimedTntSpawn) -> Entity {
+    let mut context = SpawnContext::new(server_state, spawn.feet, spawn.dimension);
+    context.velocity = spawn_motion(rand::random::<f32>() * std::f32::consts::TAU);
+    let entity = PRIMED_TNT.spawn_with(commands, context);
+    let mut spawned = commands.entity(entity);
+    spawned.insert(PrimedTnt {
+        fuse: spawn.fuse,
+        radius: spawn.radius,
+    });
+    if let Some(owner) = spawn.owner {
+        spawned.insert(TntOwner(owner));
+    }
+    entity
 }
 
 pub fn ignite(commands: &mut Commands, server_state: &mut ServerState, dimension: DimensionId, position: IVec3, explosive: ExplosiveComponent, fuse: u32) {
-    let hop = Vec3::new(rand::random::<f32>() * 0.04 - 0.02, HOP, rand::random::<f32>() * 0.04 - 0.02);
-    let mut context = SpawnContext::new(server_state, position.as_vec3() + Vec3::new(0.5, 0.0, 0.5), dimension);
-    context.velocity = hop;
-    let entity = PRIMED_TNT.spawn_with(commands, context);
-    commands.entity(entity).insert(PrimedTnt { fuse, radius: explosive.radius });
+    spawn_primed_tnt(commands, server_state, PrimedTntSpawn::at_block(dimension, position, explosive).fuse(fuse));
 }
 
-fn chain_fuse(explosive: ExplosiveComponent) -> u32 {
-    explosive.fuse / 8 + rand::random_range(0..(explosive.fuse / 4).max(1))
-}
-
-pub fn light_ignitions(mut ignitions: MessageReader<Ignition>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
-    for ignition in ignitions.read() {
-        ignite(&mut commands, &mut server_state, ignition.dimension, ignition.position, ignition.explosive, ignition.explosive.fuse);
+fn fuse_sound(dimension: DimensionId, position: IVec3) -> LevelEventRequest {
+    LevelEventRequest {
+        dimension,
+        event_id: LevelEvent::SoundFuse as i32,
+        position: position.as_vec3() + Vec3::new(0.5, HEIGHT_OFFSET, 0.5),
+        data: 0,
     }
 }
 
-pub fn burn_fuses(mut primed: Query<(Entity, &mut PrimedTnt, &Transform, &DimensionId), With<Ticking>>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
-    for (entity, mut tnt, transform, dimension) in &mut primed {
+pub fn tnt_step(collision: &BlockCollision, physics: &mut Physics, position: &mut Vec3, velocity: &mut Vec3) {
+    velocity.y -= physics.gravity;
+    let (moved, blocked) = collision.shift(physics, *position, *velocity);
+    let landed = blocked[1] && velocity.y < 0.0;
+    for axis in 0..3 {
+        if blocked[axis] {
+            velocity[axis] = 0.0;
+        }
+    }
+    *position = moved;
+    *velocity *= physics.drag;
+    physics.on_ground = landed;
+    if landed || (blocked[1] && velocity.y <= 0.0) {
+        velocity.y *= BOUNCE;
+        velocity.x *= GROUND_FRICTION;
+        velocity.z *= GROUND_FRICTION;
+    }
+}
+
+pub fn move_primed_tnt(
+    mut primed: Query<(&mut Transform, &mut Physics, &DimensionId), (With<PrimedTnt>, With<Ticking>)>,
+    level: Option<Res<Level>>,
+    blocks: Res<BlockRegistry>,
+    moving: Option<Res<MovingShapes>>,
+) {
+    let Some(level) = level else { return };
+    for (mut transform, mut physics, dimension) in &mut primed {
+        let collision = BlockCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: *dimension,
+            air: Some(blocks.air()),
+            moving: moving.as_deref(),
+        };
+        let (mut position, mut velocity) = (transform.position, transform.velocity);
+        tnt_step(&collision, &mut physics, &mut position, &mut velocity);
+        if position != transform.position || velocity != transform.velocity {
+            transform.position = position;
+            transform.velocity = velocity;
+        }
+    }
+}
+
+fn chain_fuse() -> u32 {
+    ((CHAIN_FUSE_SECONDS.0 + rand::random::<f32>() * (CHAIN_FUSE_SECONDS.1 - CHAIN_FUSE_SECONDS.0)) * TICKS_PER_SECOND) as u32
+}
+
+pub fn light_ignitions(mut ignitions: MessageReader<Ignition>, mut server_state: ResMut<ServerState>, mut sounds: MessageWriter<LevelEventRequest>, mut commands: Commands) {
+    for ignition in ignitions.read() {
+        spawn_primed_tnt(&mut commands, &mut server_state, PrimedTntSpawn::at_block(ignition.dimension, ignition.position, ignition.explosive));
+        sounds.write(fuse_sound(ignition.dimension, ignition.position));
+    }
+}
+
+type Fused<'a> = (Entity, &'a mut PrimedTnt, &'a Transform, &'a DimensionId, Option<&'a TntOwner>);
+
+pub fn burn_fuses(mut primed: Query<Fused, With<Ticking>>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
+    for (entity, mut tnt, transform, dimension, owner) in &mut primed {
         if tnt.fuse > 0 {
             tnt.fuse -= 1;
             continue;
         }
-        commands.entity(entity).despawn();
-        explosions.write(ExplosionRequest::new(*dimension, transform.position + Vec3::Y * HEIGHT_OFFSET, tnt.radius));
+        commands.entity(entity).insert(Despawn);
+        let source = ExplosionSource {
+            entity,
+            owner: owner.map(|owner| owner.0),
+            eye: transform.position + Vec3::Y * HEIGHT_OFFSET,
+            velocity: transform.velocity,
+            attributed: true,
+        };
+        explosions.write(
+            ExplosionRequest::new(*dimension, transform.position + Vec3::Y * EXPLOSION_OFFSET, tnt.radius)
+                .with_source(source)
+                .with_drop_decay(false),
+        );
     }
-}
-
-type Victim<'a> = (Actor, &'a DimensionId, Option<&'a Gamemode>, Has<Health>, Has<ItemEntity>, Has<ExperienceOrb>, Has<PrimedTnt>);
-
-fn blocks_sight(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
-    level
-        .get_block(dimension, cell.into(), 0)
-        .is_some_and(|block| blocks.component::<SolidComponent>(block).is_some_and(|solid| solid.solid) && !is_liquid(blocks, block))
 }
 
 pub(crate) fn seen_fraction(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, feet: Vec3, width: f32, height: f32) -> f32 {
-    let steps = |extent: f32| (1.0 / (extent * 2.0 + 1.0)).max(0.05);
-    let (step_x, step_y) = (steps(width), steps(height));
-    let (mut open, mut total) = (0u32, 0u32);
-    let mut x = 0.0;
-    while x <= 1.0 {
-        let mut y = 0.0;
-        while y <= 1.0 {
-            let mut z = 0.0;
-            while z <= 1.0 {
-                let point = feet + Vec3::new((x - 0.5) * width, y * height, (z - 0.5) * width);
-                total += 1;
-                if !ray_blocked(level, blocks, dimension, point, center) {
-                    open += 1;
-                }
-                z += step_x;
-            }
-            y += step_y;
-        }
-        x += step_x;
-    }
-    if total == 0 { 0.0 } else { open as f32 / total as f32 }
+    seen_percent(level, blocks, dimension, center, Aabb::from_feet(feet, width * 0.5, height))
 }
 
-fn ray_blocked(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, from: Vec3, to: Vec3) -> bool {
-    let delta = to - from;
-    let length = delta.length();
-    let steps = (length / RAY_STEP).ceil() as i32;
-    (1..steps).any(|step| blocks_sight(level, blocks, dimension, (from + delta * (step as f32 / steps as f32)).floor().as_ivec3()))
-}
-
-fn centre_in_water(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3) -> bool {
-    let cell = center.floor().as_ivec3();
-    level
-        .get_block(dimension, cell.into(), 0)
-        .and_then(|block| liquid_of(blocks, block))
-        .is_some_and(|found| found.flow.liquid == liquid::WATER)
-}
-
-pub fn explode(
-    mut explosions: MessageReader<ExplosionRequest>,
-    mut level: ResMut<Level>,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    mut updates: ResMut<BlockUpdates>,
-    mut changes: MessageWriter<BlockUpdated>,
-    mut sounds: MessageWriter<LevelSoundRequest>,
-    mut server_state: ResMut<ServerState>,
-    mut ids: ResMut<DamageIds>,
-    mut requests: MessageWriter<DamageRequest>,
-    mut victims: Query<Victim>,
-    mut commands: Commands,
-) {
-    for explosion in explosions.read() {
-        let ExplosionRequest {
-            dimension,
-            center,
-            radius,
-            damage_scaling,
-            knockback_scaling,
-            breaks_blocks,
-        } = *explosion;
-        sounds.write(LevelSoundRequest {
-            dimension,
-            name: SOUND_EXPLODE,
-            position: center,
-            data: 0,
-        });
-        let underwater = centre_in_water(&level, &blocks, dimension, center);
-        let cells = if underwater || !breaks_blocks {
-            Vec::new()
-        } else {
-            reached_blocks(&level, &blocks, blocks.air(), dimension, center, radius)
-        };
-        for cell in cells {
-            let Some(block) = level.get_block(dimension, cell.into(), 0) else {
-                continue;
-            };
-            let air = blocks.air();
-            if !level.set_block(dimension, cell.into(), 0, air, &mut changes) {
-                continue;
-            }
-            level.remove_block_entity(dimension, cell.into());
-            updates.notify(dimension, cell);
+pub fn chain_exploded(mut exploded: MessageReader<Exploded>, blocks: Res<BlockRegistry>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+    for explosion in exploded.read() {
+        for &(cell, block) in &explosion.blocks {
             if let Some(explosive) = explosive(&blocks, block) {
-                ignite(&mut commands, &mut server_state, dimension, cell, explosive, chain_fuse(explosive));
-            } else if rand::random::<f32>() < 1.0 / radius
-                && let Some(stack) = block_drop(&blocks, &items, block)
-            {
-                spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), cell.as_vec3() + Vec3::splat(0.5), dimension);
+                let owner = explosion.request.source.and_then(|source| source.owner);
+                let spawn = PrimedTntSpawn::at_block(explosion.request.dimension, cell, explosive).fuse(chain_fuse()).owner(owner);
+                spawn_primed_tnt(&mut commands, &mut server_state, spawn);
             }
         }
-        for (mut body, victim_dimension, gamemode, living, is_item, is_orb, is_tnt) in &mut victims {
-            let entity = body.entity;
-            let position = body.view().position();
-            if *victim_dimension != dimension || gamemode.is_some_and(|mode| *mode == Gamemode::Spectator) {
-                continue;
-            }
-            let dimensions = body.view().dimensions().unwrap_or_default();
-            let (width, height) = (dimensions.width(), dimensions.height);
-            let feet = body.view().feet();
-            let is_player = body.view().is_player();
-            let reach = Vec3::new(position.x, feet.y, position.z).distance(center);
-            let distance = if is_player { reach } else { (reach - width * 0.5).max(0.0) };
-            let ratio = distance / (radius * 2.0);
-            if ratio > 1.0 {
-                continue;
-            }
-            let exposure = seen_fraction(&level, &blocks, dimension, center, feet, width, height);
-            let impact = (1.0 - ratio) * exposure * knockback_scaling;
-            if is_item || is_orb {
-                if impact > 0.0 {
-                    commands.entity(entity).insert(Despawn);
-                }
-                continue;
-            }
-            if living && damage_scaling.abs() > DAMAGE_SCALING_EPSILON {
-                requests.write(
-                    DamageRequest::new(
-                        ids.allocate(),
-                        entity,
-                        (((impact * impact + impact) / 2.0 * 7.0 * radius * 2.0 + 1.0) * damage_scaling).floor(),
-                        DamageSource::Generic,
-                    )
-                    .explosion(true),
-                );
-            }
-            let resistance = body.view().resistance();
-            if resistance >= 1.0 {
-                continue;
-            }
-            let aim_y = if is_tnt { feet.y } else { body.view().eye().y };
-            let motion = (Vec3::new(position.x, aim_y, position.z) - center).normalize_or_zero() * impact * (1.0 - resistance);
-            if motion == Vec3::ZERO {
-                continue;
-            }
-            body.push(motion);
+    }
+}
+
+pub fn halve_blocked_knockback(mut explosion: On<Explosion>, shields: Query<&Shield>) {
+    for victim in &mut explosion.victims {
+        if shields.get(victim.entity).is_ok_and(Shield::active) {
+            victim.knockback *= 0.5;
         }
     }
 }
@@ -314,6 +297,7 @@ pub struct LightWithItemsParams<'w, 's> {
     changes: MessageWriter<'w, BlockUpdated>,
     wear: MessageWriter<'w, ItemWearRequest>,
     server_state: ResMut<'w, ServerState>,
+    sounds: MessageWriter<'w, LevelEventRequest>,
     commands: Commands<'w, 's>,
 }
 
@@ -327,6 +311,7 @@ pub fn light_with_items(params: LightWithItemsParams) {
         mut changes,
         mut wear,
         mut server_state,
+        mut sounds,
         mut commands,
     } = params;
     for message in uses.read() {
@@ -343,7 +328,8 @@ pub fn light_with_items(params: LightWithItemsParams) {
             continue;
         };
         level.set_block(dimension, position.into(), 0, blocks.air(), &mut changes);
-        ignite(&mut commands, &mut server_state, dimension, position, explosive, explosive.fuse);
+        spawn_primed_tnt(&mut commands, &mut server_state, PrimedTntSpawn::at_block(dimension, position, explosive).owner(Some(message.entity)));
+        sounds.write(fuse_sound(dimension, position));
         if *gamemode != Gamemode::Survival {
             continue;
         }
@@ -356,5 +342,65 @@ pub fn light_with_items(params: LightWithItemsParams) {
         } else {
             consume_held_item(&mut inventory);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::flat_level;
+
+    #[test]
+    fn primed_tnt_hops_straight_up_with_a_small_sideways_drift() {
+        for angle in [0.0, 1.0, 3.0, 5.5] {
+            let motion = spawn_motion(angle);
+            assert_eq!(motion.y, HOP);
+            assert!((motion.with_y(0.0).length() - SPREAD).abs() < 1e-6);
+        }
+        assert!((spawn_motion(0.0) - Vec3::new(0.0, HOP, -SPREAD)).length() < 1e-6);
+    }
+
+    #[test]
+    fn a_chained_fuse_lasts_half_a_second_to_two_seconds() {
+        for _ in 0..1000 {
+            assert!((10..40).contains(&chain_fuse()));
+        }
+    }
+
+    #[test]
+    fn primed_tnt_falls_lands_and_slows_on_the_ground() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let level = flat_level(&blocks);
+        let collision = BlockCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: DimensionId(0),
+            air: Some(blocks.air()),
+            moving: None,
+        };
+        let mut physics = Physics {
+            width: PRIMED_SIZE,
+            height: PRIMED_SIZE,
+            gravity: PRIMED_GRAVITY,
+            drag: PRIMED_DRAG,
+            on_ground: false,
+        };
+        let (mut position, mut velocity) = (Vec3::new(8.5, 4.0, 8.5), Vec3::new(0.1, 0.2, 0.0));
+        tnt_step(&collision, &mut physics, &mut position, &mut velocity);
+        assert!((velocity.y - 0.16 * PRIMED_DRAG).abs() < 1e-6);
+        assert!((velocity.x - 0.1 * PRIMED_DRAG).abs() < 1e-6);
+        assert!(!physics.on_ground);
+        for _ in 0..40 {
+            tnt_step(&collision, &mut physics, &mut position, &mut velocity);
+        }
+        assert!(physics.on_ground);
+        assert!((position.y - 4.0).abs() < 1e-4, "rests on the floor, got {position}");
+        assert!(velocity.x.abs() < 1e-3);
+        let before = velocity.x;
+        velocity.x = 0.5;
+        tnt_step(&collision, &mut physics, &mut position, &mut velocity);
+        assert!((velocity.x - 0.5 * PRIMED_DRAG * GROUND_FRICTION).abs() < 1e-6, "{before} then {}", velocity.x);
+        assert_eq!(velocity.y, 0.0);
     }
 }

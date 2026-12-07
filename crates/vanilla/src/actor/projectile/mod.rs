@@ -3,7 +3,7 @@ pub mod sync;
 use crate::actor::ai::AiRng;
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::BobberDefinition;
-use crate::actor::physics::BlockCollision;
+use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::ticking::Ticking;
@@ -24,12 +24,14 @@ use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
+use crate::player::interaction::PlayerAttacked;
 use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::player::riptide::Riptide;
 use crate::player::shield::{Shield, ShieldRules};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
+use crate::world::explosion::{ExplosionRequest, ExplosionSource};
 use crate::world::presentation::{Audience, PlaySoundRequest};
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
@@ -58,6 +60,12 @@ pub struct ProjectileDamage {
     pub ceil: bool,
     #[serde(default)]
     pub bonuses: Vec<DamageBonus>,
+    #[serde(default = "pushes")]
+    pub knockback: bool,
+}
+
+fn pushes() -> bool {
+    true
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -102,7 +110,32 @@ pub struct ProjectileDefinition {
     pub bounce: Option<[f32; 3]>,
     #[serde(default)]
     pub retrieval: Option<Retrieval>,
+    #[serde(default)]
+    pub size: Option<[f32; 2]>,
+    #[serde(default)]
+    pub explode: Option<ProjectileExplosion>,
+    #[serde(default)]
+    pub reflect_on_hurt: Option<Reflection>,
 }
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectileExplosion {
+    pub power: f32,
+    #[serde(default)]
+    pub causes_fire: bool,
+    #[serde(default)]
+    pub breaks_blocks: bool,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Reflection {
+    #[serde(default)]
+    pub immunity_ticks: u32,
+}
+
+pub const FIREBALL: &str = "minecraft:fireball";
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -357,6 +390,13 @@ pub struct Projectile {
     pub stuck: Option<u32>,
 }
 
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ProjectileBlast {
+    pub power: f32,
+    pub damage_scaling: f32,
+    pub knockback_scaling: f32,
+}
+
 #[derive(Component, Default, Clone, Debug)]
 pub struct LaunchCooldowns {
     until: HashMap<String, i64>,
@@ -609,6 +649,120 @@ impl Launching<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_projectile(
+    commands: &mut Commands,
+    server_state: &mut ServerState,
+    projectiles: &Projectiles,
+    identifier: &str,
+    owner: Option<Entity>,
+    position: Vec3,
+    velocity: Vec3,
+    dimension: DimensionId,
+) -> Entity {
+    let actor = ActorId {
+        unique_id: server_state.get_unique_id(),
+        runtime_id: server_state.get_runtime_id(),
+    };
+    let mut spawned = commands.spawn((
+        Projectile {
+            identifier: identifier.to_owned(),
+            owner,
+            item: ItemStack::default(),
+            age: 0,
+            stuck: None,
+        },
+        actor,
+        Transform {
+            position,
+            velocity,
+            rotation: rotation_for_velocity(velocity, 0.0),
+        },
+        dimension,
+        Viewers::default(),
+    ));
+    if let Some([width, height]) = projectiles.definitions.get(identifier).and_then(|definition| definition.size) {
+        spawned.insert((
+            Physics {
+                width,
+                height,
+                gravity: 0.0,
+                drag: 1.0,
+                on_ground: false,
+            },
+            OwnMotion,
+        ));
+    }
+    spawned.id()
+}
+
+pub fn launch_fireball(
+    commands: &mut Commands,
+    server_state: &mut ServerState,
+    projectiles: &Projectiles,
+    (owner, eye, dimension): (Entity, Vec3, DimensionId),
+    direction: Vec3,
+    speed: f32,
+    blast: ProjectileBlast,
+) -> Entity {
+    let fireball = spawn_projectile(commands, server_state, projectiles, FIREBALL, Some(owner), eye, direction.normalize_or_zero() * speed, dimension);
+    commands.entity(fireball).insert(blast);
+    fireball
+}
+
+pub fn explode_on_hit(mut hits: MessageReader<ProjectileHit>, definitions: Res<Projectiles>, blasts: Query<&ProjectileBlast>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
+    for hit in hits.read() {
+        let Some(explode) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.explode) else {
+            continue;
+        };
+        let source = ExplosionSource {
+            entity: hit.projectile,
+            owner: hit.owner,
+            eye: hit.position,
+            velocity: hit.velocity,
+            attributed: false,
+        };
+        let mut request = ExplosionRequest::new(hit.dimension, hit.position, explode.power)
+            .with_source(source)
+            .with_fire(explode.causes_fire)
+            .with_breaking(explode.breaks_blocks);
+        if let Ok(blast) = blasts.get(hit.projectile) {
+            request.radius = blast.power;
+            request.damage_scaling = blast.damage_scaling;
+            request.knockback_scaling = blast.knockback_scaling;
+        }
+        explosions.write(request);
+        commands.entity(hit.projectile).insert(Despawn);
+    }
+}
+
+pub fn reflect(look: Vec3) -> Vec3 {
+    look.normalize_or_zero()
+}
+
+pub fn reflect_on_hurt(
+    mut attacks: MessageReader<PlayerAttacked>,
+    attackers: Query<&Transform, Without<Projectile>>,
+    mut projectiles: Query<(&mut Projectile, &mut Transform)>,
+    definitions: Res<Projectiles>,
+) {
+    for attack in attacks.read() {
+        let Ok((mut projectile, mut transform)) = projectiles.get_mut(attack.target) else {
+            continue;
+        };
+        let Some(reflection) = definitions.definitions.get(&projectile.identifier).and_then(|definition| definition.reflect_on_hurt) else {
+            continue;
+        };
+        if projectile.age < reflection.immunity_ticks {
+            continue;
+        }
+        let look = attackers.get(attack.attacker).map_or(Vec3::ZERO, |attacker| look_direction(attacker.rotation));
+        transform.velocity = reflect(look);
+        transform.rotation = rotation_for_velocity(transform.velocity, transform.rotation.y);
+        projectile.owner = Some(attack.attacker);
+    }
+}
+
 pub fn launch_projectiles(
     mut uses: MessageReader<ItemUsed>,
     mut shooters: Query<Shooter, With<Player>>,
@@ -840,17 +994,15 @@ pub fn damage_on_hit(
         let Some(damage) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.damage.as_ref()) else {
             continue;
         };
-        requests.write(
-            DamageRequest::new(
-                ids.allocate(),
-                target,
-                damage.amount(hit.velocity) + damage.bonus(&hit.item, wetness.wet(target)),
-                DamageSource::Projectile(hit.owner),
-            )
-            .pushed_along(hit.velocity)
-            .damaged_by(hit.projectile)
-            .piercing(shield_rules.pierces(&hit.item)),
-        );
+        let request = DamageRequest::new(
+            ids.allocate(),
+            target,
+            damage.amount(hit.velocity) + damage.bonus(&hit.item, wetness.wet(target)),
+            DamageSource::Projectile(hit.owner),
+        )
+        .damaged_by(hit.projectile)
+        .piercing(shield_rules.pierces(&hit.item));
+        requests.write(if damage.knockback { request.pushed_along(hit.velocity) } else { request });
     }
 }
 
@@ -935,6 +1087,8 @@ impl Plugin for ProjectilePlugin {
             .configure_sets(crate::schedule::Actors, ProjectileSystems.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
             .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, explode_on_hit.after(ProjectileSystems).before(DamageStage::Request))
+            .add_systems(crate::schedule::Players, reflect_on_hurt.after(crate::player::interaction::InteractionStage::Validate))
             .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(
                 crate::schedule::Dimensions,
@@ -981,12 +1135,82 @@ mod tests {
                 per_speed: 2.0,
                 ceil: true,
                 bonuses: Vec::new(),
+                knockback: true,
             }),
             burst: None,
             bobber: None,
             bounce: None,
             retrieval: None,
+            size: None,
+            explode: None,
+            reflect_on_hurt: None,
         }
+    }
+
+    #[test]
+    fn the_fireball_flies_without_drag_and_explodes_with_fire() {
+        let projectiles = sync::vanilla_projectiles();
+        let fireball = &projectiles.definitions[FIREBALL];
+        let velocity = Vec3::new(0.3, -0.2, 0.1);
+        assert_eq!(fireball.next_velocity(velocity, false), velocity);
+        assert_eq!(fireball.next_velocity(velocity, true), velocity);
+        assert_eq!(
+            fireball.explode,
+            Some(ProjectileExplosion {
+                power: 1.0,
+                causes_fire: true,
+                breaks_blocks: true,
+            })
+        );
+        assert_eq!(fireball.reflect_on_hurt, Some(Reflection { immunity_ticks: 0 }));
+        let impact = fireball.damage.as_ref().unwrap();
+        assert_eq!(impact.amount(velocity), 6.0);
+        assert!(!impact.knockback);
+        assert_eq!(fireball.size, Some([1.0, 1.0]));
+    }
+
+    #[test]
+    fn a_fireball_explodes_with_the_blast_it_was_launched_with() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(sync::vanilla_projectiles());
+        world.init_resource::<Messages<ProjectileHit>>();
+        world.init_resource::<Messages<ExplosionRequest>>();
+        let launched = world
+            .spawn(ProjectileBlast {
+                power: 3.0,
+                damage_scaling: 0.5,
+                knockback_scaling: 2.0,
+            })
+            .id();
+        let plain = world.spawn_empty().id();
+        for projectile in [launched, plain] {
+            world.write_message(ProjectileHit {
+                projectile,
+                identifier: FIREBALL.to_owned(),
+                owner: None,
+                item: ItemStack::default(),
+                dimension: DimensionId(0),
+                position: Vec3::ZERO,
+                velocity: Vec3::ZERO,
+                age: 0,
+                target: ProjectileTarget::Actor(projectile),
+            });
+        }
+        world.run_system_once(explode_on_hit).unwrap();
+        let blasts: Vec<(f32, f32, f32)> = world
+            .resource_mut::<Messages<ExplosionRequest>>()
+            .drain()
+            .map(|request| (request.radius, request.damage_scaling, request.knockback_scaling))
+            .collect();
+        assert_eq!(blasts, vec![(3.0, 0.5, 2.0), (1.0, 1.0, 1.0)]);
+    }
+
+    #[test]
+    fn a_reflection_turns_the_projectile_to_unit_speed_along_the_look() {
+        assert!((reflect(Vec3::new(0.0, 0.0, 3.0)) - Vec3::Z).length() < 1e-6);
+        assert_eq!(reflect(Vec3::ZERO), Vec3::ZERO);
     }
 
     #[test]
@@ -1093,6 +1317,7 @@ mod tests {
             per_speed: 0.0,
             ceil: false,
             bonuses: Vec::new(),
+            knockback: true,
         };
         assert_eq!(fixed.amount(Vec3::new(1.5, 0.0, 0.0)), 1.0);
     }

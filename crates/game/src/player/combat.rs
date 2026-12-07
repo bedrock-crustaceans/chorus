@@ -66,6 +66,7 @@ fn protection_per_level(enchantment: u16, source: DamageSource) -> f32 {
         (enchantment::PROTECTION, _) => 1.0,
         (enchantment::FIRE_PROTECTION, DamageSource::Fire) => 2.0,
         (enchantment::FEATHER_FALLING, DamageSource::Fall) => 3.0,
+        (enchantment::BLAST_PROTECTION, DamageSource::Explosion(_)) => 2.0,
         _ => 0.0,
     }
 }

@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -12,6 +13,7 @@ pub static BLUE_CANDLE_CAKE: BlockDefinition = const_block! {
     identifier: block_id::BLUE_CANDLE_CAKE,
     states: [LIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),

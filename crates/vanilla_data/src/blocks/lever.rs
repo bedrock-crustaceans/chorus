@@ -5,6 +5,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -19,6 +20,7 @@ pub static LEVER: BlockDefinition = const_block! {
     identifier: block_id::LEVER,
     states: [LEVER_DIRECTION, OPEN_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         signal::LEVER,
         attachment::LEVER,
         neighbor::NEEDS_SUPPORT,

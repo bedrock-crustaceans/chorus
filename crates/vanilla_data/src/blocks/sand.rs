@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::neighbor;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -13,6 +14,7 @@ pub static SAND: BlockDefinition = const_block! {
     identifier: block_id::SAND,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         NoteInstrumentComponent { instrument: Instrument::Snare },
         NoteInstrumentComponent { instrument: Instrument::Snare },
         GravityComponent,

@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::solid_component::SolidComponent;
@@ -13,6 +14,7 @@ pub static GLASS_PANE: BlockDefinition = const_block! {
     identifier: block_id::GLASS_PANE,
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        ExplosionResistanceComponent { resistance: 0.3 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),

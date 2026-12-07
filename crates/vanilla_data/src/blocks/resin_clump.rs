@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,6 +17,7 @@ pub static RESIN_CLUMP: BlockDefinition = const_block! {
     identifier: block_id::RESIN_CLUMP,
     states: [MULTI_FACE_DIRECTION_BITS],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 159, g: 82, b: 36, a: 255 },

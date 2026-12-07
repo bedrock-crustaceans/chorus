@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static WAXED_EXPOSED_LIGHTNING_ROD: BlockDefinition = const_block! {
     identifier: block_id::WAXED_EXPOSED_LIGHTNING_ROD,
     states: [FACING_DIRECTION, POWERED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         LightDampeningComponent { dampening: 0 },

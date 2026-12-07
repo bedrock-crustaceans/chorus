@@ -6,6 +6,7 @@ use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::fluid_component::FluidComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
@@ -24,6 +25,7 @@ pub static WATER: BlockDefinition = const_block! {
     identifier: block_id::WATER,
     states: [LIQUID_DEPTH],
     components: [
+        ExplosionResistanceComponent { resistance: 100.0 },
         FallDamageComponent { multiplier: 0.0 },
         TickComponent::new(5, &WATER_FLOW),
         neighbor::FLUID,

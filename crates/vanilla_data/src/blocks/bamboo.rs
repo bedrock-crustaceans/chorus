@@ -3,6 +3,7 @@ use crate::neighbor;
 use crate::placement;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -18,6 +19,7 @@ pub static BAMBOO: BlockDefinition = const_block! {
     identifier: block_id::BAMBOO,
     states: [AGE_BIT, BAMBOO_LEAF_SIZE, BAMBOO_STALK_THICKNESS],
     components: [
+        ExplosionResistanceComponent { resistance: 1.0 },
         neighbor::NEEDS_SUPPORT,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },

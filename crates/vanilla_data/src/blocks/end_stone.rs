@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
@@ -10,6 +11,7 @@ pub static END_STONE: BlockDefinition = const_block! {
     identifier: block_id::END_STONE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 9.0 },
         NoteInstrumentComponent { instrument: Instrument::BassDrum },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         MineableComponent::hardness(3.0),

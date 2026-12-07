@@ -2,6 +2,7 @@ use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -19,6 +20,7 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
     identifier: block_id::ENDER_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 600.0 },
         BlockEntityComponent::movable("EnderChest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::PerPlayer),
         WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid) },

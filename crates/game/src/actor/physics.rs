@@ -26,6 +26,9 @@ pub struct Physics {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct BlocksBuilding;
 
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct OwnMotion;
+
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Collidable {
     pub width: f32,
@@ -256,7 +259,7 @@ impl BlockCollision<'_> {
 }
 
 pub fn apply_physics(
-    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, With<Ticking>)>,
+    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, Without<OwnMotion>, With<Ticking>)>,
     level: Option<Res<Level>>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,

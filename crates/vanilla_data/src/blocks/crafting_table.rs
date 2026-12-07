@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::crafting_table_component::CraftingTableComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
@@ -11,6 +12,7 @@ pub static CRAFTING_TABLE: BlockDefinition = const_block! {
     identifier: block_id::CRAFTING_TABLE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 2.5 },
         NoteInstrumentComponent { instrument: Instrument::Bass },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         MineableComponent::hardness(2.5),

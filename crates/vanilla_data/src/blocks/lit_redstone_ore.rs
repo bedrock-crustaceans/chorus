@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::experience_drop_component::ExperienceDropComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static LIT_REDSTONE_ORE: BlockDefinition = const_block! {
     identifier: block_id::LIT_REDSTONE_ORE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 3.0 },
         PickItemComponent { item: block_id::REDSTONE_ORE },
         ExperienceDropComponent { min: 1, max: 5 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },

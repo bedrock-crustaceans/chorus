@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::state::common::COMPOSTER_FILL_LEVEL;
@@ -12,6 +13,7 @@ pub static COMPOSTER: BlockDefinition = const_block! {
     identifier: block_id::COMPOSTER,
     states: [COMPOSTER_FILL_LEVEL],
     components: [
+        ExplosionResistanceComponent { resistance: 0.6 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         MineableComponent::hardness(0.6),
         CollisionBoxesComponent::new(&[

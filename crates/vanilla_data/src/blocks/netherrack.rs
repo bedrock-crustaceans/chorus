@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
@@ -10,6 +11,7 @@ pub static NETHERRACK: BlockDefinition = const_block! {
     identifier: block_id::NETHERRACK,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.4 },
         NoteInstrumentComponent { instrument: Instrument::BassDrum },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },
         MineableComponent::hardness(0.4),

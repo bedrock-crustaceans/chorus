@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -9,6 +10,7 @@ pub static CALCITE: BlockDefinition = const_block! {
     identifier: block_id::CALCITE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.75 },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },
         MineableComponent::hardness(0.75),
         SupportComponent::ALL,

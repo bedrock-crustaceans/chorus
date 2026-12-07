@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
@@ -13,6 +14,7 @@ pub static SOUL_SAND: BlockDefinition = const_block! {
     identifier: block_id::SOUL_SAND,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.5 },
         MovementComponent {
             ground_speed_friction_scale: 1.225,
             soul_speed_surface: true,

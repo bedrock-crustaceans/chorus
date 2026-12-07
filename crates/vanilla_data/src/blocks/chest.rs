@@ -3,6 +3,7 @@ use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -19,6 +20,7 @@ pub static CHEST: BlockDefinition = const_block! {
     identifier: block_id::CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 2.5 },
         NoteInstrumentComponent { instrument: Instrument::Bass },
         BlockEntityComponent::movable("Chest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Paired),

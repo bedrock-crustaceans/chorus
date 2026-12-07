@@ -3,6 +3,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -13,6 +14,7 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
     identifier: block_id::TRIPWIRE_HOOK,
     states: [ATTACHED_BIT, DIRECTION, POWERED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE_HOOK,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

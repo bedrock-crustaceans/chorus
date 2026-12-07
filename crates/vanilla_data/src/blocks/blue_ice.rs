@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::friction_component::FrictionComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -11,6 +12,7 @@ pub static BLUE_ICE: BlockDefinition = const_block! {
     identifier: block_id::BLUE_ICE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 2.8 },
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
         FrictionComponent { friction: 0.989 },
         LightEmissionComponent { emission: 4 },

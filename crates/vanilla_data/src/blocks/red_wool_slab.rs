@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -13,6 +14,7 @@ pub static RED_WOOL_SLAB: BlockDefinition = const_block! {
     identifier: block_id::RED_WOOL_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        ExplosionResistanceComponent { resistance: 0.16 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },

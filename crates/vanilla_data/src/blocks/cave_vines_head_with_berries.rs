@@ -3,6 +3,7 @@ use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::climbable_component::ClimbableComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,6 +17,7 @@ pub static CAVE_VINES_HEAD_WITH_BERRIES: BlockDefinition = const_block! {
     identifier: block_id::CAVE_VINES_HEAD_WITH_BERRIES,
     states: [GROWING_PLANT_AGE],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         ClimbableComponent { climbable: true },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

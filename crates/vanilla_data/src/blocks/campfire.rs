@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -17,6 +18,7 @@ pub static CAMPFIRE: BlockDefinition = const_block! {
     identifier: block_id::CAMPFIRE,
     states: [EXTINGUISHED, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ExplosionResistanceComponent { resistance: 2.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         LightDampeningComponent { dampening: 0 },

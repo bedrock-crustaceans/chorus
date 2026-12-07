@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -9,6 +10,7 @@ pub static CUT_SANDSTONE: BlockDefinition = const_block! {
     identifier: block_id::CUT_SANDSTONE,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 0.8 },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         MineableComponent::hardness(0.8),
         SupportComponent::ALL,

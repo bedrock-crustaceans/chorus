@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -9,6 +10,7 @@ pub static BLACK_TERRACOTTA: BlockDefinition = const_block! {
     identifier: block_id::BLACK_TERRACOTTA,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 1.25 },
         MapColorComponent { r: 37, g: 22, b: 16, a: 255 },
         MineableComponent::hardness(1.25),
         SupportComponent::ALL,

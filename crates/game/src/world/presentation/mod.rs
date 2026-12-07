@@ -2,6 +2,7 @@ pub mod sync;
 
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
+use bedrock::protocol::v766::enums::LevelEvent;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Entity, EntityCommands, EntityWorldMut};
 use glam::Vec3;
@@ -180,6 +181,13 @@ impl ParticleRequest {
             position,
         }
     }
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct LevelEventDataRequest {
+    pub dimension: DimensionId,
+    pub event: LevelEvent,
+    pub data: nbtx::Value,
 }
 
 #[derive(bevy_ecs::system::SystemParam)]

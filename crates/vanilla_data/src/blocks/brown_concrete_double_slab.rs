@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -10,6 +11,7 @@ pub static BROWN_CONCRETE_DOUBLE_SLAB: BlockDefinition = const_block! {
     identifier: block_id::BROWN_CONCRETE_DOUBLE_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        ExplosionResistanceComponent { resistance: 0.35999998 },
         MapColorComponent { r: 102, g: 76, b: 51, a: 255 },
         MineableComponent::hardness(1.8),
         SupportComponent::ALL,

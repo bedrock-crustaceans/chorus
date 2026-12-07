@@ -4,7 +4,7 @@ use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::BedrockProtocol;
 use crate::protocol::ProtoVersionPackets;
-use crate::world::presentation::{Audience, ParticleRequest, PlaySoundRequest, TitleDisplay, TitleRequest};
+use crate::world::presentation::{Audience, LevelEventDataRequest, ParticleRequest, PlaySoundRequest, TitleDisplay, TitleRequest};
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v712::packets::{SetTitlePacket, TitleType};
 use bedrock::protocol::v2193::packets::PlaySoundPosition;
@@ -12,6 +12,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Entity, Query};
 use glam::Vec3;
 
+type LevelEventGenericPacket = <BedrockProtocol as ProtoVersionPackets>::LevelEventGenericPacket;
 type PlaySoundPacket = <BedrockProtocol as ProtoVersionPackets>::PlaySoundPacket;
 type SpawnParticleEffectPacket = <BedrockProtocol as ProtoVersionPackets>::SpawnParticleEffectPacket;
 
@@ -112,6 +113,23 @@ pub fn send_titles(mut reader: MessageReader<TitleRequest>, mut sessions: Query<
         }
         for packet in title_packets(&request.display) {
             session.send(packet);
+        }
+    }
+}
+
+pub fn send_level_event_data(mut reader: MessageReader<LevelEventDataRequest>, mut sessions: Query<(&mut Session, &ChunkView)>) {
+    for request in reader.read() {
+        for (mut session, view) in &mut sessions {
+            if session.get_state() != SessionState::Play || view.dimension != request.dimension {
+                continue;
+            }
+            session.send(BedrockProtocol::LevelEventGenericPacket(
+                LevelEventGenericPacket {
+                    event_id: request.event.clone(),
+                    event_data: request.data.clone(),
+                }
+                .into(),
+            ));
         }
     }
 }

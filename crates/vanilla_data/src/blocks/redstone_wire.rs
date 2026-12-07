@@ -5,6 +5,7 @@ use crate::signal;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -19,6 +20,7 @@ pub static REDSTONE_WIRE: BlockDefinition = const_block! {
     identifier: block_id::REDSTONE_WIRE,
     states: [REDSTONE_SIGNAL, REDSTONE_EAST, REDSTONE_NORTH, REDSTONE_SOUTH, REDSTONE_WEST],
     components: [
+        ExplosionResistanceComponent { resistance: 0.0 },
         PlacedByItemComponent { item: "minecraft:redstone" },
         signal::WIRE,
         attachment::FLOOR,

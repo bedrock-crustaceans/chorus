@@ -5,6 +5,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bed_component::BedComponent;
 use chorus_block::component::bounce_component::BounceComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -19,6 +20,7 @@ pub static BED: BlockDefinition = const_block! {
     identifier: block_id::BED,
     states: [DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT],
     components: [
+        ExplosionResistanceComponent { resistance: 0.2 },
         FallDamageComponent { multiplier: 0.5 },
         PlacedByItemComponent { item: "minecraft:bed" },
         BedComponent,

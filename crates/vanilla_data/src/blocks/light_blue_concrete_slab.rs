@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -12,6 +13,7 @@ pub static LIGHT_BLUE_CONCRETE_SLAB: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_BLUE_CONCRETE_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        ExplosionResistanceComponent { resistance: 0.35999998 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 102, g: 153, b: 216, a: 255 },
         LightDampeningComponent { dampening: 15 },

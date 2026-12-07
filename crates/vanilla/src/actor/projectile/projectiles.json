@@ -61,6 +61,24 @@
         "sound_range": 32.0
       }
     },
+    "minecraft:fireball": {
+      "gravity": 0.0,
+      "inertia": 1.0,
+      "liquid_inertia": 1.0,
+      "size": [1.0, 1.0],
+      "damage": {
+        "base": 6.0,
+        "knockback": false
+      },
+      "explode": {
+        "power": 1.0,
+        "causes_fire": true,
+        "breaks_blocks": true
+      },
+      "reflect_on_hurt": {
+        "immunity_ticks": 0
+      }
+    },
     "minecraft:splash_potion": {
       "gravity": 0.05,
       "inertia": 0.99,

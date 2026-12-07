@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -9,6 +10,7 @@ pub static EXPOSED_CHISELED_COPPER: BlockDefinition = const_block! {
     identifier: block_id::EXPOSED_CHISELED_COPPER,
     states: [],
     components: [
+        ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 135, g: 107, b: 98, a: 255 },
         MineableComponent::hardness(3.0),
         SupportComponent::ALL,

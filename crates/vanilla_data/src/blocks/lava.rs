@@ -6,6 +6,7 @@ use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fluid_component::FluidComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -25,6 +26,7 @@ pub static LAVA: BlockDefinition = const_block! {
     identifier: block_id::LAVA,
     states: [LIQUID_DEPTH],
     components: [
+        ExplosionResistanceComponent { resistance: 100.0 },
         TickComponent::new(30, &LAVA_FLOW),
         neighbor::FLUID,
         FluidComponent { liquid_type: liquid::LAVA },
