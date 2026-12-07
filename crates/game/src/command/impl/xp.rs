@@ -1,29 +1,34 @@
-use super::kill::resolve_player;
 use crate::command::command_definition::CommandDefinition;
+use crate::command::command_message::CommandMessage;
 use crate::command::parameter::{ArgumentType, CommandParameter};
+use crate::command::targets;
 use crate::player::experience::Experience;
-use crate::player::identity::PlayerIdentity;
+use bevy_ecs::entity::Entity;
 use chorus_core::permission::PermissionLevel;
 
 pub const XP_COMMAND: CommandDefinition = CommandDefinition::new("xp", "Adds or removes player experience", |context, args| {
-    let entity = resolve_player(context, args.string("target").unwrap_or("@s"))?;
-    let name = context.world().get::<PlayerIdentity>(entity).map(|identity| identity.name().to_owned()).unwrap_or_default();
+    let selected = targets::players(context, args.string("target").unwrap_or("@s"))?;
     let amount = args.int("amount").ok_or("an amount is required.")?;
     let levels = args.overload() == 1;
 
     if !levels && amount < 0 {
-        context.reply_translated("commands.xp.failure.widthdrawXp", Vec::new(), "Cannot give player negative experience points");
-        return Ok(());
+        return Err(CommandMessage::translated("commands.xp.failure.widthdrawXp", Vec::new(), "Cannot give player negative experience points"));
     }
 
-    let Some(mut experience) = context.world_mut().get_mut::<Experience>(entity) else {
-        return Err(format!("{name} cannot have experience."));
-    };
-    if levels {
-        experience.add_levels(amount);
-    } else {
-        experience.add_points(amount);
+    let gained: Vec<Entity> = selected.iter().copied().filter(|entity| context.world().get::<Experience>(*entity).is_some()).collect();
+    if gained.is_empty() {
+        return Err(format!("{} cannot have experience.", targets::names(context, &selected)).into());
     }
+    for entity in &gained {
+        if let Some(mut experience) = context.world_mut().get_mut::<Experience>(*entity) {
+            if levels {
+                experience.add_levels(amount);
+            } else {
+                experience.add_points(amount);
+            }
+        }
+    }
+    let name = targets::names(context, &gained);
 
     match (levels, amount < 0) {
         (false, _) => context.reply_translated("commands.xp.success", vec![amount.to_string(), name.clone()], format!("Gave {amount} experience points to {name}")),

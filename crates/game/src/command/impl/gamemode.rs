@@ -11,10 +11,10 @@ pub static GAMEMODE_COMMAND: CommandDefinition = CommandDefinition::new("gamemod
     let gamemode = Gamemode::from_alias(&argument).ok_or_else(|| format!("\"{argument}\" is not a valid game mode."))?;
 
     let Some((mut current,)) = context.components_mut::<(&mut Gamemode,)>() else {
-        return Err("must be sent by player!".to_owned());
+        return Err("must be sent by player!".into());
     };
     if *current == gamemode {
-        return Err("Your game mode was not changed.".to_owned());
+        return Err("Your game mode was not changed.".into());
     }
     *current = gamemode;
 

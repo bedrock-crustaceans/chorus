@@ -204,8 +204,8 @@ impl CommandRegistry {
         match command.execute.run(context, &parsed) {
             Ok(()) => CommandResult::Succeeded,
             Err(err) => {
-                context.reply(format!("§c{err}"));
-                CommandResult::Failed(err.to_string())
+                context.reply_failure(&err);
+                CommandResult::Failed(err)
             }
         }
     }

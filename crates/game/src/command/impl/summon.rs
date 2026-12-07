@@ -19,13 +19,13 @@ pub const SUMMON_COMMAND: CommandDefinition = CommandDefinition::new("summon", "
             position.resolve_checked(feet.as_dvec3(), rotation)?.as_vec3()
         }
         (None, Some((feet, _))) => feet,
-        (None, None) => return Err("A position is required when running from the console.".to_owned()),
+        (None, None) => return Err("A position is required when running from the console.".into()),
     };
     let dimension = context.get::<ChunkView>().map(|view| view.dimension).unwrap_or_default();
     let block = position.floor().as_ivec3();
     let loaded = context.resource::<Level>().dimension(dimension).is_some_and(|loaded| loaded.get_chunk(block.x >> 4, block.z >> 4).is_some());
     if !loaded {
-        return Err("Unable to summon object".to_owned());
+        return Err("Unable to summon object".into());
     }
 
     let spawn = SpawnContext::new(&mut context.world_mut().resource_mut::<ServerState>(), position, dimension);

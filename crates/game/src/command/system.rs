@@ -1,5 +1,6 @@
 use crate::command::args::{CommandArgs, ParsedArgs};
 use crate::command::command_definition::{CommandDefinition, CommandExecutor, CommandFlags};
+use crate::command::command_message::CommandMessage;
 use crate::command::context::CommandContext;
 use crate::command::parameter::CommandOverload;
 use crate::command::report::Report;
@@ -91,7 +92,7 @@ impl Command {
         self
     }
 
-    pub fn run<A: CommandArgs, M>(mut self, system: impl IntoSystem<In<CommandInput<A>>, Result<(), String>, M> + 'static) -> Self {
+    pub fn run<A: CommandArgs, M>(mut self, system: impl IntoSystem<In<CommandInput<A>>, Result<(), CommandMessage>, M> + 'static) -> Self {
         self.overloads = A::overloads();
         self.register = Some(Box::new(move |world: &mut World| {
             let id = world.register_system(system);
@@ -103,7 +104,7 @@ impl Command {
     pub fn build(self, world: &mut World) -> CommandDefinition {
         let execute = match self.register {
             Some(register) => register(world),
-            None => CommandExecutor::Function(|_, _| Err("This command has no executor.".to_owned())),
+            None => CommandExecutor::Function(|_, _| Err("This command has no executor.".into())),
         };
         CommandDefinition {
             name: CowArc::Owned(self.name.into()),
@@ -119,7 +120,7 @@ impl Command {
     }
 }
 
-fn run_typed<A: CommandArgs>(id: SystemId<In<CommandInput<A>>, Result<(), String>>, context: &mut CommandContext, parsed: &ParsedArgs) -> Result<(), String> {
+fn run_typed<A: CommandArgs>(id: SystemId<In<CommandInput<A>>, Result<(), CommandMessage>>, context: &mut CommandContext, parsed: &ParsedArgs) -> Result<(), CommandMessage> {
     let args = A::from_parsed(parsed)?;
     let (replies, received) = crossbeam_channel::unbounded();
     let input = CommandInput {
@@ -159,7 +160,7 @@ mod tests {
     #[derive(Resource, Default)]
     struct Ran(Vec<String>);
 
-    fn tp(In(input): In<CommandInput<TpArgs>>, mut ran: ResMut<Ran>) -> Result<(), String> {
+    fn tp(In(input): In<CommandInput<TpArgs>>, mut ran: ResMut<Ran>) -> Result<(), CommandMessage> {
         let line = match &input.args {
             TpArgs::Position { destination, look_at } => format!("{:?} {}", destination.x, look_at.is_some()),
             TpArgs::Player { target } if target.0 == "nobody" => return Err("No such player".into()),

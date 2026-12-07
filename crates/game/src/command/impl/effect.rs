@@ -1,8 +1,8 @@
-use super::kill::resolve_player;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
+use crate::command::targets;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects, seconds_to_ticks};
-use crate::player::identity::PlayerIdentity;
+use bevy_ecs::entity::Entity;
 use crate::values;
 use chorus_core::permission::PermissionLevel;
 
@@ -55,13 +55,13 @@ const EFFECTS: CommandEnum = CommandEnum::new(
 const BOOLEAN: CommandEnum = CommandEnum::new("Boolean", values!["true", "false"]);
 
 pub const EFFECT_COMMAND: CommandDefinition = CommandDefinition::new("effect", "Adds or removes status effects", |context, args| {
-    let entity = resolve_player(context, args.string("target").unwrap_or("@s"))?;
-    let name = context.world().get::<PlayerIdentity>(entity).map(|identity| identity.name().to_owned()).unwrap_or_default();
+    let selected = targets::players(context, args.string("target").unwrap_or("@s"))?;
+    let name = targets::names(context, &selected);
 
     if args.overload() == 0 {
-        let removed = context.world_mut().get_mut::<Effects>(entity).map_or(0, |mut effects| effects.clear());
+        let removed = selected.iter().filter(|entity| context.world_mut().get_mut::<Effects>(**entity).is_some_and(|mut effects| effects.clear() > 0)).count();
         if removed == 0 {
-            return Err(format!("{name} has no effects to remove."));
+            return Err(format!("{name} has no effects to remove.").into());
         }
         context.reply_translated("commands.effect.success.removed.all", vec![name.clone()], format!("Took all effects from {name}"));
         return Ok(());
@@ -71,21 +71,23 @@ pub const EFFECT_COMMAND: CommandDefinition = CommandDefinition::new("effect", "
     let kind = EffectKind::from_name(effect_name).ok_or_else(|| format!("\"{effect_name}\" is not a valid effect."))?;
     let seconds = args.int("seconds").unwrap_or(DEFAULT_SECONDS);
     if !(0..=MAX_SECONDS).contains(&seconds) {
-        return Err(format!("The duration must be between 0 and {MAX_SECONDS} seconds."));
+        return Err(format!("The duration must be between 0 and {MAX_SECONDS} seconds.").into());
     }
     let amplifier = args.int("amplifier").unwrap_or(0);
     if !(0..=MAX_AMPLIFIER).contains(&amplifier) {
-        return Err(format!("The amplifier must be between 0 and {MAX_AMPLIFIER}."));
+        return Err(format!("The amplifier must be between 0 and {MAX_AMPLIFIER}.").into());
     }
     let hide_particles = args.string("hideParticles") == Some("true");
 
-    if context.world().get::<Effects>(entity).is_none() {
-        return Err(format!("{name} cannot have effects."));
+    let affected: Vec<Entity> = selected.iter().copied().filter(|entity| context.world().get::<Effects>(*entity).is_some()).collect();
+    if affected.is_empty() {
+        return Err(format!("{name} cannot have effects.").into());
     }
+    let name = targets::names(context, &affected);
     if seconds == 0 && !kind.is_instant() {
-        let removed = context.world_mut().get_mut::<Effects>(entity).is_some_and(|mut effects| effects.remove(kind));
-        if !removed {
-            return Err(format!("{name} does not have {}.", kind.name()));
+        let removed = affected.iter().filter(|entity| context.world_mut().get_mut::<Effects>(**entity).is_some_and(|mut effects| effects.remove(kind))).count();
+        if removed == 0 {
+            return Err(format!("{name} does not have {}.", kind.name()).into());
         }
         context.reply_translated("commands.effect.success.removed", vec![kind.translation_key(), name.clone()], format!("Took {} from {name}", kind.name()));
         return Ok(());
@@ -97,8 +99,10 @@ pub const EFFECT_COMMAND: CommandDefinition = CommandDefinition::new("effect", "
         ambient: false,
         show_particles: !hide_particles,
     };
-    if let Some(mut effects) = context.world_mut().get_mut::<Effects>(entity) {
-        effects.set(kind, effect);
+    for entity in &affected {
+        if let Some(mut effects) = context.world_mut().get_mut::<Effects>(*entity) {
+            effects.set(kind, effect);
+        }
     }
     context.reply_translated(
         "commands.effect.success",

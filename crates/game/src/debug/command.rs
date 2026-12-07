@@ -55,7 +55,7 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
     match args.string("feature") {
         Some("unhandled") => {
             let Some(session) = context.get::<Session>() else {
-                return Err("must be sent by player!".to_owned());
+                return Err("must be sent by player!".into());
             };
             let report = format!("Unhandled Packets: {:#?}", session.unhandled_packets);
             context.reply(report);
@@ -63,7 +63,7 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
         Some("form") => {
             let name = context.sender_name().to_owned();
             if context.get::<Session>().is_none() {
-                return Err("must be sent by player!".to_owned());
+                return Err("must be sent by player!".into());
             }
             let form = Form::Simple(SimpleForm {
                 body: format!("Hello {}!", name),
@@ -82,16 +82,16 @@ pub static DEBUG_COMMAND: CommandDefinition = CommandDefinition::new("debug", "U
         Some("flyspeed") => {
             let multiplier = args.float("multiplier");
             if multiplier.is_some_and(|multiplier| multiplier < 0.0) {
-                return Err("the fly speed multiplier can't be negative".to_owned());
+                return Err("the fly speed multiplier can't be negative".into());
             }
             let axis = match args.string("axis") {
                 None | Some("horizontal") => FlyAxis::Horizontal,
                 Some("vertical") => FlyAxis::Vertical,
                 Some("both") => FlyAxis::Both,
-                Some(other) => return Err(format!("\"{other}\" is not a fly speed axis.")),
+                Some(other) => return Err(format!("\"{other}\" is not a fly speed axis.").into()),
             };
             let Some((mut fly_speed,)) = context.components_mut::<(&mut FlySpeed,)>() else {
-                return Err("must be sent by player!".to_owned());
+                return Err("must be sent by player!".into());
             };
             let Some(multiplier) = multiplier else {
                 let (horizontal, vertical) = (fly_speed.horizontal, fly_speed.vertical);

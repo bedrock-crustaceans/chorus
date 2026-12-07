@@ -1,7 +1,9 @@
+use crate::command::command_message::CommandMessage;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandResult {
     Succeeded,
-    Failed(String),
+    Failed(CommandMessage),
     Invalid,
     Unknown,
     Denied,

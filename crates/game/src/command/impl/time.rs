@@ -30,7 +30,7 @@ pub const TIME_COMMAND: CommandDefinition = CommandDefinition::new("time", "Chan
         1 => {
             let amount = args.int("amount").ok_or("A time is required.")?;
             if amount < 0 {
-                return Err("The time cannot be negative.".to_owned());
+                return Err("The time cannot be negative.".into());
             }
             state.set_time(amount as i64);
             format!("Set the time to {amount}")
@@ -45,7 +45,7 @@ pub const TIME_COMMAND: CommandDefinition = CommandDefinition::new("time", "Chan
             Some("daytime") => format!("The time is {}", state.time),
             Some("gametime") => format!("The game time is {}", state.world_ticks),
             Some("day") => format!("The day is {}", state.world_ticks / TICKS_PER_DAY),
-            _ => return Err("Unknown query.".to_owned()),
+            _ => return Err("Unknown query.".into()),
         },
     };
     context.reply(message);

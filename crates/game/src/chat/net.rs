@@ -1,4 +1,4 @@
-use crate::chat::{BroadcastRequest, ChatIds, ChatRequest, PlayerChatted, PlayerTextRequest, PlayerTranslatedRequest, exceeds_length};
+use crate::chat::{AnnouncementRequest, BroadcastRequest, ChatIds, ChatRequest, PlayerChatted, PlayerTextRequest, PlayerTranslatedRequest, exceeds_length};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
@@ -95,6 +95,33 @@ pub fn broadcast_chat(mut reader: MessageReader<PlayerChatted>, mut sessions: Qu
                 }
                 .into(),
             ));
+        }
+    }
+}
+
+pub fn announcement(request: &AnnouncementRequest) -> BedrockProtocol {
+    BedrockProtocol::TextPacket(
+        TextPacket {
+            localize: false,
+            message_type: TextPacketType::Announcement {
+                player_name: request.sender_name.clone(),
+                message: request.text.clone(),
+            },
+            sender_xuid: request.sender_xuid.clone(),
+            platform_id: String::new(),
+            filtered_message: None,
+        }
+        .into(),
+    )
+}
+
+pub fn broadcast_announcements(mut reader: MessageReader<AnnouncementRequest>, mut sessions: Query<&mut Session>) {
+    for request in reader.read() {
+        let packet = announcement(request);
+        for mut session in &mut sessions {
+            if session.get_state() == SessionState::Play {
+                session.send(packet.clone());
+            }
         }
     }
 }

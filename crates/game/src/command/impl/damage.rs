@@ -10,12 +10,12 @@ const DAMAGE_CAUSES: CommandEnum = CommandEnum::new("DamageCause", values!["gene
 pub const DAMAGE_COMMAND: CommandDefinition = CommandDefinition::new("damage", "Damages you", |context, args| {
     let amount = args.float("amount").ok_or("an amount is required.")?;
     if amount <= 0.0 {
-        return Err("The amount must be greater than 0.".to_owned());
+        return Err("The amount must be greater than 0.".into());
     }
     let cause = args.string("cause").unwrap_or("generic");
     let source = DamageSource::from_alias(cause).ok_or_else(|| format!("\"{cause}\" is not a valid damage cause."))?;
     if context.get::<Player>().is_none() {
-        return Err("must be sent by player!".to_owned());
+        return Err("must be sent by player!".into());
     }
 
     let entity = context.sender();

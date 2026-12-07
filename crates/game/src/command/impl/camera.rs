@@ -3,13 +3,11 @@ pub mod presets;
 use crate::actor::query::ActorView;
 use crate::command::args::ParsedArgs;
 use crate::command::command_definition::CommandDefinition;
+use crate::command::targets;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
 use crate::entity::components::actor_id::ActorId;
-use crate::entity::components::transform::Transform;
 use crate::network::session::Session;
-use crate::player::Player;
-use crate::player::identity::PlayerIdentity;
 use crate::protocol::BedrockProtocol;
 use crate::command::r#impl::camera::presets::{preset_has_offsets, preset_index};
 use crate::{overloads, values};
@@ -25,9 +23,8 @@ use bedrock::protocol::v924::types::FieldOfViewInstruction;
 use bedrock::protocol::v924::types::SetInstruction;
 use bedrock::protocol::v924::types::TargetInstruction;
 use bedrock::protocol::v924::types::TimeData;
-use bevy_ecs::prelude::Entity;
 use chorus_core::permission::PermissionLevel;
-use glam::{DVec3, Vec2, Vec3};
+use glam::{DVec3, Vec2};
 
 macro_rules! easings {
     ($($name:literal => $variant:ident),* $(,)?) => {
@@ -140,57 +137,9 @@ const DETACH: CommandParameter = CommandParameter::literal("detach_from_entity")
 const MAX_FADE_SECONDS: f32 = 10.0;
 const MAX_OFFSET: f32 = 64.0;
 
-struct Candidate {
-    entity: Entity,
-    name: Option<String>,
-    actor: ActorId,
-    position: Vec3,
-    is_player: bool,
-}
-
-fn candidates(context: &CommandContext) -> Vec<Candidate> {
-    context
-        .world()
-        .iter_entities()
-        .filter_map(|entity| {
-            let is_player = entity.contains::<Player>() && entity.contains::<Session>();
-            Some(Candidate {
-                entity: entity.id(),
-                name: entity.get::<PlayerIdentity>().filter(|_| is_player).map(|identity| identity.name().to_owned()),
-                actor: *entity.get::<ActorId>()?,
-                position: entity.get::<Transform>()?.position,
-                is_player,
-            })
-        })
-        .collect()
-}
-
-fn select(context: &CommandContext, selector: &str, players_only: bool) -> Result<Vec<Candidate>, String> {
-    let mut found = candidates(context);
-    found.retain(|candidate| candidate.is_player || !players_only);
-    let origin = context.get::<Transform>().map_or(Vec3::ZERO, |transform| transform.position);
-    found.sort_by(|a, b| a.position.distance_squared(origin).total_cmp(&b.position.distance_squared(origin)));
-    let selected: Vec<Candidate> = if selector.starts_with('@') {
-        match selector.to_ascii_lowercase().as_str() {
-            "@a" => found.into_iter().filter(|candidate| candidate.is_player).collect(),
-            "@e" => found,
-            "@s" => found.into_iter().filter(|candidate| candidate.entity == context.sender()).collect(),
-            "@p" => found.into_iter().filter(|candidate| candidate.is_player).take(1).collect(),
-            _ => return Err(format!("Unsupported selector {selector}")),
-        }
-    } else {
-        found
-            .into_iter()
-            .filter(|candidate| candidate.name.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(selector)))
-            .collect()
-    };
-    if selected.is_empty() { Err("No targets matched selector".to_owned()) } else { Ok(selected) }
-}
-
-fn single_entity(context: &CommandContext, selector: &str) -> Result<Candidate, String> {
-    let mut selected = select(context, selector, false)?;
-    selected.truncate(1);
-    Ok(selected.remove(0))
+fn target_actor(context: &CommandContext, selector: &str) -> Result<ActorId, String> {
+    let entity = targets::entity(context, selector)?;
+    context.world().get::<ActorId>(entity).copied().ok_or_else(|| targets::NO_TARGETS.to_owned())
 }
 
 type Instruction = CameraInstructionPacket<BedrockProtocol>;
@@ -362,7 +311,7 @@ fn target_instruction(context: &CommandContext, args: &ParsedArgs) -> Result<Ins
             ..empty_packet()
         });
     }
-    let entity = single_entity(context, args.string("targetEntity").unwrap_or_default())?;
+    let actor = target_actor(context, args.string("targetEntity").unwrap_or_default())?;
     let target_center_offset = match (args.float("centerOffsetX"), args.float("centerOffsetY"), args.float("centerOffsetZ")) {
         (Some(x), Some(y), Some(z)) => Some((x, y, z)),
         _ => None,
@@ -370,7 +319,7 @@ fn target_instruction(context: &CommandContext, args: &ParsedArgs) -> Result<Ins
     let instruction = Instruction {
         target: Some(TargetInstruction {
             target_center_offset,
-            actor_unique_id: ActorUniqueID(entity.actor.unique_id),
+            actor_unique_id: ActorUniqueID(actor.unique_id),
         }),
         ..empty_packet()
     };
@@ -391,10 +340,10 @@ fn build(context: &CommandContext, args: &ParsedArgs) -> Result<Instruction, Str
     } else if args.has("fov_clear") {
         fov_instruction(args, true)
     } else if args.has("attach_to_entity") {
-        let entity = single_entity(context, args.string("attachEntity").unwrap_or_default())?;
+        let actor = target_actor(context, args.string("attachEntity").unwrap_or_default())?;
         Ok(Instruction {
             attach: Some(AttachInstruction {
-                actor_unique_id: entity.actor.unique_id,
+                actor_unique_id: actor.unique_id,
             }),
             ..empty_packet()
         })
@@ -406,18 +355,18 @@ fn build(context: &CommandContext, args: &ParsedArgs) -> Result<Instruction, Str
 }
 
 pub static CAMERA_COMMAND: CommandDefinition = CommandDefinition::new("camera", "Issues a camera instruction", |context, args| {
-    let targets = select(context, args.string("players").unwrap_or_default(), true)?;
+    let players = targets::players(context, args.string("players").unwrap_or_default())?;
     let instruction = build(context, args)?;
 
     let world = context.world_mut();
-    for target in &targets {
-        if let Some(mut session) = world.get_mut::<Session>(target.entity) {
+    for player in &players {
+        if let Some(mut session) = world.get_mut::<Session>(*player) {
             session.send(BedrockProtocol::CameraInstructionPacket(instruction.clone().into()));
         }
     }
 
-    let names: Vec<&str> = targets.iter().filter_map(|target| target.name.as_deref()).collect();
-    context.reply(format!("Sent a camera instruction to the following players: {}", names.join(", ")));
+    let names = targets::names(context, &players);
+    context.reply(format!("Sent a camera instruction to the following players: {names}"));
     Ok(())
 })
 .permission(PermissionLevel::Operator)

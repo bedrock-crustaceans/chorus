@@ -20,6 +20,13 @@ impl BroadcastRequest {
 }
 
 #[derive(Message, Clone, Debug)]
+pub struct AnnouncementRequest {
+    pub sender_name: String,
+    pub sender_xuid: String,
+    pub text: String,
+}
+
+#[derive(Message, Clone, Debug)]
 pub struct PlayerTextRequest {
     pub entity: Entity,
     pub text: String,
@@ -197,6 +204,7 @@ impl bevy_app::Plugin for ChatPlugin {
             .add_message::<ChatEdit>()
             .add_message::<PlayerChatted>()
             .add_message::<BroadcastRequest>()
+            .add_message::<AnnouncementRequest>()
             .add_message::<PlayerTextRequest>()
             .add_message::<PlayerTranslatedRequest>()
             .configure_sets(
@@ -215,7 +223,7 @@ impl bevy_app::Plugin for ChatPlugin {
             )
             .add_systems(
                 crate::schedule::Players,
-                (net::broadcast_chat, net::send_player_text, net::send_player_translated).in_set(ChatStage::Done),
+                (net::broadcast_chat, net::broadcast_announcements, net::send_player_text, net::send_player_translated).in_set(ChatStage::Done),
             )
             .add_systems(crate::schedule::Players, net::broadcast_message.in_set(ChatStage::Done).after(AnnouncementSystems));
     }

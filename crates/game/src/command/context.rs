@@ -1,4 +1,5 @@
 use crate::chat::{PlayerTextRequest, PlayerTranslatedRequest};
+use crate::command::command_message::CommandMessage;
 use crate::command::permission::CommandPermission;
 use crate::command::report::Report;
 use crate::command::style::CommandStyle;
@@ -125,6 +126,13 @@ impl<'w> CommandContext<'w> {
             key: key.to_owned(),
             parameters,
         });
+    }
+
+    pub fn reply_failure(&mut self, message: &CommandMessage) {
+        match message {
+            CommandMessage::Translated { key, parameters, .. } if self.get::<Session>().is_some() => self.reply_translated(key, parameters.clone(), message.text()),
+            _ => self.reply(format!("§c{}", message.text())),
+        }
     }
 
     pub fn reply(&mut self, message: impl Into<String>) {

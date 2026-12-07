@@ -1,3 +1,4 @@
+use crate::command::command_message::CommandMessage;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{CommandEnum, CommandParameter};
@@ -23,27 +24,27 @@ pub static SAVE_COMMAND: CommandDefinition = CommandDefinition::new("save", "Sav
 .permission(PermissionLevel::Admin)
 .overloads(crate::overloads![[CommandParameter::enumeration("mode", MODES).optional()]]);
 
-fn save(context: &mut CommandContext) -> Result<(), String> {
+fn save(context: &mut CommandContext) -> Result<(), CommandMessage> {
     crate::actor::storage::save_all_actors(context.world_mut());
     context.world_mut().trigger(crate::save::LevelSaving);
     let mut level = context.world_mut().get_resource_mut::<Level>().ok_or("the level is not loaded yet")?;
     if level.storage().is_none() {
-        return Err("this level is not saved to disk".to_owned());
+        return Err("this level is not saved to disk".into());
     }
     let saved = level.save();
     context.reply(format!("Saved {saved} chunks"));
     Ok(())
 }
 
-fn hold(context: &mut CommandContext) -> Result<(), String> {
+fn hold(context: &mut CommandContext) -> Result<(), CommandMessage> {
     if !hold_saves(context.world_mut()) {
-        return Err("The command is already running".to_owned());
+        return Err("The command is already running".into());
     }
     context.reply("Saving...");
     Ok(())
 }
 
-fn query(context: &mut CommandContext) -> Result<(), String> {
+fn query(context: &mut CommandContext) -> Result<(), CommandMessage> {
     match context.world().get_resource::<SaveHold>().map(SaveHold::query) {
         Some(SaveQuery::Ready(files)) => {
             context.reply("Data saved. Files are now ready to be copied.");
@@ -52,15 +53,15 @@ fn query(context: &mut CommandContext) -> Result<(), String> {
         }
         Some(SaveQuery::Failed(error)) => {
             warn!("the held save failed: {error}");
-            Err(format!("The save failed: {error}"))
+            Err(format!("The save failed: {error}").into())
         }
-        _ => Err(NOT_DONE.to_owned()),
+        _ => Err(NOT_DONE.to_owned().into()),
     }
 }
 
-fn resume(context: &mut CommandContext) -> Result<(), String> {
+fn resume(context: &mut CommandContext) -> Result<(), CommandMessage> {
     if !resume_saves(context.world_mut()) {
-        return Err(NOT_DONE.to_owned());
+        return Err(NOT_DONE.to_owned().into());
     }
     context.reply("Changes to the world are resumed.");
     Ok(())

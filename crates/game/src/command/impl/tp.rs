@@ -2,7 +2,7 @@ use crate::command::args::Coordinate;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
 use crate::actor::query::{Actor, ActorView};
-use crate::player::identity::PlayerIdentity;
+use crate::command::targets;
 use crate::player::TeleportOptions;
 use chorus_core::permission::PermissionLevel;
 use glam::Vec2;
@@ -20,14 +20,8 @@ pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Telepor
             position.resolve(feet.as_dvec3(), rotation).as_vec3()
         }
         None => {
-            let name = args.string("player").unwrap_or_default();
-            let target = context
-                .world()
-                .iter_entities()
-                .find(|entity| entity.get::<PlayerIdentity>().is_some_and(|identity| identity.name().eq_ignore_ascii_case(name)))
-                .and_then(|entity| entity.get_components::<ActorView>().ok())
-                .ok_or_else(|| format!("No player named \"{name}\" is online."))?;
-            target.feet()
+            let target = targets::entity(context, args.string("player").unwrap_or_default())?;
+            context.world().get_entity(target).ok().and_then(|entity| entity.get_components::<ActorView>().ok()).ok_or(targets::NO_TARGETS)?.feet()
         }
     };
 
@@ -58,7 +52,7 @@ pub static TP_COMMAND: CommandDefinition = CommandDefinition::new("tp", "Telepor
     let world = context.world_mut();
     let mut query = world.query::<Actor>();
     let Ok(mut actor) = query.get_mut(world, sender) else {
-        return Err("must be sent by player!".to_owned());
+        return Err("must be sent by player!".into());
     };
     actor.teleport(destination, TeleportOptions { rotation: facing_rotation });
 

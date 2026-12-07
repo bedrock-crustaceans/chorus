@@ -10,7 +10,7 @@ pub static DIMENSION_COMMAND: CommandDefinition = CommandDefinition::new("dimens
 
     let mut current = context.get_mut::<DimensionId>().ok_or("must be sent by player!")?;
     if *current == id {
-        return Err(format!("Already in {name}."));
+        return Err(format!("Already in {name}.").into());
     }
     *current = id;
 

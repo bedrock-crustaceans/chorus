@@ -13,11 +13,11 @@ pub const WEATHER_COMMAND: CommandDefinition = CommandDefinition::new("weather",
         Some("clear") => (WeatherKind::Clear, "clear"),
         Some("rain") => (WeatherKind::Rain, "rain"),
         Some("thunder") => (WeatherKind::Thunder, "thunder"),
-        _ => return Err("Unknown weather type.".to_owned()),
+        _ => return Err("Unknown weather type.".into()),
     };
     let duration = args.int("duration");
     if duration.is_some_and(|ticks| !(1..=MAX_WEATHER_DURATION).contains(&ticks)) {
-        return Err(format!("The duration must be between 1 and {MAX_WEATHER_DURATION} ticks."));
+        return Err(format!("The duration must be between 1 and {MAX_WEATHER_DURATION} ticks.").into());
     }
 
     context.world_mut().resource_scope(|world, mut rng: Mut<WeatherRng>| world.resource_mut::<WorldState>().weather.set(kind, duration, &mut rng.0));

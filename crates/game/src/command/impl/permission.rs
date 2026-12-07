@@ -73,7 +73,7 @@ pub const PERMISSION_COMMAND: CommandDefinition = CommandDefinition::new("permis
                 if groups.is_empty() { "none".to_owned() } else { groups.join(", ") },
             )
         }
-        _ => return Err("unknown subcommand".to_owned()),
+        _ => return Err("unknown subcommand".into()),
     };
 
     context.reply(message);

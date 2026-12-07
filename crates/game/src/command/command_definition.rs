@@ -1,4 +1,5 @@
 use crate::command::args::ParsedArgs;
+use crate::command::command_message::CommandMessage;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{ChainedSubcommand, CommandOverload};
 use crate::command::style::CommandStyle;
@@ -8,12 +9,12 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub enum CommandExecutor {
-    Function(fn(&mut CommandContext, &ParsedArgs) -> Result<(), String>),
-    System(Arc<dyn Fn(&mut CommandContext, &ParsedArgs) -> Result<(), String> + Send + Sync>),
+    Function(fn(&mut CommandContext, &ParsedArgs) -> Result<(), CommandMessage>),
+    System(Arc<dyn Fn(&mut CommandContext, &ParsedArgs) -> Result<(), CommandMessage> + Send + Sync>),
 }
 
 impl CommandExecutor {
-    pub fn run(&self, context: &mut CommandContext, args: &ParsedArgs) -> Result<(), String> {
+    pub fn run(&self, context: &mut CommandContext, args: &ParsedArgs) -> Result<(), CommandMessage> {
         match self {
             Self::Function(execute) => execute(context, args),
             Self::System(execute) => execute(context, args),
@@ -69,7 +70,7 @@ pub struct CommandDefinition {
 }
 
 impl CommandDefinition {
-    pub const fn new(name: &'static str, description: &'static str, execute: fn(&mut CommandContext, &ParsedArgs) -> Result<(), String>) -> Self {
+    pub const fn new(name: &'static str, description: &'static str, execute: fn(&mut CommandContext, &ParsedArgs) -> Result<(), CommandMessage>) -> Self {
         Self {
             name: CowArc::Static(name),
             description: CowArc::Static(description),

@@ -20,7 +20,7 @@ pub static GENERATE_COMMAND: CommandDefinition = CommandDefinition::new("generat
 
     let (origin, dimension) = origin(context);
     let (from, to) = match args.int("radius") {
-        Some(radius) if radius < 0 => return Err("the radius can't be negative".to_owned()),
+        Some(radius) if radius < 0 => return Err("the radius can't be negative".into()),
         Some(radius) => {
             let (x, z) = (origin.0 >> 4, origin.1 >> 4);
             ((x - radius, z - radius), (x + radius, z + radius))
@@ -35,13 +35,13 @@ pub static GENERATE_COMMAND: CommandDefinition = CommandDefinition::new("generat
 
     let count = Pregen::chunk_count(to.0 as i64 - from.0 as i64 + 1, to.1 as i64 - from.1 as i64 + 1);
     if count > MAX_CHUNKS {
-        return Err(format!("that is {count} chunks, the limit is {MAX_CHUNKS}"));
+        return Err(format!("that is {count} chunks, the limit is {MAX_CHUNKS}").into());
     }
     if context.world().get_resource::<Pregen>().is_some() {
-        return Err("already pregenerating, use /generate stop first".to_owned());
+        return Err("already pregenerating, use /generate stop first".into());
     }
     if context.world().get_resource::<Level>().and_then(|level| level.dimension(dimension)).is_none() {
-        return Err(format!("dimension {dimension} does not exist"));
+        return Err(format!("dimension {dimension} does not exist").into());
     }
 
     context.world_mut().insert_resource(Pregen::new(dimension, from, to));

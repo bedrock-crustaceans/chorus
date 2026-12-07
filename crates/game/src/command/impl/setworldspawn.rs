@@ -16,11 +16,11 @@ pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("set
     let spawn = match args.position("spawnPoint") {
         Some(position) => position.resolve_block_checked(feet.as_dvec3(), rotation)?,
         None if sender.is_some() => feet.as_dvec3().floor().as_ivec3(),
-        None => return Err("A position is required when running from the console.".to_owned()),
+        None => return Err("A position is required when running from the console.".into()),
     };
 
     if context.get::<DimensionId>().is_some_and(|dimension| *dimension != OVERWORLD) {
-        return Err("The world spawn can not be set in this dimension.".to_owned());
+        return Err("The world spawn can not be set in this dimension.".into());
     }
     context.world_mut().resource_mut::<Level>().spawn = spawn;
     let announcement = world_spawn_changed(context.world_mut().resource::<Level>(), spawn, OVERWORLD);

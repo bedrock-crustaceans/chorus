@@ -1,4 +1,5 @@
 use crate::command::args::ParsedArgs;
+use crate::command::command_message::CommandMessage;
 use crate::command::context::CommandContext;
 use crate::command::parameter::CommandEnum;
 use crate::debug::hud::page::Page;
@@ -14,7 +15,7 @@ pub const HUD_ACTION: CommandEnum = CommandEnum::new("DebugHudAction", values!["
 pub const HUD_SWITCH: CommandEnum = CommandEnum::new("DebugHudSwitch", values!["on", "off"]);
 pub const HUD_PAGE: CommandEnum = CommandEnum::new("DebugHudPage", values!["generation", "sending", "performance", "memory"]);
 
-pub fn run(context: &mut CommandContext, args: &ParsedArgs) -> Result<(), String> {
+pub fn run(context: &mut CommandContext, args: &ParsedArgs) -> Result<(), CommandMessage> {
     let now = context.resource::<ServerState>().tick();
     let mut hud = context.get_mut::<DebugHud>().ok_or("must be sent by player!")?;
     let message = apply(&mut hud, args, now)?;

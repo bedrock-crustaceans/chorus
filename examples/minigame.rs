@@ -29,7 +29,7 @@ fn welcome(trigger: On<Add<Player>>, mut commands: Commands) {
         .send_title(Title::new("Minigame").subtitle("type /arena"));
 }
 
-fn open_menu(input: In<CommandInput<ArenaArgs>>, mut worlds: Worlds, mut arena: Local<Option<DimensionId>>, mut commands: Commands) -> Result<(), String> {
+fn open_menu(input: In<CommandInput<ArenaArgs>>, mut worlds: Worlds, mut arena: Local<Option<DimensionId>>, mut commands: Commands) -> Result<(), CommandMessage> {
     if input.is_console() {
         return Err("players only".into());
     }
