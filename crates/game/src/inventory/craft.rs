@@ -43,7 +43,7 @@ impl CraftAttempt {
 
 fn recipe_crafts(request: &InventoryRequest) -> impl Iterator<Item = (u32, u16, ItemStack)> + '_ {
     let actions: &[StackAction] = match request {
-        InventoryRequest::Stack { actions } => actions,
+        InventoryRequest::Stack { actions, .. } => actions,
         _ => &[],
     };
     actions.iter().filter_map(|action| match action {
@@ -210,6 +210,7 @@ mod tests {
                 entity: self.player,
                 tag,
                 request: InventoryRequest::Stack {
+                    request_id: -1,
                     actions: vec![
                         StackAction::CraftRecipe { recipe, times: 1 },
                         StackAction::Consume { amount: 1, source: grid },

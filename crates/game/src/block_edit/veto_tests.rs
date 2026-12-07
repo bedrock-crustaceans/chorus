@@ -209,6 +209,37 @@ fn a_vetoed_break_keeps_the_block_and_resends_it() {
 }
 
 #[test]
+fn a_vetoed_break_resends_the_block_entity_of_the_block() {
+    let mut harness = harness(Gamemode::Creative);
+    harness.hold("minecraft:diamond_pickaxe", 1);
+    let mut tag = indexmap::IndexMap::new();
+    tag.insert("id".into(), nbtx::Value::String("Bed".into()));
+    tag.insert("color".into(), nbtx::Value::Byte(11));
+    for (key, value) in [("x", TARGET.x), ("y", TARGET.y), ("z", TARGET.z)] {
+        tag.insert(key.into(), nbtx::Value::Int(value));
+    }
+    harness.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block_entity(TARGET.into(), nbtx::Value::Compound(tag));
+    harness.world.add_observer(cancel_edits);
+    harness.act(BlockAction::FinishBreak, TARGET);
+
+    let resent: Vec<_> = harness
+        .world
+        .get::<Session>(harness.player)
+        .unwrap()
+        .queued()
+        .iter()
+        .filter_map(|packet| match packet {
+            BedrockProtocol::BlockActorDataPacket(data) => Some((
+                IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
+                data.actor_data_tags.get("color").cloned(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resent, vec![(TARGET, Some(nbtx::Value::Byte(11)))]);
+}
+
+#[test]
 fn a_vetoed_interaction_never_reaches_the_block_and_tells_the_player() {
     let mut harness = harness(Gamemode::Survival);
     harness.set(ABOVE, "minecraft:lever");

@@ -154,6 +154,18 @@ mod tests {
     }
 
     #[test]
+    fn eating_only_resyncs_when_food_or_saturation_change() {
+        let mut hunger = Hunger::default();
+        hunger.take_dirty();
+        hunger.eat(1.0, 1.0);
+        assert!(hunger.take_dirty());
+        hunger.eat(20.0, 20.0);
+        hunger.take_dirty();
+        hunger.eat(20.0, 20.0);
+        assert!(!hunger.take_dirty());
+    }
+
+    #[test]
     fn sprinting_and_jumping_cost_exhaustion() {
         let mut hunger = Hunger::default();
         hunger.travel(10.0, Gamemode::Survival);

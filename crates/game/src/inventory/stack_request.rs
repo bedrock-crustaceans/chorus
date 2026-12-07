@@ -305,8 +305,13 @@ impl RequestContext<'_> {
         }
 
         let current = self.inventory(address.container).map_or(0, |inventory| inventory.stack_id(address.slot));
+        let expected = if slot.stack_id < 0 {
+            self.scratch.requested_stack_id(slot.stack_id, address)
+        } else {
+            Some(slot.stack_id)
+        };
 
-        if current == slot.stack_id { Ok(()) } else { Err(StackError::StackIdMismatch) }
+        if expected == Some(current) { Ok(()) } else { Err(StackError::StackIdMismatch) }
     }
 
     fn inventory(&self, container: Container) -> Option<&Inventory> {
@@ -843,6 +848,22 @@ mod tests {
 
         assert_eq!(apply(&mut inventory.clone(), &[into_chest(0)], &SURVIVAL), Err(StackError::InvalidSlot));
         assert_eq!(apply_with_open(&mut inventory.clone(), Some(&mut chest), &[into_chest(27)], &SURVIVAL), Err(StackError::InvalidSlot));
+    }
+
+    #[test]
+    fn a_slot_can_be_named_by_the_request_that_last_changed_it() {
+        let mut inventory = with_slot(0, stack(1, 10));
+        let mut chest = chest_with(0, stack(1, 5));
+        let address = SlotAddress::new(Container::Open, 0);
+        inventory.remember_request(-3, [(address, chest.stack_id(0))]);
+        let by_request = |request_id| StackAction::Take {
+            amount: 5,
+            source: SlotRef { address, stack_id: request_id },
+            destination: main(1, &inventory),
+        };
+
+        assert_eq!(apply_with_open(&mut inventory.clone(), Some(&mut chest.clone()), &[by_request(-5)], &SURVIVAL), Err(StackError::StackIdMismatch));
+        assert!(apply_with_open(&mut inventory.clone(), Some(&mut chest), &[by_request(-3)], &SURVIVAL).is_ok());
     }
 
     #[test]

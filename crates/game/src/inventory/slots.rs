@@ -1,4 +1,5 @@
 use crate::item::item_stack::ItemStack;
+use crate::inventory::stack_request::SlotAddress;
 use crate::item::recipe::GRID_SIZE;
 use bevy_ecs::prelude::Component;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -9,6 +10,7 @@ pub const OFFHAND_SIZE: usize = 1;
 pub const ARMOR_SIZE: usize = 4;
 pub const CURSOR_SIZE: usize = 1;
 pub const MAX_STACK_SIZE: u16 = 64;
+const REMEMBERED_REQUEST_SLOTS: usize = 64;
 
 static NEXT_STACK_ID: AtomicI32 = AtomicI32::new(1);
 
@@ -195,6 +197,14 @@ pub struct PlayerInventory {
     craft: Inventory,
 
     held_slot: u8,
+    requested: Vec<RequestedSlot>,
+}
+
+#[derive(Clone, Copy)]
+struct RequestedSlot {
+    request_id: i32,
+    address: SlotAddress,
+    stack_id: i32,
 }
 
 impl Default for PlayerInventory {
@@ -213,7 +223,24 @@ impl PlayerInventory {
             craft: Inventory::new(GRID_SIZE),
 
             held_slot: 0,
+            requested: Vec::new(),
         }
+    }
+
+    pub fn remember_request(&mut self, request_id: i32, slots: impl IntoIterator<Item = (SlotAddress, i32)>) {
+        for (address, stack_id) in slots {
+            self.requested.retain(|known| known.address != address);
+            self.requested.push(RequestedSlot { request_id, address, stack_id });
+        }
+        let excess = self.requested.len().saturating_sub(REMEMBERED_REQUEST_SLOTS);
+        self.requested.drain(..excess);
+    }
+
+    pub fn requested_stack_id(&self, request_id: i32, address: SlotAddress) -> Option<i32> {
+        self.requested
+            .iter()
+            .find(|known| known.request_id == request_id && known.address == address)
+            .map(|known| known.stack_id)
     }
 
     pub fn main(&self) -> &Inventory {

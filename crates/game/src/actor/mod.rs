@@ -43,6 +43,7 @@ pub enum SpawnSystems {
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<crate::player::Player, crate::player::experience::Experience>();
+        app.register_required_components::<crate::item::item_entity::ItemEntity, item::ClientItemAges>();
         app.register_required_components::<crate::player::Player, crate::player::SyncedEquipment>();
         app.register_required_components::<crate::player::Player, crate::player::SyncedVisibleEffects>();
         app.world_mut().get_resource_or_init::<kind::ActorRegistry>();
@@ -76,6 +77,7 @@ impl Plugin for ActorPlugin {
                 (
                     viewers::forget_actors_after_dimension_switch,
                     viewers::update_viewers,
+                    item::renew_client_item_lifespans,
                     player::track_joined_players,
                     kind::sync_summon_enum,
                 )

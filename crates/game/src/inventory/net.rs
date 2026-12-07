@@ -273,7 +273,10 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                     requests.write(InventoryRequested {
                         entity,
                         tag,
-                        request: InventoryRequest::Stack { actions },
+                        request: InventoryRequest::Stack {
+                            request_id: request.client_request_id,
+                            actions,
+                        },
                     });
                 }
 

@@ -75,7 +75,19 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
                     InventoryOutcome::Rejected
                 }
                 InventoryRequest::PickBlock { position } => pick_block(&mut inventory, *gamemode, view, &level, &blocks, &items, position.to_array()),
-                InventoryRequest::Stack { actions } => apply_stack(message.entity, &mut inventory, *gamemode, window, ender, &items, &windows, &mut block_entities, actions, &mut messages),
+                InventoryRequest::Stack { request_id, actions } => apply_stack(
+                    message.entity,
+                    &mut inventory,
+                    *gamemode,
+                    window,
+                    ender,
+                    &items,
+                    &windows,
+                    &mut block_entities,
+                    *request_id,
+                    actions,
+                    &mut messages,
+                ),
             },
             _ => {
                 debug!(
@@ -155,6 +167,7 @@ fn apply_stack(
     items: &ItemRegistry,
     windows: &WindowBehaviors,
     block_entities: &mut ActiveBlockEntities,
+    request_id: i32,
     actions: &[StackAction],
     messages: &mut MessageWriter<InventoryActivity>,
 ) -> InventoryOutcome {
@@ -186,6 +199,13 @@ fn apply_stack(
         }
     };
 
+    let stack_ids: Vec<(SlotAddress, i32)> = applied
+        .touched
+        .iter()
+        .map(|address| (*address, touched_stack_id(inventory, open_inventory.as_ref(), *address)))
+        .collect();
+    inventory.remember_request(request_id, stack_ids);
+
     for (stack, randomly) in applied.drops.iter().cloned() {
         messages.write(InventoryActivity::Dropped { entity, stack, randomly });
     }
@@ -209,6 +229,19 @@ fn apply_stack(
         }
     }
     InventoryOutcome::Applied(applied)
+}
+
+fn touched_stack_id(inventory: &PlayerInventory, open: Option<&Inventory>, address: SlotAddress) -> i32 {
+    let container = match address.container {
+        Container::Main => Some(inventory.main()),
+        Container::Armor => Some(inventory.armor()),
+        Container::Offhand => Some(inventory.offhand()),
+        Container::Cursor => Some(inventory.cursor()),
+        Container::Crafting => Some(inventory.craft()),
+        Container::Open => open,
+        Container::CreatedOutput => None,
+    };
+    container.map_or(0, |container| container.stack_id(address.slot))
 }
 
 fn taken_from<'a>(before: &'a Inventory, after: &'a Inventory, touched: &'a [SlotAddress]) -> impl Iterator<Item = (usize, ItemStack)> + 'a {
@@ -294,6 +327,7 @@ mod tests {
             entity: player,
             tag,
             request: InventoryRequest::Stack {
+                request_id: -1,
                 actions: vec![StackAction::Place { amount: 1, source, destination }],
             },
         });

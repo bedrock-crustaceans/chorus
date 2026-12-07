@@ -175,13 +175,13 @@ pub fn send_player_lists_on_join(
                 &list_packet(vec![list_entry(identity, actor, appearance)]),
             );
         }
-        let others = players
+        let listed = players
             .iter()
-            .filter(|(other, .., hidden)| *other != *entity && !hidden)
+            .filter(|(other, .., hidden)| *other == *entity || !hidden)
             .map(|(_, identity, actor, appearance, _)| list_entry(identity, actor, appearance))
             .collect();
         if let Ok(mut session) = sessions.get_mut(*entity) {
-            session.send(list_packet(others));
+            session.send(list_packet(listed));
         }
     }
 }
@@ -914,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_players_stay_off_the_player_list_of_joiners_and_others() {
+    fn joiners_list_themselves_and_hidden_players_stay_off_the_lists_of_others() {
         use bevy_ecs::system::RunSystemOnce;
         let mut world = list_world();
         let hidden = listed_player(&mut world, "hidden", 1);
@@ -930,9 +930,9 @@ mod tests {
             name: "hidden".into(),
         });
         world.run_system_once(send_player_lists_on_join).unwrap();
-        assert_eq!(list_changes(&world, joiner), vec![(true, 2)]);
+        assert_eq!(list_changes(&world, joiner), vec![(true, 2), (true, 3)]);
         assert_eq!(list_changes(&world, other), vec![(true, 3)]);
-        assert_eq!(list_changes(&world, hidden), vec![(true, 3), (true, 2), (true, 3)]);
+        assert_eq!(list_changes(&world, hidden), vec![(true, 3), (true, 2), (true, 3), (true, 1)]);
     }
 
     #[test]

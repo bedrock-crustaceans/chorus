@@ -1,7 +1,8 @@
-use crate::block_edit::{BlockAction, BlockActionRequest};
+use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest};
 use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest};
 use crate::inventory::PlayerInventory;
 use crate::inventory::net::send_slot;
+use crate::inventory::window::sync::block_actor_data_packet;
 use crate::level::DimensionId;
 use crate::level::{BlockUpdated, Level, LevelEventRequest, LevelSoundRequest};
 use crate::network::session::Session;
@@ -172,13 +173,20 @@ const RESYNC_FLAGS: u32 = 3;
 const BROADCAST_FLAGS: u32 = 0xB;
 
 pub fn resync_cells(rejection: &BlockEditRejected) -> Vec<IVec3> {
-    let mut cells = Vec::with_capacity(6);
+    let mut cells = Vec::with_capacity(10);
+    let mut add = |cell: IVec3| {
+        if !cells.contains(&cell) {
+            cells.push(cell);
+        }
+    };
     for anchor in [rejection.target, rejection.position] {
         for offset in [IVec3::ZERO, IVec3::Y, IVec3::NEG_Y] {
-            let cell = anchor + offset;
-            if !cells.contains(&cell) {
-                cells.push(cell);
-            }
+            add(anchor + offset);
+        }
+    }
+    if rejection.kind == BlockActionKind::Place {
+        for offset in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+            add(rejection.target + offset);
         }
     }
     cells
@@ -236,6 +244,9 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
         );
         for block in &blocks {
             session.send(update_block_packet(block, RESYNC_FLAGS));
+            if let Some(packet) = block_actor_data_packet(&level, view.dimension, block.pos.into()) {
+                session.send(packet);
+            }
         }
     }
 }
@@ -271,7 +282,7 @@ pub fn translate_block_effects(mut reader: MessageReader<BlockEffectRequest>, mu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_edit::{BlockActionKind, RejectReason};
+    use crate::block_edit::RejectReason;
     use crate::registry::block_registry::BlockRegistry;
 
     fn rejection(position: IVec3, target: IVec3) -> BlockEditRejected {
@@ -389,8 +400,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rejection_resyncs_the_clicked_block_and_the_cell_with_the_blocks_above_and_below() {
-        let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8)));
+    fn a_rejected_break_resyncs_the_clicked_block_and_the_cell_with_the_blocks_above_and_below() {
+        let cells = resync_cells(&BlockEditRejected {
+            kind: BlockActionKind::Break,
+            ..rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8))
+        });
         assert_eq!(
             cells,
             [
@@ -403,8 +417,20 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_place_also_resyncs_every_side_the_client_could_have_placed_against() {
+        let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 4, 8)));
+        assert_eq!(cells.len(), 7);
+        for side in [IVec3::new(9, 4, 8), IVec3::new(7, 4, 8), IVec3::new(8, 4, 9), IVec3::new(8, 4, 7), IVec3::new(8, 5, 8), IVec3::new(8, 3, 8)] {
+            assert!(cells.contains(&side), "{side}");
+        }
+    }
+
+    #[test]
     fn a_horizontally_offset_cell_adds_its_own_column() {
-        let cells = resync_cells(&rejection(IVec3::new(9, 4, 8), IVec3::new(8, 4, 8)));
+        let cells = resync_cells(&BlockEditRejected {
+            kind: BlockActionKind::Break,
+            ..rejection(IVec3::new(9, 4, 8), IVec3::new(8, 4, 8))
+        });
         assert_eq!(cells.len(), 6);
         assert_eq!(cells[0], IVec3::new(8, 4, 8));
         assert_eq!(cells[3], IVec3::new(9, 4, 8));

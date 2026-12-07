@@ -96,9 +96,10 @@ impl Hunger {
     }
 
     pub fn eat(&mut self, nutrition: f32, saturation: f32) {
+        let before = (self.food, self.saturation);
         self.food = (self.food + nutrition).min(MAX_FOOD);
         self.saturation = (self.saturation + saturation).min(self.food);
-        self.dirty = true;
+        self.dirty |= (self.food, self.saturation) != before;
     }
 
     pub fn is_sprinting(&self) -> bool {

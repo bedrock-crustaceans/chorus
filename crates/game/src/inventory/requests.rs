@@ -9,7 +9,7 @@ pub type RequestTag = u64;
 pub enum InventoryRequest {
     SelectSlot { slot: u8 },
     PickBlock { position: IVec3 },
-    Stack { actions: Vec<StackAction> },
+    Stack { request_id: i32, actions: Vec<StackAction> },
 }
 
 #[derive(Message, Clone, Debug)]

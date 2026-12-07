@@ -3,7 +3,7 @@ use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
 use crate::actor::ticking::Ticking;
-use crate::actor::viewers::{Despawn, NetworkOffset};
+use crate::actor::viewers::{ActorHidden, ActorShown, Despawn, NetworkOffset, Viewers};
 use crate::block::BlockId;
 use crate::block::component::loot_component::LootComponent;
 use crate::block_edit::{BlockBroken, BlockDestroyed, held_tool};
@@ -12,7 +12,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::{InventoryActivity, InventoryChanged, PlayerInventory, picked_item};
 use crate::item::ItemTaken;
 use crate::item::item_data::ItemData;
-use crate::item::item_entity::{ItemEntity, within_pickup_reach};
+use crate::item::item_entity::{DESPAWN_TICKS, ItemEntity, within_pickup_reach};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::level::Level;
@@ -56,6 +56,37 @@ pub const ITEM_KIND: ActorKind = ActorKind::new(ITEM_IDENTIFIER, Physics::item()
     .physics(Physics::item().gravity, Physics::item().drag)
     .hidden()
     .storage(save_item, load_item);
+
+const CLIENT_LIFESPAN_MARGIN_TICKS: i64 = 100;
+
+#[derive(Component, Default)]
+pub struct ClientItemAges(Vec<(Entity, i64)>);
+
+pub fn renew_client_item_lifespans(
+    server: Res<ServerState>,
+    mut items: Query<(Entity, &ActorId, &Viewers, &mut ClientItemAges), With<ItemEntity>>,
+    mut hidden: MessageWriter<ActorHidden>,
+    mut shown: MessageWriter<ActorShown>,
+) {
+    let tick = server.tick();
+    let renew_after = i64::from(DESPAWN_TICKS) - CLIENT_LIFESPAN_MARGIN_TICKS;
+    for (entity, actor, viewers, mut ages) in &mut items {
+        ages.0.retain(|(viewer, _)| viewers.0.contains(viewer));
+        for viewer in &viewers.0 {
+            if !ages.0.iter().any(|(known, _)| known == viewer) {
+                ages.0.push((*viewer, tick));
+            }
+        }
+        for (viewer, since) in ages.0.iter_mut().filter(|(_, since)| tick - *since >= renew_after) {
+            hidden.write(ActorHidden {
+                viewer: *viewer,
+                unique_id: actor.unique_id,
+            });
+            shown.write(ActorShown { actor: entity, viewer: *viewer });
+            *since = tick;
+        }
+    }
+}
 
 pub fn spawn_item(commands: &mut Commands, server_state: &mut ServerState, item: ItemEntity, center: Vec3, dimension: DimensionId) -> Entity {
     let jitter = || rand::random::<f32>() * 0.5 - 0.25;
@@ -431,6 +462,37 @@ pub fn handle_item_pickup(
 mod tests {
     use super::*;
     use chorus_vanilla_data::VanillaBlocks;
+
+    #[test]
+    fn an_item_is_shown_again_before_the_client_despawns_it_on_its_own() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(ServerState::new());
+        world.init_resource::<Messages<ActorHidden>>();
+        world.init_resource::<Messages<ActorShown>>();
+        let viewer = world.spawn_empty().id();
+        let item = world
+            .spawn((
+                ItemEntity::new(ItemStack::default()),
+                ActorId { unique_id: 7, runtime_id: 7 },
+                Viewers([viewer].into_iter().collect()),
+                ClientItemAges::default(),
+            ))
+            .id();
+        let run = |world: &mut World, ticks: i64| {
+            for _ in 0..ticks {
+                world.resource_mut::<ServerState>().advance_tick();
+            }
+            world.run_system_once(renew_client_item_lifespans).unwrap();
+            (world.resource_mut::<Messages<ActorHidden>>().drain().count(), world.resource_mut::<Messages<ActorShown>>().drain().count())
+        };
+        assert_eq!(run(&mut world, 0), (0, 0));
+        assert_eq!(run(&mut world, i64::from(DESPAWN_TICKS) - CLIENT_LIFESPAN_MARGIN_TICKS - 1), (0, 0));
+        assert_eq!(run(&mut world, 1), (1, 1));
+        assert_eq!(run(&mut world, 1), (0, 0));
+        assert!(world.get::<ClientItemAges>(item).is_some());
+    }
 
     fn sample_data() -> ItemData {
         let mut data = ItemData {

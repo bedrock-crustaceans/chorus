@@ -2,7 +2,7 @@ use crate::inventory::container::BlockEntityChanged;
 use crate::inventory::net::send_grid;
 use crate::inventory::window::{BlockEventRequest, CraftingGridChanged, WindowBehaviors, WindowForceClosed, WindowOpened, WindowRefreshRequest, WindowTarget, window_inventory};
 use crate::inventory::{EnderChest, PlayerInventory};
-use crate::level::Level;
+use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -152,29 +152,34 @@ pub fn send_block_events(mut reader: MessageReader<BlockEventRequest>, mut sessi
     }
 }
 
+pub fn block_actor_data_packet(level: &Level, dimension: DimensionId, position: IVec3) -> Option<BedrockProtocol> {
+    let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) else {
+        return None;
+    };
+    let actor_data_tags: HashMap<String, nbtx::Value> = tag
+        .iter()
+        .filter(|(key, _)| key.as_slice() != "Items".as_bytes())
+        .map(|(key, value)| (String::from_utf8_lossy(key).into_owned(), value.clone()))
+        .collect();
+    Some(BedrockProtocol::BlockActorDataPacket(
+        BlockActorDataPacket {
+            block_position: block_position(position),
+            actor_data_tags,
+        }
+        .into(),
+    ))
+}
+
 pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChanged>, level: Res<Level>, mut sessions: Query<(&mut Session, &ChunkView)>) {
     for message in reader.read() {
-        let position = message.position;
-        let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(message.dimension_id, position.into()) else {
+        let Some(packet) = block_actor_data_packet(&level, message.dimension_id, message.position) else {
             continue;
         };
-        let actor_data_tags: HashMap<String, nbtx::Value> = tag
-            .iter()
-            .filter(|(key, _)| key.as_slice() != "Items".as_bytes())
-            .map(|(key, value)| (String::from_utf8_lossy(key).into_owned(), value.clone()))
-            .collect();
-
         for (mut session, view) in &mut sessions {
             if session.get_state() != SessionState::Play || view.dimension != message.dimension_id {
                 continue;
             }
-            session.send(BedrockProtocol::BlockActorDataPacket(
-                BlockActorDataPacket {
-                    block_position: block_position(position),
-                    actor_data_tags: actor_data_tags.clone(),
-                }
-                .into(),
-            ));
+            session.send(packet.clone());
         }
     }
 }
