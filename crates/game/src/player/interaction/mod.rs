@@ -82,18 +82,18 @@ pub fn view_direction(rotation: glam::Vec2) -> Vec3 {
     Vec3::new(-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos())
 }
 
-fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>) -> Option<(Vec3, Aabb)> {
+fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>) -> Option<Aabb> {
     if let Some(movement) = movement {
         let dimensions = movement.state.dimensions;
         let feet = transform.position - Vec3::new(0.0, dimensions.eye_height, 0.0);
-        return Some((feet, Aabb::from_feet(feet, dimensions.half_width, dimensions.height)));
+        return Some(Aabb::from_feet(feet, dimensions.half_width, dimensions.height));
     }
     let physics = physics?;
-    Some((transform.position, Aabb::from_feet(transform.position, physics.width / 2.0, physics.height)))
+    Some(Aabb::from_feet(transform.position, physics.width / 2.0, physics.height))
 }
 
 pub(crate) fn body_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>, player: bool) -> Option<Aabb> {
-    if let Some((_, bounds)) = target_bounds(transform, movement, physics) {
+    if let Some(bounds) = target_bounds(transform, movement, physics) {
         return Some(bounds);
     }
     player.then(|| {
@@ -127,7 +127,7 @@ fn validate_attacks(
     targets: Query<(&Transform, &DimensionId, Option<&AuthoritativeMovement>, Option<&Physics>)>,
 ) {
     for request in requests.read() {
-        let Ok((attacker, attacker_dimension, gamemode, attacker_movement)) = attackers.get(request.entity) else {
+        let Ok((attacker, attacker_dimension, gamemode, _)) = attackers.get(request.entity) else {
             debug!("attack dropped: attacker={:?} is not a player with authoritative movement", request.entity);
             continue;
         };
@@ -151,18 +151,18 @@ fn validate_attacks(
             debug!("attack rejected: attacker={:?} target={:?} is in another dimension", request.entity, target);
             continue;
         }
-        let Some((target_position, bounds)) = target_bounds(target_transform, target_movement, physics) else {
+        let Some(bounds) = target_bounds(target_transform, target_movement, physics) else {
             debug!("attack dropped: attacker={:?} target={:?} has no bounds", request.entity, target);
             continue;
         };
 
         let context = AttackContext {
-            player_position: attacker.position - Vec3::new(0.0, attacker_movement.state.dimensions.eye_height, 0.0),
+            player_position: attacker.position,
             camera: attacker.position,
             view_direction: view_direction(attacker.rotation),
             click_position: request.click_position,
             creative: *gamemode == Gamemode::Creative,
-            target_position,
+            target_position: target_transform.position,
             target_bounds: bounds,
             target_hitboxes: &[],
             target_pick_radius: 0.0,
@@ -176,12 +176,12 @@ fn validate_attacks(
                 });
             }
             Err(reason) => debug!(
-                "attack rejected ({reason:?}): attacker={:?} target={:?} distance={:.2} range={:.2} click_offset={:.2} click_range={:.2} creative={}",
+                "attack rejected ({reason:?}): attacker={:?} target={:?} distance={:.2} range={:.2} click_distance={:.2} click_range={:.2} creative={}",
                 request.entity,
                 target,
-                context.player_position.distance(target_position),
-                if context.creative { rules.attack.creative_range } else { rules.attack.survival_range },
-                request.click_position.distance(target_position),
+                context.player_position.distance(context.target_position),
+                if context.creative { rules.attack.creative_pick_range } else { rules.attack.survival_pick_range },
+                request.click_position.distance(context.player_position),
                 rules.attack.click_range,
                 context.creative,
             ),

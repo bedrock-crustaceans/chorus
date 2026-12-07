@@ -266,7 +266,7 @@ impl MovementState {
         if flags.stop_sprinting {
             self.sprinting = false;
         }
-        self.sneaking = flags.sneaking || flags.sneak_down;
+        self.sneaking = (flags.sneaking || flags.sneak_down) && !self.flying;
         if !self.may_fly {
             self.flying = false;
         } else if flags.start_flying || flags.stop_flying {

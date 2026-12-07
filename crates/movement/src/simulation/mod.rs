@@ -61,7 +61,7 @@ impl ParametricSimulator {
         let after_pre_move = state.velocity;
         let height_before = state.position.y;
         let position_before = state.position;
-        let (collision, bounce) = self.move_entity(state, flags.sneaking, world);
+        let (collision, bounce) = self.move_entity(state, flags.sneaking && !state.flying, world);
         let after_collision = state.velocity;
         let towards_closest_space = state.depenetration.after_move(&parameters.collision, collision.penetration, parameters.body.push_towards_closest_space);
         let landing = check_fall(state, state.position.y - height_before, collision.standing_on);

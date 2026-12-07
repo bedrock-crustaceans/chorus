@@ -8,6 +8,7 @@ pub mod vanilla {
         AttackRules {
             survival_range: 3.0,
             creative_range: 7.0,
+            targeted_range_check: false,
             click_range: 6.0,
             survival_pick_range: 6.7,
             creative_pick_range: 12.0,

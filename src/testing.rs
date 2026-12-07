@@ -153,22 +153,30 @@ fn settle(world: &mut World) {
 
 impl TestApp {
     pub fn new() -> Self {
-        Self::with_plugins(DefaultPlugins.build())
+        Self::with_plugins(DefaultPlugins.build(), config())
+    }
+
+    pub fn predicted_movement() -> Self {
+        let movement = crate::player::server_auth::MovementConfig {
+            mode: crate::player::server_auth::MovementMode::Vanilla,
+            ..Default::default()
+        };
+        Self::with_plugins(DefaultPlugins.build(), config().with(crate::player::server_auth::ServerAuthConfig { movement, ..Default::default() }))
     }
 
     pub fn server_only() -> Self {
-        Self::with_plugins(crate::ServerPlugins.build())
+        Self::with_plugins(crate::ServerPlugins.build(), config())
     }
 
     pub fn without<P: bevy_app::Plugin>() -> Self {
-        Self::with_plugins(DefaultPlugins.build().disable::<P>())
+        Self::with_plugins(DefaultPlugins.build().disable::<P>(), config())
     }
 
-    fn with_plugins(plugins: PluginGroupBuilder) -> Self {
+    fn with_plugins(plugins: PluginGroupBuilder, config: Config) -> Self {
         let mut app = App::new();
         app.add_plugins(
             plugins
-                .set(ConfigPlugin { config: Some(config()) })
+                .set(ConfigPlugin { config: Some(config) })
                 .set(RunnerPlugin { mode: RunMode::Manual })
                 .set(crate::console::ConsolePlugin { stdin: false })
                 .disable::<chorus_nethernet::NetherNetPlugin>()

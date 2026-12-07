@@ -320,6 +320,31 @@ fn sneaking_stops_at_a_ledge() {
 }
 
 #[test]
+fn flying_with_sneak_held_neither_crouches_nor_stops_at_a_ledge() {
+    let mut world = TestWorld::default();
+    world.set(IVec3::new(0, 3, 0), BlockProperties::with_friction(0.6));
+    let mut state = MovementState {
+        flying: true,
+        may_fly: true,
+        creative: true,
+        ..state_at(Vec3::new(0.5, 4.0, 0.5), true)
+    };
+    let input = MovementInput {
+        analog_move_vector: Vec2::new(0.0, 1.0),
+        flags: InputFlags {
+            sneaking: true,
+            sneak_down: true,
+            descend: true,
+            ..InputFlags::default()
+        },
+        ..MovementInput::default()
+    };
+    run(&mut state, &input, &world, 20);
+    assert_eq!(state.pose, Pose::Standing);
+    assert!(state.position.z > 1.3, "{}", state.position);
+}
+
+#[test]
 fn water_is_sensed_one_tick_late() {
     let world = TestWorld::pool(10);
     let mut state = state_at(Vec3::new(0.5, 10.0, 0.5), false);

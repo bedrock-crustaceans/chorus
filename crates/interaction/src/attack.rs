@@ -5,6 +5,7 @@ use glam::Vec3;
 pub struct AttackRules {
     pub survival_range: f32,
     pub creative_range: f32,
+    pub targeted_range_check: bool,
     pub click_range: f32,
     pub survival_pick_range: f32,
     pub creative_pick_range: f32,
@@ -39,13 +40,20 @@ pub fn validate_attack(rules: &AttackRules, context: &AttackContext) -> Result<(
         return Err(AttackReject::ClickTooFar);
     }
 
-    let range = if context.creative { rules.creative_range } else { rules.survival_range };
-    let target_distance = context.target_bounds.distance_to(context.camera);
-    if !target_distance.is_finite() || target_distance > range {
-        return Err(AttackReject::OutOfRange);
+    if rules.targeted_range_check {
+        let range = if context.creative { rules.creative_range } else { rules.survival_range };
+        let target_distance = context.target_bounds.distance_to(context.camera);
+        if !target_distance.is_finite() || target_distance > range {
+            return Err(AttackReject::OutOfRange);
+        }
     }
 
     let pick_range = if context.creative { rules.creative_pick_range } else { rules.survival_pick_range };
+    let actor_distance = context.player_position.distance(context.target_position);
+    if !actor_distance.is_finite() || actor_distance > pick_range {
+        return Err(AttackReject::OutOfRange);
+    }
+
     let direction = context.view_direction.normalize_or_zero();
     let ray_end = context.camera + direction * (pick_range + rules.ray_extension);
     let margin = context.target_pick_radius + rules.ray_margin;
@@ -73,14 +81,14 @@ mod tests {
     }
 
     fn context<'a>(distance: f32, hitboxes: &'a [Aabb]) -> AttackContext<'a> {
-        let (position, bounds) = target_at(distance);
+        let (feet, bounds) = target_at(distance);
         AttackContext {
-            player_position: Vec3::ZERO,
+            player_position: Vec3::new(0.0, 1.62, 0.0),
             camera: Vec3::new(0.0, 1.62, 0.0),
             view_direction: Vec3::new(0.0, 0.0, 1.0),
             click_position: Vec3::new(0.0, 1.0, distance),
             creative: false,
-            target_position: position,
+            target_position: feet + Vec3::new(0.0, 1.62, 0.0),
             target_bounds: bounds,
             target_hitboxes: hitboxes,
             target_pick_radius: 0.0,
@@ -93,13 +101,31 @@ mod tests {
     }
 
     #[test]
-    fn a_survival_target_beyond_three_blocks_is_rejected() {
-        assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &context(4.5, &[])), Err(AttackReject::OutOfRange));
+    fn a_survival_target_a_little_past_three_blocks_still_hits() {
+        assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &context(4.5, &[])), Ok(()));
+    }
+
+    #[test]
+    fn a_survival_target_beyond_the_pick_range_is_rejected() {
+        let mut far = context(6.8, &[]);
+        far.click_position = Vec3::new(0.0, 1.0, 5.0);
+        assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &far), Err(AttackReject::OutOfRange));
+    }
+
+    #[test]
+    fn the_targeted_range_check_rejects_beyond_three_blocks() {
+        let rules = AttackRules {
+            targeted_range_check: true,
+            ..crate::profile::vanilla::attack_rules()
+        };
+        assert_eq!(validate_attack(&rules, &context(4.5, &[])), Err(AttackReject::OutOfRange));
     }
 
     #[test]
     fn creative_reaches_further() {
-        let mut far = context(5.5, &[]);
+        let mut far = context(8.0, &[]);
+        far.click_position = Vec3::new(0.0, 1.0, 5.0);
+        assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &far), Err(AttackReject::OutOfRange));
         far.creative = true;
         assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &far), Ok(()));
     }

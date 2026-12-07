@@ -20,8 +20,12 @@ pub struct PredictedMovement;
 
 impl MovementStrategy for PredictedMovement {
     fn ingest(&self, subject: &mut MovementSubjectItem<'_, '_>, input: MovementInput) {
-        if !subject.dead && subject.pending.accepts(input.eye_position) {
-            apply_input_flags(&mut subject.flags, &input.flags);
+        if !subject.dead {
+            if subject.pending.accepts(input.eye_position) {
+                apply_input_flags(&mut subject.flags, &input.flags);
+            } else if subject.pending.take_resend() {
+                subject.pending.resync(&subject.transform);
+            }
         }
         subject.movement.queue.push(input);
         subject.movement.initialized = true;

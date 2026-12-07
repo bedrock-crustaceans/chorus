@@ -91,30 +91,41 @@ impl Gamemode {
     pub fn abilities_packet(&self, actor: &ActorId, permission: PermissionLevel, flying: Option<bool>, fly_speed: FlySpeed) -> BedrockProtocol {
         let bit = |ability: AbilitiesIndex| 1u32 << ability as u32;
         let abilities_set = if flying.is_some() { 0xFFFFF } else { 0xFFFFF & !bit(AbilitiesIndex::Flying) };
+        let mut layers = vec![
+            SerializedLayer {
+                serialized_layer: SerializedAbilitiesLayer::Base,
+                abilities_set,
+                ability_values: self.ability_values(flying.unwrap_or(false)),
+                fly_speed: FlySpeed::BASE_HORIZONTAL,
+                vertical_fly_speed: FlySpeed::BASE_VERTICAL,
+                walk_speed: 0.1,
+            },
+            SerializedLayer {
+                serialized_layer: SerializedAbilitiesLayer::Commands,
+                abilities_set: bit(AbilitiesIndex::FlySpeed) | bit(AbilitiesIndex::VerticalFlySpeed),
+                ability_values: 0,
+                fly_speed: fly_speed.horizontal_ability(),
+                vertical_fly_speed: fly_speed.vertical_ability(),
+                walk_speed: 0.1,
+            },
+        ];
+        if !self.has_collision() {
+            layers.push(SerializedLayer {
+                serialized_layer: SerializedAbilitiesLayer::Spectator,
+                abilities_set: bit(AbilitiesIndex::Flying),
+                ability_values: bit(AbilitiesIndex::Flying),
+                fly_speed: FlySpeed::BASE_HORIZONTAL,
+                vertical_fly_speed: FlySpeed::BASE_VERTICAL,
+                walk_speed: 0.1,
+            });
+        }
         BedrockProtocol::UpdateAbilitiesPacket(
             UpdateAbilitiesPacket {
                 data: SerializedAbilitiesData {
                     target_player_raw_id: actor.unique_id,
                     player_permissions: 1,
                     command_permissions: crate::protocol::permission::command_permission_level(permission),
-                    layers: vec![
-                        SerializedLayer {
-                            serialized_layer: SerializedAbilitiesLayer::Base,
-                            abilities_set,
-                            ability_values: self.ability_values(flying.unwrap_or(false)),
-                            fly_speed: FlySpeed::BASE_HORIZONTAL,
-                            vertical_fly_speed: FlySpeed::BASE_VERTICAL,
-                            walk_speed: 0.1,
-                        },
-                        SerializedLayer {
-                            serialized_layer: SerializedAbilitiesLayer::Commands,
-                            abilities_set: bit(AbilitiesIndex::FlySpeed) | bit(AbilitiesIndex::VerticalFlySpeed),
-                            ability_values: 0,
-                            fly_speed: fly_speed.horizontal_ability(),
-                            vertical_fly_speed: fly_speed.vertical_ability(),
-                            walk_speed: 0.1,
-                        },
-                    ],
+                    layers,
                 },
             }
             .into(),
@@ -263,6 +274,16 @@ mod tests {
         let base = layer(&specified, SerializedAbilitiesLayer::Base);
         assert_ne!(base.abilities_set & flying, 0);
         assert_ne!(base.ability_values & flying, 0);
+    }
+
+    #[test]
+    fn a_spectator_is_held_in_flight_by_the_spectator_layer() {
+        let flying = 1u32 << AbilitiesIndex::Flying as u32;
+        let spectator = packet(Gamemode::Spectator, None, FlySpeed::default());
+        let held = layer(&spectator, SerializedAbilitiesLayer::Spectator);
+        assert_eq!((held.abilities_set, held.ability_values), (flying, flying));
+        let creative = packet(Gamemode::Creative, None, FlySpeed::default());
+        assert!(!creative.iter().any(|layer| matches!(layer.serialized_layer, SerializedAbilitiesLayer::Spectator)));
     }
 
     #[test]
