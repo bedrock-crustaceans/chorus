@@ -15,6 +15,7 @@ pub mod behavior;
 pub mod block_entity;
 pub mod blocks;
 pub mod chunks;
+pub mod dimensions;
 pub mod explosion;
 pub mod instances;
 pub mod jukebox;
@@ -46,11 +47,14 @@ impl Plugin for WorldPlugin {
             .add_systems(Receive, chunks::net::handle_loading_screens.in_set(ReceiveStage::Decode))
             .add_systems(
                 Dimensions,
-                (chunks::net::send_dimension_switches, chunks::net::send_view_updates).chain().in_set(chunks::ChunkStage::Notify),
+                (chunks::net::send_dimension_switches, chunks::net::send_view_updates)
+                    .chain()
+                    .in_set(chunks::ChunkStage::Notify),
             )
             .add_systems(Dimensions, chunks::net::handle_sub_chunk_request.in_set(chunks::ChunkStage::Respond));
         app.init_resource::<scoreboard::Scoreboard>()
             .init_resource::<instances::WorldInstances>()
+            .init_resource::<dimensions::DimensionRegistry>()
             .init_resource::<weather::WeatherRng>()
             .add_message::<block_edit::BlockActionRequest>()
             .add_message::<block_edit::BlockEffectRequest>()

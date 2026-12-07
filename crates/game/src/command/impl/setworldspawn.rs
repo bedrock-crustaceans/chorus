@@ -1,6 +1,6 @@
+use crate::actor::query::ActorView;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::actor::query::ActorView;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::world::announce::{broadcast, world_spawn_changed};
@@ -23,7 +23,8 @@ pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("set
         return Err("The world spawn can not be set in this dimension.".to_owned());
     }
     context.world_mut().resource_mut::<Level>().spawn = spawn;
-    broadcast(context.world_mut(), world_spawn_changed(spawn, OVERWORLD));
+    let announcement = world_spawn_changed(context.world_mut().resource::<Level>(), spawn, OVERWORLD);
+    broadcast(context.world_mut(), announcement);
     context.reply_translated(
         "commands.setworldspawn.success",
         vec![spawn.x.to_string(), spawn.y.to_string(), spawn.z.to_string()],

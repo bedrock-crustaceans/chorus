@@ -3,7 +3,6 @@ use crate::actor::properties::{ActorPropertyRegistry, PLAYER_ENTITY_TYPE};
 use crate::core::config::LevelConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::level::world_state::{RuleValue, WorldState};
 use crate::network::session::Session;
@@ -19,6 +18,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::world::announce::{network_difficulty, player_spawn_changed};
+use crate::world::dimensions::DimensionRegistry;
 use bedrock::protocol::v662::enums::ChatRestrictionLevel;
 use bedrock::protocol::v662::enums::EditorWorldType;
 use bedrock::protocol::v662::enums::GamePublishSetting;
@@ -26,6 +26,7 @@ use bedrock::protocol::v662::enums::GeneratorType;
 use bedrock::protocol::v662::enums::PlayerPermissionLevel;
 use bedrock::protocol::v662::enums::SpawnBiomeType;
 use bedrock::protocol::v662::packets::ChunkRadiusUpdatedPacket;
+use bedrock::protocol::v662::packets::DimensionDataPacket;
 use bedrock::protocol::v662::packets::RequestChunkRadiusPacket;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v662::types::ActorUniqueID;
@@ -40,6 +41,9 @@ use bedrock::protocol::v944::packets::VoxelShapesPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2168::enums::EducationEditionOffer;
 use bedrock::protocol::v2168::packets::BlockProperty;
+use bedrock::protocol::v2225::types::DimensionDefinition as NetworkDimensionDefinition;
+use bedrock::protocol::v2225::types::DimensionDefinitionGroup;
+use bedrock::protocol::v2225::types::DimensionDefinitionGroupType;
 use bedrock::protocol::v2225::types::EditorLevelMigrationVersion;
 use bedrock::protocol::v2225::types::GameRuleLegacyChanged;
 use bedrock::protocol::v2225::types::GameRuleLegacyData;
@@ -53,6 +57,7 @@ use glam::{IVec3, Vec2, Vec3};
 use indexmap::IndexMap;
 use nbtx::ValueList;
 use tracing::debug;
+use uuid::Uuid;
 
 #[derive(SystemParam)]
 pub struct SetupParams<'w, 's> {
@@ -61,6 +66,7 @@ pub struct SetupParams<'w, 's> {
     items: Res<'w, ItemRegistry>,
     blocks: Res<'w, BlockRegistry>,
     level: Res<'w, Level>,
+    dimensions: Res<'w, DimensionRegistry>,
     properties: Option<Res<'w, ActorPropertyRegistry>>,
     actors: Option<Res<'w, ActorRegistry>>,
     world_state: Res<'w, WorldState>,
@@ -76,6 +82,7 @@ pub fn on_enter_setup(params: SetupParams) {
         items,
         blocks,
         level,
+        dimensions,
         properties,
         actors,
         world_state,
@@ -142,13 +149,21 @@ pub fn on_enter_setup(params: SetupParams) {
                 None => fresh,
             }
         };
+        if !dimensions.is_empty() {
+            session.send_immediate(BedrockProtocol::DimensionDataPacket(
+                DimensionDataPacket {
+                    dimension_definition_group: dimension_definition_group(&dimensions),
+                }
+                .into(),
+            ));
+        }
         send_start_game(
             &actor,
             gamemode,
             &world_state,
             position,
             rotation,
-            dimension,
+            level.network_id(dimension).unwrap_or(dimension.0),
             level.spawn,
             player_properties,
             start_game_block_properties(&blocks),
@@ -161,7 +176,7 @@ pub fn on_enter_setup(params: SetupParams) {
         crate::world::time::send_time(&world_state, &mut session);
 
         if let Some(spawn) = &spawn {
-            session.send_immediate(player_spawn_changed(spawn.position, spawn.dimension));
+            session.send_immediate(player_spawn_changed(&level, spawn.position, spawn.dimension));
         }
 
         session.send_immediate(BedrockProtocol::ItemComponentPacket(items.to_packet().into()));
@@ -171,6 +186,7 @@ pub fn on_enter_setup(params: SetupParams) {
             actor,
             Transform { rotation, ..Transform::at(position) },
             dimension,
+            ChunkView { dimension, ..ChunkView::default() },
             gamemode,
             inventory,
             ender_chest,
@@ -182,6 +198,27 @@ pub fn on_enter_setup(params: SetupParams) {
         if let Some(spawn) = spawn {
             commands.entity(ev.entity).insert(spawn);
         }
+    }
+}
+
+fn dimension_definition_group(registry: &DimensionRegistry) -> DimensionDefinitionGroup {
+    DimensionDefinitionGroup {
+        definitions: registry
+            .iter()
+            .map(|(name, registered)| DimensionDefinitionGroupType {
+                name: name.to_string(),
+                dimension_definition: NetworkDimensionDefinition {
+                    minimum_y: registered.definition().min_y,
+                    height_range: registered.definition().height,
+                    generator_type: GeneratorType::Overworld as i32,
+                    dimension_type: registered.network_id(),
+                    pack_id: Uuid::nil(),
+                    default_biome: "plains".to_string(),
+                    cloud_height: 192,
+                    render_clouds: true,
+                },
+            })
+            .collect(),
     }
 }
 
@@ -217,7 +254,7 @@ fn send_start_game(
     world_state: &WorldState,
     position: Vec3,
     rotation: Vec2,
-    dimension: DimensionId,
+    network_dimension: i32,
     spawn: IVec3,
     player_properties: std::collections::HashMap<String, nbtx::Value>,
     block_properties: Vec<BlockProperty>,
@@ -236,7 +273,7 @@ fn send_start_game(
                 spawn_settings: SpawnSettings {
                     spawn_type: SpawnBiomeType::Default,
                     user_defined_biome_name: "plains".to_string(),
-                    dimension: dimension.0,
+                    dimension: network_dimension,
                 },
                 generator_type: GeneratorType::Flat,
                 game_type: Gamemode::from_id(world_state.default_gamemode).unwrap_or_default().game_type(),
@@ -382,7 +419,8 @@ fn handle_request_chunk_radius(
 
 #[cfg(test)]
 mod tests {
-    use super::{BlockRegistry, clamp_chunk_radius, start_game_block_properties};
+    use super::{BlockRegistry, DimensionRegistry, clamp_chunk_radius, dimension_definition_group, start_game_block_properties};
+    use crate::level::dimension_definition::DimensionDefinition;
     use bedrock::protocol::v2168::packets::BlockProperty;
     use bevy_ecs::system::RunSystemOnce;
     use bevy_ecs::world::World;
@@ -440,5 +478,22 @@ mod tests {
                 assert_eq!(property.block_definition.get(&key.to_string()), Some(value), "{name} {key}");
             }
         }
+    }
+
+    #[test]
+    fn the_dimension_data_lists_every_registered_dimension_with_its_height_and_id() {
+        let mut registry = DimensionRegistry::default();
+        registry.register("plugin:arena", DimensionDefinition::new(-32, 512)).unwrap();
+        registry.register("plugin:hub", DimensionDefinition::NETHER).unwrap();
+        let group = dimension_definition_group(&registry);
+        let summary: Vec<_> = group
+            .definitions
+            .iter()
+            .map(|entry| {
+                let definition = &entry.dimension_definition;
+                (entry.name.as_str(), definition.minimum_y, definition.height_range, definition.dimension_type)
+            })
+            .collect();
+        assert_eq!(summary, vec![("plugin:arena", -32, 512, 1000), ("plugin:hub", 0, 128, 1001)]);
     }
 }

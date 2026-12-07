@@ -253,7 +253,11 @@ impl Level {
     }
 
     pub fn insert_world<G: Generator>(&mut self, world_id: DimensionId, dimension_type: DimensionType, generator: G, storage: Option<Arc<LevelStorage>>) -> &mut Dimension {
-        let mut dimension = Dimension::new(dimension_type, generator).with_world_id(world_id);
+        self.insert_world_in(world_id, Dimension::new(dimension_type, generator), storage)
+    }
+
+    pub fn insert_world_in(&mut self, world_id: DimensionId, dimension: Dimension, storage: Option<Arc<LevelStorage>>) -> &mut Dimension {
+        let mut dimension = dimension.with_world_id(world_id);
         match storage {
             Some(storage) => {
                 dimension = dimension.with_storage(storage);

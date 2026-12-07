@@ -194,12 +194,17 @@ impl SubChunkRequest {
     }
 }
 
-pub fn track_world_state(trigger: On<Add<ChunkView>>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert((ClientWorldState::default(), ChunkDelivery::default()));
-}
-
-fn detour_dimension(network_id: i32) -> i32 {
-    (network_id + 1) % 3
+pub fn track_world_state(trigger: On<Add<ChunkView>>, views: Query<&ChunkView>, level: Option<Res<Level>>, mut commands: Commands) {
+    let network_dimension = views
+        .get(trigger.entity)
+        .map_or(0, |view| level.as_deref().and_then(|level| level.network_id(view.dimension)).unwrap_or(view.dimension.0));
+    commands.entity(trigger.entity).insert((
+        ClientWorldState {
+            network_dimension,
+            ..ClientWorldState::default()
+        },
+        ChunkDelivery::default(),
+    ));
 }
 
 fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldState, network_id: i32, tick: i64) {
@@ -216,6 +221,27 @@ fn send_change_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWo
     ));
 }
 
+fn feet(transform: &Transform, movement: Option<&AuthoritativeMovement>) -> Vec3 {
+    let eye_height = movement.map_or(PLAYER_EYE_HEIGHT, |movement| movement.state.dimensions.eye_height);
+    transform.position - Vec3::Y * eye_height
+}
+
+fn enter_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldState, actor: &ActorId, network_id: i32, tick: i64) {
+    state.network_dimension = network_id;
+    send_change_dimension(session, feet, state, network_id, tick);
+    let origin = || NetworkBlockPosition { x: 0, y: 0, z: 0 };
+    session.send(BedrockProtocol::PlayerActionPacket(
+        PlayerActionPacket {
+            player_runtime_id: ActorRuntimeID(actor.runtime_id),
+            action: PlayerActionType::ChangeDimensionAck,
+            block_position: origin(),
+            result_pos: origin(),
+            face: 0,
+        }
+        .into(),
+    ));
+}
+
 pub fn send_dimension_switches(
     server: Res<ServerState>,
     mut reader: MessageReader<DimensionSwitched>,
@@ -226,43 +252,28 @@ pub fn send_dimension_switches(
         let Ok((mut session, transform, movement, actor, mut state)) = players.get_mut(message.entity) else {
             continue;
         };
-        let eye_height = movement.map_or(PLAYER_EYE_HEIGHT, |movement| movement.state.dimensions.eye_height);
-        let feet = transform.position - Vec3::Y * eye_height;
         if state.network_dimension == message.network_id {
-            send_change_dimension(&mut session, feet, &mut state, detour_dimension(message.network_id), tick);
+            continue;
         }
-        state.network_dimension = message.network_id;
-        send_change_dimension(&mut session, feet, &mut state, message.network_id, tick);
-
-        let origin = || NetworkBlockPosition { x: 0, y: 0, z: 0 };
-        session.send(BedrockProtocol::PlayerActionPacket(
-            PlayerActionPacket {
-                player_runtime_id: ActorRuntimeID(actor.runtime_id),
-                action: PlayerActionType::ChangeDimensionAck,
-                block_position: origin(),
-                result_pos: origin(),
-                face: 0,
-            }
-            .into(),
-        ));
+        enter_dimension(&mut session, feet(transform, movement), &mut state, actor, message.network_id, tick);
     }
 }
 
 pub fn send_view_updates(mut reader: MessageReader<ViewChanged>, mut players: Query<(&mut Session, &Transform, &ChunkView)>) {
     for message in reader.read() {
         if let Ok((mut session, transform, view)) = players.get_mut(message.entity) {
-            send_publisher_update(&mut session, transform, view.radius, view.sent.iter());
+            send_publisher_update(&mut session, transform.position, view.radius, view.sent.iter());
         }
     }
 }
 
-fn send_publisher_update<'a>(session: &mut Session, transform: &Transform, radius: i32, built: impl Iterator<Item = &'a (i32, i32)>) {
+fn send_publisher_update<'a>(session: &mut Session, position: Vec3, radius: i32, built: impl Iterator<Item = &'a (i32, i32)>) {
     session.send(BedrockProtocol::NetworkChunkPublisherUpdatePacket(
         NetworkChunkPublisherUpdatePacket {
             new_view_position: BlockPos {
-                x: transform.position.x.floor() as i32,
-                y: transform.position.y.floor() as i32,
-                z: transform.position.z.floor() as i32,
+                x: position.x.floor() as i32,
+                y: position.y.floor() as i32,
+                z: position.z.floor() as i32,
             },
             new_view_radius: (radius as u32) << 4,
             server_built_chunks: built.map(|&(x, z)| ChunkPos { x, z }).collect(),
@@ -326,7 +337,7 @@ pub fn transmit_pending_chunks(
         delivery.sent_this_tick += released + sent.len();
         if !sent.is_empty() {
             view.commit_sent(&sent);
-            send_publisher_update(&mut session, transform, view.radius, sent.iter());
+            send_publisher_update(&mut session, transform.position, view.radius, sent.iter());
         }
     }
 
@@ -504,6 +515,7 @@ fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> Hei
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::session::state::SessionState;
 
     fn small_chunk() -> Arc<Chunk> {
         Arc::new(Chunk::new(0, 0, -4, 24, 0, 1))
@@ -667,5 +679,84 @@ mod tests {
         assert_eq!(resolve_sub_chunk_position((0, 0, i32::MIN), (0, 0, -1)), None);
         assert_eq!(resolve_sub_chunk_position((0, 256, 0), (0, 0, 0)), None);
         assert_eq!(resolve_sub_chunk_position((0, 100, 0), (0, 100, 0)), None);
+    }
+
+    fn playing_app() -> (bevy_app::App, Entity) {
+        use bevy_ecs::system::RunSystemOnce;
+        let (mut app, player) = joining_app();
+        app.world_mut()
+            .run_system_once(|mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChanged>| {
+                for mut session in &mut sessions {
+                    session.set_state(SessionState::Play, &mut writer);
+                }
+            })
+            .unwrap();
+        app.world_mut().get_mut::<Session>(player).unwrap().take_outgoing();
+        (app, player)
+    }
+
+    fn switch(app: &mut bevy_app::App, player: Entity, network_id: i32) {
+        use bevy_ecs::system::RunSystemOnce;
+        app.world_mut().write_message(DimensionSwitched { entity: player, network_id });
+        app.world_mut().run_system_once(send_dimension_switches).unwrap();
+    }
+
+    fn joining_app() -> (bevy_app::App, Entity) {
+        let mut app = bevy_app::App::new();
+        let mut blocks = crate::block::block_registry::BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        app.insert_resource(ServerState::new())
+            .insert_resource(blocks)
+            .add_message::<DimensionSwitched>()
+            .add_message::<crate::network::session::state::SessionStateChanged>();
+        let session = Session::new(
+            Entity::PLACEHOLDER,
+            crate::network::transport::SessionId {
+                transport: "test",
+                key: Arc::from("switching"),
+                encryption: false,
+            },
+            crate::network::session::login::LoginConfig {
+                options: bedrock::network::login::LoginOptions::default(),
+                settings: bedrock::network::login::NetworkSettings::default(),
+                encryption: false,
+            },
+            &crate::core::config::NetworkLimitsConfig::default(),
+        );
+        let player = app
+            .world_mut()
+            .spawn((session, ActorId { unique_id: 1, runtime_id: 1 }, Transform::at(Vec3::new(8.0, 65.62, 8.0)), ClientWorldState::default()))
+            .id();
+        (app, player)
+    }
+
+    #[test]
+    fn a_switch_before_the_client_spawned_needs_no_dimension_change() {
+        let (mut app, player) = joining_app();
+        app.world_mut().get_mut::<Session>(player).unwrap().take_outgoing();
+        switch(&mut app, player, 0);
+        let state = app.world().get::<ClientWorldState>(player).unwrap();
+        assert_eq!((state.network_dimension, state.loading_screens), (0, 0));
+        assert!(app.world().get::<Session>(player).unwrap().queued().is_empty());
+    }
+
+    #[test]
+    fn a_switch_to_the_same_network_id_sends_nothing_and_opens_no_loading_screen() {
+        let (mut app, player) = playing_app();
+        switch(&mut app, player, 0);
+        let state = app.world().get::<ClientWorldState>(player).unwrap();
+        assert_eq!((state.network_dimension, state.loading_screens), (0, 0));
+        assert!(!state.is_loading(0));
+        assert!(app.world().get::<Session>(player).unwrap().queued().is_empty());
+    }
+
+    #[test]
+    fn a_switch_to_another_network_id_changes_dimension_and_opens_a_loading_screen() {
+        let (mut app, player) = playing_app();
+        switch(&mut app, player, 1000);
+        let state = app.world().get::<ClientWorldState>(player).unwrap();
+        assert_eq!((state.network_dimension, state.loading_screens), (1000, 1));
+        assert!(state.is_loading(0));
+        assert!(!app.world().get::<Session>(player).unwrap().queued().is_empty());
     }
 }

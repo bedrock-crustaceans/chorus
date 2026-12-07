@@ -67,11 +67,18 @@ struct Watcher {
     sees_hidden: bool,
 }
 
-pub fn forget_actors_after_dimension_switch(mut switched: MessageReader<DimensionSwitched>, mut actors: Query<&mut Viewers>) {
+pub fn forget_actors_after_dimension_switch(
+    mut switched: MessageReader<DimensionSwitched>,
+    mut actors: Query<(&ActorId, &mut Viewers)>,
+    mut hidden: MessageWriter<ActorHidden>,
+) {
     for message in switched.read() {
-        for mut viewers in &mut actors {
-            if viewers.0.contains(&message.entity) {
-                viewers.0.remove(&message.entity);
+        for (actor, mut viewers) in &mut actors {
+            if viewers.0.remove(&message.entity) {
+                hidden.write(ActorHidden {
+                    viewer: message.entity,
+                    unique_id: actor.unique_id,
+                });
             }
         }
     }
@@ -158,15 +165,24 @@ mod tests {
     use glam::Vec3;
 
     #[test]
-    fn a_player_who_switches_dimension_sees_every_actor_again() {
+    fn a_player_who_switches_dimension_is_told_to_remove_every_actor_it_saw() {
         let mut app = App::new();
-        app.add_message::<DimensionSwitched>();
+        app.add_message::<DimensionSwitched>().add_message::<ActorHidden>();
         let player = app.world_mut().spawn_empty().id();
         let other = app.world_mut().spawn_empty().id();
-        let actor = app.world_mut().spawn(Viewers(HashSet::from([player, other]))).id();
+        let seen = app.world_mut().spawn((ActorId { unique_id: 7, runtime_id: 7 }, Viewers(HashSet::from([player, other])))).id();
+        let unseen = app.world_mut().spawn((ActorId { unique_id: 8, runtime_id: 8 }, Viewers(HashSet::from([other])))).id();
         app.world_mut().write_message(DimensionSwitched { entity: player, network_id: 0 });
         app.world_mut().run_system_once(forget_actors_after_dimension_switch).unwrap();
-        assert_eq!(app.world().get::<Viewers>(actor).unwrap().0, HashSet::from([other]));
+        assert_eq!(app.world().get::<Viewers>(seen).unwrap().0, HashSet::from([other]));
+        assert_eq!(app.world().get::<Viewers>(unseen).unwrap().0, HashSet::from([other]));
+        let hidden: Vec<(Entity, i64)> = app
+            .world_mut()
+            .resource_mut::<Messages<ActorHidden>>()
+            .drain()
+            .map(|hidden| (hidden.viewer, hidden.unique_id))
+            .collect();
+        assert_eq!(hidden, vec![(player, 7)]);
     }
 
     fn viewing_app() -> App {

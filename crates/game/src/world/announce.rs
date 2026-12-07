@@ -1,4 +1,5 @@
 use crate::level::DimensionId;
+use crate::level::level::Level;
 use crate::level::world_state::{Difficulty, RuleValue, WorldState};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -91,7 +92,7 @@ pub fn default_gamemode_changed(gamemode: Gamemode) -> BedrockProtocol {
     )
 }
 
-fn spawn_position(spawn_position_type: SpawnPositionType, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+fn spawn_position(level: &Level, spawn_position_type: SpawnPositionType, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     let block = || NetworkBlockPosition {
         x: position.x,
         y: position.y,
@@ -101,19 +102,19 @@ fn spawn_position(spawn_position_type: SpawnPositionType, position: IVec3, dimen
         SetSpawnPositionPacket {
             spawn_position_type,
             block_position: block(),
-            dimension_type: dimension.0,
+            dimension_type: level.network_id(dimension).unwrap_or(dimension.0),
             spawn_block_pos: block(),
         }
         .into(),
     )
 }
 
-pub fn world_spawn_changed(position: IVec3, dimension: DimensionId) -> BedrockProtocol {
-    spawn_position(SpawnPositionType::WorldSpawn, position, dimension)
+pub fn world_spawn_changed(level: &Level, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+    spawn_position(level, SpawnPositionType::WorldSpawn, position, dimension)
 }
 
-pub fn player_spawn_changed(position: IVec3, dimension: DimensionId) -> BedrockProtocol {
-    spawn_position(SpawnPositionType::PlayerRespawn, position, dimension)
+pub fn player_spawn_changed(level: &Level, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+    spawn_position(level, SpawnPositionType::PlayerRespawn, position, dimension)
 }
 
 #[cfg(test)]

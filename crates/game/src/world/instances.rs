@@ -1,8 +1,9 @@
 use crate::actor::viewers::Despawn;
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
+use crate::level::dimension_definition::DimensionDefinition;
 use crate::level::dimension_type::DimensionType;
-use crate::level::generator::dimension::Generator;
+use crate::level::generator::dimension::{Dimension, Generator};
 use crate::level::generator::stock::void::VoidGenerator;
 use crate::level::level::Level;
 use crate::level::storage::{LevelStorage, StorageResult};
@@ -10,6 +11,7 @@ use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::save::SaveHold;
+use crate::world::dimensions::RegisteredDimension;
 use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
@@ -60,6 +62,7 @@ pub struct WorldBuilder<G: Generator> {
     pub generator: G,
     pub template: Option<WorldTemplate>,
     pub folder: Option<PathBuf>,
+    pub registered: Option<RegisteredDimension>,
 }
 
 impl<G: Generator> WorldBuilder<G> {
@@ -69,11 +72,17 @@ impl<G: Generator> WorldBuilder<G> {
             generator,
             template: None,
             folder: None,
+            registered: None,
         }
     }
 
     pub fn from_template(mut self, template: &WorldTemplate) -> Self {
         self.template = Some(template.clone());
+        self
+    }
+
+    pub fn in_dimension(mut self, registered: RegisteredDimension) -> Self {
+        self.registered = Some(registered);
         self
     }
 
@@ -85,13 +94,21 @@ impl<G: Generator> WorldBuilder<G> {
 
 impl WorldBuilder<VoidGenerator> {
     pub fn void(dimension_type: DimensionType, biome: i32, blocks: &BlockRegistry) -> Self {
+        Self::void_shaped(dimension_type, dimension_type.definition(), biome, blocks)
+    }
+
+    pub fn void_in(dimension_type: DimensionType, registered: RegisteredDimension, biome: i32, blocks: &BlockRegistry) -> Self {
+        Self::void_shaped(dimension_type, registered.definition(), biome, blocks).in_dimension(registered)
+    }
+
+    fn void_shaped(dimension_type: DimensionType, definition: DimensionDefinition, biome: i32, blocks: &BlockRegistry) -> Self {
         Self::new(
             dimension_type,
             VoidGenerator {
                 biome,
                 air_id: blocks.air().raw(),
-                min_sub_chunk_y: dimension_type.min_sub_chunk_y(),
-                sub_chunk_count: dimension_type.sub_chunk_count(),
+                min_sub_chunk_y: definition.min_sub_chunk_y(),
+                sub_chunk_count: definition.sub_chunk_count(),
             },
         )
     }
@@ -131,7 +148,11 @@ impl Worlds<'_, '_> {
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
         self.instances.live.push(id);
-        let dimension = self.level.insert_world(id, builder.dimension_type, builder.generator, storage);
+        let dimension = match builder.registered {
+            Some(registered) => Dimension::with_definition(builder.dimension_type, registered.definition(), builder.generator).with_network_id(registered.network_id()),
+            None => Dimension::new(builder.dimension_type, builder.generator),
+        };
+        let dimension = self.level.insert_world_in(id, dimension, storage);
         if let Some(template) = builder.template {
             for (x, z, chunk) in template.chunks {
                 dimension.insert_chunk(x, z, chunk);
@@ -234,6 +255,27 @@ mod tests {
             })
             .unwrap()
             .expect("the world folder opens")
+    }
+
+    #[test]
+    fn a_world_in_a_registered_dimension_reports_its_network_id_and_definition() {
+        let mut world = level_world();
+        let registered = {
+            let mut registry = crate::world::dimensions::DimensionRegistry::default();
+            registry.register("plugin:tall", DimensionDefinition::new(-64, 512)).unwrap()
+        };
+        let id = world
+            .run_system_once(move |mut worlds: Worlds| {
+                let builder = WorldBuilder::void_in(DimensionType::Overworld, registered, 1, worlds.blocks());
+                worlds.create(builder)
+            })
+            .unwrap()
+            .unwrap();
+        let level = world.resource::<Level>();
+        assert_eq!(level.network_id(id), Some(1000));
+        let dimension = level.dimension(id).unwrap();
+        assert_eq!(dimension.definition().height, 512);
+        assert_eq!(dimension.dimension_type, DimensionType::Overworld);
     }
 
     #[test]
