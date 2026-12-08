@@ -2,7 +2,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, bucket, for_each_nearby_pair};
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::{Persistent, Ticking};
 use crate::actor::viewers::Despawn;
 use crate::block::BlockId;
 use crate::block::component::experience_drop_component::ExperienceDropComponent;
@@ -191,9 +191,9 @@ pub fn load_orb(world: &mut World, nbt: &nbtx::Value, dimension: DimensionId) ->
     Some(entity)
 }
 
-pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
-    for (entity, mut orb) in &mut orbs {
-        if orb.tick() {
+pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb, Has<Persistent>), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
+    for (entity, mut orb, persistent) in &mut orbs {
+        if !persistent && orb.tick() {
             commands.entity(entity).insert(Despawn);
         }
     }
@@ -473,6 +473,18 @@ mod tests {
         }
 
         assert!(world.get::<Despawn>(first).is_some() != world.get::<Despawn>(second).is_some());
+    }
+
+    #[test]
+    fn an_old_orb_despawns_unless_it_is_persistent() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let old = || ExperienceOrb::restore(1, ORB_DESPAWN_TICKS - 1);
+        let expiring = world.spawn((old(), crate::actor::ticking::Ticking)).id();
+        let kept = world.spawn((old(), crate::actor::ticking::Ticking, Persistent)).id();
+        world.run_system_once(tick_orbs).unwrap();
+        assert!(world.get::<Despawn>(expiring).is_some());
+        assert!(world.get::<Despawn>(kept).is_none());
     }
 
     #[test]

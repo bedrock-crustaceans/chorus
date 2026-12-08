@@ -6,7 +6,7 @@ use crate::actor::fishing::BobberDefinition;
 use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::{Persistent, Ticking};
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::BlockId;
@@ -864,7 +864,7 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
 
 #[allow(clippy::type_complexity)]
 pub fn tick_projectiles(
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>), (Without<Despawn>, With<Ticking>)>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>, Has<Persistent>), (Without<Despawn>, With<Ticking>)>,
     targets: Query<Target, TargetFilter>,
     players: Query<(), With<Player>>,
     shields: Query<&Shield>,
@@ -876,7 +876,7 @@ pub fn tick_projectiles(
     mut commands: Commands,
 ) {
     let Some(level) = level else { return };
-    for (entity, mut projectile, mut transform, dimension, retrievable, spent) in &mut projectiles {
+    for (entity, mut projectile, mut transform, dimension, retrievable, spent, persistent) in &mut projectiles {
         let Some(definition) = definitions.definitions.get(&projectile.identifier) else {
             commands.entity(entity).insert(Despawn);
             continue;
@@ -889,7 +889,7 @@ pub fn tick_projectiles(
         }
         let persists = definitions.traits.get(&projectile.identifier).is_some_and(|traits| traits.persists_for_player_owner);
         let owned_by_player = retrievable.is_some_and(|retrievable| retrievable.player_owned) || projectile.owner.is_some_and(|owner| players.contains(owner));
-        let kept = persists && owned_by_player;
+        let kept = persistent || (persists && owned_by_player);
         if let Some(stuck) = projectile.stuck.as_mut() {
             if stick_expired(stuck, kept) {
                 commands.entity(entity).insert(Despawn);

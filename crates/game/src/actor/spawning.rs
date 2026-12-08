@@ -3,7 +3,7 @@ use crate::actor::fire::SetOnFireRequest;
 use crate::actor::hostile::{BurnsInDaylight, Hostile};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::{Persistent, Ticking};
 use crate::actor::viewers::Despawn;
 use crate::block::BlockId;
 use crate::entity::components::transform::Transform;
@@ -197,7 +197,7 @@ pub fn despawn_distant_hostiles(
     }
 }
 
-pub type Removable = (With<Hostile>, Without<Dead>, Without<Despawn>);
+pub type Removable = (With<Hostile>, Without<Dead>, Without<Despawn>, Without<Persistent>);
 
 pub type Burner = (Entity, &'static Transform, &'static DimensionId);
 

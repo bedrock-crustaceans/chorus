@@ -2,7 +2,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::{Persistent, Ticking};
 use crate::actor::viewers::{ActorHidden, ActorShown, Despawn, NetworkOffset, Viewers};
 use crate::block::BlockId;
 use crate::block::component::loot_component::LootComponent;
@@ -333,10 +333,10 @@ pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: BlockI
     })
 }
 
-pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
-    for (entity, mut item) in &mut items {
+pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity, Has<Persistent>), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
+    for (entity, mut item, persistent) in &mut items {
         item.tick_pickup_delay();
-        if item.tick_age() {
+        if !persistent && item.tick_age() {
             commands.entity(entity).insert(Despawn);
         }
     }
@@ -578,6 +578,26 @@ mod tests {
                 crate::actor::ticking::Ticking,
             ))
             .id()
+    }
+
+    #[test]
+    fn an_old_item_despawns_unless_it_is_persistent() {
+        let mut world = World::new();
+        let expiring = dropped(&mut world, 5, 1, Vec3::ZERO, DimensionId(0));
+        let kept = dropped(&mut world, 5, 1, Vec3::ZERO, DimensionId(0));
+        world.entity_mut(kept).insert(Persistent);
+        let stack = ItemStack {
+            id: 5,
+            count: 1,
+            ..ItemStack::default()
+        };
+        for entity in [expiring, kept] {
+            world.entity_mut(entity).insert(ItemEntity::restore(stack.clone(), DESPAWN_TICKS - 1, 0));
+        }
+        world.run_system_once(tick_item_entities).unwrap();
+        assert!(world.get::<Despawn>(expiring).is_some());
+        assert!(world.get::<Despawn>(kept).is_none());
+        assert_eq!(world.get::<ItemEntity>(kept).unwrap().age(), DESPAWN_TICKS - 1);
     }
 
     #[test]

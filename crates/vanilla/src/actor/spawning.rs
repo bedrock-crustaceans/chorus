@@ -357,4 +357,19 @@ mod tests {
         world.run_system_once(despawn_distant_hostiles).unwrap();
         assert!(world.get::<Despawn>(zombie).is_some());
     }
+
+    #[test]
+    fn peaceful_keeps_persistent_hostiles() {
+        use crate::actor::ticking::Persistent;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(SpawnRng(AiRng::new(1)));
+        world.insert_resource(WorldState {
+            difficulty: Difficulty::Peaceful,
+            ..WorldState::default()
+        });
+        let zombie = world.spawn((Hostile, Persistent, Transform::at(Vec3::ZERO), DimensionId(0))).id();
+        world.run_system_once(despawn_distant_hostiles).unwrap();
+        assert!(world.get::<Despawn>(zombie).is_none());
+    }
 }

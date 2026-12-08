@@ -8,6 +8,9 @@ use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, With};
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ticking;
 
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Persistent;
+
 pub fn update_ticking(chunks: Res<TickingChunks>, actors: Query<(Entity, &Transform, &DimensionId, Has<Player>, Has<Ticking>), With<ActorId>>, mut commands: Commands) {
     for (entity, transform, dimension, player, ticking) in &actors {
         let chunk = ((transform.position.x.floor() as i32) >> 4, (transform.position.z.floor() as i32) >> 4);

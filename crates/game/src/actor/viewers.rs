@@ -19,6 +19,9 @@ pub struct Viewers(pub HashSet<Entity>);
 pub struct Hidden;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SeesHidden;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
 pub struct NetworkOffset(pub f32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +68,7 @@ struct Watcher {
     center: (i32, i32),
     radius: i32,
     sees_hidden: bool,
+    sees_concealed: bool,
 }
 
 pub fn forget_actors_after_dimension_switch(
@@ -89,7 +93,7 @@ pub fn update_viewers(
     sessions: Query<&Session>,
     server: Res<ServerState>,
     loading: Query<&ClientWorldState>,
-    views: Query<(Entity, &ChunkView, &Gamemode)>,
+    views: Query<(Entity, &ChunkView, &Gamemode, Has<SeesHidden>)>,
     mut shown: MessageWriter<ActorShown>,
     mut hidden: MessageWriter<ActorHidden>,
     mut wanted: Local<Vec<Entity>>,
@@ -98,27 +102,28 @@ pub fn update_viewers(
         .iter()
         .filter(|(entity, ..)| sessions.get(*entity).is_ok_and(|session| session.get_state() == SessionState::Play))
         .filter(|(entity, ..)| !loading.get(*entity).is_ok_and(|state| state.is_loading(server.tick())))
-        .filter_map(|(entity, view, gamemode)| {
+        .filter_map(|(entity, view, gamemode, marked)| {
             Some(Watcher {
                 entity,
                 dimension: view.dimension,
                 center: view.center?,
                 radius: view.radius,
-                sees_hidden: !gamemode.visible(),
+                sees_hidden: marked || !gamemode.visible(),
+                sees_concealed: marked,
             })
         })
         .collect();
 
     for (actor_entity, transform, dimension, actor, mut viewers, concealed) in &mut actors {
         let chunk = ((transform.position.x.floor() as i32) >> 4, (transform.position.z.floor() as i32) >> 4);
-        let visible = views.get(actor_entity).map_or(true, |(.., gamemode)| gamemode.visible());
+        let visible = views.get(actor_entity).map_or(true, |(_, _, gamemode, _)| gamemode.visible());
         wanted.clear();
         wanted.extend(
             watchers
                 .iter()
                 .filter(|watcher| {
                     watcher.entity != actor_entity
-                        && !concealed
+                        && (!concealed || watcher.sees_concealed)
                         && (visible || watcher.sees_hidden)
                         && watcher.dimension == *dimension
                         && (chunk.0 - watcher.center.0).pow(2) + (chunk.1 - watcher.center.1).pow(2) <= watcher.radius * watcher.radius
@@ -290,5 +295,21 @@ mod tests {
         let (shown, hidden) = update(&mut app);
         assert_eq!(shown, vec![(player, watcher)]);
         assert!(hidden.is_empty());
+    }
+
+    #[test]
+    fn a_viewer_marked_as_seeing_hidden_sees_hidden_players() {
+        let mut app = viewing_app();
+        let hidden = spawn_player(&mut app, 1, Gamemode::Adventure);
+        app.world_mut().entity_mut(hidden).insert((Hidden, SeesHidden));
+        let other_hidden = spawn_player(&mut app, 2, Gamemode::Adventure);
+        app.world_mut().entity_mut(other_hidden).insert((Hidden, SeesHidden));
+        let player = spawn_player(&mut app, 3, Gamemode::Adventure);
+        let (shown, _) = update(&mut app);
+        assert!(shown.contains(&(hidden, other_hidden)));
+        assert!(shown.contains(&(other_hidden, hidden)));
+        assert!(shown.contains(&(player, hidden)));
+        assert!(!shown.contains(&(hidden, player)));
+        assert!(!app.world().get::<Viewers>(hidden).unwrap().0.contains(&player));
     }
 }
