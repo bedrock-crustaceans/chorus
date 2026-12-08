@@ -8,7 +8,7 @@ pub enum Effect {
     SetBlock(IVec3, BlockId),
     StoreEntity(IVec3, nbtx::Value),
     Schedule { position: IVec3, delay: i64, priority: i8 },
-    Sound { position: IVec3, name: &'static str, data: i32 },
+    Sound { position: IVec3, name: &'static str, data: SoundData },
     ComparatorOutput { position: IVec3, signal: u8 },
     Shove(PistonMotion),
     Ignite(IVec3),
@@ -18,6 +18,12 @@ pub enum Effect {
     Move { from: IVec3, to: IVec3, entering: BlockFace },
     Launch { from: IVec3, facing: BlockFace, dropper: bool },
     Collect(IVec3),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundData {
+    Block,
+    Value(i32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,7 +71,7 @@ impl Effects {
         self.list.push(Effect::Schedule { position, delay, priority });
     }
 
-    pub fn sound(&mut self, position: IVec3, name: &'static str, data: i32) {
+    pub fn sound(&mut self, position: IVec3, name: &'static str, data: SoundData) {
         self.list.push(Effect::Sound { position, name, data });
     }
 

@@ -11,7 +11,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::transparent_component::TransparentComponent;
-use chorus_block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
+use chorus_block::component::window_component::{OpeningFeedback, OpeningSounds, WindowComponent, WindowKind};
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
 use glam::Vec3;
@@ -24,7 +24,7 @@ pub static CHEST: BlockDefinition = const_block! {
         NoteInstrumentComponent { instrument: Instrument::Bass },
         BlockEntityComponent::movable("Chest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Paired),
-        WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid) },
+        WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid(OpeningSounds { open: "chest.open", close: "chest.closed" })) },
         PlacementComponent { orientation: PlacementOrientation::Cardinal },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },

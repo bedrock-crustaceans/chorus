@@ -1,4 +1,4 @@
-use super::effects::Effects;
+use super::effects::{Effects, SoundData};
 use super::power::Grid;
 use super::reaction::{SignalContext, SignalReaction};
 use super::sound;
@@ -39,7 +39,7 @@ fn play(grid: &Grid, position: IVec3, note: i8, fx: &mut Effects) {
             .block(position - IVec3::Y)
             .and_then(|below| grid.registries.blocks.component::<NoteInstrumentComponent>(below))
             .map_or(0, |note| note.instrument as i32);
-        fx.sound(position, sound::NOTE, (instrument << 8) | note as i32);
+        fx.sound(position, sound::NOTE, SoundData::Value((instrument << 8) | note as i32));
     }
 }
 

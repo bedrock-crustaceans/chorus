@@ -48,6 +48,7 @@ mod veto_tests;
 pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
 
 const SOUND_HIT: &str = "hit";
+const SOUND_PLACE: &str = "place";
 
 /// Block edit steps inside [`crate::schedule::PlayerStage::Edit`], in order: games review requested edits, the edits are applied, then plugins react to them.
 #[derive(bevy_ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -344,6 +345,7 @@ struct EditParams<'w> {
     level: ResMut<'w, Level>,
     registry: Res<'w, BlockRegistry>,
     events: MessageWriter<'w, BlockEffectRequest>,
+    sounds: MessageWriter<'w, LevelSoundRequest>,
     blocks: MessageWriter<'w, BlockUpdated>,
     broken: MessageWriter<'w, BlockBroken>,
     placed: MessageWriter<'w, BlockPlaced>,
@@ -409,6 +411,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
         level,
         registry,
         events,
+        sounds,
         blocks,
         broken,
         placed,
@@ -462,6 +465,12 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 return;
             }
             updates.notify(edit.dimension, position);
+            sounds.write(LevelSoundRequest {
+                dimension: edit.dimension,
+                name: SOUND_PLACE,
+                position: position.as_vec3() + Vec3::splat(0.5),
+                data: edit.block_id.raw(),
+            });
             placed.write(BlockPlaced {
                 entity: edit.entity,
                 position,
@@ -1269,6 +1278,7 @@ pub(crate) mod tests {
         world.insert_resource(blocks);
         world.insert_resource(level);
         world.insert_resource(Messages::<BlockEffectRequest>::default());
+        world.insert_resource(Messages::<LevelSoundRequest>::default());
         world.insert_resource(Messages::<BlockUpdated>::default());
         world.insert_resource(Messages::<BlockBroken>::default());
         world.insert_resource(Messages::<BlockPlaced>::default());

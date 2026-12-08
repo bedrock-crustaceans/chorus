@@ -1,6 +1,5 @@
-pub const LEVER: &str = "block.click";
-pub const BUTTON_ON: &str = "button.click_on";
-pub const BUTTON_OFF: &str = "button.click_off";
+pub const CLICK_ON: &str = "button.click_on";
+pub const CLICK_OFF: &str = "button.click_off";
 pub const PLATE_ON: &str = "pressure_plate.click_on";
 pub const PLATE_OFF: &str = "pressure_plate.click_off";
 pub const DOOR_OPEN: &str = "door.open";

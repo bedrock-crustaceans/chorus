@@ -1,5 +1,5 @@
 use super::devices::{Contacts, Environment};
-use super::effects::Effects;
+use super::effects::{Effects, SoundData};
 use super::power::Grid;
 use super::signal::{Signal, SignalTable};
 use crate::block::BlockId;
@@ -127,7 +127,7 @@ impl<'a> SignalContext<'_, 'a> {
         self.fx.schedule(self.position, delay);
     }
 
-    pub fn sound(&mut self, name: &'static str, data: i32) {
-        self.fx.sound(self.position, name, data);
+    pub fn sound(&mut self, name: &'static str) {
+        self.fx.sound(self.position, name, SoundData::Block);
     }
 }

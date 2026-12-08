@@ -38,6 +38,7 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.init_resource::<Seen>();
     world.init_resource::<Messages<BlockActionRequest>>();
     world.init_resource::<Messages<BlockEffectRequest>>();
+    world.init_resource::<Messages<LevelSoundRequest>>();
     world.init_resource::<Messages<BlockUpdated>>();
     world.init_resource::<Messages<BlockBroken>>();
     world.init_resource::<Messages<BlockPlaced>>();

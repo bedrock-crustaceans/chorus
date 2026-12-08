@@ -11,7 +11,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::transparent_component::TransparentComponent;
-use chorus_block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
+use chorus_block::component::window_component::{OpeningFeedback, OpeningSounds, WindowComponent, WindowKind};
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
 use glam::Vec3;
@@ -23,7 +23,7 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 600.0 },
         BlockEntityComponent::movable("EnderChest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::PerPlayer),
-        WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid) },
+        WindowComponent { window: WindowKind::Chest, opening: Some(OpeningFeedback::Lid(OpeningSounds { open: "enderchest.open", close: "enderchest.closed" })) },
         PlacementComponent { orientation: PlacementOrientation::Cardinal },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },

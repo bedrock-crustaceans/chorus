@@ -958,12 +958,30 @@ fn a_note_block_plays_on_each_rising_edge_and_can_be_tuned() {
 }
 
 #[test]
-fn a_lever_click_makes_a_sound() {
+fn a_lever_click_makes_a_sound_for_its_new_state() {
     let mut sim = Sim::new();
     sim.place_device(at(0, 0), lever_on_floor(false));
     sim.settle();
     sim.use_block(at(0, 0));
-    assert_eq!(sim.sounds, vec![super::sound::LEVER]);
+    let on = sim.block_at(at(0, 0)).unwrap().raw();
+    sim.use_block(at(0, 0));
+    let off = sim.block_at(at(0, 0)).unwrap().raw();
+    assert_eq!(sim.sounds, vec![super::sound::CLICK_ON, super::sound::CLICK_OFF]);
+    assert_eq!(sim.sound_data, vec![on, off]);
+}
+
+#[test]
+fn a_button_press_and_release_play_the_sound_of_their_new_block() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::STONE);
+    sim.place_device(above(at(1, 0)), button(BlockFace::Up, false));
+    sim.settle();
+    sim.use_block(above(at(1, 0)));
+    let pressed = sim.block_at(above(at(1, 0))).unwrap().raw();
+    sim.run(25);
+    let released = sim.block_at(above(at(1, 0))).unwrap().raw();
+    assert_eq!(sim.sounds, vec![super::sound::CLICK_ON, super::sound::CLICK_OFF]);
+    assert_eq!(sim.sound_data, vec![pressed, released]);
 }
 
 #[test]
@@ -1116,6 +1134,7 @@ fn a_bell_rings_once_when_it_becomes_powered() {
     sim.place(at(1, 0), block_id::REDSTONE_BLOCK);
     sim.settle();
     assert_eq!(sim.sounds.iter().filter(|name| **name == "bell.hit").count(), 1);
+    assert_eq!(sim.sound_data, vec![-1]);
     sim.run(10);
     assert_eq!(sim.sounds.iter().filter(|name| **name == "bell.hit").count(), 1);
 }

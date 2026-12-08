@@ -356,8 +356,11 @@ impl ChestWindow {
         let Some(resolved) = resolve_container(ctx.level, ctx.blocks, anchor.dimension, anchor.position) else {
             return Vec::new();
         };
-        match ctx.opening {
-            Some(OpeningFeedback::Lid) => resolved
+        let Some(opening) = ctx.opening else {
+            return Vec::new();
+        };
+        let mut effects: Vec<WindowEffect> = match opening {
+            OpeningFeedback::Lid(_) => resolved
                 .positions()
                 .map(|position| WindowEffect::BlockEvent {
                     at: BlockEntityKey::new(anchor.dimension, position),
@@ -365,9 +368,17 @@ impl ChestWindow {
                     value: i32::from(open),
                 })
                 .collect(),
-            Some(OpeningFeedback::OpenBit) => barrel_effect(ctx.level, ctx.blocks, anchor, open).into_iter().collect(),
-            None => Vec::new(),
+            OpeningFeedback::OpenBit(_) => barrel_effect(ctx.level, ctx.blocks, anchor, open).into_iter().collect(),
+        };
+        let sounds = opening.sounds();
+        if let Some(block) = ctx.level.get_block(anchor.dimension, anchor.position.into(), 0) {
+            effects.push(WindowEffect::Sound {
+                at: anchor,
+                name: if open { sounds.open } else { sounds.close },
+                data: block.raw(),
+            });
         }
+        effects
     }
 }
 
@@ -729,8 +740,8 @@ mod tests {
         assert!(kind_named(&blocks, "minecraft:chest").unwrap().pairs());
         assert!(kind_named(&blocks, "minecraft:trapped_chest").unwrap().pairs());
         let opening = |name: &str| blocks.component::<WindowComponent>(blocks.get_block_id(name).unwrap()).unwrap().opening;
-        assert_eq!(opening("minecraft:barrel"), Some(OpeningFeedback::OpenBit));
-        assert_eq!(opening("minecraft:chest"), Some(OpeningFeedback::Lid));
+        assert!(matches!(opening("minecraft:barrel"), Some(OpeningFeedback::OpenBit(_))));
+        assert!(matches!(opening("minecraft:chest"), Some(OpeningFeedback::Lid(_))));
     }
 
     #[test]
@@ -929,15 +940,17 @@ mod tests {
             level: &level,
             blocks: &blocks,
             open: &open,
-            opening: Some(OpeningFeedback::Lid),
+            opening: blocks.component::<WindowComponent>(blocks.get_block_id("minecraft:chest").unwrap()).unwrap().opening,
         };
+        let chest = level.get_block(DimensionId(0), LEAD.into(), 0).unwrap().raw();
+        let sound = |name| WindowEffect::Sound { at: key(LEAD), name, data: chest };
         let event = |position, value| WindowEffect::BlockEvent {
             at: key(position),
             event: LID_EVENT,
             value,
         };
-        assert_eq!(ChestWindow.on_open(&ctx), vec![event(LEAD, 1), event(FOLLOWER, 1)]);
-        assert_eq!(ChestWindow.on_close(&ctx), vec![event(LEAD, 0), event(FOLLOWER, 0)]);
+        assert_eq!(ChestWindow.on_open(&ctx), vec![event(LEAD, 1), event(FOLLOWER, 1), sound("chest.open")]);
+        assert_eq!(ChestWindow.on_close(&ctx), vec![event(LEAD, 0), event(FOLLOWER, 0), sound("chest.closed")]);
     }
 
     #[test]
@@ -958,13 +971,13 @@ mod tests {
             level: &level,
             blocks: &blocks,
             open: &open,
-            opening: Some(OpeningFeedback::OpenBit),
+            opening: blocks.component::<WindowComponent>(barrel).unwrap().opening,
         };
-        let [WindowEffect::ReplaceBlock { block: opened, .. }] = ChestWindow.on_open(&ctx)[..] else {
-            panic!("one replacement")
+        let [WindowEffect::ReplaceBlock { block: opened, .. }, WindowEffect::Sound { name: "block.barrel.open", .. }] = ChestWindow.on_open(&ctx)[..] else {
+            panic!("one replacement and the open sound")
         };
         assert_ne!(opened, closed);
-        assert!(ChestWindow.on_close(&ctx).is_empty());
+        assert!(matches!(ChestWindow.on_close(&ctx)[..], [WindowEffect::Sound { name: "block.barrel.close", .. }]));
     }
 
     #[test]

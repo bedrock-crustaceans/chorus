@@ -1,4 +1,4 @@
-use super::effects::{Effects, Moving, PistonMotion};
+use super::effects::{Effects, Moving, PistonMotion, SoundData};
 use super::power::{Grid, Wires};
 use super::signal::{Kind, Signal};
 use super::sound;
@@ -368,7 +368,7 @@ fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effec
         ),
     );
     fx.schedule(position, MOVE_TICKS);
-    fx.sound(position, sound::PISTON_OUT, 0);
+    fx.sound(position, sound::PISTON_OUT, SoundData::Value(-1));
 }
 
 fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effects) {
@@ -399,7 +399,7 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
         ),
     );
     fx.schedule(position, MOVE_TICKS);
-    fx.sound(position, sound::PISTON_IN, 0);
+    fx.sound(position, sound::PISTON_IN, SoundData::Value(-1));
 }
 
 fn finish(position: IVec3, piston: Piston, current: Stored, fx: &mut Effects) {

@@ -1,5 +1,5 @@
 use super::devices::{Contacts, Environment};
-use super::effects::{Effect, Effects, Moving, PistonMotion};
+use super::effects::{Effect, Effects, Moving, PistonMotion, SoundData};
 use super::inventory::{self, Contents};
 use super::pistons;
 use super::power::{COMPARATOR_SIGNAL_KEY, Grid, Registries};
@@ -432,12 +432,18 @@ impl<'a> Engine<'a> {
                     self.entity_changes.push((dimension, position));
                 }
                 Effect::Schedule { position, delay, priority } => self.schedule(dimension, position, delay, priority),
-                Effect::Sound { position, name, data } => self.sounds.push(LevelSoundRequest {
-                    dimension,
-                    name,
-                    position: position.as_vec3() + Vec3::splat(0.5),
-                    data,
-                }),
+                Effect::Sound { position, name, data } => {
+                    let data = match data {
+                        SoundData::Block => Grid::new(self.level, self.registries, dimension).block(position).map_or(-1, BlockId::raw),
+                        SoundData::Value(value) => value,
+                    };
+                    self.sounds.push(LevelSoundRequest {
+                        dimension,
+                        name,
+                        position: position.as_vec3() + Vec3::splat(0.5),
+                        data,
+                    });
+                }
                 Effect::ComparatorOutput { position, signal } => self.store_comparator_output(dimension, position, signal),
                 Effect::Shove(motion) => self.shoves.push(Shove { dimension, motion }),
                 Effect::Ignite(position) => self.light(dimension, position),
@@ -563,7 +569,7 @@ impl<'a> Engine<'a> {
         };
         let roll = self.state.next_random();
         let Some(slot) = contents.random_occupied(roll) else {
-            self.effects.sound(from, sound::DISPENSER_FAIL, 0);
+            self.effects.sound(from, sound::DISPENSER_FAIL, SoundData::Block);
             self.apply(dimension);
             return;
         };
@@ -575,7 +581,7 @@ impl<'a> Engine<'a> {
         if !dropper && self.dispense_special(dimension, &mut contents, slot, front) {
             contents.write(self.level, dimension);
             self.contents_written(dimension, &contents);
-            self.effects.sound(from, sound::DISPENSER_LAUNCH, 0);
+            self.effects.sound(front, sound::DISPENSER_LAUNCH, SoundData::Block);
             self.apply(dimension);
             return;
         }
@@ -585,7 +591,7 @@ impl<'a> Engine<'a> {
         contents.write(self.level, dimension);
         self.contents_written(dimension, &contents);
         self.ejections.push(Ejection { dimension, from, facing, item });
-        self.effects.sound(from, sound::DISPENSER_LAUNCH, 0);
+        self.effects.sound(front, sound::DISPENSER_LAUNCH, SoundData::Block);
         self.apply(dimension);
     }
 

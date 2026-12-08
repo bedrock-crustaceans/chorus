@@ -50,19 +50,19 @@ pub fn reactions() -> SignalReactions {
         .register(reaction::COMPARATOR, Comparator { subtract: "output_subtract_bit" })
         .register(reaction::TORCH, Inverter { burnout: 8, window: 60, relight: 160 })
         .register(reaction::OBSERVER, PulseOnChange)
-        .register(reaction::LEVER, ToggleOnUse { sound: sound::LEVER })
+        .register(reaction::LEVER, ToggleOnUse { sounds: [sound::CLICK_ON, sound::CLICK_OFF] })
         .register(
             reaction::STONE_BUTTON,
             PulseOnUse {
                 duration: 20,
-                sounds: [sound::BUTTON_ON, sound::BUTTON_OFF],
+                sounds: [sound::CLICK_ON, sound::CLICK_OFF],
             },
         )
         .register(
             reaction::WOODEN_BUTTON,
             PulseOnUse {
                 duration: 30,
-                sounds: [sound::BUTTON_ON, sound::BUTTON_OFF],
+                sounds: [sound::CLICK_ON, sound::CLICK_OFF],
             },
         )
         .register(reaction::STONE_PRESSURE_PLATE, plate(Weighting::Living))

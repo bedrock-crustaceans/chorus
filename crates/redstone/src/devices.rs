@@ -1,4 +1,5 @@
 use super::diode::REDSTONE_TICK;
+use super::effects::SoundData;
 use super::power::Wires;
 use super::reaction::{SignalContext, SignalReaction};
 use super::signal::MAX_POWER;
@@ -85,7 +86,7 @@ impl OpenWhenPowered {
         let Some(upper_state) = self.halves else {
             if let Some(block) = cx.signals().with_flag(cx.block, self.open, open) {
                 cx.set(block);
-                cx.sound(self.sound(open), 0);
+                cx.sound(self.sound(open));
             }
             return;
         };
@@ -97,7 +98,7 @@ impl OpenWhenPowered {
                 cx.fx.set_block(half, block);
             }
         }
-        cx.fx.sound(lower, self.sound(open), 0);
+        cx.fx.sound(lower, self.sound(open), SoundData::Block);
     }
 }
 
@@ -151,7 +152,7 @@ impl SignalReaction for ToggleOnRisingEdge {
         if let Some(block) = block {
             cx.set(block);
             if now_lit != lit {
-                cx.sound(if now_lit { self.sounds[0] } else { self.sounds[1] }, 0);
+                cx.sound(if now_lit { self.sounds[0] } else { self.sounds[1] });
             }
         }
     }
@@ -170,7 +171,7 @@ impl SignalReaction for RingOnRisingEdge {
         };
         let powered = cx.is_powered();
         if powered != was_powered && cx.set_flag(self.state, powered) && powered {
-            cx.sound(self.sound, 0);
+            cx.fx.sound(cx.position, self.sound, SoundData::Value(-1));
         }
     }
 }
@@ -188,14 +189,14 @@ impl SignalReaction for IgniteWhenPowered {
 
 #[derive(Debug)]
 pub struct ToggleOnUse {
-    pub sound: &'static str,
+    pub sounds: [&'static str; 2],
 }
 
 impl SignalReaction for ToggleOnUse {
     fn used(&self, cx: &mut SignalContext) -> bool {
         let on = cx.signal.active;
         cx.switch(!on);
-        cx.sound(self.sound, on as i32);
+        cx.sound(if on { self.sounds[1] } else { self.sounds[0] });
         true
     }
 }
@@ -211,7 +212,7 @@ impl SignalReaction for PulseOnUse {
         if !cx.signal.active {
             cx.switch(true);
             cx.schedule(self.duration);
-            cx.sound(self.sounds[0], 0);
+            cx.sound(self.sounds[0]);
         }
         true
     }
@@ -219,7 +220,7 @@ impl SignalReaction for PulseOnUse {
     fn scheduled(&self, cx: &mut SignalContext) {
         if cx.signal.active {
             cx.switch(false);
-            cx.sound(self.sounds[1], 0);
+            cx.sound(self.sounds[1]);
         }
     }
 }
@@ -268,7 +269,7 @@ impl SignalReaction for PressurePlate {
         }
         self.set_level(cx, level);
         if cx.signal.level == 0 {
-            cx.sound(self.sounds[0], 0);
+            cx.sound(self.sounds[0]);
             cx.schedule(self.recheck);
         }
     }
@@ -278,7 +279,7 @@ impl SignalReaction for PressurePlate {
         if level != cx.signal.level {
             self.set_level(cx, level);
             if level == 0 {
-                cx.sound(self.sounds[1], 0);
+                cx.sound(self.sounds[1]);
             }
         }
         if level > 0 {

@@ -5,9 +5,9 @@ use crate::block::component::window_component::{OpeningFeedback, WindowComponent
 use crate::entity::components::transform::Transform;
 use crate::inventory::{CraftOffer, EnderChest, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory, WindowScratch};
 use crate::item::item_stack::ItemStack;
-use crate::level::BlockUpdated;
 use crate::level::DimensionId;
 use crate::level::level::Level;
+use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -42,6 +42,7 @@ pub fn within_reach(transform: &Transform, position: IVec3) -> bool {
 pub enum WindowEffect {
     BlockEvent { at: BlockEntityKey, event: i32, value: i32 },
     ReplaceBlock { at: BlockEntityKey, block: BlockId },
+    Sound { at: BlockEntityKey, name: &'static str, data: i32 },
 }
 
 #[derive(Clone, Copy)]
@@ -359,7 +360,13 @@ pub fn closing_effects(closing: &[WindowClosed], viewers: &[(Entity, OpenWindow)
     effects
 }
 
-pub fn apply_effects(effects: Vec<WindowEffect>, level: &mut Level, events: &mut MessageWriter<BlockEventRequest>, updated: &mut MessageWriter<BlockUpdated>) {
+pub fn apply_effects(
+    effects: Vec<WindowEffect>,
+    level: &mut Level,
+    events: &mut MessageWriter<BlockEventRequest>,
+    updated: &mut MessageWriter<BlockUpdated>,
+    sounds: &mut MessageWriter<LevelSoundRequest>,
+) {
     for effect in effects {
         match effect {
             WindowEffect::BlockEvent { at, event, value } => {
@@ -372,6 +379,14 @@ pub fn apply_effects(effects: Vec<WindowEffect>, level: &mut Level, events: &mut
             }
             WindowEffect::ReplaceBlock { at, block } => {
                 level.set_block_keeping_entity(at.dimension, at.position.into(), 0, block, updated);
+            }
+            WindowEffect::Sound { at, name, data } => {
+                sounds.write(LevelSoundRequest {
+                    dimension: at.dimension,
+                    name,
+                    position: at.position.as_vec3() + Vec3::splat(0.5),
+                    data,
+                });
             }
         }
     }
@@ -449,7 +464,9 @@ pub struct OpenWindowsParams<'w, 's> {
     inventory_writer: MessageWriter<'w, InventoryActivity>,
     events: MessageWriter<'w, BlockEventRequest>,
     updated: MessageWriter<'w, BlockUpdated>,
+    sounds: MessageWriter<'w, LevelSoundRequest>,
     opened: MessageWriter<'w, WindowOpened>,
+    watched: Query<'w, 's, &'static OpenWindow>,
 }
 
 pub fn open_windows(params: OpenWindowsParams) {
@@ -468,8 +485,11 @@ pub fn open_windows(params: OpenWindowsParams) {
         mut inventory_writer,
         mut events,
         mut updated,
+        mut sounds,
         mut opened,
+        watched,
     } = params;
+    let mut watched: HashSet<BlockEntityKey> = watched.iter().map(OpenWindow::key).collect();
     let vetoed: Vec<CancelWindowOpen> = vetoes.read().copied().collect();
     for request in requests.read() {
         if vetoed.contains(&CancelWindowOpen {
@@ -504,7 +524,9 @@ pub fn open_windows(params: OpenWindowsParams) {
         let Some(OpenedWindow { open, effects }) = open_window(env, &mut store, viewer, request.dimension, request.position) else {
             continue;
         };
-        apply_effects(effects, &mut level, &mut events, &mut updated);
+        if watched.insert(open.key()) {
+            apply_effects(effects, &mut level, &mut events, &mut updated, &mut sounds);
+        }
         opened.write(WindowOpened { entity, open });
         commands.entity(entity).insert(open);
         inventory_writer.write(InventoryActivity::Opened {
@@ -560,6 +582,7 @@ pub fn settle_closed_windows(
     windows: Res<WindowBehaviors>,
     mut events: MessageWriter<BlockEventRequest>,
     mut updated: MessageWriter<BlockUpdated>,
+    mut sounds: MessageWriter<LevelSoundRequest>,
 ) {
     let closing: Vec<WindowClosed> = reader.read().copied().collect();
     if closing.is_empty() {
@@ -567,7 +590,7 @@ pub fn settle_closed_windows(
     }
     let viewers: Vec<(Entity, OpenWindow)> = viewers.iter().map(|(viewer, open)| (viewer, *open)).collect();
     let effects = closing_effects(&closing, &viewers, &level, &blocks, &windows);
-    apply_effects(effects, &mut level, &mut events, &mut updated);
+    apply_effects(effects, &mut level, &mut events, &mut updated, &mut sounds);
 }
 
 pub fn settle_scratch(
