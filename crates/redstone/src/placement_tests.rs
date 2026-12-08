@@ -36,6 +36,7 @@ use bedrock::protocol::v662::packets::ItemStackRequestPacket;
 use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v898::packets::InteractPacket;
 use bedrock::protocol::v975::packets::MobEquipmentPacket;
+use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Entity, Query, World};
@@ -98,6 +99,7 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<PacketReceived<MobEquipmentPacket<BedrockProtocol>>>>();
     world.init_resource::<Messages<PacketReceived<BlockPickRequestPacket<BedrockProtocol>>>>();
     world.init_resource::<Messages<PacketReceived<ItemStackRequestPacket<BedrockProtocol>>>>();
+    world.init_resource::<Messages<PacketReceived<InventoryTransactionPacket<BedrockProtocol>>>>();
     world.init_resource::<Messages<chorus_game::inventory::InventoryActivity>>();
     world.init_resource::<Messages<chorus_game::inventory::InventoryRequested>>();
     world.init_resource::<Messages<chorus_game::inventory::InventoryResolved>>();

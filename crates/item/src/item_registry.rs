@@ -1,6 +1,7 @@
 use crate::armor::{Armor, parse_armor};
 use crate::component::{ItemComponent, ItemComponents};
 use crate::durability::parse_durability;
+use crate::repair::parse_repair;
 use crate::item_stack::ItemStack;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -26,6 +27,7 @@ const ITEM_TAGS: &str = include_str!("../resources/item_tags.json");
 const RECORDS: &str = include_str!("../resources/records.json");
 const ARMOR: &str = include_str!("../resources/armor.json");
 const DURABILITY: &str = include_str!("../resources/durability.json");
+const REPAIR: &str = include_str!("../resources/repair.json");
 
 #[derive(Deserialize)]
 struct ItemPalette {
@@ -191,6 +193,7 @@ pub struct ItemRegistry {
     tags: HashMap<String, Box<[i16]>>,
     records: HashMap<String, u8>,
     armor: HashMap<i16, Armor>,
+    repair: HashMap<i16, Box<[i16]>>,
     server_components: FxHashMap<i16, ItemComponents>,
 }
 
@@ -225,6 +228,7 @@ impl ItemRegistry {
         self.load_components();
         self.load_creative();
         self.load_tags();
+        self.load_repair();
         self.load_records();
         self.load_armor();
         self.load_durability();
@@ -381,6 +385,18 @@ impl ItemRegistry {
                 (tag, ids.into_boxed_slice())
             })
             .collect();
+    }
+
+    fn load_repair(&mut self) {
+        let tag_items = |tag: &str| self.tag_items(tag).map(<[i16]>::to_vec);
+        match parse_repair(REPAIR, &|name| self.get(name), &tag_items) {
+            Ok(repair) => self.repair = repair,
+            Err(err) => warn!("failed to read the repair table: {err}"),
+        }
+    }
+
+    pub fn repair_materials(&self, id: i16) -> &[i16] {
+        self.repair.get(&id).map_or(&[], |materials| &**materials)
     }
 
     pub fn tag_items(&self, tag: &str) -> Option<&[i16]> {
@@ -724,6 +740,7 @@ mod tests {
         registry.load_components();
         registry.load_creative();
         registry.load_tags();
+        registry.load_repair();
         registry.load_records();
         registry.load_armor();
         registry.load_durability();
@@ -912,6 +929,47 @@ mod tests {
         assert_eq!(item.count, 1);
         assert!(registry.creative_item(0).is_none());
         assert!(registry.creative_item(u32::MAX).is_none());
+    }
+
+    fn repairs_with(registry: &ItemRegistry, item: &str, materials: &[&str]) {
+        let mut expected: Vec<i16> = materials.iter().map(|name| registry.get(name).unwrap()).collect();
+        expected.sort_unstable();
+        assert_eq!(registry.repair_materials(registry.get(item).unwrap()), expected.as_slice(), "{item}");
+    }
+
+    #[test]
+    fn tiered_items_repair_with_their_tier_material() {
+        let registry = registry();
+        repairs_with(&registry, "minecraft:iron_sword", &["minecraft:iron_ingot"]);
+        repairs_with(&registry, "minecraft:chainmail_helmet", &["minecraft:iron_ingot"]);
+        repairs_with(&registry, "minecraft:netherite_axe", &["minecraft:netherite_ingot"]);
+        repairs_with(&registry, "minecraft:leather_boots", &["minecraft:leather"]);
+        repairs_with(&registry, "minecraft:stone_pickaxe", &["minecraft:blackstone", "minecraft:cobbled_deepslate", "minecraft:cobblestone"]);
+    }
+
+    #[test]
+    fn wooden_items_repair_with_every_planks_type() {
+        let registry = registry();
+        let planks = registry.tag_items("minecraft:planks").unwrap();
+        assert_eq!(registry.repair_materials(registry.get("minecraft:wooden_sword").unwrap()), planks);
+        assert_eq!(registry.repair_materials(registry.get("minecraft:shield").unwrap()), planks);
+        assert!(!registry.repair_materials(registry.get("minecraft:stone_sword").unwrap()).contains(&registry.get("minecraft:stone").unwrap()));
+    }
+
+    #[test]
+    fn single_material_items_override_their_tier() {
+        let registry = registry();
+        repairs_with(&registry, "minecraft:mace", &["minecraft:breeze_rod"]);
+        repairs_with(&registry, "minecraft:elytra", &["minecraft:phantom_membrane"]);
+        repairs_with(&registry, "minecraft:turtle_helmet", &["minecraft:turtle_scute"]);
+        repairs_with(&registry, "minecraft:wolf_armor", &["minecraft:armadillo_scute"]);
+    }
+
+    #[test]
+    fn unrepairable_items_have_no_materials() {
+        let registry = registry();
+        assert!(registry.repair_materials(registry.get("minecraft:stick").unwrap()).is_empty());
+        assert!(registry.repair_materials(i16::MAX).is_empty());
     }
 
     #[test]

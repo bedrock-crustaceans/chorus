@@ -1,0 +1,20 @@
+{
+  "tiers": {
+    "minecraft:wooden_tier": ["minecraft:planks"],
+    "minecraft:stone_tier": ["minecraft:blackstone", "minecraft:cobbled_deepslate", "minecraft:cobblestone"],
+    "minecraft:copper_tier": ["minecraft:copper_ingot"],
+    "minecraft:iron_tier": ["minecraft:iron_ingot"],
+    "minecraft:chainmail_tier": ["minecraft:iron_ingot"],
+    "minecraft:golden_tier": ["minecraft:gold_ingot"],
+    "minecraft:diamond_tier": ["minecraft:diamond"],
+    "minecraft:netherite_tier": ["minecraft:netherite_ingot"],
+    "minecraft:leather_tier": ["minecraft:leather"]
+  },
+  "items": {
+    "minecraft:shield": ["minecraft:planks"],
+    "minecraft:mace": ["minecraft:breeze_rod"],
+    "minecraft:elytra": ["minecraft:phantom_membrane"],
+    "minecraft:turtle_helmet": ["minecraft:turtle_scute"],
+    "minecraft:wolf_armor": ["minecraft:armadillo_scute"]
+  }
+}
