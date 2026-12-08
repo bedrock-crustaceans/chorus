@@ -13,6 +13,7 @@ use crate::player::persistence::{restore_slots, stored_slots};
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
@@ -153,8 +154,8 @@ impl FurnaceState {
         }
     }
 
-    fn smelted_experience(items: &ItemRegistry, stack: &ItemStack) -> i32 {
-        round_experience(items.smelting().experience(stack.id) * f32::from(stack.count), rand::random())
+    fn smelted_experience(recipes: &RecipeRegistry, stack: &ItemStack) -> i32 {
+        round_experience(recipes.smelting().experience(stack.id) * f32::from(stack.count), rand::random())
     }
 
     fn withdraw_stored_experience(&mut self) -> i32 {
@@ -319,7 +320,7 @@ impl BlockEntityState for FurnaceState {
         let Some((kind, lit_block)) = furnace_block(ctx.blocks, ctx.block_id) else {
             return BlockEntityOutcome::default();
         };
-        let changed = self.advance(kind, ctx.items.smelting(), &|id| ctx.items.max_stack_size(id));
+        let changed = self.advance(kind, ctx.recipes.smelting(), &|id| ctx.items.max_stack_size(id));
         let replace_block = (self.is_lit() != lit_block).then(|| block_variant(ctx.blocks, ctx.block_id, self.is_lit())).flatten();
         BlockEntityOutcome {
             dirty: changed.items,
@@ -344,11 +345,11 @@ impl BlockEntityState for FurnaceState {
         self.slots.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect()
     }
 
-    fn experience_on_take(&mut self, items: &ItemRegistry, slot: usize, taken: &ItemStack) -> i32 {
+    fn experience_on_take(&mut self, recipes: &RecipeRegistry, slot: usize, taken: &ItemStack) -> i32 {
         if slot != OUTPUT_SLOT {
             return 0;
         }
-        Self::smelted_experience(items, taken) + self.withdraw_stored_experience()
+        Self::smelted_experience(recipes, taken) + self.withdraw_stored_experience()
     }
 
     fn sync_from_nbt(&mut self, nbt: &nbtx::Value) {
@@ -357,9 +358,9 @@ impl BlockEntityState for FurnaceState {
         }
     }
 
-    fn experience_on_break(&mut self, items: &ItemRegistry) -> i32 {
+    fn experience_on_break(&mut self, recipes: &RecipeRegistry) -> i32 {
         let output = self.stack(OUTPUT_SLOT);
-        let smelted = if output.is_empty() { 0 } else { Self::smelted_experience(items, &output) };
+        let smelted = if output.is_empty() { 0 } else { Self::smelted_experience(recipes, &output) };
         smelted + self.withdraw_stored_experience()
     }
 
@@ -396,7 +397,7 @@ impl BlockEntityBehavior for FurnaceBehavior {
         if short_of(tag, "BurnTime") > 0 {
             return true;
         }
-        furnace_block(ctx.blocks, ctx.block_id).is_some_and(|(kind, _)| furnace_from_nbt(nbt, ctx.items, ctx.level).can_ignite(kind, ctx.items.smelting(), &|id| ctx.items.max_stack_size(id)))
+        furnace_block(ctx.blocks, ctx.block_id).is_some_and(|(kind, _)| furnace_from_nbt(nbt, ctx.items, ctx.level).can_ignite(kind, ctx.recipes.smelting(), &|id| ctx.items.max_stack_size(id)))
     }
 }
 
@@ -438,8 +439,8 @@ impl WindowBehavior for FurnaceWindow {
         self.kind.slot_of(container, slot)
     }
 
-    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool {
-        accepts(self.kind, items.smelting(), slot, stack)
+    fn accepts(&self, _items: &ItemRegistry, recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool {
+        accepts(self.kind, recipes.smelting(), slot, stack)
     }
 
     fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
@@ -777,18 +778,19 @@ mod tests {
     #[test]
     fn taking_the_output_pays_its_experience_and_the_stored_experience() {
         let (items, _) = registries();
+        let recipes = RecipeRegistry::vanilla(&items);
         let diamond = items.get("minecraft:diamond").unwrap();
         let mut state = FurnaceState::new();
         state.stored_experience = 300;
 
-        assert_eq!(state.experience_on_take(&items, INPUT_SLOT, &stack(diamond, 4)), 0);
+        assert_eq!(state.experience_on_take(&recipes, INPUT_SLOT, &stack(diamond, 4)), 0);
         assert_eq!(state.stored_experience, 300);
-        assert_eq!(state.experience_on_take(&items, OUTPUT_SLOT, &stack(diamond, 4)), 7);
+        assert_eq!(state.experience_on_take(&recipes, OUTPUT_SLOT, &stack(diamond, 4)), 7);
         assert_eq!(state.stored_experience, 0);
 
         state.slots.set(OUTPUT_SLOT, stack(diamond, 2));
         state.stored_experience = 100;
-        assert_eq!(state.experience_on_break(&items), 3);
+        assert_eq!(state.experience_on_break(&recipes), 3);
     }
 
     #[test]

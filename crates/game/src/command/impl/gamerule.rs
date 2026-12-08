@@ -16,7 +16,8 @@ const GAME_RULES: CommandEnum = CommandEnum::new(
         "showcoordinates",
         "showtags",
         "doweathercycle",
-        "naturalregeneration"
+        "naturalregeneration",
+        "recipesunlock"
     ],
 );
 const BOOLEAN: CommandEnum = CommandEnum::new("Boolean", values!["true", "false"]);

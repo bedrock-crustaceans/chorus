@@ -12,6 +12,7 @@ use crate::level::level::Level;
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use chorus_vanilla_data::block_id;
 use glam::IVec3;
@@ -23,6 +24,7 @@ pub struct Sim {
     pub level: Level,
     pub registry: BlockRegistry,
     pub items: ItemRegistry,
+    pub recipes: RecipeRegistry,
     pub blocks: RedstoneBlocks,
     pub state: RedstoneState,
     pub now: i64,
@@ -94,10 +96,12 @@ impl Sim {
         load_surroundings(level.dimension_mut(DIMENSION).unwrap());
         let blocks = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
         let items = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&items);
         Self {
             level,
             registry,
             items,
+            recipes,
             blocks,
             state: RedstoneState::default(),
             now: 0,
@@ -118,6 +122,7 @@ impl Sim {
                 signals: &self.blocks,
                 blocks: &self.registry,
                 items: &self.items,
+                recipes: &self.recipes,
             },
             &mut self.state,
             self.now,
@@ -156,6 +161,7 @@ impl Sim {
             signals: &self.blocks,
             blocks: &self.registry,
             items: &self.items,
+            recipes: &self.recipes,
         }
     }
 
@@ -1437,6 +1443,7 @@ fn an_open_container_takes_over_what_redstone_wrote() {
     let mut world = bevy_ecs::world::World::new();
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+    let recipes = RecipeRegistry::vanilla(&items);
     let mut behaviors = BlockEntityBehaviors::default();
     behaviors.register("Chest", Arc::new(ChestBehavior));
     let mut active = ActiveBlockEntities::default();
@@ -1444,6 +1451,7 @@ fn an_open_container_takes_over_what_redstone_wrote() {
     let env = BlockEntityEnv {
         blocks: &sim.registry,
         items: &items,
+        recipes: &recipes,
         level: &sim.level,
         behaviors: &behaviors,
     };

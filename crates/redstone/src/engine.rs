@@ -544,7 +544,7 @@ impl<'a> Engine<'a> {
     }
 
     fn move_item(&mut self, dimension: DimensionId, from: IVec3, to: IVec3, entering: BlockFace, slot: Option<usize>) {
-        if let Some(positions) = inventory::move_one(self.level, self.registries.blocks, self.registries.items, dimension, from, to, entering, slot) {
+        if let Some(positions) = inventory::move_one(self.level, self.registries.blocks, self.registries.items, self.registries.recipes, dimension, from, to, entering, slot) {
             for position in positions {
                 self.contents_changed(dimension, position);
             }

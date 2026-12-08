@@ -13,6 +13,7 @@ use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks};
 use crate::server::ServerState;
 use bevy_app::{App, Plugin};
@@ -69,6 +70,7 @@ pub struct BlockEntityOutcome {
 pub struct BlockEntityContext<'a> {
     pub blocks: &'a BlockRegistry,
     pub items: &'a ItemRegistry,
+    pub recipes: &'a RecipeRegistry,
     pub level: &'a Level,
     pub dimension: DimensionId,
     pub position: IVec3,
@@ -94,11 +96,11 @@ pub trait BlockEntityState: Any + Send + Sync {
 
     fn drops(&self) -> Vec<ItemStack>;
 
-    fn experience_on_take(&mut self, _items: &ItemRegistry, _slot: usize, _taken: &ItemStack) -> i32 {
+    fn experience_on_take(&mut self, _recipes: &RecipeRegistry, _slot: usize, _taken: &ItemStack) -> i32 {
         0
     }
 
-    fn experience_on_break(&mut self, _items: &ItemRegistry) -> i32 {
+    fn experience_on_break(&mut self, _recipes: &RecipeRegistry) -> i32 {
         0
     }
 
@@ -136,6 +138,7 @@ impl BlockEntityBehaviors {
 pub struct BlockEntityEnv<'a> {
     pub blocks: &'a BlockRegistry,
     pub items: &'a ItemRegistry,
+    pub recipes: &'a RecipeRegistry,
     pub level: &'a Level,
     pub behaviors: &'a BlockEntityBehaviors,
 }
@@ -144,7 +147,7 @@ impl<'a> BlockEntityEnv<'a> {
     fn create_entry(&self, key: BlockEntityKey, block_id: BlockId, nbt: Option<&nbtx::Value>) -> Option<ActiveEntry> {
         let id = self.blocks.component::<BlockEntityComponent>(block_id)?.id;
         let behavior = self.behaviors.get(id)?;
-        let ctx = context(self.blocks, self.items, self.level, key, block_id);
+        let ctx = context(self.blocks, self.items, self.recipes, self.level, key, block_id);
         Some(ActiveEntry {
             id,
             state: behavior.create(nbt, &ctx),
@@ -160,17 +163,18 @@ impl<'a> BlockEntityEnv<'a> {
             let behavior = env.behaviors.get(env.blocks.component::<BlockEntityComponent>(block)?.id)?;
             let wanted = match behavior.activation() {
                 Activation::Always => true,
-                Activation::WhileActive => behavior.nbt_is_active(&entity.data, &context(env.blocks, env.items, env.level, key, block)),
+                Activation::WhileActive => behavior.nbt_is_active(&entity.data, &context(env.blocks, env.items, env.recipes, env.level, key, block)),
             };
             wanted.then_some(key)
         })
     }
 }
 
-fn context<'a>(blocks: &'a BlockRegistry, items: &'a ItemRegistry, level: &'a Level, key: BlockEntityKey, block_id: BlockId) -> BlockEntityContext<'a> {
+fn context<'a>(blocks: &'a BlockRegistry, items: &'a ItemRegistry, recipes: &'a RecipeRegistry, level: &'a Level, key: BlockEntityKey, block_id: BlockId) -> BlockEntityContext<'a> {
     BlockEntityContext {
         blocks,
         items,
+        recipes,
         level,
         dimension: key.dimension,
         position: key.position,
@@ -243,10 +247,10 @@ impl ActiveBlockEntities {
         self.entries.remove(key).map(|entry| entry.state)
     }
 
-    pub fn take_as_nbt(&mut self, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, key: BlockEntityKey, block_id: BlockId) -> Option<nbtx::Value> {
+    pub fn take_as_nbt(&mut self, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, recipes: &RecipeRegistry, key: BlockEntityKey, block_id: BlockId) -> Option<nbtx::Value> {
         let entry = self.entries.remove(&key)?;
         self.edited.retain(|(edited, _)| *edited != key);
-        Some(entry.state.to_nbt(&context(blocks, items, level, key, block_id)))
+        Some(entry.state.to_nbt(&context(blocks, items, recipes, level, key, block_id)))
     }
 
     pub fn remove_dimension(&mut self, dimension: DimensionId) -> usize {
@@ -350,7 +354,15 @@ pub fn track_chunks(store: &mut ActiveBlockEntities, env: BlockEntityEnv) {
     }
 }
 
-pub fn persist_leaving(store: &ActiveBlockEntities, level: &mut Level, blocks: &BlockRegistry, items: &ItemRegistry, dimension: DimensionId, leaving: impl Fn(i32, i32) -> bool) {
+pub fn persist_leaving(
+    store: &ActiveBlockEntities,
+    level: &mut Level,
+    blocks: &BlockRegistry,
+    items: &ItemRegistry,
+    recipes: &RecipeRegistry,
+    dimension: DimensionId,
+    leaving: impl Fn(i32, i32) -> bool,
+) {
     let mut written = Vec::new();
     for (key, entry) in &store.entries {
         let (chunk_x, chunk_z) = (key.position.x >> 4, key.position.z >> 4);
@@ -361,7 +373,7 @@ pub fn persist_leaving(store: &ActiveBlockEntities, level: &mut Level, blocks: &
             .get_block(key.dimension, key.position.into(), 0)
             .filter(|block| blocks.component::<BlockEntityComponent>(*block).is_some_and(|component| component.id == entry.id));
         if let Some(block_id) = block_id {
-            written.push((*key, entry.state.to_nbt(&context(blocks, items, level, *key, block_id))));
+            written.push((*key, entry.state.to_nbt(&context(blocks, items, recipes, level, *key, block_id))));
         }
     }
     for (key, nbt) in written {
@@ -374,6 +386,7 @@ pub fn tick_entries(
     level: &mut Level,
     blocks: &BlockRegistry,
     items: &ItemRegistry,
+    recipes: &RecipeRegistry,
     apply_block: &mut dyn FnMut(&mut Level, BlockEntityKey, BlockId),
 ) -> Vec<BlockEntityUpdated> {
     let edits = std::mem::take(&mut store.edited);
@@ -394,7 +407,7 @@ pub fn tick_entries(
         };
         let Some(entry) = store.entries.get_mut(&key) else { continue };
 
-        let outcome = entry.state.tick(&context(blocks, items, level, key, block_id));
+        let outcome = entry.state.tick(&context(blocks, items, recipes, level, key, block_id));
         let active = entry.state.is_active();
         let editors = editors_by_key.get(&key);
         let mut dirty = outcome.dirty || editors.is_some() || (active && persist_due);
@@ -405,7 +418,7 @@ pub fn tick_entries(
 
         let idle = !active && !store.pins.contains(&key);
         if dirty || idle {
-            let nbt = entry.state.to_nbt(&context(blocks, items, level, key, block_id));
+            let nbt = entry.state.to_nbt(&context(blocks, items, recipes, level, key, block_id));
             level.set_block_entity(key.dimension, key.position.into(), nbt);
         }
         if outcome.changed.items || outcome.changed.progress || editors.is_some() {
@@ -427,6 +440,7 @@ pub struct TrackBlockEntitiesParams<'w> {
     level: Res<'w, Level>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     behaviors: Res<'w, BlockEntityBehaviors>,
     store: ResMut<'w, ActiveBlockEntities>,
 }
@@ -436,6 +450,7 @@ pub fn track_loaded_block_entities(params: TrackBlockEntitiesParams) {
         level,
         blocks,
         items,
+        recipes,
         behaviors,
         mut store,
     } = params;
@@ -444,6 +459,7 @@ pub fn track_loaded_block_entities(params: TrackBlockEntitiesParams) {
         BlockEntityEnv {
             blocks: &blocks,
             items: &items,
+            recipes: &recipes,
             level: &level,
             behaviors: &behaviors,
         },
@@ -455,10 +471,11 @@ pub fn tick_block_entities(
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
+    recipes: Res<RecipeRegistry>,
     mut block_writer: MessageWriter<BlockUpdated>,
     mut updates: MessageWriter<BlockEntityUpdated>,
 ) {
-    let produced = tick_entries(&mut store, &mut level, &blocks, &items, &mut |level, key, block| {
+    let produced = tick_entries(&mut store, &mut level, &blocks, &items, &recipes, &mut |level, key, block| {
         level.set_block(key.dimension, key.position.into(), 0, block, &mut block_writer);
     });
     for update in produced {
@@ -471,6 +488,7 @@ pub struct DropBrokenBlockEntitiesParams<'w, 's> {
     reader: MessageReader<'w, 's, BlockBroken>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     behaviors: Res<'w, BlockEntityBehaviors>,
     store: ResMut<'w, ActiveBlockEntities>,
     level: ResMut<'w, Level>,
@@ -483,6 +501,7 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
         mut reader,
         blocks,
         items,
+        recipes,
         behaviors,
         mut store,
         mut level,
@@ -504,6 +523,7 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
                 let env = BlockEntityEnv {
                     blocks: &blocks,
                     items: &items,
+                    recipes: &recipes,
                     level: &level,
                     behaviors: &behaviors,
                 };
@@ -514,7 +534,7 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
         store.edited.retain(|(edited, _)| *edited != key);
         level.remove_block_entity(key.dimension, key.position.into());
 
-        let experience = state.as_mut().map_or(0, |state| state.experience_on_break(&items));
+        let experience = state.as_mut().map_or(0, |state| state.experience_on_break(&recipes));
         for stack in state.iter().flat_map(|state| state.drops()) {
             spawn_item(&mut commands, &mut server_state, ItemEntity::new(stack), key.position.as_vec3() + Vec3::splat(0.5), key.dimension);
         }
@@ -629,6 +649,7 @@ mod tests {
         level: Level,
         blocks: BlockRegistry,
         items: ItemRegistry,
+        recipes: RecipeRegistry,
         behaviors: BlockEntityBehaviors,
         store: ActiveBlockEntities,
         order: Arc<Mutex<Vec<IVec3>>>,
@@ -641,6 +662,7 @@ mod tests {
             let mut world = World::new();
             world.run_system_once(ItemRegistry::init).expect("item registry loads");
             let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+            let recipes = RecipeRegistry::vanilla(&items);
             let level = flat_level(&blocks);
             let order = Arc::new(Mutex::new(Vec::new()));
             let replacement = replacement.map(|identifier| blocks.get_block_id(identifier).expect(identifier));
@@ -658,6 +680,7 @@ mod tests {
                 level,
                 blocks,
                 items,
+                recipes,
                 behaviors,
                 store: ActiveBlockEntities::default(),
                 order,
@@ -677,6 +700,7 @@ mod tests {
             let env = BlockEntityEnv {
                 blocks: &self.blocks,
                 items: &self.items,
+                recipes: &self.recipes,
                 level: &self.level,
                 behaviors: &self.behaviors,
             };
@@ -685,7 +709,7 @@ mod tests {
 
         fn tick(&mut self) {
             self.order.lock().unwrap().clear();
-            tick_entries(&mut self.store, &mut self.level, &self.blocks, &self.items, &mut |level, key, block| {
+            tick_entries(&mut self.store, &mut self.level, &self.blocks, &self.items, &self.recipes, &mut |level, key, block| {
                 level.dimension_mut(key.dimension).unwrap().set_block(key.position.into(), 0, block);
             });
         }
@@ -799,9 +823,13 @@ mod tests {
         let furnace = fixture.blocks.get_block_id("minecraft:furnace").unwrap();
         let stale = fixture.blocks.component::<BlockEntityComponent>(furnace).unwrap().base_tag(position.x, position.y, position.z);
         fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block_entity(position.into(), nbtx::Value::Compound(stale));
-        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, DimensionId(0), |x, z| (x, z) == (1, 1));
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, DimensionId(0), |x, z| {
+            (x, z) == (1, 1)
+        });
         assert_eq!(fixture.stored_ticks(position), None);
-        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, DimensionId(0), |x, z| (x, z) == (0, 0));
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, DimensionId(0), |x, z| {
+            (x, z) == (0, 0)
+        });
         assert_eq!(fixture.stored_ticks(position), Some(3));
     }
 
@@ -814,10 +842,10 @@ mod tests {
         let editor = Entity::from_raw_u32(7).unwrap();
         fixture.store.mark_edited(Fixture::key(position), editor);
 
-        let updates = tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &mut |_, _, _| {});
+        let updates = tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, &mut |_, _, _| {});
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].editors, vec![editor]);
-        let updates = tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &mut |_, _, _| {});
+        let updates = tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, &mut |_, _, _| {});
         assert!(updates.is_empty());
     }
 

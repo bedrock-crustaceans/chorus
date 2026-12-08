@@ -17,8 +17,10 @@ use crate::player::gamemode::{Flight, FlySpeed, Gamemode, MayFly};
 use crate::player::health::{Health, RespawnPointRequest, RespawnRequest};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
+use crate::player::recipe_book::{RecipeBook, SentRecipeBook, join_packet};
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::command_registry::CommandRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::enums::PlayerRespawnState;
 use bedrock::protocol::v662::packets::ModalFormResponsePacket;
@@ -53,6 +55,7 @@ type Entering = (
     &'static Health,
     &'static Hunger,
     &'static Experience,
+    &'static RecipeBook,
     Option<&'static MayFly>,
 );
 
@@ -61,6 +64,7 @@ pub fn on_enter_play(
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
     world_state: Res<WorldState>,
+    recipes: Res<RecipeRegistry>,
     mut entities: Commands,
     mut state_reader: MessageReader<SessionStateChanged>,
     mut join_writer: MessageWriter<PlayerConnectionChanged>,
@@ -69,7 +73,7 @@ pub fn on_enter_play(
         if ev.to != SessionState::Play {
             continue;
         }
-        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience, may_fly)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience, recipe_book, may_fly)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -90,6 +94,10 @@ pub fn on_enter_play(
 
         entities.entity(ev.entity).insert(crate::player::gamemode::sync::SentGamemode(*gamemode));
         session.send(gamemode.actor_data_packet(actor));
+        entities.entity(ev.entity).insert(SentRecipeBook(*recipe_book));
+        if let Some(packet) = join_packet(*recipe_book, &recipes) {
+            session.send(packet);
+        }
         let flight = Flight::of(gamemode, may_fly);
         session.send(gamemode.abilities_packet(actor, permission, flight, Some(flight.held), *fly_speed));
 

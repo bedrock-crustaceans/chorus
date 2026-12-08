@@ -114,6 +114,7 @@ mod tests {
     use crate::player::gamemode::Gamemode;
     use crate::player::interaction::InteractionRules;
     use crate::registry::block_registry::BlockRegistry;
+    use crate::registry::recipe_registry::RecipeRegistry;
     use crate::world::block_entity::ActiveBlockEntities;
     use crate::world::workbench::WORKBENCH_WINDOW;
     use bevy_ecs::observer::On;
@@ -138,6 +139,7 @@ mod tests {
     fn harness() -> Harness {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(RecipeRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(Level::in_memory("craft_attempts", 0));
         world.init_resource::<ActiveBlockEntities>();

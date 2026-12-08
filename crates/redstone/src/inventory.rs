@@ -9,6 +9,7 @@ use crate::level::level::Level;
 use crate::level::player_data::{StoredItem, StoredSlot, slots_from_nbt, slots_to_nbt};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use bevy_ecs::prelude::Entity;
 use chorus_game::inventory::container::container_from_nbt;
@@ -195,7 +196,7 @@ impl Contents {
         Some(single)
     }
 
-    fn accepts(&self, items: &ItemRegistry, item: &StoredItem, slot: usize, side: BlockFace) -> bool {
+    fn accepts(&self, items: &ItemRegistry, recipes: &RecipeRegistry, item: &StoredItem, slot: usize, side: BlockFace) -> bool {
         if self.access.is_empty() {
             return true;
         }
@@ -208,23 +209,23 @@ impl Contents {
         };
         entering
             && match role {
-                ItemRole::Smeltable => items.is_smeltable(&item.name),
-                ItemRole::Fuel => items.is_fuel(&item.name),
+                ItemRole::Smeltable => recipes.is_smeltable(items, &item.name),
+                ItemRole::Fuel => recipes.is_fuel(items, &item.name),
             }
     }
 
-    pub fn insert_one(&mut self, items: &ItemRegistry, item: &StoredItem, entering: BlockFace) -> bool {
+    pub fn insert_one(&mut self, items: &ItemRegistry, recipes: &RecipeRegistry, item: &StoredItem, entering: BlockFace) -> bool {
         let merge = self
             .slots
             .iter()
             .enumerate()
-            .find(|(slot, existing)| self.accepts(items, item, *slot, entering) && existing.as_ref().is_some_and(|existing| same_kind(existing, item) && existing.count < capacity(existing)))
+            .find(|(slot, existing)| self.accepts(items, recipes, item, *slot, entering) && existing.as_ref().is_some_and(|existing| same_kind(existing, item) && existing.count < capacity(existing)))
             .map(|(slot, _)| slot);
         let target = merge.or_else(|| {
             self.slots
                 .iter()
                 .enumerate()
-                .find(|(slot, existing)| existing.is_none() && self.accepts(items, item, *slot, entering))
+                .find(|(slot, existing)| existing.is_none() && self.accepts(items, recipes, item, *slot, entering))
                 .map(|(slot, _)| slot)
         });
         let Some(slot) = target else {
@@ -246,7 +247,17 @@ impl Contents {
     }
 }
 
-pub fn move_one(level: &mut Level, blocks: &BlockRegistry, items: &ItemRegistry, dimension: DimensionId, from: IVec3, to: IVec3, entering: BlockFace, slot: Option<usize>) -> Option<Vec<IVec3>> {
+pub fn move_one(
+    level: &mut Level,
+    blocks: &BlockRegistry,
+    items: &ItemRegistry,
+    recipes: &RecipeRegistry,
+    dimension: DimensionId,
+    from: IVec3,
+    to: IVec3,
+    entering: BlockFace,
+    slot: Option<usize>,
+) -> Option<Vec<IVec3>> {
     let mut source = Contents::read(level, blocks, dimension, from)?;
     let mut target = Contents::read(level, blocks, dimension, to)?;
     if source.lead() == target.lead() {
@@ -258,9 +269,9 @@ pub fn move_one(level: &mut Level, blocks: &BlockRegistry, items: &ItemRegistry,
     };
     let slot = slots
         .into_iter()
-        .find(|&slot| source.slots[slot].as_ref().is_some_and(|candidate| target.insert_one(items, candidate, entering)))?;
+        .find(|&slot| source.slots[slot].as_ref().is_some_and(|candidate| target.insert_one(items, recipes, candidate, entering)))?;
     if let Some(taken) = source.take_one(slot) {
-        source.bank_experience(slot, items.smelting_experience(&taken.name) * EXPERIENCE_HUNDREDTHS);
+        source.bank_experience(slot, recipes.smelting_experience(items, &taken.name) * EXPERIENCE_HUNDREDTHS);
     }
     source.write(level, dimension);
     target.write(level, dimension);
@@ -344,7 +355,7 @@ mod tests {
     fn inserting_merges_before_taking_an_empty_slot() {
         let mut chest = contents(3);
         chest.slots[1] = Some(item("minecraft:stone", 5));
-        assert!(chest.insert_one(&ItemRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
+        assert!(chest.insert_one(&ItemRegistry::default(), &RecipeRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
         assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(6));
         assert!(chest.slots[0].is_none());
     }
@@ -353,21 +364,22 @@ mod tests {
     fn a_full_stack_overflows_into_the_next_slot() {
         let mut chest = contents(2);
         chest.slots[0] = Some(item("minecraft:stone", 64));
-        assert!(chest.insert_one(&ItemRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
+        assert!(chest.insert_one(&ItemRegistry::default(), &RecipeRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
         assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(1));
     }
 
     #[test]
     fn a_furnace_only_takes_fuel_from_the_side_and_input_from_above() {
         let rules = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&rules);
         let mut furnace = Contents {
             access: InventoryComponent::furnace().access,
             ..contents(3)
         };
-        assert!(furnace.insert_one(&rules, &item("minecraft:coal", 1), BlockFace::North));
+        assert!(furnace.insert_one(&rules, &recipes, &item("minecraft:coal", 1), BlockFace::North));
         assert!(furnace.slots[FURNACE_FUEL].is_some());
-        assert!(furnace.insert_one(&rules, &item("minecraft:iron_ore", 1), BlockFace::Up));
+        assert!(furnace.insert_one(&rules, &recipes, &item("minecraft:iron_ore", 1), BlockFace::Up));
         assert!(furnace.slots[FURNACE_INPUT].is_some());
-        assert!(!furnace.insert_one(&rules, &item("minecraft:stone", 1), BlockFace::Down));
+        assert!(!furnace.insert_one(&rules, &recipes, &item("minecraft:stone", 1), BlockFace::Down));
     }
 }

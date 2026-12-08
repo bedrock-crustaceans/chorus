@@ -14,6 +14,7 @@ use crate::player::wear::{ItemWorn, WearTarget};
 use crate::protocol::ProtoVersionTypes;
 use crate::protocol::{BedrockProtocol, PacketReceived, in_arrival_order};
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::server::ServerState;
 use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::chunks::net::ClientWorldState;
@@ -144,6 +145,7 @@ pub struct InventoryPacketsParams<'w, 's> {
     picks: MessageReader<'w, 's, PacketReceived<BlockPickRequestPacket<BedrockProtocol>>>,
     stack_requests: MessageReader<'w, 's, PacketReceived<ItemStackRequestPacket<BedrockProtocol>>>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     block_entities: Res<'w, ActiveBlockEntities>,
     windows: Res<'w, WindowBehaviors>,
     replies: ResMut<'w, InventoryReplies>,
@@ -171,6 +173,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
         mut picks,
         mut stack_requests,
         items,
+        recipes,
         block_entities,
         windows,
         mut replies,
@@ -303,7 +306,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                         rejected.push(error_response(request.client_request_id));
                         continue;
                     }
-                    let Some((actions, layout)) = convert_request(&items, request, open_layout, offers, workbench.is_some()) else {
+                    let Some((actions, layout)) = convert_request(&items, &recipes, request, open_layout, offers, workbench.is_some()) else {
                         debug!(
                             "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={} workbench={}",
                             request.client_request_id,
@@ -456,6 +459,7 @@ fn action_names(request: &RequestsEntry<BedrockProtocol>) -> String {
 
 fn convert_request(
     items: &ItemRegistry,
+    recipes: &RecipeRegistry,
     request: &RequestsEntry<BedrockProtocol>,
     open: Option<&dyn WindowBehavior>,
     offers: Option<&CraftOffers>,
@@ -474,13 +478,13 @@ fn convert_request(
         if matches!(action, ItemStackRequestActionType::CraftResults { .. }) {
             continue;
         }
-        actions.push(convert_action(items, action, window, &mut layout)?);
+        actions.push(convert_action(items, recipes, action, window, &mut layout)?);
     }
 
     (!actions.is_empty()).then_some((actions, layout))
 }
 
-fn convert_action(items: &ItemRegistry, action: &ItemStackRequestActionType<BedrockProtocol>, window: Window, layout: &mut SlotLayout) -> Option<StackAction> {
+fn convert_action(items: &ItemRegistry, recipes: &RecipeRegistry, action: &ItemStackRequestActionType<BedrockProtocol>, window: Window, layout: &mut SlotLayout) -> Option<StackAction> {
     Some(match action {
         ItemStackRequestActionType::Take { amount, source, destination } => StackAction::Take {
             amount: amount_of(*amount)?,
@@ -515,7 +519,7 @@ fn convert_action(items: &ItemRegistry, action: &ItemStackRequestActionType<Bedr
         } => match window.offers.and_then(|offers| offers.get(*recipe_network_id)) {
             Some(offer) => StackAction::CraftOffer { offer: offer.clone() },
             None => StackAction::CraftRecipe {
-                recipe: items.recipe(*recipe_network_id)?.clone(),
+                recipe: recipes.recipe(*recipe_network_id)?.clone(),
                 times: amount_of(*number_of_requested_crafts)?,
             },
         },
@@ -900,28 +904,30 @@ mod tests {
     #[test]
     fn a_recipe_craft_naming_an_offer_converts_to_that_offer() {
         let items = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&items);
         let (offers, offer) = offers_of(3);
         let window = Window {
             open: None,
             offers: Some(&offers),
             workbench: false,
         };
-        let action = convert_action(&items, &craft(offers.first_id()), window, &mut SlotLayout::new());
+        let action = convert_action(&items, &recipes, &craft(offers.first_id()), window, &mut SlotLayout::new());
         assert_eq!(action, Some(StackAction::CraftOffer { offer }));
     }
 
     #[test]
     fn a_recipe_craft_naming_no_offer_converts_to_the_recipe() {
         let items = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&items);
         let (offers, _) = offers_of(3);
-        let recipe = items.recipes().last().expect("the registry has recipes").network_id;
+        let recipe = recipes.recipes().last().expect("the registry has recipes").network_id;
         assert!(recipe > offers.first_id());
         let window = Window {
             open: None,
             offers: Some(&offers),
             workbench: false,
         };
-        let action = convert_action(&items, &craft(recipe), window, &mut SlotLayout::new());
+        let action = convert_action(&items, &recipes, &craft(recipe), window, &mut SlotLayout::new());
         assert!(matches!(action, Some(StackAction::CraftRecipe { .. })));
     }
 }

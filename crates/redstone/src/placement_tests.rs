@@ -24,6 +24,7 @@ use crate::plugin::run_redstone;
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::table::RedstoneBlocks;
 use crate::tests::flat_level;
 use crate::world::bed::SleepRequest;
@@ -61,6 +62,7 @@ pub(super) fn harness() -> Harness {
     let level = flat_level(&blocks);
     let mut world = World::new();
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");
     let table = RedstoneBlocks::from_registry(&blocks, &crate::vanilla::reactions());
     world.insert_resource(table);
     world.add_observer(crate::plugin::orient_placement);

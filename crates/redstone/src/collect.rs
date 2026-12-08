@@ -4,6 +4,7 @@ use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
+use crate::item::recipe_registry::RecipeRegistry;
 use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::player::persistence::stored_item;
@@ -22,6 +23,7 @@ pub fn collect_dropped_items(
     mut level: ResMut<Level>,
     block_registry: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
+    recipes: Res<RecipeRegistry>,
     mut dropped: Query<(Entity, &Transform, &DimensionId, &mut ItemEntity), Without<Despawn>>,
     mut changed: MessageWriter<BlockEntityChanged>,
     mut active: ResMut<ActiveBlockEntities>,
@@ -45,7 +47,7 @@ pub fn collect_dropped_items(
         let Some(mut contents) = Contents::read(&level, &block_registry, *dimension, hopper) else {
             continue;
         };
-        let moved = (0..item.stack().count).take_while(|_| contents.insert_one(&items, &stored, BlockFace::Up)).count() as u16;
+        let moved = (0..item.stack().count).take_while(|_| contents.insert_one(&items, &recipes, &stored, BlockFace::Up)).count() as u16;
         if moved == 0 {
             continue;
         }

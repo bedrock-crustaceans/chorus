@@ -13,9 +13,9 @@ use crate::player::enchant_seed::EnchantSeed;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use bedrock::protocol::v898::enums::EnchantType;
 use bedrock::protocol::v662::packets::{OptionsEntry, PlayerEnchantOptionsPacket};
 use bedrock::protocol::v662::types::{ItemEnchant, ItemEnchants};
+use bedrock::protocol::v898::enums::EnchantType;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Component, Query, Res};
 
@@ -227,6 +227,7 @@ mod tests {
     use crate::inventory::window::WindowSource;
     use crate::level::DimensionId;
     use crate::loot::vanilla::vanilla_loot_tables;
+    use crate::registry::recipe_registry::RecipeRegistry;
     use crate::world::block_entity::BlockEntityKey;
     use bedrock::protocol::v662::enums::ContainerID;
     use bevy_ecs::prelude::{Entity, World};
@@ -348,6 +349,7 @@ mod tests {
 
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(RecipeRegistry::init).unwrap();
         world.insert_resource(BlockRegistry::new());
         world.insert_resource(Level::in_memory("enchanting_table", 0));
         world.insert_resource(vanilla_loot_tables());

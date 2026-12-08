@@ -18,6 +18,7 @@ use crate::core::config::AppConfigExt;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
+use crate::item::recipe_registry::RecipeRegistry;
 use crate::level::level::Level;
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
@@ -87,6 +88,7 @@ pub(crate) struct Sources<'w> {
     signals: Res<'w, RedstoneBlocks>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
 }
 
 impl Sources<'_> {
@@ -95,6 +97,7 @@ impl Sources<'_> {
             signals: &self.signals,
             blocks: &self.blocks,
             items: &self.items,
+            recipes: &self.recipes,
         }
     }
 }
@@ -214,6 +217,7 @@ pub(crate) struct Storage<'w> {
     updates: ResMut<'w, BlockUpdates>,
     active: ResMut<'w, ActiveBlockEntities>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     registry: Res<'w, BlockRegistry>,
 }
 
@@ -321,7 +325,10 @@ pub(crate) fn run_redstone(
         let Some(block) = pistons::moving_block_id(&level, dimension, to) else {
             continue;
         };
-        if let Some(nbt) = storage.active.take_as_nbt(&level, &storage.registry, &storage.items, BlockEntityKey::new(dimension, from), block) {
+        if let Some(nbt) = storage
+            .active
+            .take_as_nbt(&level, &storage.registry, &storage.items, &storage.recipes, BlockEntityKey::new(dimension, from), block)
+        {
             pistons::carry_entity(&mut level, dimension, to, nbt);
         }
     }

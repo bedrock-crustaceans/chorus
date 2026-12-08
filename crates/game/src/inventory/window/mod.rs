@@ -17,6 +17,7 @@ use crate::player::health::Dead;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks, Finish, FinishStage, PlayerStage, Players};
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityEnv, BlockEntityKey, BlockEntityState, BlockEntitySystems, BlockEntityUpdated, group_by_key};
 use crate::world::workbench::{OpenWorkbench, settle_grid};
@@ -58,7 +59,7 @@ pub trait WindowBehavior: Send + Sync {
 
     fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize>;
 
-    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool;
+    fn accepts(&self, items: &ItemRegistry, recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool;
 
     fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol>;
 
@@ -435,6 +436,7 @@ pub struct OpenWindowsParams<'w, 's> {
     level: ResMut<'w, Level>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     behaviors: Res<'w, BlockEntityBehaviors>,
     windows: Res<'w, WindowBehaviors>,
     store: ResMut<'w, ActiveBlockEntities>,
@@ -453,6 +455,7 @@ pub fn open_windows(params: OpenWindowsParams) {
         mut level,
         blocks,
         items,
+        recipes,
         behaviors,
         windows,
         mut store,
@@ -482,6 +485,7 @@ pub fn open_windows(params: OpenWindowsParams) {
             entities: BlockEntityEnv {
                 blocks: &blocks,
                 items: &items,
+                recipes: &recipes,
                 level: &level,
                 behaviors: &behaviors,
             },
@@ -836,7 +840,7 @@ mod tests {
             Some(slot)
         }
 
-        fn accepts(&self, _items: &ItemRegistry, _slot: usize, _stack: &ItemStack) -> bool {
+        fn accepts(&self, _items: &ItemRegistry, _recipes: &RecipeRegistry, _slot: usize, _stack: &ItemStack) -> bool {
             true
         }
 
@@ -873,6 +877,7 @@ mod tests {
         level: Level,
         blocks: BlockRegistry,
         items: ItemRegistry,
+        recipes: RecipeRegistry,
         behaviors: BlockEntityBehaviors,
         windows: WindowBehaviors,
         store: ActiveBlockEntities,
@@ -887,6 +892,7 @@ mod tests {
             let mut world = World::new();
             world.run_system_once(ItemRegistry::init).expect("item registry loads");
             let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
+            let recipes = RecipeRegistry::vanilla(&items);
             let mut level = flat_level(&blocks);
             let furnace = blocks.get_block_id("minecraft:furnace").unwrap();
             assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, furnace));
@@ -900,6 +906,7 @@ mod tests {
                 level,
                 blocks,
                 items,
+                recipes,
                 behaviors,
                 windows,
                 store: ActiveBlockEntities::default(),
@@ -915,6 +922,7 @@ mod tests {
                 entities: BlockEntityEnv {
                     blocks: &self.blocks,
                     items: &self.items,
+                    recipes: &self.recipes,
                     level: &self.level,
                     behaviors: &self.behaviors,
                 },

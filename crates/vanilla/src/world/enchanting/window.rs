@@ -7,6 +7,7 @@ use crate::level::level::Level;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::BlockEntityKey;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v729::types::FullContainerName;
@@ -68,7 +69,7 @@ impl WindowBehavior for EnchantingWindow {
         (slot == 0 || slot == offset).then_some(index)
     }
 
-    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool {
+    fn accepts(&self, items: &ItemRegistry, _recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool {
         match slot {
             INPUT_SLOT => stack.count == 1,
             MATERIAL_SLOT => items.identifier(stack.id) == Some(MATERIAL),
@@ -119,10 +120,11 @@ mod tests {
     fn the_input_takes_one_item_and_the_material_only_lapis() {
         let items = ItemRegistry::vanilla();
         let window = EnchantingWindow;
-        assert!(window.accepts(&items, INPUT_SLOT, &stack(&items, "minecraft:diamond_sword", 1)));
-        assert!(!window.accepts(&items, INPUT_SLOT, &stack(&items, "minecraft:diamond_sword", 2)));
-        assert!(window.accepts(&items, MATERIAL_SLOT, &stack(&items, MATERIAL, 64)));
-        assert!(!window.accepts(&items, MATERIAL_SLOT, &stack(&items, "minecraft:diamond", 1)));
+        let recipes = RecipeRegistry::default();
+        assert!(window.accepts(&items, &recipes, INPUT_SLOT, &stack(&items, "minecraft:diamond_sword", 1)));
+        assert!(!window.accepts(&items, &recipes, INPUT_SLOT, &stack(&items, "minecraft:diamond_sword", 2)));
+        assert!(window.accepts(&items, &recipes, MATERIAL_SLOT, &stack(&items, MATERIAL, 64)));
+        assert!(!window.accepts(&items, &recipes, MATERIAL_SLOT, &stack(&items, "minecraft:diamond", 1)));
     }
 
     #[test]

@@ -297,7 +297,7 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 35] = [
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 36] = [
         "chorus_core::dimension::DimensionId",
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::block_edit::breaking::BlockBreaking",
@@ -325,6 +325,7 @@ mod startup_tests {
         "chorus_game::player::movement::locomotion::Locomotion",
         "chorus_game::player::movement::locomotion::MovementState",
         "chorus_game::player::potion::Drinker",
+        "chorus_game::player::recipe_book::RecipeBook",
         "chorus_game::world::chunks::net::ChunkDelivery",
         "chorus_game::world::chunks::net::ClientWorldState",
         "chorus_vanilla::actor::projectile::LaunchCooldowns",

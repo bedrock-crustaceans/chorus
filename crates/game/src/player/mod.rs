@@ -9,6 +9,7 @@ use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::{FlySpeed, Gamemode};
 use crate::player::input_lock::InputLocks;
 use crate::player::movement::MovementAbilities;
+use crate::player::recipe_book::RecipeBook;
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{Actors, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage, SyncStage};
 use bedrock::protocol::v2168::enums::ActorFlags;
@@ -36,6 +37,7 @@ pub mod movement;
 pub mod persistence;
 pub mod players;
 pub mod potion;
+pub mod recipe_book;
 pub mod server_auth;
 pub mod shield;
 pub mod skin;
@@ -65,6 +67,7 @@ impl Plugin for PlayerPlugin {
                     (gamemode::sync::sync_gamemode, gamemode::sync::sync_may_fly).chain(),
                     gamemode::sync::sync_fly_speed,
                     input_lock::sync::sync_input_locks,
+                    recipe_book::sync_recipe_book,
                 )
                     .after(CommandStage::Done)
                     .in_set(PlayerStage::Act),
@@ -75,7 +78,7 @@ impl Plugin for PlayerPlugin {
 }
 
 #[derive(Component, Default)]
-#[require(DimensionId, ChunkView, Gamemode, FlySpeed, PendingTeleport, InputLocks, PlayerFlags, MovementAbilities)]
+#[require(DimensionId, ChunkView, Gamemode, FlySpeed, PendingTeleport, InputLocks, PlayerFlags, MovementAbilities, RecipeBook)]
 pub struct Player;
 
 #[derive(Component, Clone, Copy, Debug, Default)]

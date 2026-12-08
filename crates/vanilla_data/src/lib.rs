@@ -3,6 +3,7 @@ use bevy_ecs::prelude::Commands;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::client_definition::decode_client_definitions;
 use chorus_item::item_registry::ItemRegistry;
+use chorus_item::recipe_registry::RecipeRegistry;
 
 pub mod attachment;
 pub mod block_id;
@@ -60,5 +61,7 @@ pub struct VanillaItemsPlugin;
 impl Plugin for VanillaItemsPlugin {
     fn build(&self, app: &mut App) {
         app.world_mut().get_resource_or_init::<ItemRegistry>().load_vanilla();
+        let recipes = RecipeRegistry::vanilla(app.world().resource::<ItemRegistry>());
+        app.insert_resource(recipes);
     }
 }

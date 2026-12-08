@@ -83,6 +83,10 @@ pub struct Recipe {
 }
 
 impl Recipe {
+    pub fn unique_id(&self) -> String {
+        Uuid::from_u128(u128::from(self.network_id)).to_string()
+    }
+
     /// Whether the grid holds exactly this recipe. The grid is `GRID_WIDTH` wide, a shaped recipe
     /// may sit anywhere in it and may be mirrored.
     pub fn matches(&self, grid: &[ItemStack]) -> bool {
@@ -285,7 +289,7 @@ pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Optio
         };
         let uuid = Uuid::from_u128(u128::from(recipe.network_id));
         let unlocking = Some(RecipeUnlockingRequirement {
-            context: UnlockingContext::AlwaysUnlocked,
+            context: UnlockingContext::None,
             unlocking_ingredients: None,
         });
 

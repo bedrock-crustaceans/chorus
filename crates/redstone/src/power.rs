@@ -4,6 +4,7 @@ use super::table::RedstoneBlocks;
 use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_registry::ItemRegistry;
+use crate::item::recipe_registry::RecipeRegistry;
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::Dimension;
@@ -25,6 +26,7 @@ pub struct Registries<'a> {
     pub signals: &'a RedstoneBlocks,
     pub blocks: &'a BlockRegistry,
     pub items: &'a ItemRegistry,
+    pub recipes: &'a RecipeRegistry,
 }
 
 pub struct Grid<'a> {

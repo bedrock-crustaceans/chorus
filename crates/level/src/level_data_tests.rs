@@ -23,6 +23,7 @@ fn sample() -> LevelData {
                 show_tags: false,
                 do_weather_cycle: false,
                 natural_regeneration: false,
+                recipes_unlock: false,
             },
             time_sync_pending: false,
             weather: Weather::from_saved(0.5, 4321, 1.0, 1234),

@@ -15,6 +15,7 @@ use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake, run_tasks
 use chorus_level::storage::UNSET_SPAWN_Y;
 use command_registry::CommandRegistry;
 use item_registry::ItemRegistry;
+use recipe_registry::RecipeRegistry;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
@@ -29,6 +30,7 @@ pub mod stored;
 
 pub use chorus_block::block_registry;
 pub use chorus_item::item_registry;
+pub use chorus_item::recipe_registry;
 
 pub struct Registry;
 
@@ -36,7 +38,10 @@ pub struct RegistriesPlugin;
 
 impl Plugin for RegistriesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockRegistry>().init_resource::<ItemRegistry>().init_resource::<CommandRegistry>();
+        app.init_resource::<BlockRegistry>()
+            .init_resource::<ItemRegistry>()
+            .init_resource::<RecipeRegistry>()
+            .init_resource::<CommandRegistry>();
     }
 }
 

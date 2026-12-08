@@ -137,6 +137,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             show_tags: flag("showtags").unwrap_or(defaults.rules.show_tags),
             do_weather_cycle: flag("doweathercycle").unwrap_or(defaults.rules.do_weather_cycle),
             natural_regeneration: flag("naturalregeneration").unwrap_or(defaults.rules.natural_regeneration),
+            recipes_unlock: flag("recipesunlock").unwrap_or(defaults.rules.recipes_unlock),
         },
         time_sync_pending: false,
         weather: Weather::from_saved(
@@ -197,6 +198,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("showtags".into(), flag(state.rules.show_tags));
     tag.insert("doweathercycle".into(), flag(state.rules.do_weather_cycle));
     tag.insert("naturalregeneration".into(), flag(state.rules.natural_regeneration));
+    tag.insert("recipesunlock".into(), flag(state.rules.recipes_unlock));
     tag.insert("rainLevel".into(), nbtx::Value::Float(state.weather.rain_level));
     tag.insert("rainTime".into(), nbtx::Value::Int(state.weather.rain_time));
     tag.insert("lightningLevel".into(), nbtx::Value::Float(state.weather.lightning_level));

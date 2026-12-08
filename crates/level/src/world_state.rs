@@ -65,6 +65,7 @@ pub struct GameRules {
     pub show_tags: bool,
     pub do_weather_cycle: bool,
     pub natural_regeneration: bool,
+    pub recipes_unlock: bool,
 }
 
 impl Default for GameRules {
@@ -79,11 +80,12 @@ impl Default for GameRules {
             show_tags: true,
             do_weather_cycle: true,
             natural_regeneration: true,
+            recipes_unlock: true,
         }
     }
 }
 
-pub const RULE_NAMES: [&str; 10] = [
+pub const RULE_NAMES: [&str; 11] = [
     "dodaylightcycle",
     "randomtickspeed",
     "keepinventory",
@@ -94,6 +96,7 @@ pub const RULE_NAMES: [&str; 10] = [
     "showtags",
     "doweathercycle",
     "naturalregeneration",
+    "recipesunlock",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,6 +279,7 @@ impl WorldState {
             "showtags" => RuleValue::Bool(self.rules.show_tags),
             "doweathercycle" => RuleValue::Bool(self.rules.do_weather_cycle),
             "naturalregeneration" => RuleValue::Bool(self.rules.natural_regeneration),
+            "recipesunlock" => RuleValue::Bool(self.rules.recipes_unlock),
             _ => return None,
         })
     }
@@ -296,6 +300,7 @@ impl WorldState {
             "showtags" => self.rules.show_tags = parse_bool(raw)?,
             "doweathercycle" => self.rules.do_weather_cycle = parse_bool(raw)?,
             "naturalregeneration" => self.rules.natural_regeneration = parse_bool(raw)?,
+            "recipesunlock" => self.rules.recipes_unlock = parse_bool(raw)?,
             _ => return Err(RuleError::Unknown),
         }
         self.rule(name).ok_or(RuleError::Unknown)
@@ -476,6 +481,14 @@ mod tests {
         assert!(state.rules.keep_inventory && !state.rules.pvp);
         assert_eq!(state.rules.random_tick_speed, 12);
         assert_eq!(state.rule("randomtickspeed"), Some(RuleValue::Int(12)));
+    }
+
+    #[test]
+    fn recipes_unlock_is_on_by_default_and_can_be_switched() {
+        let mut state = WorldState::default();
+        assert_eq!(state.rule("recipesunlock"), Some(RuleValue::Bool(true)));
+        assert_eq!(state.set_rule("recipesunlock", "false"), Ok(RuleValue::Bool(false)));
+        assert!(!state.rules.recipes_unlock);
     }
 
     #[test]

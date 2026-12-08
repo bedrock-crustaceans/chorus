@@ -11,6 +11,7 @@ use crate::player::chunk_view::ChunkView;
 use crate::protocol::version::CANONICAL_PALETTE_VERSION;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageWriter};
@@ -325,6 +326,7 @@ pub struct LeavingBlockEntities<'w> {
     store: Option<Res<'w, ActiveBlockEntities>>,
     blocks: Option<Res<'w, BlockRegistry>>,
     items: Option<Res<'w, ItemRegistry>>,
+    recipes: Option<Res<'w, RecipeRegistry>>,
 }
 
 pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, block_entities: LeavingBlockEntities, mut state: Local<UnloadState>) {
@@ -381,10 +383,11 @@ pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>,
             store: Some(store),
             blocks: Some(blocks),
             items: Some(items),
+            recipes: Some(recipes),
         } = &block_entities
         {
             let candidates = &tracked.candidates;
-            persist_leaving(store, &mut level, blocks, items, id, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
+            persist_leaving(store, &mut level, blocks, items, recipes, id, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
         }
         let Some(dimension) = level.dimension_mut(id) else {
             tracked.regions = regions;

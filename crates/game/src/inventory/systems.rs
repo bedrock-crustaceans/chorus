@@ -18,6 +18,7 @@ use crate::player::health::Dead;
 use crate::player::interaction::InteractionRules;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::ActiveBlockEntities;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Has, Mut, Query, Res, ResMut, SystemSet};
@@ -47,6 +48,7 @@ pub struct InventoryRequestParams<'w, 's> {
     requests: MessageReader<'w, 's, InventoryRequested>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
+    recipes: Res<'w, RecipeRegistry>,
     level: Res<'w, Level>,
     block_entities: ResMut<'w, ActiveBlockEntities>,
     windows: Res<'w, WindowBehaviors>,
@@ -61,6 +63,7 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
         mut requests,
         blocks,
         items,
+        recipes,
         level,
         mut block_entities,
         windows,
@@ -92,6 +95,7 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
                         scratch,
                         experience,
                         &items,
+                        &recipes,
                         &windows,
                         &mut block_entities,
                         0,
@@ -112,6 +116,7 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
                     scratch,
                     experience,
                     &items,
+                    &recipes,
                     &windows,
                     &mut block_entities,
                     *request_id,
@@ -197,6 +202,7 @@ fn apply_stack(
     mut scratch: Option<Mut<WindowScratch>>,
     mut experience: Option<Mut<Experience>>,
     items: &ItemRegistry,
+    recipes: &RecipeRegistry,
     windows: &WindowBehaviors,
     block_entities: &mut ActiveBlockEntities,
     request_id: i32,
@@ -204,7 +210,7 @@ fn apply_stack(
     messages: &mut MessageWriter<InventoryActivity>,
 ) -> InventoryOutcome {
     let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
-    let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, slot, stack));
+    let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, recipes, slot, stack));
     let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
     let rules = RequestRules {
         creative: gamemode == Gamemode::Creative,
@@ -267,7 +273,7 @@ fn apply_stack(
     {
         let experience = match (&window.source, &before) {
             (WindowSource::Block(key), Some(before)) => taken_from(before, &edited, &applied.touched)
-                .filter_map(|(slot, taken)| Some(block_entities.state_of_mut(key)?.experience_on_take(items, slot, &taken)))
+                .filter_map(|(slot, taken)| Some(block_entities.state_of_mut(key)?.experience_on_take(recipes, slot, &taken)))
                 .sum(),
             _ => 0,
         };
@@ -340,6 +346,7 @@ mod tests {
     fn world_with_player() -> (World, Entity) {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(RecipeRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(Level::in_memory("inventory_requests", 0));
         world.init_resource::<ActiveBlockEntities>();

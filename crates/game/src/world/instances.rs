@@ -10,9 +10,10 @@ use crate::level::storage::{LevelStorage, StorageResult};
 use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::save::SaveHold;
-use crate::world::dimensions::RegisteredDimension;
 use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
+use crate::world::dimensions::RegisteredDimension;
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
@@ -139,6 +140,7 @@ pub struct Worlds<'w, 's> {
     instances: ResMut<'w, WorldInstances>,
     block_entities: Option<ResMut<'w, ActiveBlockEntities>>,
     items: Option<Res<'w, ItemRegistry>>,
+    recipes: Option<Res<'w, RecipeRegistry>>,
     hold: Option<ResMut<'w, SaveHold>>,
     occupants: Query<'w, 's, (Entity, &'static DimensionId, Has<Player>)>,
     commands: Commands<'w, 's>,
@@ -155,8 +157,9 @@ impl Worlds<'_, '_> {
         self.instances.next += 1;
         self.instances.live.push(id);
         let dimension = match builder.registered.first() {
-            Some(first) => Dimension::with_definition(builder.dimension_type, first.definition(), builder.generator)
-                .with_network_ids(builder.registered.iter().map(|registered| registered.network_id())),
+            Some(first) => {
+                Dimension::with_definition(builder.dimension_type, first.definition(), builder.generator).with_network_ids(builder.registered.iter().map(|registered| registered.network_id()))
+            }
             None => Dimension::new(builder.dimension_type, builder.generator),
         };
         let dimension = self.level.insert_world_in(id, dimension, storage);
@@ -197,10 +200,10 @@ impl Worlds<'_, '_> {
             }
         }
         if let Some(block_entities) = self.block_entities.as_deref_mut() {
-            if let Some(items) = self.items.as_deref()
+            if let (Some(items), Some(recipes)) = (self.items.as_deref(), self.recipes.as_deref())
                 && self.level.dimension(id).is_some_and(|dimension| dimension.is_persistent())
             {
-                persist_leaving(block_entities, &mut self.level, &self.blocks, items, id, |_, _| true);
+                persist_leaving(block_entities, &mut self.level, &self.blocks, items, recipes, id, |_, _| true);
             }
             block_entities.remove_dimension(id);
         }

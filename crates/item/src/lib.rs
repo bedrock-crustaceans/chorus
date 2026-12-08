@@ -6,6 +6,7 @@ pub mod item_entity;
 pub mod item_registry;
 pub mod item_stack;
 pub mod recipe;
+pub mod recipe_registry;
 pub mod smelting;
 pub mod stack_size;
 

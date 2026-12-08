@@ -19,6 +19,7 @@ use crate::player::persistence::{restore_slots, stored_slots};
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
+use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks, Players};
 use crate::server::ServerState;
 use crate::world::bed::direction_from_yaw;
@@ -383,7 +384,7 @@ impl WindowBehavior for ChestWindow {
         matches!(container, ContainerEnumName::LevelEntityContainer).then_some(slot)
     }
 
-    fn accepts(&self, _items: &ItemRegistry, _slot: usize, _stack: &ItemStack) -> bool {
+    fn accepts(&self, _items: &ItemRegistry, _recipes: &RecipeRegistry, _slot: usize, _stack: &ItemStack) -> bool {
         true
     }
 
@@ -433,8 +434,8 @@ impl WindowBehavior for TypedWindow {
         ChestWindow.slot_of(container, slot)
     }
 
-    fn accepts(&self, items: &ItemRegistry, slot: usize, stack: &ItemStack) -> bool {
-        ChestWindow.accepts(items, slot, stack)
+    fn accepts(&self, items: &ItemRegistry, recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool {
+        ChestWindow.accepts(items, recipes, slot, stack)
     }
 
     fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
@@ -561,6 +562,7 @@ pub fn pair_placed_containers(
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
+    recipes: Res<RecipeRegistry>,
     mut store: ResMut<ActiveBlockEntities>,
     mut changed: MessageWriter<BlockEntityChanged>,
 ) {
@@ -578,7 +580,7 @@ pub fn pair_placed_containers(
         };
         let neighbour_key = BlockEntityKey::new(dimension, neighbour);
         if let Some(neighbour_block) = level.get_block(dimension, neighbour.into(), 0)
-            && let Some(nbt) = store.take_as_nbt(&level, &blocks, &items, neighbour_key, neighbour_block)
+            && let Some(nbt) = store.take_as_nbt(&level, &blocks, &items, &recipes, neighbour_key, neighbour_block)
         {
             level.set_block_entity(dimension, neighbour.into(), nbt);
         }
@@ -894,12 +896,14 @@ mod tests {
     #[test]
     fn each_half_of_a_pair_owns_its_own_slots() {
         let (items, blocks) = registries();
+        let recipes = RecipeRegistry::vanilla(&items);
         let level = paired_level(&blocks);
         let chest = level.get_block(DimensionId(0), LEAD.into(), 0).unwrap();
         let size_at = |position: IVec3| {
             let ctx = BlockEntityContext {
                 blocks: &blocks,
                 items: &items,
+                recipes: &recipes,
                 level: &level,
                 dimension: DimensionId(0),
                 position,
@@ -966,6 +970,7 @@ mod tests {
     #[test]
     fn loot_table_and_seed_survive_a_chest_state_round_trip() {
         let (items, blocks) = registries();
+        let recipes = RecipeRegistry::vanilla(&items);
         let mut level = crate::block_edit::tests::flat_level(&blocks);
         let chest = blocks.get_block_id("minecraft:chest").unwrap();
         let position = IVec3::new(4, 10, 4);
@@ -980,6 +985,7 @@ mod tests {
         let ctx = BlockEntityContext {
             blocks: &blocks,
             items: &items,
+            recipes: &recipes,
             level: &level,
             dimension: DimensionId(0),
             position,
@@ -999,12 +1005,14 @@ mod tests {
     #[test]
     fn the_paired_window_joins_and_splits_the_two_halves() {
         let (items, blocks) = registries();
+        let recipes = RecipeRegistry::vanilla(&items);
         let level = paired_level(&blocks);
         let mut behaviors = BlockEntityBehaviors::default();
         behaviors.register("Chest", Arc::new(ChestBehavior));
         let env = crate::world::block_entity::BlockEntityEnv {
             blocks: &blocks,
             items: &items,
+            recipes: &recipes,
             level: &level,
             behaviors: &behaviors,
         };
