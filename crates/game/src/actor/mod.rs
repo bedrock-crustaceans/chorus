@@ -114,7 +114,6 @@ impl Plugin for ActorPlugin {
             .add_systems(Actors, (hostile::resolve_mob_attacks, spawning::burn_in_daylight).in_set(DamageStage::Request))
             .add_systems(Actors, player::sync_using_item.in_set(ActorStage::Sync).before(SyncSystems))
             .add_systems(Actors, viewers::despawn_actors.in_set(ActorStage::Remove))
-            .add_systems(Finish, crate::player::persistence::save_quitting_players.in_set(FinishStage::Cleanup))
             .add_systems(Finish, crate::player::experience::sync::sync_experience.in_set(FinishStage::Send));
         app.route_packet::<ActorEventPacket<BedrockProtocol>>()
             .route_packet::<AnimatePacket<BedrockProtocol>>()

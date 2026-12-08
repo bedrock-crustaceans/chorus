@@ -19,9 +19,15 @@ use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use bevy_app::App;
+use crate::level::world_state::WorldState;
+use crate::network::handler::setup::on_enter_setup;
+use crate::network::session::state::{SessionState, SessionStateChanged};
+use crate::save::LevelSaving;
+use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
+use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Add, Commands, Component, Entity, Has, On, Query, Res, Resource, World};
+use bevy_ecs::prelude::{Add, Commands, Component, EntityRef, Has, On, Query, Res, Resource};
+use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::EntityCommands;
 
 use facet::Facet;
@@ -30,7 +36,7 @@ use tracing::{error, warn};
 
 struct PersistentComponent {
     key: &'static str,
-    save: fn(&World, Entity) -> Option<nbtx::Value>,
+    save: fn(EntityRef) -> Option<nbtx::Value>,
     load: fn(&mut EntityCommands, nbtx::Value),
 }
 
@@ -38,16 +44,16 @@ struct PersistentComponent {
 pub struct PersistentComponents(Vec<PersistentComponent>);
 
 impl PersistentComponents {
-    fn save(&self, world: &World, entity: Entity) -> nbtx::Compound {
+    fn save(&self, entity: EntityRef) -> nbtx::Compound {
         self.0
             .iter()
-            .filter_map(|component| (component.save)(world, entity).map(|value| (component.key.into(), value)))
+            .filter_map(|component| (component.save)(entity).map(|value| (component.key.into(), value)))
             .collect()
     }
 }
 
-fn save_component<C: Component + for<'f> Facet<'f>>(world: &World, entity: Entity) -> Option<nbtx::Value> {
-    let component = world.get::<C>(entity)?;
+fn save_component<C: Component + for<'f> Facet<'f>>(entity: EntityRef) -> Option<nbtx::Value> {
+    let component = entity.get::<C>()?;
     nbtx::to_value(component).inspect_err(|err| error!("failed to save {}: {err}", std::any::type_name::<C>())).ok()
 }
 
@@ -91,6 +97,7 @@ impl AppPersistenceExt for App {
 #[derive(Component, Default)]
 pub struct JoinData(pub Option<PlayerData>);
 
+#[derive(Component)]
 pub struct JoinState {
     pub position: Vec3,
     pub rotation: Vec2,
@@ -117,7 +124,7 @@ impl JoinState {
         level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5)
     }
 
-    fn fresh(level: &Level, default_gamemode: Gamemode) -> Self {
+    pub fn fresh(level: &Level, default_gamemode: Gamemode) -> Self {
         Self {
             position: Self::world_spawn(level),
             rotation: Vec2::ZERO,
@@ -249,7 +256,7 @@ type Snapshotted<'a> = (
 );
 
 type Persisted = (
-    Entity,
+    EntityRef<'static>,
     &'static PlayerIdentity,
     Has<Dead>,
     &'static Transform,
@@ -310,11 +317,11 @@ struct Context<'a> {
     items: &'a ItemRegistry,
     blocks: &'a BlockRegistry,
     level: &'a Level,
-    world: &'a World,
+    components: Option<&'a PersistentComponents>,
 }
 
-fn snapshot(entity: Entity, dead: bool, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, context: &Context) -> PlayerData {
-    let Context { items, blocks, level, world } = *context;
+fn snapshot(entity: EntityRef, dead: bool, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, context: &Context) -> PlayerData {
+    let Context { items, blocks, level, components } = *context;
     let respawned = Hunger::default();
     let hunger = if dead { Some(&respawned) } else { hunger };
     let (position, dimension) = if dead {
@@ -342,7 +349,7 @@ fn snapshot(entity: Entity, dead: bool, (transform, dimension, gamemode, invento
         spawn: spawn.copied().map(StoredSpawn::from),
         effects: effects.to_stored(),
         experience: experience.to_stored(),
-        components: world.get_resource::<PersistentComponents>().map(|registered| registered.save(world, entity)).unwrap_or_default(),
+        components: components.map(|registered| registered.save(entity)).unwrap_or_default(),
     }
 }
 
@@ -352,20 +359,17 @@ fn store(storage: &LevelStorage, identity: &PlayerIdentity, data: &PlayerData) {
     }
 }
 
-pub fn save_players(world: &mut World) {
-    let Some(storage) = world.get_resource::<Level>().and_then(|level| level.storage().cloned()) else {
-        return;
+pub fn save_players(_: On<LevelSaving>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>, components: Option<Res<PersistentComponents>>) {
+    let Some(storage) = level.storage() else { return };
+    let context = Context {
+        items: &items,
+        blocks: &blocks,
+        level: &level,
+        components: components.as_deref(),
     };
-    let mut players = world.query::<Persisted>();
-    let world: &World = world;
-    let (Some(items), Some(blocks)) = (world.get_resource::<ItemRegistry>(), world.get_resource::<BlockRegistry>()) else {
-        return;
-    };
-    let Some(level) = world.get_resource::<Level>() else { return };
-    let context = Context { items, blocks, level, world };
-    for (entity, identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in players.iter(world) {
+    for (entity, identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in &players {
         store(
-            &storage,
+            storage,
             identity,
             &snapshot(
                 entity,
@@ -378,12 +382,45 @@ pub fn save_players(world: &mut World) {
     storage.schedule_flush();
 }
 
-pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionChanged>, players: Query<Persisted>, world: &World) {
-    let (Some(level), Some(items), Some(blocks)) = (world.get_resource::<Level>(), world.get_resource::<ItemRegistry>(), world.get_resource::<BlockRegistry>()) else {
-        return;
-    };
+pub struct PlayerPersistencePlugin;
+
+impl Plugin for PlayerPersistencePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(save_players).add_systems(
+            Receive,
+            restore_joining_players.in_set(ReceiveStage::Connect).before(on_enter_setup),
+        );
+        app.add_systems(Finish, save_quitting_players.in_set(FinishStage::Cleanup));
+    }
+}
+
+fn restore_joining_players(
+    mut changes: MessageReader<SessionStateChanged>,
+    identities: Query<&PlayerIdentity>,
+    level: Res<Level>,
+    items: Res<ItemRegistry>,
+    world_state: Res<WorldState>,
+    mut commands: Commands,
+) {
+    let default_gamemode = Gamemode::from_id(world_state.default_gamemode).unwrap_or_default();
+    for change in changes.read() {
+        if change.to != SessionState::Setup {
+            continue;
+        }
+        if let Ok(identity) = identities.get(change.entity) {
+            commands.entity(change.entity).insert(JoinState::for_player(identity, &level, &items, default_gamemode));
+        }
+    }
+}
+
+pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionChanged>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>, components: Option<Res<PersistentComponents>>) {
     let Some(storage) = level.storage() else { return };
-    let context = Context { items, blocks, level, world };
+    let context = Context {
+        items: &items,
+        blocks: &blocks,
+        level: &level,
+        components: components.as_deref(),
+    };
     let mut saved = false;
     for message in quits.read() {
         let PlayerConnectionChanged::Quit { entity, .. } = message else { continue };
@@ -414,6 +451,7 @@ mod tests {
     use crate::player::Player;
     use crate::worldgen::void::VoidGenerator;
     use bevy_ecs::system::RunSystemOnce;
+    use bevy_ecs::world::World;
     use chorus_vanilla_data::VanillaBlocks;
 
     #[derive(Component, Facet, Debug, PartialEq)]
@@ -425,7 +463,7 @@ mod tests {
         app.register_persistent::<Coins>("game:coins");
         let world = app.world_mut();
         let player = world.spawn(Coins(40)).id();
-        let saved = world.resource::<PersistentComponents>().save(world, player);
+        let saved = world.resource::<PersistentComponents>().save(world.entity(player));
         assert_eq!(saved.len(), 1);
         let mut data = PlayerData::from_nbt(&nbtx::Value::Compound(nbtx::Compound::new())).unwrap();
         data.components = saved;
@@ -488,6 +526,7 @@ mod tests {
         );
         let storage = level.storage().cloned().expect("storage opens");
         world.insert_resource(level);
+        world.add_observer(save_players);
 
         let identity = PlayerIdentity::new("Steve".into(), String::new(), None);
         let stone = world.resource::<BlockRegistry>().get_block_id("minecraft:stone").unwrap();
@@ -556,7 +595,7 @@ mod tests {
         ));
 
         assert!(storage.load_player(&identity.uuid().to_string()).unwrap().is_none());
-        save_players(&mut world);
+        world.trigger(LevelSaving);
         storage.flush_blocking().unwrap();
 
         let level = world.resource::<Level>();
@@ -604,7 +643,7 @@ mod tests {
 
         let player = world.query_filtered::<bevy_ecs::entity::Entity, bevy_ecs::query::With<Player>>().single(&world).unwrap();
         world.entity_mut(player).insert(crate::player::health::Dead);
-        save_players(&mut world);
+        world.trigger(LevelSaving);
         storage.flush_blocking().unwrap();
         let level = world.resource::<Level>();
         let respawning = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
@@ -625,6 +664,44 @@ mod tests {
         drop(world);
         drop(storage);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    fn saved_after_a_level_save(plugin: bool) -> bool {
+        let directory = std::env::temp_dir().join(format!("chorus_player_plugin_{plugin}_{}", std::process::id()));
+        let mut app = App::new();
+        app.world_mut().run_system_once(ItemRegistry::init).unwrap();
+        app.world_mut().run_system_once(BlockRegistry::init).unwrap();
+        let level = Level::open(&directory, "test", 0, app.world().resource::<BlockRegistry>(), 1);
+        let storage = level.storage().cloned().expect("storage opens");
+        app.insert_resource(level);
+        if plugin {
+            app.add_plugins(PlayerPersistencePlugin);
+        }
+        let identity = PlayerIdentity::new("Steve".into(), String::new(), None);
+        app.world_mut().spawn((
+            Player,
+            identity.clone(),
+            Transform::at(Vec3::ZERO),
+            DimensionId(0),
+            Gamemode::Survival,
+            PlayerInventory::new(),
+            Health::default(),
+            Effects::default(),
+            Experience::default(),
+        ));
+        app.world_mut().trigger(LevelSaving);
+        storage.flush_blocking().unwrap();
+        let saved = storage.load_player(&identity.uuid().to_string()).unwrap().is_some();
+        drop(app);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(directory);
+        saved
+    }
+
+    #[test]
+    fn players_are_saved_on_a_level_save_only_with_the_plugin() {
+        assert!(saved_after_a_level_save(true));
+        assert!(!saved_after_a_level_save(false));
     }
 
     #[test]
@@ -726,6 +803,8 @@ mod tests {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
+        let player = world.spawn_empty().id();
+        let player = world.entity(player);
         let items = world.resource::<ItemRegistry>();
         let blocks = world.resource::<BlockRegistry>();
         let level = Level::in_memory("dead_snapshot_test", 0);
@@ -733,7 +812,7 @@ mod tests {
             items,
             blocks,
             level: &level,
-            world: &world,
+            components: None,
         };
         let transform = Transform {
             position: Vec3::new(5.0, -200.0, 5.0),
@@ -752,8 +831,8 @@ mod tests {
             None,
         );
 
-        let alive = snapshot(Entity::PLACEHOLDER, false, components, &context);
-        let dead = snapshot(Entity::PLACEHOLDER, true, components, &context);
+        let alive = snapshot(player, false, components, &context);
+        let dead = snapshot(player, true, components, &context);
 
         assert_eq!(alive.position, Some(transform.position));
         assert!(dead.position.is_some_and(|position| position.y > 0.0));

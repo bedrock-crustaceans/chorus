@@ -25,7 +25,7 @@ pub static SAVE_COMMAND: CommandDefinition = CommandDefinition::new("save", "Sav
 
 fn save(context: &mut CommandContext) -> Result<(), String> {
     crate::actor::storage::save_all_actors(context.world_mut());
-    crate::player::persistence::save_players(context.world_mut());
+    context.world_mut().trigger(crate::save::LevelSaving);
     let mut level = context.world_mut().get_resource_mut::<Level>().ok_or("the level is not loaded yet")?;
     if level.storage().is_none() {
         return Err("this level is not saved to disk".to_owned());

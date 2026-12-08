@@ -11,7 +11,6 @@ use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
-use crate::player::identity::PlayerIdentity;
 use crate::player::persistence::JoinState;
 use crate::player::server_auth::ServerAuthConfig;
 use crate::protocol::ProtoVersion;
@@ -57,7 +56,7 @@ use tracing::debug;
 
 #[derive(SystemParam)]
 pub struct SetupParams<'w, 's> {
-    sessions: Query<'w, 's, (&'static mut Session, &'static PlayerIdentity)>,
+    sessions: Query<'w, 's, (&'static mut Session, Option<&'static mut JoinState>)>,
     server_state: ResMut<'w, ServerState>,
     items: Res<'w, ItemRegistry>,
     blocks: Res<'w, BlockRegistry>,
@@ -90,7 +89,7 @@ pub fn on_enter_setup(params: SetupParams) {
             continue;
         }
 
-        let Ok((mut session, identity)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, stored)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -135,7 +134,14 @@ pub fn on_enter_setup(params: SetupParams) {
             effects,
             experience,
             data,
-        } = JoinState::for_player(identity, &level, &items, Gamemode::from_id(world_state.default_gamemode).unwrap_or_default());
+        } = {
+            let default_gamemode = Gamemode::from_id(world_state.default_gamemode).unwrap_or_default();
+            let fresh = JoinState::fresh(&level, default_gamemode);
+            match stored {
+                Some(mut stored) => std::mem::replace(&mut *stored, fresh),
+                None => fresh,
+            }
+        };
         send_start_game(
             &actor,
             gamemode,
@@ -160,7 +166,7 @@ pub fn on_enter_setup(params: SetupParams) {
 
         session.send_immediate(BedrockProtocol::ItemComponentPacket(items.to_packet().into()));
 
-        commands.entity(ev.entity).insert((
+        commands.entity(ev.entity).remove::<JoinState>().insert((
             Player,
             actor,
             Transform { rotation, ..Transform::at(position) },

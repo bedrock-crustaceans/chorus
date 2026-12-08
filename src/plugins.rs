@@ -34,6 +34,7 @@ use crate::player::hunger::HungerPlugin;
 use crate::player::interaction::InteractionPlugin;
 use crate::player::item_use::using::ItemUsePlugin;
 use crate::player::movement::MovementPlugin;
+use crate::player::persistence::PlayerPersistencePlugin;
 use crate::player::potion::PotionPlugin;
 use crate::player::server_auth::ServerAuthPlugin;
 use crate::player::shield::ShieldPlugin;
@@ -120,6 +121,7 @@ impl PluginGroup for ServerPlugins {
             .add(InteractionPlugin)
             .add(InventoryPlugin)
             .add(PlayerPlugin)
+            .add(PlayerPersistencePlugin)
             .add(ShutdownPlugin)
             .add(ConsolePlugin::default())
     }

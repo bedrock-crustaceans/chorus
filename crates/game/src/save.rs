@@ -12,7 +12,7 @@ pub enum SaveMode {
 
 pub fn save_world(world: &mut World, mode: SaveMode) -> Option<usize> {
     crate::actor::storage::save_all_actors(world);
-    crate::player::persistence::save_players(world);
+    world.trigger(LevelSaving);
     let mut level = world.get_resource_mut::<Level>()?;
     match mode {
         SaveMode::Background if level.unsaved_count() == 0 => None,
@@ -20,6 +20,9 @@ pub fn save_world(world: &mut World, mode: SaveMode) -> Option<usize> {
         SaveMode::Blocking => Some(level.save_blocking()),
     }
 }
+
+#[derive(Event, Clone, Copy, Debug)]
+pub struct LevelSaving;
 
 #[derive(Event, Clone, Copy, Debug)]
 pub struct SaveHeld;
@@ -131,7 +134,7 @@ pub fn hold_saves(world: &mut World) -> bool {
         return false;
     }
     crate::actor::storage::save_all_actors(world);
-    crate::player::persistence::save_players(world);
+    world.trigger(LevelSaving);
     let storages: Vec<Arc<LevelStorage>> = match world.get_resource_mut::<Level>() {
         Some(mut level) => {
             level.save();
