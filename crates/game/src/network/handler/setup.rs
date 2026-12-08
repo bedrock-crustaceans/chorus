@@ -41,12 +41,12 @@ use bedrock::protocol::v944::packets::VoxelShapesPacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2168::enums::EducationEditionOffer;
 use bedrock::protocol::v2168::packets::BlockProperty;
-use bedrock::protocol::v2168::packets::StartGamePacket;
 use bedrock::protocol::v2225::types::EditorLevelMigrationVersion;
 use bedrock::protocol::v2225::types::GameRuleLegacyChanged;
 use bedrock::protocol::v2225::types::GameRuleLegacyData;
 use bedrock::protocol::v2225::types::GameRuleLegacyType;
 use bedrock::protocol::v2225::types::LevelSettings;
+use bedrock::protocol::v2259::packets::StartGamePacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Query};
 use bevy_ecs::system::{Res, ResMut, SystemParam};
@@ -406,7 +406,7 @@ mod tests {
     #[test]
     fn data_driven_block_definitions_are_complete() {
         let properties = palette();
-        assert_eq!(properties.len(), 98);
+        assert_eq!(properties.len(), 125);
         let wool = properties.iter().find(|property| property.block_name == "minecraft:white_wool_stairs").expect("white wool stairs");
         assert!(wool.block_definition.contains_key("vanilla_block_data"));
         assert!(wool.block_definition.contains_key("components"));

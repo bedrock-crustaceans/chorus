@@ -90,6 +90,7 @@
     {"pack": "soulsand_valley", "id": 178},
     {"pack": "crimson_forest", "id": 179},
     {"pack": "warped_forest", "id": 180},
-    {"pack": "basalt_deltas", "id": 181}
+    {"pack": "basalt_deltas", "id": 181},
+    {"pack": "ice_caves", "id": 196}
   ]
 }

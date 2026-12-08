@@ -4,7 +4,7 @@ use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
 use crate::protocol::BedrockProtocol;
 use crate::protocol::ProtoVersionPackets;
-use bedrock::protocol::v924::enums::TextPacketType;
+use bedrock::protocol::v2259::enums::TextPacketType;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Entity, Query};
 
@@ -41,6 +41,7 @@ pub fn translated_text(key: &str, parameters: Vec<String>) -> BedrockProtocol {
             message_type: TextPacketType::Translate {
                 message: key.to_owned(),
                 parameter_list: parameters,
+                queue: false,
             },
             sender_xuid: String::new(),
             platform_id: String::new(),

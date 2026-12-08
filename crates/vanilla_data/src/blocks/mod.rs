@@ -138,6 +138,7 @@ pub mod brick_double_slab;
 pub mod brick_slab;
 pub mod brick_stairs;
 pub mod brick_wall;
+pub mod brittle_ice;
 pub mod brown_candle;
 pub mod brown_candle_cake;
 pub mod brown_carpet;
@@ -168,6 +169,11 @@ pub mod cactus;
 pub mod cactus_flower;
 pub mod cake;
 pub mod calcite;
+pub mod calcite_double_slab;
+pub mod calcite_pillar;
+pub mod calcite_slab;
+pub mod calcite_stairs;
+pub mod calcite_wall;
 pub mod calibrated_sculk_sensor;
 pub mod camera;
 pub mod campfire;
@@ -208,11 +214,13 @@ pub mod chiseled_cinnabar;
 pub mod chiseled_copper;
 pub mod chiseled_deepslate;
 pub mod chiseled_nether_bricks;
+pub mod chiseled_packed_ice;
 pub mod chiseled_polished_blackstone;
 pub mod chiseled_quartz_block;
 pub mod chiseled_red_sandstone;
 pub mod chiseled_resin_bricks;
 pub mod chiseled_sandstone;
+pub mod chiseled_soulshale;
 pub mod chiseled_stone_bricks;
 pub mod chiseled_sulfur;
 pub mod chiseled_tuff;
@@ -679,6 +687,8 @@ pub mod horn_coral_block;
 pub mod horn_coral_fan;
 pub mod horn_coral_wall_fan;
 pub mod ice;
+pub mod ice_crystal;
+pub mod icicle;
 pub mod infested_chiseled_stone_bricks;
 pub mod infested_cobblestone;
 pub mod infested_cracked_stone_bricks;
@@ -939,6 +949,11 @@ pub mod oxidized_cut_copper_stairs;
 pub mod oxidized_double_cut_copper_slab;
 pub mod oxidized_lightning_rod;
 pub mod packed_ice;
+pub mod packed_ice_brick_double_slab;
+pub mod packed_ice_brick_slab;
+pub mod packed_ice_brick_stairs;
+pub mod packed_ice_brick_wall;
+pub mod packed_ice_bricks;
 pub mod packed_mud;
 pub mod pale_hanging_moss;
 pub mod pale_moss_block;
@@ -1009,6 +1024,16 @@ pub mod polished_blackstone_pressure_plate;
 pub mod polished_blackstone_slab;
 pub mod polished_blackstone_stairs;
 pub mod polished_blackstone_wall;
+pub mod polished_calcite;
+pub mod polished_calcite_brick_double_slab;
+pub mod polished_calcite_brick_slab;
+pub mod polished_calcite_brick_stairs;
+pub mod polished_calcite_brick_wall;
+pub mod polished_calcite_bricks;
+pub mod polished_calcite_double_slab;
+pub mod polished_calcite_slab;
+pub mod polished_calcite_stairs;
+pub mod polished_calcite_wall;
 pub mod polished_cinnabar;
 pub mod polished_cinnabar_double_slab;
 pub mod polished_cinnabar_slab;
@@ -1200,6 +1225,11 @@ pub mod smooth_stone_double_slab;
 pub mod smooth_stone_slab;
 pub mod sniffer_egg;
 pub mod snow;
+pub mod snow_brick_double_slab;
+pub mod snow_brick_slab;
+pub mod snow_brick_stairs;
+pub mod snow_brick_wall;
+pub mod snow_bricks;
 pub mod snow_layer;
 pub mod soul_campfire;
 pub mod soul_fire;
@@ -1619,6 +1649,7 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &brick_slab::BRICK_SLAB,
     &brick_stairs::BRICK_STAIRS,
     &brick_wall::BRICK_WALL,
+    &brittle_ice::BRITTLE_ICE,
     &brown_candle::BROWN_CANDLE,
     &brown_candle_cake::BROWN_CANDLE_CAKE,
     &brown_carpet::BROWN_CARPET,
@@ -1649,6 +1680,11 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &cactus_flower::CACTUS_FLOWER,
     &cake::CAKE,
     &calcite::CALCITE,
+    &calcite_double_slab::CALCITE_DOUBLE_SLAB,
+    &calcite_pillar::CALCITE_PILLAR,
+    &calcite_slab::CALCITE_SLAB,
+    &calcite_stairs::CALCITE_STAIRS,
+    &calcite_wall::CALCITE_WALL,
     &calibrated_sculk_sensor::CALIBRATED_SCULK_SENSOR,
     &camera::CAMERA,
     &campfire::CAMPFIRE,
@@ -1689,11 +1725,13 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &chiseled_copper::CHISELED_COPPER,
     &chiseled_deepslate::CHISELED_DEEPSLATE,
     &chiseled_nether_bricks::CHISELED_NETHER_BRICKS,
+    &chiseled_packed_ice::CHISELED_PACKED_ICE,
     &chiseled_polished_blackstone::CHISELED_POLISHED_BLACKSTONE,
     &chiseled_quartz_block::CHISELED_QUARTZ_BLOCK,
     &chiseled_red_sandstone::CHISELED_RED_SANDSTONE,
     &chiseled_resin_bricks::CHISELED_RESIN_BRICKS,
     &chiseled_sandstone::CHISELED_SANDSTONE,
+    &chiseled_soulshale::CHISELED_SOULSHALE,
     &chiseled_stone_bricks::CHISELED_STONE_BRICKS,
     &chiseled_sulfur::CHISELED_SULFUR,
     &chiseled_tuff::CHISELED_TUFF,
@@ -2160,6 +2198,8 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &horn_coral_fan::HORN_CORAL_FAN,
     &horn_coral_wall_fan::HORN_CORAL_WALL_FAN,
     &ice::ICE,
+    &ice_crystal::ICE_CRYSTAL,
+    &icicle::ICICLE,
     &infested_chiseled_stone_bricks::INFESTED_CHISELED_STONE_BRICKS,
     &infested_cobblestone::INFESTED_COBBLESTONE,
     &infested_cracked_stone_bricks::INFESTED_CRACKED_STONE_BRICKS,
@@ -2420,6 +2460,11 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &oxidized_double_cut_copper_slab::OXIDIZED_DOUBLE_CUT_COPPER_SLAB,
     &oxidized_lightning_rod::OXIDIZED_LIGHTNING_ROD,
     &packed_ice::PACKED_ICE,
+    &packed_ice_brick_double_slab::PACKED_ICE_BRICK_DOUBLE_SLAB,
+    &packed_ice_brick_slab::PACKED_ICE_BRICK_SLAB,
+    &packed_ice_brick_stairs::PACKED_ICE_BRICK_STAIRS,
+    &packed_ice_brick_wall::PACKED_ICE_BRICK_WALL,
+    &packed_ice_bricks::PACKED_ICE_BRICKS,
     &packed_mud::PACKED_MUD,
     &pale_hanging_moss::PALE_HANGING_MOSS,
     &pale_moss_block::PALE_MOSS_BLOCK,
@@ -2490,6 +2535,16 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &polished_blackstone_slab::POLISHED_BLACKSTONE_SLAB,
     &polished_blackstone_stairs::POLISHED_BLACKSTONE_STAIRS,
     &polished_blackstone_wall::POLISHED_BLACKSTONE_WALL,
+    &polished_calcite::POLISHED_CALCITE,
+    &polished_calcite_brick_double_slab::POLISHED_CALCITE_BRICK_DOUBLE_SLAB,
+    &polished_calcite_brick_slab::POLISHED_CALCITE_BRICK_SLAB,
+    &polished_calcite_brick_stairs::POLISHED_CALCITE_BRICK_STAIRS,
+    &polished_calcite_brick_wall::POLISHED_CALCITE_BRICK_WALL,
+    &polished_calcite_bricks::POLISHED_CALCITE_BRICKS,
+    &polished_calcite_double_slab::POLISHED_CALCITE_DOUBLE_SLAB,
+    &polished_calcite_slab::POLISHED_CALCITE_SLAB,
+    &polished_calcite_stairs::POLISHED_CALCITE_STAIRS,
+    &polished_calcite_wall::POLISHED_CALCITE_WALL,
     &polished_cinnabar::POLISHED_CINNABAR,
     &polished_cinnabar_double_slab::POLISHED_CINNABAR_DOUBLE_SLAB,
     &polished_cinnabar_slab::POLISHED_CINNABAR_SLAB,
@@ -2681,6 +2736,11 @@ pub const DEFINITIONS: &[&BlockDefinition] = &[
     &smooth_stone_slab::SMOOTH_STONE_SLAB,
     &sniffer_egg::SNIFFER_EGG,
     &snow::SNOW,
+    &snow_brick_double_slab::SNOW_BRICK_DOUBLE_SLAB,
+    &snow_brick_slab::SNOW_BRICK_SLAB,
+    &snow_brick_stairs::SNOW_BRICK_STAIRS,
+    &snow_brick_wall::SNOW_BRICK_WALL,
+    &snow_bricks::SNOW_BRICKS,
     &snow_layer::SNOW_LAYER,
     &soul_campfire::SOUL_CAMPFIRE,
     &soul_fire::SOUL_FIRE,

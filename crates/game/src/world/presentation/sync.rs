@@ -41,6 +41,8 @@ pub fn send_sounds(mut reader: MessageReader<PlaySoundRequest>, mut listeners: Q
                     bypass_listener_range_check: false,
                     server_sound_handle: None,
                     playback_position_seconds: None,
+                    start_delay_seconds: None,
+                    attach_to_actor_runtime_id: None,
                 }
                 .into(),
             )

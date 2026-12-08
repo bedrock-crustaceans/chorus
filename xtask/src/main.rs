@@ -15,7 +15,7 @@ const SCHEMA_OUTPUT: &str = "crates/block/resources/block_upgrade_schemas.json";
 const SCHEMA_DIRECTORY: &str = "nbt_upgrade_schema/";
 
 const NUKKIT_REPOSITORY: &str = "PowerNukkitX/Gamedata";
-const NUKKIT_REFERENCE: &str = "r/26_u6";
+const NUKKIT_REFERENCE: &str = "r/26_u7";
 const NUKKIT_DIRECTORY: &str = "src/main/resources/gamedata/kaooot/";
 const ITEM_RESOURCES: &str = "crates/item/resources";
 const ITEM_FILES: [(&str, Format); 5] = [

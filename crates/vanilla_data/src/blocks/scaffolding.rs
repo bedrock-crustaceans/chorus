@@ -10,12 +10,12 @@ use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
-use chorus_block::state::common::{STABILITY, STABILITY_CHECK};
+use chorus_block::state::common::{BOTTOM, STABILITY, STABILITY_CHECK};
 use glam::Vec3;
 
 pub static SCAFFOLDING: BlockDefinition = const_block! {
     identifier: block_id::SCAFFOLDING,
-    states: [STABILITY, STABILITY_CHECK],
+    states: [BOTTOM, STABILITY, STABILITY_CHECK],
     components: [
         MovementComponent { ascendable: true, hoverable: true, ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },

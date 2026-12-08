@@ -10,7 +10,7 @@ use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::packets::PlayStatusPacket;
 use bedrock::protocol::v712::packets::DisconnectMessage;
 use bedrock::protocol::v712::packets::DisconnectPacket;
-use bedrock::protocol::v2225::enums::ConnectionFailReason;
+use bedrock::protocol::v2259::enums::ConnectionFailReason;
 use bevy_ecs::prelude::{Component, Entity, MessageWriter};
 use chorus_core::config::NetworkLimitsConfig;
 use std::collections::HashMap;

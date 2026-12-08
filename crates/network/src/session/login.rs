@@ -7,8 +7,8 @@ use bedrock::network::error::LoginError;
 use bedrock::network::login::{LoginOptions, NetworkSettings, begin_encryption};
 use bedrock::protocol::v662::enums::PacketCompressionAlgorithm;
 use bedrock::protocol::v662::enums::PlayStatus;
-use bedrock::protocol::v662::packets::NetworkSettingsPacket;
 use bedrock::protocol::v662::packets::ServerToClientHandshakePacket;
+use bedrock::protocol::v2259::packets::{NetworkSettingsPacket, SctpRecoveryProfile};
 use std::fmt::{Display, Formatter};
 use std::mem::replace;
 use tracing::warn;
@@ -128,6 +128,7 @@ impl Session {
                 client_throttle_enabled: false,
                 client_throttle_threshold: 0,
                 client_throttle_scalar: 0.0,
+                sctp_recovery_profile: SctpRecoveryProfile::Default,
             }
             .into(),
         ));

@@ -5,7 +5,7 @@ use bedrock::protocol::v800::packets::{BiomeDefinitionListPacket, BiomeEntry};
 use bedrock::protocol::v844::types::{BiomeDefinition, BiomeTagList};
 use serde::Deserialize;
 
-use bedrock::protocol::V2225 as BedrockProtocol;
+use bedrock::protocol::V2259 as BedrockProtocol;
 
 const BIOME_DEFINITIONS: &str = include_str!("../../resources/biome_definitions.json");
 
@@ -83,8 +83,8 @@ mod tests {
     fn bundled_definitions_cover_every_biome_id() {
         let packet = super::definition_list();
         let names: Vec<&str> = packet.biomes.iter().map(|biome| packet.strings[biome.name_index as usize].as_str()).collect();
-        assert_eq!(names.len(), 89);
-        for name in ["minecraft:jungle", "minecraft:dappled_forest", "minecraft:sulfur_caves", "minecraft:pale_garden"] {
+        assert_eq!(names.len(), 90);
+        for name in ["minecraft:jungle", "minecraft:dappled_forest", "minecraft:sulfur_caves", "minecraft:pale_garden", "minecraft:ice_caves"] {
             assert!(names.contains(&name), "{name} missing");
         }
     }

@@ -10,11 +10,11 @@ use bedrock::protocol::v662::packets::ResourcePackChunkRequestPacket;
 use bedrock::protocol::v662::packets::ResourcePackDataInfoPacket;
 use bedrock::protocol::v662::types::BaseGameVersion;
 use bedrock::protocol::v662::types::Experiments;
-use bedrock::protocol::v898::packets::PackEntry;
-use bedrock::protocol::v898::packets::ResourcePackStackPacket;
 use bedrock::protocol::v2168::packets::ResourcePackClientResponsePacket;
 use bedrock::protocol::v2168::packets::ResourcePackEntry;
 use bedrock::protocol::v2168::packets::ResourcePacksInfoPacket;
+use bedrock::protocol::v2259::packets::PackEntry;
+use bedrock::protocol::v2259::packets::ResourcePackStackPacket;
 use bevy_ecs::message::{Message, MessageReader};
 use bevy_ecs::prelude::{Entity, Local, MessageWriter, ParamSet, Query, Res};
 use std::collections::{HashMap, VecDeque};
@@ -276,7 +276,7 @@ fn handle_client_response(
                         experiments: vec![],
                         ever_toggled: false,
                     },
-                    include_editor_packs: false,
+                    editor_pack_types: 0,
                 }
                 .into(),
             ));

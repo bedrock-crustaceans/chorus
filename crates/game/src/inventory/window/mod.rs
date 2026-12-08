@@ -21,8 +21,8 @@ use crate::schedule::{BlockStage, Blocks, Finish, FinishStage, PlayerStage, Play
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityEnv, BlockEntityKey, BlockEntityState, BlockEntitySystems, BlockEntityUpdated, group_by_key};
 use crate::world::workbench::{OpenWorkbench, settle_grid};
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v2225::enums::ContainerEnumName;
-use bedrock::protocol::v2225::enums::ContainerType;
+use bedrock::protocol::v2259::enums::ContainerEnumName;
+use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoScheduleConfigs, Query, Res, ResMut, Resource, SystemSet};

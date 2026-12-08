@@ -10,9 +10,8 @@ use crate::player::chunk_view::ChunkView;
 use crate::protocol::{BedrockProtocol, PacketReceived, write_in_arrival_order};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::enums::ItemUseInventoryTransactionType;
-use bedrock::protocol::v662::enums::PlayerActionType;
+use bedrock::protocol::v662::enums::PlayerActionType as BlockActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
-use bedrock::protocol::v662::packets::PlayerActionPacket;
 use bedrock::protocol::v662::packets::UpdateBlockPacket;
 use bedrock::protocol::v662::types::InventoryTransactionData;
 use bedrock::protocol::v766::enums::LevelEvent;
@@ -20,22 +19,31 @@ use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v1001::packets::LevelSoundEventPacket;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
+use bedrock::protocol::v2259::enums::PlayerActionType;
+use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
 use glam::IVec3;
 use tracing::debug;
 
-fn map_action(action: &PlayerActionType) -> Option<BlockAction> {
-    match action {
-        PlayerActionType::CrackBlock => Some(BlockAction::Crack),
-        PlayerActionType::StartDestroyBlock => Some(BlockAction::StartBreak),
-        PlayerActionType::ContinueDestroyBlock => Some(BlockAction::ContinueBreak),
-        PlayerActionType::AbortDestroyBlock => Some(BlockAction::AbortBreak),
-        PlayerActionType::StopDestroyBlock => Some(BlockAction::StopBreak),
-        PlayerActionType::PredictDestroyBlock | PlayerActionType::CreativeDestroyBlock => Some(BlockAction::FinishBreak),
-        _ => None,
-    }
+macro_rules! action_mapper {
+    ($name:ident, $kind:ty) => {
+        fn $name(action: &$kind) -> Option<BlockAction> {
+            match action {
+                <$kind>::CrackBlock => Some(BlockAction::Crack),
+                <$kind>::StartDestroyBlock => Some(BlockAction::StartBreak),
+                <$kind>::ContinueDestroyBlock => Some(BlockAction::ContinueBreak),
+                <$kind>::AbortDestroyBlock => Some(BlockAction::AbortBreak),
+                <$kind>::StopDestroyBlock => Some(BlockAction::StopBreak),
+                <$kind>::PredictDestroyBlock | <$kind>::CreativeDestroyBlock => Some(BlockAction::FinishBreak),
+                _ => None,
+            }
+        }
+    };
 }
+
+action_mapper!(map_action, PlayerActionType);
+action_mapper!(map_block_action, BlockActionType);
 
 pub fn decode_block_actions(
     mut actions: MessageReader<PacketReceived<PlayerActionPacket<BedrockProtocol>>>,
@@ -96,7 +104,7 @@ pub fn decode_block_actions(
             .player_block_actions
             .iter()
             .flatten()
-            .filter_map(|action| map_action(&action.action_type).map(|kind| (action, kind)))
+            .filter_map(|action| map_block_action(&action.action_type).map(|kind| (action, kind)))
         {
             decoded.push((
                 ev.sequence,

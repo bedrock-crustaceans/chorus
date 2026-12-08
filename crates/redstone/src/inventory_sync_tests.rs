@@ -14,8 +14,8 @@ use bedrock::protocol::v729::types::FullContainerName;
 use bedrock::protocol::v975::packets::MobEquipmentPacket;
 use bedrock::protocol::v2168::enums::ItemStackNetResult;
 use bedrock::protocol::v2168::types::ItemStackRequestSlotInfo;
-use bedrock::protocol::v2225::enums::ContainerEnumName;
-use bedrock::protocol::v2225::enums::ItemStackRequestActionType;
+use bedrock::protocol::v2259::enums::ContainerEnumName;
+use bedrock::protocol::v2259::enums::ItemStackRequestActionType;
 use bevy_ecs::message::Messages;
 use bevy_ecs::system::RunSystemOnce;
 use chorus_game::inventory::net::{decode_inventory_requests, send_inventory_results};
@@ -303,8 +303,8 @@ fn a_rejected_request_resends_the_inventory_and_leaves_it_unchanged() {
 #[test]
 fn an_unconvertible_request_resends_the_inventory() {
     let mut harness = harness();
-    let out = harness.request(vec![Action::CraftReserved {
-        reserved_id: String::new(),
+    let out = harness.request(vec![Action::CraftLoom {
+        pattern_id: String::new(),
         number_of_requested_crafts: 1,
     }]);
 

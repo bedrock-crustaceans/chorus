@@ -271,10 +271,16 @@ impl BlockTool {
                 requirement: None,
             });
         }
-        if name == "snow" || name == "snow_layer" {
+        if name == "snow" || name == "snow_layer" || name.starts_with("snow_brick") {
             return Some(Self {
                 kind: ToolKind::Shovel,
                 requirement: Some(ToolTier::Wood),
+            });
+        }
+        if name == "chiseled_soulshale" {
+            return Some(Self {
+                kind: ToolKind::Pickaxe,
+                requirement: None,
             });
         }
         if name == "iron_door" || name == "iron_trapdoor" {

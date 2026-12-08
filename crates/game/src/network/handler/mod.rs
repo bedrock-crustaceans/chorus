@@ -8,7 +8,6 @@ use crate::player::movement::locomotion::stop_gliding_without_ability;
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{Receive, ReceiveStage};
 use bedrock::protocol::v662::packets::ModalFormResponsePacket;
-use bedrock::protocol::v662::packets::PlayerActionPacket;
 use bedrock::protocol::v662::packets::RequestChunkRadiusPacket;
 use bedrock::protocol::v662::packets::ResourcePackChunkRequestPacket;
 use bedrock::protocol::v662::packets::RespawnPacket;
@@ -17,6 +16,7 @@ use bedrock::protocol::v898::packets::TextPacket;
 use bedrock::protocol::v2168::packets::ResourcePackClientResponsePacket;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
+use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use bevy_app::{App, Plugin};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 

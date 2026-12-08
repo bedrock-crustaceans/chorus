@@ -12,6 +12,7 @@ pub static ATTACHED_BIT: BlockStateDefinition = const_bool!("attached_bit", fals
 pub static ATTACHMENT: BlockStateDefinition = const_enum!("attachment", ["hanging", "multiple", "side", "standing"]);
 pub static BAMBOO_LEAF_SIZE: BlockStateDefinition = const_enum!("bamboo_leaf_size", ["no_leaves", "small_leaves", "large_leaves"]);
 pub static BAMBOO_STALK_THICKNESS: BlockStateDefinition = const_enum!("bamboo_stalk_thickness", ["thick", "thin"]);
+pub static BOTTOM: BlockStateDefinition = const_bool!("bottom", false);
 pub static BIG_DRIPLEAF_HEAD: BlockStateDefinition = const_bool!("big_dripleaf_head", false);
 pub static BIG_DRIPLEAF_TILT: BlockStateDefinition = const_enum!("big_dripleaf_tilt", ["full_tilt", "none", "partial_tilt", "unstable"]);
 pub static BITE_COUNTER: BlockStateDefinition = const_int!("bite_counter", 0, 6);

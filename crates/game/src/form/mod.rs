@@ -1,8 +1,8 @@
 pub mod decode;
 pub mod sync;
 
-pub use bedrock::form::elems::button::{Button, ButtonImage};
-pub use bedrock::form::elems::{Element, dropdown::Dropdown, input::Input, label::Label, slider::Slider, step_slider::StepSlider, toggle::Toggle};
+pub use bedrock::form::elements::button::{Button, ButtonImage};
+pub use bedrock::form::elements::{Element, dropdown::Dropdown, input::Input, label::Label, slider::Slider, step_slider::StepSlider, toggle::Toggle};
 pub use bedrock::form::forms::{Form, custom::CustomForm, modal::ModalForm, simple::SimpleForm};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader};

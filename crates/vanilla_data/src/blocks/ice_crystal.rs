@@ -1,0 +1,44 @@
+use crate::block_id;
+use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::state::common::MINECRAFT_BLOCK_FACE;
+use chorus_block::{const_block, const_permutation};
+use glam::Vec3;
+
+pub static ICE_CRYSTAL: BlockDefinition = const_block! {
+    identifier: block_id::ICE_CRYSTAL,
+    states: [MINECRAFT_BLOCK_FACE],
+    components: [
+        TransparentComponent { transparent: true },
+        MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
+        LightDampeningComponent { dampening: 0 },
+        MineableComponent::hardness(1.5),
+        CollisionBoxComponent::new(Vec3::new(0.25, 0.8125, 0.25), Vec3::new(0.5, 0.1875, 0.5)),
+    ],
+    permutations: [
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "up",
+            components: [CollisionBoxComponent::new(Vec3::new(0.25, 0.0, 0.25), Vec3::new(0.5, 0.1875, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "north",
+            components: [CollisionBoxComponent::new(Vec3::new(0.25, 0.25, 0.8125), Vec3::new(0.5, 0.5, 0.1875))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "south",
+            components: [CollisionBoxComponent::new(Vec3::new(0.25, 0.25, 0.0), Vec3::new(0.5, 0.5, 0.1875))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "west",
+            components: [CollisionBoxComponent::new(Vec3::new(0.8125, 0.25, 0.25), Vec3::new(0.1875, 0.5, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "east",
+            components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.25, 0.25), Vec3::new(0.1875, 0.5, 0.5))]
+        },
+    ],
+};

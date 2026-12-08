@@ -4,7 +4,7 @@ use crate::network::session::Session;
 use crate::overloads;
 use crate::player::identity::PlayerIdentity;
 use crate::protocol::BedrockProtocol;
-use bedrock::protocol::v2168::packets::TransferPlayerPacket;
+use bedrock::protocol::v2259::packets::TransferPlayerPacket;
 use chorus_core::permission::PermissionLevel;
 
 pub static TRANSFER_COMMAND: CommandDefinition = CommandDefinition::new("transfer", "Transfers a player to another server", |context, args| {
@@ -24,6 +24,7 @@ pub static TRANSFER_COMMAND: CommandDefinition = CommandDefinition::new("transfe
             server_port: args.int("port").unwrap_or(19132) as u16,
             reload_world: false,
             gatherings_config: None,
+            ui_options: None,
         }
         .into(),
     );

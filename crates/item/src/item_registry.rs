@@ -7,7 +7,7 @@ use crate::smelting::SmeltingTable;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::protocol::ProtoVersionPackets;
-use bedrock::protocol::V2225 as BedrockProtocol;
+use bedrock::protocol::V2259 as BedrockProtocol;
 use bedrock::protocol::v776::enums::ItemVersion;
 use bedrock::protocol::v776::packets::{ItemComponentPacket, ItemsEntry};
 use bedrock::protocol::v2168::packets::{CreativeContentPacket, CreativeItemCategory, CreativeItemData, CreativeItemGroup};

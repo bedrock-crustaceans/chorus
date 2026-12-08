@@ -1,5 +1,5 @@
 use crate::item_stack::ItemStack;
-use bedrock::protocol::V2225 as BedrockProtocol;
+use bedrock::protocol::V2259 as BedrockProtocol;
 use bedrock::protocol::v2168::types::{CraftingItemDescriptor, CraftingRecipeIngredient, NetworkItemInstanceDescriptor, RecipeUnlockingRequirement, ShapedRecipe, ShapelessRecipe, UnlockingContext};
 use serde::Deserialize;
 use std::collections::HashMap;

@@ -26,8 +26,8 @@ use crate::world::block_entity::{
     Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntityOutcome, BlockEntityState, BlockEntitySystems,
 };
 use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v2225::enums::ContainerEnumName;
-use bedrock::protocol::v2225::enums::ContainerType;
+use bedrock::protocol::v2259::enums::ContainerEnumName;
+use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Query, Res, ResMut};

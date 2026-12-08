@@ -16,7 +16,7 @@ use bedrock::protocol::v662::packets::ContainerOpenPacket;
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
-use bedrock::protocol::v2225::enums::ContainerType;
+use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Query, Res};
 use glam::IVec3;

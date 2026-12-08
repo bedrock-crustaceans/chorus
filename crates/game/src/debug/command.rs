@@ -5,7 +5,7 @@ use crate::form::{FormResponded, OpenFormRequest};
 use crate::network::session::Session;
 use crate::player::gamemode::FlySpeed;
 use crate::values;
-use bedrock::form::elems::button::Button;
+use bedrock::form::elements::button::Button;
 use bedrock::form::forms::Form;
 use bedrock::form::forms::simple::SimpleForm;
 use bevy_ecs::message::MessageReader;
