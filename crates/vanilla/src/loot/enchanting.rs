@@ -67,6 +67,8 @@ pub struct Enchantment {
     #[serde(default)]
     pub secondary: u32,
     #[serde(default)]
+    pub activation: u8,
+    #[serde(default)]
     pub incompatible: Vec<u16>,
 }
 
@@ -221,6 +223,7 @@ mod tests {
             enabled: true,
             primary,
             secondary: 0,
+            activation: 0,
             incompatible: Vec::new(),
         }
     }

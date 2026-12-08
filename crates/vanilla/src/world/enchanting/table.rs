@@ -7,18 +7,19 @@ use crate::inventory::{CraftOffer, CraftOffers, InventoryActivity, OfferCost, Wi
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::loot::LootTables;
+use crate::loot::enchanting::Enchantments;
 use crate::network::session::Session;
 use crate::player::enchant_seed::EnchantSeed;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use bedrock::protocol::v662::enums::EnchantType;
+use bedrock::protocol::v898::enums::EnchantType;
 use bedrock::protocol::v662::packets::{OptionsEntry, PlayerEnchantOptionsPacket};
 use bedrock::protocol::v662::types::{ItemEnchant, ItemEnchants};
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Component, Query, Res};
 
-const WIRE_TYPES: [EnchantType; 38] = [
+const WIRE_TYPES: [EnchantType; 42] = [
     EnchantType::ArmorAll,
     EnchantType::ArmorFire,
     EnchantType::ArmorFall,
@@ -57,6 +58,10 @@ const WIRE_TYPES: [EnchantType; 38] = [
     EnchantType::CrossbowQuickCharge,
     EnchantType::SoulSpeed,
     EnchantType::SwiftSneak,
+    EnchantType::WindBurst,
+    EnchantType::Density,
+    EnchantType::Breach,
+    EnchantType::Lunge,
 ];
 
 #[derive(Component, Clone, Debug, Default, PartialEq)]
@@ -126,27 +131,33 @@ fn wire_type(id: u16) -> Option<EnchantType> {
     WIRE_TYPES.get(usize::from(id)).cloned()
 }
 
-pub fn options_packet(first_id: u32, slot: i32, options: &[EnchantOption]) -> BedrockProtocol {
+pub fn options_packet(first_id: u32, slot: i32, enchantments: &Enchantments, options: &[EnchantOption]) -> BedrockProtocol {
     let options = options
         .iter()
         .zip(first_id..)
-        .map(|(option, net_id)| OptionsEntry {
-            cost: option.cost.max(0) as u32,
-            enchants: ItemEnchants {
-                slot,
-                enchants_for_given_activation: option
-                    .enchants
-                    .iter()
-                    .filter_map(|&(id, level)| {
-                        Some(ItemEnchant {
-                            enchant_type: wire_type(id)?,
-                            enchant_level: level as i8,
-                        })
-                    })
-                    .collect(),
-            },
-            enchant_name: option.name.clone(),
-            enchant_net_id: net_id,
+        .map(|(option, net_id)| {
+            let mut lists: [Vec<ItemEnchant<BedrockProtocol>>; 3] = Default::default();
+            for &(id, level) in &option.enchants {
+                let activation = enchantments.get(id).map_or(0, |enchantment| usize::from(enchantment.activation));
+                if let (Some(enchant_type), Some(list)) = (wire_type(id), lists.get_mut(activation)) {
+                    list.push(ItemEnchant {
+                        enchant_type,
+                        enchant_level: level as i8,
+                    });
+                }
+            }
+            let [equip_enchantments, held_enchantments, self_enchantments] = lists;
+            OptionsEntry {
+                cost: option.cost.max(0) as u32,
+                enchants: ItemEnchants {
+                    slot,
+                    equip_enchantments,
+                    held_enchantments,
+                    self_enchantments,
+                },
+                enchant_name: option.name.clone(),
+                enchant_net_id: net_id,
+            }
         })
         .collect();
     BedrockProtocol::PlayerEnchantOptionsPacket(PlayerEnchantOptionsPacket { options }.into())
@@ -182,7 +193,7 @@ pub fn refresh_enchant_options(level: Res<Level>, blocks: Res<BlockRegistry>, it
             continue;
         }
         offers.replace(craft_offers(&tables, &items, &input, &options));
-        session.send(options_packet(offers.first_id(), enchant_slot(&tables, &items, &input), &options));
+        session.send(options_packet(offers.first_id(), enchant_slot(&tables, &items, &input), &tables.enchantments, &options));
         shown.0 = options;
     }
 }
@@ -298,11 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn the_packet_numbers_options_in_order_and_skips_enchantments_without_a_wire_type() {
+    fn the_packet_numbers_options_in_order_and_lists_enchantments_by_activation() {
         let options = vec![
             EnchantOption {
                 cost: 2,
-                enchants: vec![(9, 1), (39, 2)],
+                enchants: vec![(9, 1), (12, 2), (39, 2), (36, 1)],
                 name: "the elder ".into(),
             },
             EnchantOption {
@@ -311,12 +322,15 @@ mod tests {
                 name: "fire ".into(),
             },
         ];
-        let BedrockProtocol::PlayerEnchantOptionsPacket(packet) = options_packet(40, 16, &options) else {
+        let BedrockProtocol::PlayerEnchantOptionsPacket(packet) = options_packet(40, 16, &vanilla_loot_tables().enchantments, &options) else {
             panic!("expected the options packet");
         };
         assert_eq!(packet.options.iter().map(|entry| (entry.cost, entry.enchant_net_id)).collect::<Vec<_>>(), vec![(2, 40), (7, 41)]);
         assert_eq!(packet.options[0].enchants.slot, 16);
-        assert_eq!(packet.options[0].enchants.enchants_for_given_activation.len(), 1);
+        let first = &packet.options[0].enchants;
+        assert_eq!((first.equip_enchantments.len(), first.held_enchantments.len(), first.self_enchantments.len()), (1, 2, 1));
+        let second = &packet.options[1].enchants;
+        assert_eq!((second.equip_enchantments.len(), second.held_enchantments.len(), second.self_enchantments.len()), (0, 1, 0));
         assert_eq!(packet.options[0].enchant_name, "the elder ");
     }
 
