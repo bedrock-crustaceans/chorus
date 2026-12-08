@@ -36,22 +36,50 @@
       "inertia": 0.99,
       "liquid_inertia": 0.6,
       "stick_ticks": 1200,
+      "hit_sound": "bow.hit",
       "damage": {
         "per_speed": 2.0,
-        "ceil": true
+        "ceil": true,
+        "critical": {
+          "max": 10,
+          "min": 9
+        }
       }
     },
     "minecraft:snowball": {
       "gravity": 0.03,
       "inertia": 0.99,
-      "liquid_inertia": 0.6
+      "liquid_inertia": 0.6,
+      "damage": {
+        "base": 0.0
+      }
+    },
+    "minecraft:egg": {
+      "gravity": 0.03,
+      "inertia": 0.99,
+      "liquid_inertia": 0.6,
+      "damage": {
+        "base": 0.0
+      }
+    },
+    "minecraft:ice_ball": {
+      "gravity": 0.03,
+      "inertia": 0.99,
+      "liquid_inertia": 0.6,
+      "damage": {
+        "base": 0.0
+      },
+      "hit_sound": "land",
+      "hit_sound_from_projectile": true
     },
     "minecraft:ender_pearl": {
       "gravity": 0.03,
       "inertia": 0.99,
       "liquid_inertia": 0.6,
       "teleport": {
-        "owner_damage": 5.0
+        "owner_damage": 5.0,
+        "particle_event": 2013,
+        "sound_event": 1032
       }
     },
     "minecraft:wind_charge_projectile": {
@@ -115,6 +143,8 @@
       "inertia": 0.99,
       "liquid_inertia": 0.99,
       "stick_ticks": 1200,
+      "hit_sound": "item.trident.hit",
+      "hit_ground_sound": "item.trident.hit_ground",
       "damage": {
         "base": 8.0,
         "bonuses": [
@@ -257,6 +287,13 @@
         0.0
       ]
     },
+    "minecraft:ice_ball": {
+      "offset": [
+        0.0,
+        -0.1,
+        0.0
+      ]
+    },
     "minecraft:ender_pearl": {
       "offset": [
         0.0,
@@ -282,51 +319,65 @@
         "min_ticks": 3,
         "full_ticks": 20
       },
-      "ammunition": "minecraft:arrow"
+      "ammunition": "minecraft:arrow",
+      "enchantments": {
+        "power": 19,
+        "punch": 20,
+        "flame": 21
+      }
     },
     "minecraft:snowball": {
       "projectile": "minecraft:snowball",
       "release_sound": "throw",
-      "release_sound_from_actor": true,
+      "release_sound_from_projectile": true,
       "power": 1.5,
-      "spawn_offset": [
-        -0.1,
-        -0.1,
-        -0.1
-      ]
+      "uncertainty": 0.0
+    },
+    "minecraft:egg": {
+      "projectile": "minecraft:egg",
+      "release_sound": "throw",
+      "release_sound_from_projectile": true,
+      "power": 1.5,
+      "uncertainty": 0.0
+    },
+    "minecraft:ice_ball": {
+      "projectile": "minecraft:ice_ball",
+      "release_sound": "throw",
+      "release_sound_from_projectile": true,
+      "power": 1.5,
+      "uncertainty": 0.0
     },
     "minecraft:ender_pearl": {
       "projectile": "minecraft:ender_pearl",
       "release_sound": "throw",
-      "release_sound_from_actor": true,
+      "release_sound_from_projectile": true,
       "power": 1.5,
       "cooldown": 20,
-      "spawn_offset": [
-        -0.1,
-        -0.1,
-        -0.1
-      ]
+      "uncertainty": 0.0
     },
     "minecraft:splash_potion": {
       "projectile": "minecraft:splash_potion",
       "release_sound": "throw",
-      "release_sound_from_actor": true,
+      "release_sound_from_projectile": true,
       "power": 0.5,
-      "pitch_offset": -20.0
+      "pitch_offset": -20.0,
+      "uncertainty": 0.0
     },
     "minecraft:lingering_potion": {
       "projectile": "minecraft:lingering_potion",
       "release_sound": "throw",
-      "release_sound_from_actor": true,
+      "release_sound_from_projectile": true,
       "power": 0.5,
-      "pitch_offset": -20.0
+      "pitch_offset": -20.0,
+      "uncertainty": 0.0
     },
     "minecraft:experience_bottle": {
       "projectile": "minecraft:xp_bottle",
       "release_sound": "throw",
-      "release_sound_from_actor": true,
+      "release_sound_from_projectile": true,
       "power": 0.5,
-      "pitch_offset": -20.0
+      "pitch_offset": -20.0,
+      "uncertainty": 0.0
     },
     "minecraft:trident": {
       "projectile": "minecraft:thrown_trident",

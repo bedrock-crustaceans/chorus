@@ -1,9 +1,10 @@
 pub mod sync;
 
 use crate::actor::ai::AiRng;
-use crate::actor::orb::spawn_orbs;
+use crate::actor::fire::SetOnFireRequest;
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::BobberDefinition;
+use crate::actor::orb::spawn_orbs;
 use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
@@ -14,7 +15,6 @@ use crate::block::BlockId;
 use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::entity::entity_id::PLAYER;
 use crate::inventory::{InventoryChanged, PlayerInventory};
 use crate::item::durability::{Wear, wear};
 use crate::item::item_data::enchantment;
@@ -50,6 +50,10 @@ const TICKS_PER_SECOND: f32 = 20.0;
 const SPREAD_SCALE: f32 = 0.0075;
 const LEVEL_VERTICAL_SPEED: f32 = 0.05;
 const NO_SOUND_DATA: i32 = -1;
+const POWER_BASE_SCALE: f32 = 1.25;
+const POWER_SCALE_PER_LEVEL: f32 = 0.25;
+const PUNCH_FORCE_PER_LEVEL: f32 = 1.6;
+const FLAME_IGNITE_TICKS: u32 = 100;
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +68,28 @@ pub struct ProjectileDamage {
     pub bonuses: Vec<DamageBonus>,
     #[serde(default = "pushes")]
     pub knockback: bool,
+    #[serde(default)]
+    pub critical: Option<CriticalDamage>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct CriticalDamage {
+    pub max: f32,
+    pub min: f32,
+}
+
+impl CriticalDamage {
+    pub fn apply(&self, amount: f32, roll: f32) -> f32 {
+        let boosted = amount + roll * (amount / 2.0 + 2.0);
+        if boosted > self.max {
+            self.max
+        } else if boosted <= self.min {
+            self.min
+        } else {
+            boosted
+        }
+    }
 }
 
 fn pushes() -> bool {
@@ -88,8 +114,11 @@ impl ProjectileDamage {
             .sum()
     }
 
-    pub fn amount(&self, velocity: Vec3) -> f32 {
-        let amount = self.base + velocity.length() * self.per_speed;
+    pub fn amount(&self, velocity: Vec3, power: u16) -> f32 {
+        let mut amount = self.base + velocity.length() * self.per_speed;
+        if power > 0 {
+            amount *= POWER_BASE_SCALE + POWER_SCALE_PER_LEVEL * f32::from(power);
+        }
         if self.ceil { amount.ceil() } else { amount }
     }
 }
@@ -122,6 +151,12 @@ pub struct ProjectileDefinition {
     pub teleport: Option<ProjectileTeleport>,
     #[serde(default)]
     pub experience: Option<ProjectileExperience>,
+    #[serde(default)]
+    pub hit_sound: Option<SoundName>,
+    #[serde(default)]
+    pub hit_ground_sound: Option<SoundName>,
+    #[serde(default)]
+    pub hit_sound_from_projectile: bool,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -152,6 +187,8 @@ impl ProjectileExperience {
 pub struct ProjectileTeleport {
     #[serde(default)]
     pub owner_damage: f32,
+    pub particle_event: i32,
+    pub sound_event: i32,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -203,6 +240,23 @@ pub struct Spent;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Critical;
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Flaming;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Enchanted {
+    pub power: u16,
+    pub punch: u16,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LauncherEnchantments {
+    pub power: u16,
+    pub punch: u16,
+    pub flame: u16,
+}
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -298,9 +352,11 @@ pub struct Launcher {
     #[serde(default)]
     pub release_sound: Option<SoundName>,
     #[serde(default)]
-    pub release_sound_from_actor: bool,
+    pub release_sound_from_projectile: bool,
     #[serde(default)]
     pub riptide: Option<Riptide>,
+    #[serde(default)]
+    pub enchantments: Option<LauncherEnchantments>,
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -324,7 +380,6 @@ fn full_uncertainty() -> f32 {
     1.0
 }
 
-const DATA_DRIVEN_SPAWN_OFFSET: [f32; 3] = [-0.1, -0.1, -0.1];
 const DATA_DRIVEN_RELEASE_SOUND: SoundName = SoundName("throw");
 
 impl Launcher {
@@ -344,14 +399,15 @@ impl Launcher {
             cooldown: cooldown.as_ref().map_or(0, |cooldown| (cooldown.duration * TICKS_PER_SECOND).round() as u32),
             cooldown_category: cooldown.map(|cooldown| cooldown.category).filter(|category| !category.is_empty()),
             pitch_offset: 0.0,
-            spawn_offset: DATA_DRIVEN_SPAWN_OFFSET,
+            spawn_offset: [0.0; 3],
             uncertainty: 1.0,
             toggle: None,
             durability: 0,
             melee_wear: 0,
             release_sound: Some(DATA_DRIVEN_RELEASE_SOUND),
-            release_sound_from_actor: true,
+            release_sound_from_projectile: true,
             riptide: None,
+            enchantments: None,
         })
     }
 
@@ -375,6 +431,10 @@ impl Launcher {
 
     pub fn origin(&self, eye: Vec3) -> Vec3 {
         eye + Vec3::from_array(self.spawn_offset)
+    }
+
+    pub fn aim(&self, rotation: Vec2) -> Vec3 {
+        look_direction(Vec2::new(rotation.x + self.pitch_offset * rotation.x.to_radians().cos(), rotation.y))
     }
 
     pub fn spread(&self, direction: Vec3, mut gaussian: impl FnMut() -> f32) -> Vec3 {
@@ -555,7 +615,6 @@ pub fn body_box(feet: Vec3, width: f32, height: f32) -> (Vec3, Vec3) {
 }
 
 type Shooter = (
-    &'static ActorId,
     &'static Transform,
     &'static DimensionId,
     &'static Gamemode,
@@ -650,7 +709,7 @@ impl Launching<'_, '_> {
         true
     }
 
-    pub fn spawn(&mut self, launcher: &Launcher, owner: Entity, shooter: &Transform, dimension: DimensionId, aim: Vec3, speed: f32, item: ItemStack) -> Entity {
+    pub fn spawn(&mut self, launcher: &Launcher, owner: Entity, shooter: &Transform, dimension: DimensionId, aim: Vec3, speed: f32, item: ItemStack) -> (Entity, ActorId) {
         let direction = launcher.spread(aim, || self.rng.gaussian());
         let velocity = direction * speed;
         let mut position = launcher.origin(shooter.position);
@@ -662,7 +721,7 @@ impl Launching<'_, '_> {
                 air: self.blocks.get_block_id("minecraft:air"),
                 moving: None,
             };
-            position = offset_move(&collision, position, rotated_offset(Vec3::from_array(offset), shooter.rotation.y));
+            position = offset_move(&collision, position, rotated_offset(Vec3::from_array(offset), -shooter.rotation.y));
         }
         let actor = ActorId {
             unique_id: self.server_state.get_unique_id(),
@@ -693,11 +752,22 @@ impl Launching<'_, '_> {
             identifier: launcher.projectile.clone(),
             owner,
         });
-        projectile
+        (projectile, actor)
     }
 
     pub fn mark_critical(&mut self, projectile: Entity) {
         self.commands.entity(projectile).insert(Critical);
+    }
+
+    pub fn enchant(&mut self, projectile: Entity, held: &ItemStack, enchantments: &LauncherEnchantments) {
+        let mut entity = self.commands.entity(projectile);
+        entity.insert(Enchanted {
+            power: held.enchantment_level(enchantments.power),
+            punch: held.enchantment_level(enchantments.punch),
+        });
+        if held.enchantment_level(enchantments.flame) > 0 {
+            entity.insert(Flaming);
+        }
     }
 }
 
@@ -831,7 +901,7 @@ pub fn launch_projectiles(
         if launcher.toggle.is_some() || !launcher.fires_on(message.kind) || !launching.projectiles.definitions.contains_key(&launcher.projectile) {
             continue;
         }
-        let Ok((actor, transform, dimension, gamemode, mut inventory, mut cooldowns, dead)) = shooters.get_mut(message.entity) else {
+        let Ok((transform, dimension, gamemode, mut inventory, mut cooldowns, dead)) = shooters.get_mut(message.entity) else {
             continue;
         };
         let category = launcher.cooldown_category.clone().unwrap_or_else(|| items.identifier(message.item).unwrap_or_default().to_owned());
@@ -876,14 +946,17 @@ pub fn launch_projectiles(
         }
         cooldowns.start(&category, launcher.cooldown, now);
 
-        let aim = look_direction(Vec2::new(transform.rotation.x + launcher.pitch_offset, transform.rotation.y));
+        let aim = launcher.aim(transform.rotation);
         let favored = launcher
             .projectile_retrieval(&launching.projectiles)
             .is_some_and(|retrieval| item.enchantment_level(retrieval.return_enchantment) > 0)
             .then_some(message.slot);
-        let projectile = launching.spawn(&launcher, message.entity, transform, *dimension, aim, speed, item);
+        let (projectile, projectile_id) = launching.spawn(&launcher, message.entity, transform, *dimension, aim, speed, item);
         if launcher.draw.as_ref().zip(message.held_ticks).is_some_and(|(draw, held)| draw.is_full(held)) {
             launching.mark_critical(projectile);
+        }
+        if let Some(enchantments) = &launcher.enchantments {
+            launching.enchant(projectile, inventory.held_item(), enchantments);
         }
         if launching.projectiles.definitions.get(&launcher.projectile).is_some_and(|definition| definition.retrieval.is_some()) {
             launching.commands.entity(projectile).insert(Retrievable {
@@ -899,9 +972,9 @@ pub fn launch_projectiles(
                 name: sound.0,
                 position: transform.position,
                 data: NO_SOUND_DATA,
-                source: launcher.release_sound_from_actor.then_some(SoundSource {
-                    identifier: PLAYER,
-                    unique_id: actor.unique_id,
+                source: launcher.release_sound_from_projectile.then(|| SoundSource {
+                    identifier: launcher.projectile.clone(),
+                    unique_id: projectile_id.unique_id,
                 }),
             });
         }
@@ -927,7 +1000,7 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
 
 #[allow(clippy::type_complexity)]
 pub fn tick_projectiles(
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>, Has<Persistent>), (Without<Despawn>, With<Ticking>)>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>, Has<Persistent>, Has<Flaming>), (Without<Despawn>, With<Ticking>)>,
     targets: Query<Target, TargetFilter>,
     players: Query<(), With<Player>>,
     shields: Query<&Shield>,
@@ -939,7 +1012,7 @@ pub fn tick_projectiles(
     mut commands: Commands,
 ) {
     let Some(level) = level else { return };
-    for (entity, mut projectile, mut transform, dimension, retrievable, spent, persistent) in &mut projectiles {
+    for (entity, mut projectile, mut transform, dimension, retrievable, spent, persistent, flaming) in &mut projectiles {
         let Some(definition) = definitions.definitions.get(&projectile.identifier) else {
             commands.entity(entity).insert(Despawn);
             continue;
@@ -1018,6 +1091,9 @@ pub fn tick_projectiles(
                     .get_block(*dimension, cell.into(), 0)
                     .and_then(|block| liquid_of(&blocks, block))
                     .is_some_and(|found| found.flow.liquid == liquid::WATER);
+                if flaming && in_water {
+                    commands.entity(entity).remove::<Flaming>();
+                }
                 let next = definitions.next_velocity(&projectile.identifier, definition, velocity, in_water);
                 transform.position = to;
                 transform.velocity = next;
@@ -1049,23 +1125,35 @@ pub fn damage_on_hit(
     definitions: Res<Projectiles>,
     shield_rules: Res<ShieldRules>,
     wetness: Wetness,
+    criticals: Query<(), With<Critical>>,
+    flaming: Query<(), With<Flaming>>,
+    enchanted: Query<&Enchanted>,
+    mut rng: ResMut<AiRng>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
+    mut ignitions: MessageWriter<SetOnFireRequest>,
 ) {
     for hit in hits.read() {
         let ProjectileTarget::Actor(target) = hit.target else { continue };
         let Some(damage) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.damage.as_ref()) else {
             continue;
         };
-        let request = DamageRequest::new(
-            ids.allocate(),
-            target,
-            damage.amount(hit.velocity) + damage.bonus(&hit.item, wetness.wet(target)),
-            DamageSource::Projectile(hit.owner),
-        )
-        .damaged_by(hit.projectile)
-        .piercing(shield_rules.pierces(&hit.item));
+        let enchantments = enchanted.get(hit.projectile).copied().unwrap_or_default();
+        let mut amount = damage.amount(hit.velocity, enchantments.power) + damage.bonus(&hit.item, wetness.wet(target));
+        if let Some(critical) = damage.critical.filter(|_| criticals.contains(hit.projectile)) {
+            amount = critical.apply(amount, rng.unit());
+        }
+        let request = DamageRequest::new(ids.allocate(), target, amount, DamageSource::Projectile(hit.owner))
+            .damaged_by(hit.projectile)
+            .piercing(shield_rules.pierces(&hit.item))
+            .punched(f32::from(enchantments.punch) * PUNCH_FORCE_PER_LEVEL);
         requests.write(if damage.knockback { request.pushed_along(hit.velocity) } else { request });
+        if flaming.contains(hit.projectile) {
+            ignitions.write(SetOnFireRequest {
+                entity: target,
+                ticks: FLAME_IGNITE_TICKS,
+            });
+        }
     }
 }
 
@@ -1164,12 +1252,35 @@ pub fn grant_experience_on_hit(
     }
 }
 
+pub fn play_hit_sounds(mut hits: MessageReader<ProjectileHit>, definitions: Res<Projectiles>, actors: Query<&ActorId>, mut sounds: MessageWriter<LevelSoundRequest>) {
+    for hit in hits.read() {
+        let Some(definition) = definitions.definitions.get(&hit.identifier) else { continue };
+        let sound = match hit.target {
+            ProjectileTarget::Actor(_) => definition.hit_sound,
+            ProjectileTarget::Block { .. } => definition.hit_ground_sound.or(definition.hit_sound),
+        };
+        if let Some(sound) = sound {
+            sounds.write(LevelSoundRequest {
+                dimension: hit.dimension,
+                name: sound.0,
+                position: hit.position,
+                data: NO_SOUND_DATA,
+                source: definition.hit_sound_from_projectile.then(|| actors.get(hit.projectile).ok()).flatten().map(|actor| SoundSource {
+                    identifier: hit.identifier.clone(),
+                    unique_id: actor.unique_id,
+                }),
+            });
+        }
+    }
+}
+
 pub fn teleport_on_hit(
     mut hits: MessageReader<ProjectileHit>,
     definitions: Res<Projectiles>,
     mut owners: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
+    mut events: MessageWriter<LevelEventRequest>,
 ) {
     for hit in hits.read() {
         let Some(teleport) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.teleport) else {
@@ -1182,7 +1293,22 @@ pub fn teleport_on_hit(
         if *dimension != hit.dimension {
             continue;
         }
+        let departure = body.view().position();
+        events.write(LevelEventRequest {
+            dimension: hit.dimension,
+            event_id: teleport.particle_event,
+            position: hit.position,
+            data: 0,
+        });
         body.teleport(hit.position, TeleportOptions::default());
+        for position in [departure, body.view().position()] {
+            events.write(LevelEventRequest {
+                dimension: hit.dimension,
+                event_id: teleport.sound_event,
+                position,
+                data: 0,
+            });
+        }
         if let Some(mut fall) = fall {
             fall.reset();
         }
@@ -1209,6 +1335,7 @@ impl Plugin for ProjectilePlugin {
             .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, explode_on_hit.after(ProjectileSystems).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, teleport_on_hit.after(ProjectileSystems).before(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, play_hit_sounds.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Actors, grant_experience_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Players, reflect_on_hurt.after(crate::player::interaction::InteractionStage::Validate))
             .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
@@ -1219,7 +1346,7 @@ impl Plugin for ProjectilePlugin {
                     .after(crate::actor::SpawnSystems::Actors)
                     .before(crate::actor::SpawnSystems::PlayerLists),
             )
-            .add_systems(crate::schedule::Actors, sync::send_return_flags.in_set(crate::schedule::SyncStage::State));
+            .add_systems(crate::schedule::Actors, (sync::send_return_flags, sync::send_extinguished).in_set(crate::schedule::SyncStage::State));
     }
 }
 
@@ -1258,6 +1385,7 @@ mod tests {
                 ceil: true,
                 bonuses: Vec::new(),
                 knockback: true,
+                critical: None,
             }),
             burst: None,
             bobber: None,
@@ -1268,6 +1396,9 @@ mod tests {
             reflect_on_hurt: None,
             teleport: None,
             experience: None,
+            hit_sound: None,
+            hit_ground_sound: None,
+            hit_sound_from_projectile: false,
         }
     }
 
@@ -1288,7 +1419,7 @@ mod tests {
         );
         assert_eq!(fireball.reflect_on_hurt, Some(Reflection { immunity_ticks: 0 }));
         let impact = fireball.damage.as_ref().unwrap();
-        assert_eq!(impact.amount(velocity), 6.0);
+        assert_eq!(impact.amount(velocity, 0), 6.0);
         assert!(!impact.knockback);
         assert_eq!(fireball.size, Some([1.0, 1.0]));
     }
@@ -1335,12 +1466,92 @@ mod tests {
     fn the_ender_pearl_is_thrown_with_a_cooldown_and_teleports_its_owner() {
         let projectiles = sync::vanilla_projectiles();
         let pearl = &projectiles.definitions["minecraft:ender_pearl"];
-        assert_eq!(pearl.teleport, Some(ProjectileTeleport { owner_damage: 5.0 }));
+        assert_eq!(
+            pearl.teleport,
+            Some(ProjectileTeleport {
+                owner_damage: 5.0,
+                particle_event: 2013,
+                sound_event: 1032
+            })
+        );
         assert_eq!(pearl.gravity, 0.03);
         let launcher = &projectiles.launchers["minecraft:ender_pearl"];
         assert_eq!(launcher.projectile, "minecraft:ender_pearl");
         assert_eq!(launcher.cooldown, 20);
         assert_eq!(launcher.speed(None), Some(1.5));
+    }
+
+    #[test]
+    fn a_hit_plays_the_entity_or_ground_sound_and_falls_back_to_the_entity_sound() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(sync::vanilla_projectiles());
+        world.init_resource::<Messages<ProjectileHit>>();
+        world.init_resource::<Messages<LevelSoundRequest>>();
+        let target = world.spawn_empty().id();
+        let projectile = world.spawn_empty().id();
+        let block = ProjectileTarget::Block {
+            position: IVec3::ZERO,
+            block: BlockId(0),
+        };
+        for (identifier, target) in [
+            ("minecraft:arrow", ProjectileTarget::Actor(target)),
+            ("minecraft:arrow", block),
+            ("minecraft:thrown_trident", block),
+            ("minecraft:snowball", ProjectileTarget::Actor(target)),
+        ] {
+            world.write_message(ProjectileHit {
+                projectile,
+                identifier: identifier.to_owned(),
+                owner: None,
+                item: ItemStack::default(),
+                dimension: DimensionId(0),
+                position: Vec3::ONE,
+                velocity: Vec3::ZERO,
+                age: 0,
+                target,
+            });
+        }
+        world.run_system_once(play_hit_sounds).unwrap();
+        let names: Vec<&str> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name).collect();
+        assert_eq!(names, vec!["bow.hit", "bow.hit", "item.trident.hit_ground"]);
+    }
+
+    #[test]
+    fn an_ice_ball_breaks_with_its_own_land_sound() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(sync::vanilla_projectiles());
+        world.init_resource::<Messages<ProjectileHit>>();
+        world.init_resource::<Messages<LevelSoundRequest>>();
+        let projectile = world.spawn(ActorId { runtime_id: 7, unique_id: 7 }).id();
+        world.write_message(ProjectileHit {
+            projectile,
+            identifier: "minecraft:ice_ball".to_owned(),
+            owner: None,
+            item: ItemStack::default(),
+            dimension: DimensionId(0),
+            position: Vec3::ONE,
+            velocity: Vec3::ZERO,
+            age: 0,
+            target: ProjectileTarget::Block {
+                position: IVec3::ZERO,
+                block: BlockId(0),
+            },
+        });
+        world.run_system_once(play_hit_sounds).unwrap();
+        let sounds: Vec<LevelSoundRequest> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().collect();
+        assert_eq!(sounds.len(), 1);
+        assert_eq!(sounds[0].name, "land");
+        assert_eq!(
+            sounds[0].source,
+            Some(SoundSource {
+                identifier: "minecraft:ice_ball".into(),
+                unique_id: 7
+            })
+        );
     }
 
     #[test]
@@ -1352,6 +1563,7 @@ mod tests {
         world.init_resource::<DamageIds>();
         world.init_resource::<Messages<ProjectileHit>>();
         world.init_resource::<Messages<DamageRequest>>();
+        world.init_resource::<Messages<LevelEventRequest>>();
         let owner = world.spawn((Transform::default(), DimensionId(0))).id();
         let elsewhere = world.spawn((Transform::default(), DimensionId(1))).id();
         let impact = Vec3::new(4.0, 70.0, -3.0);
@@ -1381,6 +1593,8 @@ mod tests {
             .map(|request| (request.entity, request.amount, request.source))
             .collect();
         assert_eq!(requests, vec![(owner, 5.0, DamageSource::Fall)]);
+        let events: Vec<(i32, Vec3)> = world.resource_mut::<Messages<LevelEventRequest>>().drain().map(|event| (event.event_id, event.position)).collect();
+        assert_eq!(events, vec![(2013, impact), (1032, Vec3::ZERO), (1032, impact)]);
     }
 
     #[test]
@@ -1428,8 +1642,9 @@ mod tests {
             durability: 0,
             melee_wear: 0,
             release_sound: None,
-            release_sound_from_actor: false,
+            release_sound_from_projectile: false,
             riptide: None,
+            enchantments: None,
         };
         let drawn = Launcher {
             draw: Some(Draw {
@@ -1488,17 +1703,32 @@ mod tests {
     #[test]
     fn arrow_damage_grows_with_speed_and_rounds_up() {
         let damage = arrow().damage.unwrap();
-        assert_eq!(damage.amount(Vec3::ZERO), 0.0);
-        assert_eq!(damage.amount(Vec3::new(3.0, 0.0, 0.0)), 6.0);
-        assert_eq!(damage.amount(Vec3::new(2.9, 0.0, 0.0)), 6.0);
+        assert_eq!(damage.amount(Vec3::ZERO, 0), 0.0);
+        assert_eq!(damage.amount(Vec3::new(3.0, 0.0, 0.0), 0), 6.0);
+        assert_eq!(damage.amount(Vec3::new(2.9, 0.0, 0.0), 0), 6.0);
+        assert_eq!(damage.amount(Vec3::new(3.0, 0.0, 0.0), 1), 9.0);
+        assert_eq!(damage.amount(Vec3::new(3.0, 0.0, 0.0), 5), 15.0);
         let fixed = ProjectileDamage {
             base: 1.0,
             per_speed: 0.0,
             ceil: false,
             bonuses: Vec::new(),
             knockback: true,
+            critical: None,
         };
-        assert_eq!(fixed.amount(Vec3::new(1.5, 0.0, 0.0)), 1.0);
+        assert_eq!(fixed.amount(Vec3::new(1.5, 0.0, 0.0), 0), 1.0);
+    }
+
+    #[test]
+    fn a_critical_roll_adds_up_to_half_the_damage_plus_two_within_the_bounds() {
+        let critical = CriticalDamage { max: 20.0, min: 0.0 };
+        assert_eq!(critical.apply(6.0, 0.0), 6.0);
+        assert_eq!(critical.apply(6.0, 0.5), 8.5);
+        assert_eq!(critical.apply(6.0, 1.0), 11.0);
+        let bounded = CriticalDamage { max: 10.0, min: 9.0 };
+        assert_eq!(bounded.apply(6.0, 1.0), 10.0);
+        assert_eq!(bounded.apply(6.0, 0.2), 9.0);
+        assert_eq!(bounded.apply(6.0, 0.7), 9.5);
     }
 
     #[test]
@@ -1527,8 +1757,9 @@ mod tests {
             durability: 0,
             melee_wear: 0,
             release_sound: None,
-            release_sound_from_actor: false,
+            release_sound_from_projectile: false,
             riptide: None,
+            enchantments: None,
         };
         let spread = launcher.spread(Vec3::new(0.0, 0.0, 4.0), || 1.0);
         assert!(spread.abs_diff_eq(Vec3::new(0.015, 0.015, 1.015), 1e-6));
@@ -1540,6 +1771,38 @@ mod tests {
         let offset = Vec3::new(1.0, -0.1, 0.0);
         assert!(rotated_offset(offset, 0.0).abs_diff_eq(offset, 1e-6));
         assert!(rotated_offset(offset, 90.0).abs_diff_eq(Vec3::new(0.0, -0.1, -1.0), 1e-6));
+    }
+
+    #[test]
+    fn the_pack_offset_uses_the_negated_yaw() {
+        let offset = Vec3::new(1.0, 0.0, 0.0);
+        assert!(rotated_offset(offset, -90.0).abs_diff_eq(Vec3::new(0.0, 0.0, 1.0), 1e-6));
+    }
+
+    #[test]
+    fn the_angle_offset_tilts_the_pitch_scaled_by_its_cosine() {
+        let potion = Launcher {
+            projectile: "minecraft:splash_potion".into(),
+            power: 0.5,
+            draw: None,
+            ammunition: None,
+            cooldown: 0,
+            cooldown_category: None,
+            pitch_offset: -20.0,
+            spawn_offset: [0.0; 3],
+            uncertainty: 1.0,
+            toggle: None,
+            durability: 0,
+            melee_wear: 0,
+            release_sound: None,
+            release_sound_from_projectile: false,
+            riptide: None,
+            enchantments: None,
+        };
+        assert!(potion.aim(Vec2::ZERO).abs_diff_eq(look_direction(Vec2::new(-20.0, 0.0)), 1e-6));
+        let tilted = potion.aim(Vec2::new(60.0, 30.0));
+        let expected = look_direction(Vec2::new(60.0 - 20.0 * 60.0f32.to_radians().cos(), 30.0));
+        assert!(tilted.abs_diff_eq(expected, 1e-6));
     }
 
     #[test]

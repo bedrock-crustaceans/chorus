@@ -17,7 +17,6 @@ use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::entity::entity_id::PLAYER;
 use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
@@ -498,7 +497,7 @@ impl Sea<'_> {
 type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>, Has<Dead>);
 type VictimFilter = (With<Health>, Without<Projectile>);
 type OwnerState = (ActorView, &'static DimensionId, &'static PlayerInventory, Has<Dead>);
-type PlayerCast = (ActorView, &'static ActorId, &'static DimensionId, &'static Gamemode, &'static PlayerInventory, Option<&'static ActiveHook>, Has<Dead>);
+type PlayerCast = (ActorView, &'static DimensionId, &'static Gamemode, &'static PlayerInventory, Option<&'static ActiveHook>, Has<Dead>);
 
 pub fn drop_attach_point(launcher: &Launcher, previous_feet: Vec3, eye_height: f32, yaw: f32) -> Vec3 {
     previous_feet + Vec3::Y * eye_height + rotated_offset(Vec3::from_array(launcher.spawn_offset), -yaw)
@@ -536,7 +535,7 @@ pub fn use_rod(
         if !launcher.fires_on(message.kind) || acted.contains(&message.entity) {
             continue;
         }
-        let Ok((actor, owner_id, dimension, gamemode, inventory, active, dead)) = players.get(message.entity) else {
+        let Ok((actor, dimension, gamemode, inventory, active, dead)) = players.get(message.entity) else {
             continue;
         };
         if dead || !gamemode.allows_interaction() {
@@ -558,6 +557,10 @@ pub fn use_rod(
         let eye_height = actor.dimensions().unwrap_or_default().eye_height;
         let drop_point = drop_attach_point(&launcher, actor.feet() - owner_velocity, eye_height, rotation.y);
         let position = drop_point + owner_velocity;
+        let hook_id = ActorId {
+            unique_id: server_state.get_unique_id(),
+            runtime_id: server_state.get_runtime_id(),
+        };
         let hook = commands
             .spawn((
                 Projectile {
@@ -571,10 +574,7 @@ pub fn use_rod(
                     stuck: None,
                 },
                 FishingHook::default(),
-                ActorId {
-                    unique_id: server_state.get_unique_id(),
-                    runtime_id: server_state.get_runtime_id(),
-                },
+                hook_id,
                 Transform {
                     position,
                     velocity,
@@ -597,8 +597,8 @@ pub fn use_rod(
                 position: drop_point,
                 data: -1,
                 source: Some(SoundSource {
-                    identifier: PLAYER,
-                    unique_id: owner_id.unique_id,
+                    identifier: launcher.projectile.clone(),
+                    unique_id: hook_id.unique_id,
                 }),
             });
         }

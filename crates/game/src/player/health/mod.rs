@@ -377,6 +377,7 @@ pub struct DamageRequest {
     pub piercing: bool,
     pub explosion: bool,
     pub push: Option<Vec3>,
+    pub punch: f32,
     pub damager: Option<Entity>,
     pub armor_breach: f32,
 }
@@ -392,6 +393,7 @@ impl DamageRequest {
             piercing: false,
             explosion: false,
             push: None,
+            punch: 0.0,
             damager: None,
             armor_breach: 0.0,
         }
@@ -443,6 +445,11 @@ impl DamageRequest {
         self.push = Some(direction);
         self
     }
+
+    pub fn punched(mut self, force: f32) -> Self {
+        self.punch = force;
+        self
+    }
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -461,6 +468,7 @@ pub struct DamageResolved {
     pub lethal: bool,
     pub critical: bool,
     pub push: Option<Vec3>,
+    pub punch: f32,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -472,6 +480,7 @@ pub struct DamageDealt {
     pub critical: bool,
     pub lethal: bool,
     pub push: Option<Vec3>,
+    pub punch: f32,
 }
 
 impl DamageDealt {
@@ -484,6 +493,7 @@ impl DamageDealt {
             critical: false,
             lethal: false,
             push: None,
+            punch: 0.0,
         }
     }
 }
@@ -532,6 +542,7 @@ pub fn kill(world: &mut World, dying: &ActorDying) {
         critical: dying.critical,
         lethal: true,
         push: dying.push,
+        punch: 0.0,
     });
     if let Some(name) = name {
         world.write_message(PlayerDied {
@@ -750,6 +761,7 @@ pub fn resolve_damage(params: ResolveDamageParams) {
             lethal,
             critical: request.critical,
             push: request.push,
+            punch: request.punch,
         });
     }
 }
@@ -803,6 +815,7 @@ pub fn apply_damage(params: ApplyDamageParams) {
             critical: hit.critical,
             lethal,
             push: hit.push,
+            punch: hit.punch,
         };
 
         let mut projected = *health;

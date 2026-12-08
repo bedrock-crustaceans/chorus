@@ -258,7 +258,7 @@ pub fn fire_charged(
             if launching.spawn_rocket(loaded.id, &items, ItemStack { count: 1, ..loaded.clone() }, transform.position, rotated_offset(aim, angle), *dimension) {
                 continue;
             }
-            let arrow = launching.spawn(
+            let (arrow, _) = launching.spawn(
                 &rules.launcher,
                 message.entity,
                 transform,
@@ -323,8 +323,9 @@ mod tests {
                 durability: 0,
                 melee_wear: 0,
                 release_sound: None,
-                release_sound_from_actor: false,
+                release_sound_from_projectile: false,
                 riptide: None,
+                enchantments: None,
             },
             multishot: Some(Multishot {
                 enchantment: enchantment::MULTISHOT,

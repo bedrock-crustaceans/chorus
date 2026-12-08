@@ -59,6 +59,8 @@ const KNOCKBACK_MAX_HORIZONTAL: f32 = 128.0;
 const EXTRA_KNOCKBACK_POWER: f32 = 0.4;
 const EXTRA_KNOCKBACK_HEIGHT: f32 = 0.1;
 const SPRINT_EXTRA_KNOCKBACK: f32 = 1.0;
+const PUNCH_POWER: f32 = 0.4;
+const PUNCH_HEIGHT: f32 = 0.4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KnockbackParameters {
@@ -73,6 +75,14 @@ impl KnockbackParameters {
         Self {
             power: EXTRA_KNOCKBACK_POWER * power,
             height: EXTRA_KNOCKBACK_HEIGHT * power,
+            ..KNOCKBACK
+        }
+    }
+
+    pub fn punch(force: f32) -> Self {
+        Self {
+            power: PUNCH_POWER * force,
+            height: PUNCH_HEIGHT * force,
             ..KNOCKBACK
         }
     }
@@ -527,7 +537,11 @@ pub fn apply_knockback(mut reader: MessageReader<DamageDealt>, sprinters: Query<
         };
 
         let Ok(mut victim) = bodies.get_mut(dealt.entity) else { continue };
-        let motion = hit_knockback(victim.view().velocity(), origin, victim.view().position(), victim.view().resistance(), extra_power);
+        let mut motion = hit_knockback(victim.view().velocity(), origin, victim.view().position(), victim.view().resistance(), extra_power);
+        if dealt.punch > 0.0 {
+            let toward_attacker = Vec2::new(origin.x - victim.view().position().x, origin.z - victim.view().position().z);
+            motion = knockback(motion, toward_attacker, victim.view().resistance(), KnockbackParameters::punch(dealt.punch));
+        }
         victim.knockback(motion);
     }
 }
@@ -550,6 +564,14 @@ mod tests {
         let velocity = hit_knockback(Vec3::ZERO, victim - Vec3::new(1.0, 0.0, 0.0), victim, 0.0, 0.0);
         assert!(velocity.x > 0.0);
         assert_eq!(velocity.z, 0.0);
+    }
+
+    #[test]
+    fn punch_pushes_further_along_the_arrow_than_a_plain_hit() {
+        let toward_attacker = Vec2::new(-1.0, 0.0);
+        let plain = knockback(Vec3::ZERO, toward_attacker, 0.0, KNOCKBACK);
+        let punched = knockback(Vec3::ZERO, toward_attacker, 0.0, KnockbackParameters::punch(3.2));
+        assert!(punched.x > plain.x);
     }
 
     #[test]

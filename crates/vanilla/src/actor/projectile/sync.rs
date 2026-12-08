@@ -1,7 +1,7 @@
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::FishingHook;
 use crate::actor::net::send_to_viewers;
-use crate::actor::projectile::{Critical, Launcher, Projectile, ProjectileDefinition, ProjectileTraits, Projectiles};
+use crate::actor::projectile::{Critical, Flaming, Launcher, Projectile, ProjectileDefinition, ProjectileTraits, Projectiles};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::viewers::{ActorShown, Viewers};
 use crate::actor::wetness::WetnessRules;
@@ -20,7 +20,7 @@ use bedrock::protocol::v924::enums::ActorDataIDs;
 use bedrock::protocol::v2168::enums::ActorFlags;
 use bedrock::protocol::v2168::enums::DataItemType;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Has, Query};
+use bevy_ecs::prelude::{Has, Query, RemovedComponents};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -50,15 +50,7 @@ pub fn vanilla_projectiles() -> Projectiles {
     }
 }
 
-fn spawn_packet(
-    projectile: &Projectile,
-    actor: &ActorId,
-    transform: &Transform,
-    owner: Option<i64>,
-    hook: Option<(&FishingHook, i64)>,
-    retrievable: Option<&Retrievable>,
-    critical: bool,
-) -> BedrockProtocol {
+fn spawn_packet(projectile: &Projectile, actor: &ActorId, transform: &Transform, owner: Option<i64>, hook: Option<(&FishingHook, i64)>, flags: i64) -> BedrockProtocol {
     let (position, velocity, rotation) = (transform.position, transform.velocity, transform.rotation);
     let mut actor_data = Vec::new();
     if let Some(owner) = owner {
@@ -70,7 +62,6 @@ fn spawn_packet(
     if let Some((hook, target)) = hook {
         actor_data.extend(crate::actor::fishing::sync::hook_data(hook, target));
     }
-    let flags = retrieval_flags(projectile, retrievable).unwrap_or(0) | (i64::from(critical) << ActorFlags::Critical as i64);
     if flags != 0 {
         actor_data.push(DataItem {
             data_item_id: ActorDataIDs::Reserved0,
@@ -106,47 +97,63 @@ fn spawn_packet(
     )
 }
 
-fn retrieval_flags(projectile: &Projectile, retrievable: Option<&Retrievable>) -> Option<i64> {
-    let retrievable = retrievable?;
-    let enchanted = projectile.item.data.as_ref().is_some_and(|data| !data.enchantments.is_empty());
-    let bits = (i64::from(enchanted) << ActorFlags::Enchanted as i64) | (i64::from(retrievable.returning) << ActorFlags::ReturnTrident as i64);
-    (bits != 0).then_some(bits)
+fn projectile_flags(projectile: &Projectile, retrievable: Option<&Retrievable>, critical: bool, flaming: bool) -> i64 {
+    let retrieval = retrievable.map_or(0, |retrievable| {
+        let enchanted = projectile.item.data.as_ref().is_some_and(|data| !data.enchantments.is_empty());
+        (i64::from(enchanted) << ActorFlags::Enchanted as i64) | (i64::from(retrievable.returning) << ActorFlags::ReturnTrident as i64)
+    });
+    retrieval | (i64::from(critical) << ActorFlags::Critical as i64) | (i64::from(flaming) << ActorFlags::OnFire as i64)
 }
 
-pub fn send_return_flags(mut projectiles: Query<(&Projectile, &mut Retrievable, &ActorId, &Viewers)>, mut sessions: Query<&mut Session>) {
-    for (projectile, mut retrievable, actor, viewers) in &mut projectiles {
+fn flags_packet(actor: &ActorId, flags: i64) -> BedrockProtocol {
+    BedrockProtocol::SetActorDataPacket(
+        SetActorDataPacket {
+            target_runtime_id: ActorRuntimeID(actor.runtime_id),
+            actor_data: vec![DataItem {
+                data_item_id: ActorDataIDs::Reserved0,
+                data_item_type: DataItemType::Int64(flags),
+            }],
+            synced_properties: PropertySyncData {
+                int_entries_list: Vec::new(),
+                float_entries_list: Vec::new(),
+            },
+            tick: 0,
+        }
+        .into(),
+    )
+}
+
+type FlaggedProjectile = (&'static Projectile, Option<&'static Retrievable>, &'static ActorId, &'static Viewers, Has<Critical>, Has<Flaming>);
+
+pub fn send_return_flags(mut projectiles: Query<(&Projectile, &mut Retrievable, &ActorId, &Viewers, Has<Critical>, Has<Flaming>)>, mut sessions: Query<&mut Session>) {
+    for (projectile, mut retrievable, actor, viewers, critical, flaming) in &mut projectiles {
         if retrievable.returning == retrievable.announced_returning {
             continue;
         }
         retrievable.announced_returning = retrievable.returning;
-        let Some(flags) = retrieval_flags(projectile, Some(&retrievable)) else { continue };
-        let packet = BedrockProtocol::SetActorDataPacket(
-            SetActorDataPacket {
-                target_runtime_id: ActorRuntimeID(actor.runtime_id),
-                actor_data: vec![DataItem {
-                    data_item_id: ActorDataIDs::Reserved0,
-                    data_item_type: DataItemType::Int64(flags),
-                }],
-                synced_properties: PropertySyncData {
-                    int_entries_list: Vec::new(),
-                    float_entries_list: Vec::new(),
-                },
-                tick: 0,
-            }
-            .into(),
-        );
+        let packet = flags_packet(actor, projectile_flags(projectile, Some(&retrievable), critical, flaming));
+        send_to_viewers(viewers, &mut sessions, &packet);
+    }
+}
+
+pub fn send_extinguished(mut extinguished: RemovedComponents<Flaming>, projectiles: Query<FlaggedProjectile>, mut sessions: Query<&mut Session>) {
+    for entity in extinguished.read() {
+        let Ok((projectile, retrievable, actor, viewers, critical, flaming)) = projectiles.get(entity) else {
+            continue;
+        };
+        let packet = flags_packet(actor, projectile_flags(projectile, retrievable, critical, flaming));
         send_to_viewers(viewers, &mut sessions, &packet);
     }
 }
 
 pub fn send_projectile_spawns(
     mut reader: MessageReader<ActorShown>,
-    projectiles: Query<(&Projectile, &ActorId, &Transform, Option<&FishingHook>, Option<&Retrievable>, Has<Critical>)>,
+    projectiles: Query<(&Projectile, &ActorId, &Transform, Option<&FishingHook>, Option<&Retrievable>, Has<Critical>, Has<Flaming>)>,
     owners: Query<&ActorId>,
     mut sessions: Query<&mut Session>,
 ) {
     for shown in reader.read() {
-        let (Ok((projectile, actor, transform, hook, retrievable, critical)), Ok(mut session)) = (projectiles.get(shown.actor), sessions.get_mut(shown.viewer)) else {
+        let (Ok((projectile, actor, transform, hook, retrievable, critical, flaming)), Ok(mut session)) = (projectiles.get(shown.actor), sessions.get_mut(shown.viewer)) else {
             continue;
         };
         if session.get_state() != SessionState::Play {
@@ -154,7 +161,7 @@ pub fn send_projectile_spawns(
         }
         let owner = projectile.owner.and_then(|owner| owners.get(owner).ok()).map(|owner| owner.unique_id);
         let hooked = hook.map(|hook| (hook, hook.target.and_then(|target| owners.get(target).ok()).map_or(0, |target| target.unique_id)));
-        session.send(spawn_packet(projectile, actor, transform, owner, hooked, retrievable, critical));
+        session.send(spawn_packet(projectile, actor, transform, owner, hooked, projectile_flags(projectile, retrievable, critical, flaming)));
     }
 }
 
@@ -176,12 +183,27 @@ mod tests {
             stuck: None,
         };
         let mut retrievable = Retrievable::default();
-        assert_eq!(retrieval_flags(&projectile, Some(&retrievable)), None);
+        assert_eq!(projectile_flags(&projectile, Some(&retrievable), false, false), 0);
         projectile.item.edit_data(|data| data.enchant(enchantment::LOYALTY, 1));
-        assert_eq!(retrieval_flags(&projectile, Some(&retrievable)), Some(1 << 52));
+        assert_eq!(projectile_flags(&projectile, Some(&retrievable), false, false), 1 << 52);
         retrievable.returning = true;
-        assert_eq!(retrieval_flags(&projectile, Some(&retrievable)), Some((1 << 52) | (1 << 53)));
-        assert_eq!(retrieval_flags(&projectile, None), None);
+        assert_eq!(projectile_flags(&projectile, Some(&retrievable), false, false), (1 << 52) | (1 << 53));
+        assert_eq!(projectile_flags(&projectile, None, false, false), 0);
+    }
+
+    #[test]
+    fn a_flag_update_keeps_the_critical_bit_and_drops_fire_once_extinguished() {
+        let projectile = Projectile {
+            identifier: "minecraft:arrow".into(),
+            owner: None,
+            item: ItemStack::default(),
+            age: 0,
+            stuck: None,
+        };
+        let critical = 1 << ActorFlags::Critical as i64;
+        let on_fire = 1 << ActorFlags::OnFire as i64;
+        assert_eq!(projectile_flags(&projectile, None, true, true), critical | on_fire);
+        assert_eq!(projectile_flags(&projectile, None, true, false), critical);
     }
 
     #[test]
@@ -200,7 +222,10 @@ mod tests {
         let eye = Vec3::new(1.0, 2.0, 3.0);
         assert_eq!(projectiles.launchers["minecraft:bow"].origin(eye), eye);
         assert_eq!(projectiles.launchers["minecraft:splash_potion"].origin(eye), eye);
-        assert!(projectiles.launchers["minecraft:snowball"].origin(eye).abs_diff_eq(eye - Vec3::splat(0.1), 1e-6));
+        for thrown in ["minecraft:snowball", "minecraft:egg", "minecraft:ender_pearl", "minecraft:ice_ball"] {
+            assert_eq!(projectiles.launchers[thrown].origin(eye), eye, "{thrown}");
+            assert_eq!(projectiles.launchers[thrown].uncertainty, 0.0, "{thrown}");
+        }
         assert_eq!(projectiles.traits["minecraft:arrow"].offset, Some([0.0, -0.1, 0.0]));
     }
 
@@ -258,7 +283,7 @@ mod tests {
             ..ItemStack::default()
         };
         item.edit_data(|data| data.enchant(enchantment::IMPALING, 3));
-        assert_eq!(damage.amount(Vec3::new(4.0, 0.0, 0.0)), 8.0);
+        assert_eq!(damage.amount(Vec3::new(4.0, 0.0, 0.0), 0), 8.0);
         assert_eq!(damage.bonus(&item, true), 7.5);
         assert_eq!(damage.bonus(&item, false), 0.0);
     }

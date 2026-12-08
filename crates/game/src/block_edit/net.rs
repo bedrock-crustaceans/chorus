@@ -156,10 +156,10 @@ pub fn broadcast_level_sounds(mut reader: MessageReader<LevelSoundRequest>, mut 
                     event_name: msg.name.to_string(),
                     position: (msg.position.x, msg.position.y, msg.position.z),
                     data: msg.data,
-                    actor_identifier: msg.source.map_or(":", |source| source.identifier).to_string(),
+                    actor_identifier: msg.source.as_ref().map_or(":", |source| source.identifier.as_str()).to_string(),
                     is_baby_mob: false,
                     is_global: false,
-                    entity_unique_id: msg.source.map_or(u64::MAX, |source| source.unique_id as u64),
+                    entity_unique_id: msg.source.as_ref().map_or(u64::MAX, |source| source.unique_id as u64),
                     fire_at_position: None,
                 }
                 .into(),

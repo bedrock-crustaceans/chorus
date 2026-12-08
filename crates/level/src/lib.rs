@@ -65,8 +65,8 @@ pub struct LevelSoundRequest {
     pub source: Option<SoundSource>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SoundSource {
-    pub identifier: &'static str,
+    pub identifier: String,
     pub unique_id: i64,
 }
