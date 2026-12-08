@@ -4,6 +4,7 @@ use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::BedrockProtocol;
 use crate::protocol::ProtoVersionPackets;
+use crate::world::chunks::net::ClientWorldState;
 use crate::world::presentation::{Audience, LevelEventDataRequest, ParticleRequest, PlaySoundRequest, TitleDisplay, TitleRequest};
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v712::packets::{SetTitlePacket, TitleType};
@@ -18,12 +19,12 @@ type SpawnParticleEffectPacket = <BedrockProtocol as ProtoVersionPackets>::Spawn
 
 const SOUND_POSITION_SCALE: f32 = 8.0;
 
-type Listener = (Entity, &'static mut Session, &'static ChunkView, &'static Transform);
+type Listener = (Entity, &'static mut Session, &'static ChunkView, &'static Transform, &'static ClientWorldState);
 
 fn send_to_audience(listeners: &mut Query<Listener>, audience: &Audience, origin: Vec3, packet: impl Fn(i32) -> BedrockProtocol) {
-    for (entity, mut session, view, transform) in listeners.iter_mut() {
+    for (entity, mut session, view, transform, state) in listeners.iter_mut() {
         if session.get_state() == SessionState::Play && audience.reaches(entity, view.dimension, transform.position, origin) {
-            session.send(packet(view.dimension.0));
+            session.send(packet(state.network_dimension()));
         }
     }
 }

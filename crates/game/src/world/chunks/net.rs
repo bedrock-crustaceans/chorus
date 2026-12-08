@@ -147,6 +147,10 @@ pub struct ClientWorldState {
 }
 
 impl ClientWorldState {
+    pub fn network_dimension(&self) -> i32 {
+        self.network_dimension
+    }
+
     pub fn is_loading(&self, tick: i64) -> bool {
         self.open_loading_screen.is_some_and(|(_, opened)| tick - opened < LOADING_SCREEN_TIMEOUT_TICKS)
     }
@@ -242,8 +246,16 @@ fn enter_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldSta
     ));
 }
 
+fn entry_network_id(level: &Level, world: DimensionId, current: i32) -> Option<i32> {
+    match level.network_ids(world) {
+        Some(ids) => ids.iter().copied().find(|id| *id != current),
+        None => Some(world.0).filter(|id| *id != current),
+    }
+}
+
 pub fn send_dimension_switches(
     server: Res<ServerState>,
+    level: Res<Level>,
     mut reader: MessageReader<DimensionSwitched>,
     mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState)>,
 ) {
@@ -252,10 +264,10 @@ pub fn send_dimension_switches(
         let Ok((mut session, transform, movement, actor, mut state)) = players.get_mut(message.entity) else {
             continue;
         };
-        if state.network_dimension == message.network_id {
+        let Some(network_id) = entry_network_id(&level, message.world, state.network_dimension) else {
             continue;
-        }
-        enter_dimension(&mut session, feet(transform, movement), &mut state, actor, message.network_id, tick);
+        };
+        enter_dimension(&mut session, feet(transform, movement), &mut state, actor, network_id, tick);
     }
 }
 
@@ -302,13 +314,13 @@ pub fn transmit_pending_chunks(
     server: Res<ServerState>,
     level: Res<Level>,
     mut pipeline: ResMut<ChunkPipeline>,
-    mut players: Query<(&mut Session, &Transform, &mut ChunkView, Option<&mut ClientBlobCache>, &mut ChunkDelivery)>,
+    mut players: Query<(&mut Session, &Transform, &mut ChunkView, Option<&mut ClientBlobCache>, &mut ChunkDelivery, &ClientWorldState)>,
 ) -> Wake {
     pipeline.collect();
     let config = &network.chunks;
     let active_players = players.iter().count();
 
-    for (mut session, transform, mut view, cache, mut delivery) in players.iter_mut() {
+    for (mut session, transform, mut view, cache, mut delivery, state) in players.iter_mut() {
         let Some(dimension) = level.dimension(view.dimension) else {
             continue;
         };
@@ -318,7 +330,7 @@ pub fn transmit_pending_chunks(
         order_sub_chunk_requests(&mut delivery.sub_chunk_requests, &view, chunk_column(transform.position));
         let released = release_sub_chunks(&mut session, dimension, cache.as_deref_mut(), &mut delivery.sub_chunk_requests, config.cache, budget);
 
-        let network_dimension = level.network_id(view.dimension).unwrap_or(view.dimension.0);
+        let network_dimension = state.network_dimension;
         let mut sent = Vec::new();
         for (x, z) in pipeline.plan_delivery(&view, dimension, budget - released) {
             let Some(shared) = pipeline.payload((view.dimension, x, z), session.palette_version()) else {
@@ -695,9 +707,11 @@ mod tests {
         (app, player)
     }
 
-    fn switch(app: &mut bevy_app::App, player: Entity, network_id: i32) {
+    const ALTERNATING: DimensionId = DimensionId(1000);
+
+    fn switch(app: &mut bevy_app::App, player: Entity, world: DimensionId) {
         use bevy_ecs::system::RunSystemOnce;
-        app.world_mut().write_message(DimensionSwitched { entity: player, network_id });
+        app.world_mut().write_message(DimensionSwitched { entity: player, world });
         app.world_mut().run_system_once(send_dimension_switches).unwrap();
     }
 
@@ -705,7 +719,20 @@ mod tests {
         let mut app = bevy_app::App::new();
         let mut blocks = crate::block::block_registry::BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let mut level = Level::in_memory("switching", 0);
+        let generator = crate::level::generator::stock::void::VoidGenerator {
+            biome: 1,
+            air_id: blocks.air().raw(),
+            min_sub_chunk_y: -4,
+            sub_chunk_count: 24,
+        };
+        level.insert_world_in(
+            ALTERNATING,
+            Dimension::new(crate::level::dimension_type::DimensionType::Overworld, generator).with_network_ids([1000, 1001]),
+            None,
+        );
         app.insert_resource(ServerState::new())
+            .insert_resource(level)
             .insert_resource(blocks)
             .add_message::<DimensionSwitched>()
             .add_message::<crate::network::session::state::SessionStateChanged>();
@@ -734,7 +761,7 @@ mod tests {
     fn a_switch_before_the_client_spawned_needs_no_dimension_change() {
         let (mut app, player) = joining_app();
         app.world_mut().get_mut::<Session>(player).unwrap().take_outgoing();
-        switch(&mut app, player, 0);
+        switch(&mut app, player, DimensionId(0));
         let state = app.world().get::<ClientWorldState>(player).unwrap();
         assert_eq!((state.network_dimension, state.loading_screens), (0, 0));
         assert!(app.world().get::<Session>(player).unwrap().queued().is_empty());
@@ -743,7 +770,7 @@ mod tests {
     #[test]
     fn a_switch_to_the_same_network_id_sends_nothing_and_opens_no_loading_screen() {
         let (mut app, player) = playing_app();
-        switch(&mut app, player, 0);
+        switch(&mut app, player, DimensionId(0));
         let state = app.world().get::<ClientWorldState>(player).unwrap();
         assert_eq!((state.network_dimension, state.loading_screens), (0, 0));
         assert!(!state.is_loading(0));
@@ -753,10 +780,19 @@ mod tests {
     #[test]
     fn a_switch_to_another_network_id_changes_dimension_and_opens_a_loading_screen() {
         let (mut app, player) = playing_app();
-        switch(&mut app, player, 1000);
+        switch(&mut app, player, ALTERNATING);
         let state = app.world().get::<ClientWorldState>(player).unwrap();
         assert_eq!((state.network_dimension, state.loading_screens), (1000, 1));
         assert!(state.is_loading(0));
         assert!(!app.world().get::<Session>(player).unwrap().queued().is_empty());
+    }
+
+    #[test]
+    fn a_world_with_several_network_ids_is_entered_under_one_the_client_is_not_in() {
+        let (mut app, player) = playing_app();
+        app.world_mut().get_mut::<ClientWorldState>(player).unwrap().network_dimension = 1000;
+        switch(&mut app, player, ALTERNATING);
+        let state = app.world().get::<ClientWorldState>(player).unwrap();
+        assert_eq!((state.network_dimension, state.loading_screens), (1001, 1));
     }
 }

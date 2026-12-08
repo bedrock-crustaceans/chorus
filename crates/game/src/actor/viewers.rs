@@ -172,7 +172,7 @@ mod tests {
         let other = app.world_mut().spawn_empty().id();
         let seen = app.world_mut().spawn((ActorId { unique_id: 7, runtime_id: 7 }, Viewers(HashSet::from([player, other])))).id();
         let unseen = app.world_mut().spawn((ActorId { unique_id: 8, runtime_id: 8 }, Viewers(HashSet::from([other])))).id();
-        app.world_mut().write_message(DimensionSwitched { entity: player, network_id: 0 });
+        app.world_mut().write_message(DimensionSwitched { entity: player, world: DimensionId(0) });
         app.world_mut().run_system_once(forget_actors_after_dimension_switch).unwrap();
         assert_eq!(app.world().get::<Viewers>(seen).unwrap().0, HashSet::from([other]));
         assert_eq!(app.world().get::<Viewers>(unseen).unwrap().0, HashSet::from([other]));

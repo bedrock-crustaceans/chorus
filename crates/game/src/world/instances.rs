@@ -62,7 +62,7 @@ pub struct WorldBuilder<G: Generator> {
     pub generator: G,
     pub template: Option<WorldTemplate>,
     pub folder: Option<PathBuf>,
-    pub registered: Option<RegisteredDimension>,
+    pub registered: Vec<RegisteredDimension>,
 }
 
 impl<G: Generator> WorldBuilder<G> {
@@ -72,7 +72,7 @@ impl<G: Generator> WorldBuilder<G> {
             generator,
             template: None,
             folder: None,
-            registered: None,
+            registered: Vec::new(),
         }
     }
 
@@ -81,8 +81,12 @@ impl<G: Generator> WorldBuilder<G> {
         self
     }
 
-    pub fn in_dimension(mut self, registered: RegisteredDimension) -> Self {
-        self.registered = Some(registered);
+    pub fn in_dimensions(mut self, registered: impl IntoIterator<Item = RegisteredDimension>) -> Self {
+        self.registered = registered.into_iter().collect();
+        assert!(
+            self.registered.windows(2).all(|pair| pair[0].definition() == pair[1].definition()),
+            "the dimensions of one world must share a definition"
+        );
         self
     }
 
@@ -97,8 +101,10 @@ impl WorldBuilder<VoidGenerator> {
         Self::void_shaped(dimension_type, dimension_type.definition(), biome, blocks)
     }
 
-    pub fn void_in(dimension_type: DimensionType, registered: RegisteredDimension, biome: i32, blocks: &BlockRegistry) -> Self {
-        Self::void_shaped(dimension_type, registered.definition(), biome, blocks).in_dimension(registered)
+    pub fn void_in(dimension_type: DimensionType, registered: impl IntoIterator<Item = RegisteredDimension>, biome: i32, blocks: &BlockRegistry) -> Self {
+        let registered: Vec<RegisteredDimension> = registered.into_iter().collect();
+        let definition = registered.first().map_or(dimension_type.definition(), |first| first.definition());
+        Self::void_shaped(dimension_type, definition, biome, blocks).in_dimensions(registered)
     }
 
     fn void_shaped(dimension_type: DimensionType, definition: DimensionDefinition, biome: i32, blocks: &BlockRegistry) -> Self {
@@ -148,8 +154,9 @@ impl Worlds<'_, '_> {
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
         self.instances.live.push(id);
-        let dimension = match builder.registered {
-            Some(registered) => Dimension::with_definition(builder.dimension_type, registered.definition(), builder.generator).with_network_id(registered.network_id()),
+        let dimension = match builder.registered.first() {
+            Some(first) => Dimension::with_definition(builder.dimension_type, first.definition(), builder.generator)
+                .with_network_ids(builder.registered.iter().map(|registered| registered.network_id())),
             None => Dimension::new(builder.dimension_type, builder.generator),
         };
         let dimension = self.level.insert_world_in(id, dimension, storage);
@@ -258,11 +265,12 @@ mod tests {
     }
 
     #[test]
-    fn a_world_in_a_registered_dimension_reports_its_network_id_and_definition() {
+    fn a_world_in_registered_dimensions_reports_their_network_ids_and_definition() {
         let mut world = level_world();
         let registered = {
             let mut registry = crate::world::dimensions::DimensionRegistry::default();
-            registry.register("plugin:tall", DimensionDefinition::new(-64, 512)).unwrap()
+            let tall = DimensionDefinition::new(-64, 512);
+            [registry.register("plugin:tall_a", tall).unwrap(), registry.register("plugin:tall_b", tall).unwrap()]
         };
         let id = world
             .run_system_once(move |mut worlds: Worlds| {
@@ -272,7 +280,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let level = world.resource::<Level>();
-        assert_eq!(level.network_id(id), Some(1000));
+        assert_eq!(level.network_ids(id), Some([1000, 1001].as_slice()));
         let dimension = level.dimension(id).unwrap();
         assert_eq!(dimension.definition().height, 512);
         assert_eq!(dimension.dimension_type, DimensionType::Overworld);

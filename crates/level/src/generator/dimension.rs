@@ -97,7 +97,7 @@ pub trait WorldGenerator: Send + Sync {
 pub struct Dimension {
     pub dimension_type: DimensionType,
     definition: DimensionDefinition,
-    network_id: i32,
+    network_ids: Vec<i32>,
     world_id: DimensionId,
     keep_loaded: bool,
     generator: Box<dyn WorldGenerator>,
@@ -140,7 +140,7 @@ impl Dimension {
         Self {
             dimension_type,
             definition,
-            network_id: dimension_type.id(),
+            network_ids: vec![dimension_type.id()],
             world_id: DimensionId::from(dimension_type),
             keep_loaded: false,
             generator: Box::new(Engine::new(generator)),
@@ -250,8 +250,11 @@ impl Dimension {
         self
     }
 
-    pub fn with_network_id(mut self, network_id: i32) -> Self {
-        self.network_id = network_id;
+    pub fn with_network_ids(mut self, network_ids: impl IntoIterator<Item = i32>) -> Self {
+        let network_ids: Vec<i32> = network_ids.into_iter().collect();
+        if !network_ids.is_empty() {
+            self.network_ids = network_ids;
+        }
         self
     }
 
@@ -412,7 +415,11 @@ impl Dimension {
     }
 
     pub fn network_id(&self) -> i32 {
-        self.network_id
+        self.network_ids[0]
+    }
+
+    pub fn network_ids(&self) -> &[i32] {
+        &self.network_ids
     }
 
     pub fn name(&self) -> &'static str {

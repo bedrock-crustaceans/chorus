@@ -280,6 +280,10 @@ impl Level {
         self.dimension(world_id).map(Dimension::network_id)
     }
 
+    pub fn network_ids(&self, world_id: DimensionId) -> Option<&[i32]> {
+        self.dimension(world_id).map(Dimension::network_ids)
+    }
+
     pub fn remove_dimension(&mut self, id: DimensionId) -> Option<Dimension> {
         let mut dimension = self.dimensions.remove(&id)?;
         let separate = dimension.storage().filter(|storage| !self.storage.as_ref().is_some_and(|own| Arc::ptr_eq(own, storage))).cloned();

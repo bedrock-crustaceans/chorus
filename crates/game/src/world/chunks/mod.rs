@@ -21,7 +21,7 @@ use chorus_core::schedule::Scheduler;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tracing::debug;
 
 pub trait ChunkPayload: Any + Send + Sync {
@@ -54,7 +54,7 @@ pub struct ViewChanged {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct DimensionSwitched {
     pub entity: Entity,
-    pub network_id: i32,
+    pub world: DimensionId,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -77,6 +77,7 @@ pub struct ChunkPipeline {
     receiver: Receiver<(PayloadKey, SharedPayload)>,
     in_flight: HashSet<PayloadKey>,
     ready: HashMap<PayloadKey, SharedPayload>,
+    by_source: HashMap<usize, Weak<dyn ChunkPayload>>,
 }
 
 impl ChunkPipeline {
@@ -88,13 +89,26 @@ impl ChunkPipeline {
             receiver,
             in_flight: HashSet::new(),
             ready: HashMap::new(),
+            by_source: HashMap::new(),
         }
+    }
+
+    fn store(&mut self, key: PayloadKey, payload: SharedPayload) {
+        self.by_source.insert(Arc::as_ptr(payload.source()) as usize, Arc::downgrade(&payload));
+        self.ready.insert(key, payload);
+    }
+
+    fn built_from(&self, chunk: &Arc<Chunk>) -> Option<SharedPayload> {
+        self.by_source
+            .get(&(Arc::as_ptr(chunk) as usize))
+            .and_then(Weak::upgrade)
+            .filter(|payload| Arc::ptr_eq(payload.source(), chunk))
     }
 
     pub fn collect(&mut self) {
         while let Ok((key, payload)) = self.receiver.try_recv() {
             self.in_flight.remove(&key);
-            self.ready.insert(key, payload);
+            self.store(key, payload);
         }
     }
 
@@ -104,16 +118,20 @@ impl ChunkPipeline {
 
     pub fn request(&mut self, chunk_key: ChunkKey, chunk: Arc<Chunk>) {
         let key = (chunk_key, CANONICAL_PALETTE_VERSION);
-        if self.ready.contains_key(&key) || !self.in_flight.insert(key) {
+        if self.ready.contains_key(&key) || self.in_flight.contains(&key) {
+            return;
+        }
+        if let Some(payload) = self.built_from(&chunk) {
+            self.ready.insert(key, payload);
             return;
         }
         let build = self.build;
         let pool = AsyncComputeTaskPool::get();
         if pool.thread_num() == 0 {
-            self.in_flight.remove(&key);
-            self.ready.insert(key, build(chunk));
+            self.store(key, build(chunk));
             return;
         }
+        self.in_flight.insert(key);
         let sender = self.sender.clone();
         pool.spawn(async move {
             let _ = sender.send((key, build(chunk)));
@@ -175,6 +193,7 @@ impl ChunkPipeline {
 
     fn retain_wanted(&mut self, wanted: &HashSet<ChunkKey>) {
         self.ready.retain(|(key, _), _| wanted.contains(key));
+        self.by_source.retain(|_, payload| payload.strong_count() > 0);
     }
 
     pub fn plan_delivery(&mut self, view: &ChunkView, dimension: &Dimension, limit: usize) -> Vec<(i32, i32)> {
@@ -211,9 +230,8 @@ pub fn update_chunk_order(
     for (entity, transform, mut view, mut breaking, dimension) in query.iter_mut() {
         if view.dimension != *dimension {
             breaking.current = None;
-            let network_id = level.network_id(*dimension).unwrap_or(dimension.0);
             abandon_view(&mut view, *dimension, &mut left_view);
-            switched.write(DimensionSwitched { entity, network_id });
+            switched.write(DimensionSwitched { entity, world: *dimension });
         }
 
         if view.radius == 0 {
@@ -511,6 +529,18 @@ mod tests {
         wait_for_ready(&mut pipeline, (DimensionId(0), 0, 0));
         assert!(pipeline.in_flight.is_empty());
         assert!(Arc::ptr_eq(pipeline.ready[&((DimensionId(0), 0, 0), CANONICAL_PALETTE_VERSION)].source(), &chunk));
+    }
+
+    #[test]
+    fn worlds_holding_the_same_chunk_share_its_payload() {
+        AsyncComputeTaskPool::get_or_init(TaskPool::default);
+        let mut pipeline = pipeline();
+        let chunk = small_chunk();
+        pipeline.request((DimensionId(1000), 2, 2), chunk.clone());
+        wait_for_ready(&mut pipeline, (DimensionId(1000), 2, 2));
+        pipeline.request((DimensionId(1001), 2, 2), chunk);
+        let payload = |world| pipeline.ready[&((DimensionId(world), 2, 2), CANONICAL_PALETTE_VERSION)].clone();
+        assert!(Arc::ptr_eq(&payload(1000), &payload(1001)));
     }
 
     #[test]
