@@ -91,6 +91,7 @@ pub fn return_to_owner(
                 name: retrieval.return_sound.0,
                 position: owner_transform.position,
                 data: NO_SOUND_DATA,
+                source: None,
             });
         }
         retrievable.return_ticks += 1;

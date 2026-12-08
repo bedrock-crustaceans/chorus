@@ -470,6 +470,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 name: SOUND_PLACE,
                 position: position.as_vec3() + Vec3::splat(0.5),
                 data: edit.block_id.raw(),
+                source: None,
             });
             placed.write(BlockPlaced {
                 entity: edit.entity,
@@ -1077,6 +1078,7 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
                     name: SOUND_HIT,
                     position,
                     data: handler.block_id().raw(),
+                    source: None,
                 });
             }
             BreakTick::Stop => stop_break(&mut breaking, dimension_id, &mut event_writer),

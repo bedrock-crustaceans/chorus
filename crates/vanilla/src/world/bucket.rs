@@ -339,6 +339,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     name: fluid.rules.fill_sound,
                     position: position.as_vec3() + Vec3::splat(0.5),
                     data: -1,
+                    source: None,
                 });
             }
             BucketAction::Empty(kind) => {
@@ -360,6 +361,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                         name: EVAPORATE_SOUND,
                         position: position.as_vec3() + Vec3::splat(0.5),
                         data: -1,
+                        source: None,
                     });
                     continue;
                 }
@@ -371,6 +373,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     name: fluid.rules.empty_sound,
                     position: position.as_vec3() + Vec3::splat(0.5),
                     data: -1,
+                    source: None,
                 });
                 place_writer.write(BlockPlaced {
                     entity: request.entity,

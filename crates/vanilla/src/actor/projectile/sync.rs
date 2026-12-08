@@ -1,7 +1,7 @@
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::FishingHook;
 use crate::actor::net::send_to_viewers;
-use crate::actor::projectile::{Launcher, Projectile, ProjectileDefinition, ProjectileTraits, Projectiles};
+use crate::actor::projectile::{Critical, Launcher, Projectile, ProjectileDefinition, ProjectileTraits, Projectiles};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::viewers::{ActorShown, Viewers};
 use crate::actor::wetness::WetnessRules;
@@ -20,7 +20,7 @@ use bedrock::protocol::v924::enums::ActorDataIDs;
 use bedrock::protocol::v2168::enums::ActorFlags;
 use bedrock::protocol::v2168::enums::DataItemType;
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::Query;
+use bevy_ecs::prelude::{Has, Query};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -50,7 +50,15 @@ pub fn vanilla_projectiles() -> Projectiles {
     }
 }
 
-fn spawn_packet(projectile: &Projectile, actor: &ActorId, transform: &Transform, owner: Option<i64>, hook: Option<(&FishingHook, i64)>, retrievable: Option<&Retrievable>) -> BedrockProtocol {
+fn spawn_packet(
+    projectile: &Projectile,
+    actor: &ActorId,
+    transform: &Transform,
+    owner: Option<i64>,
+    hook: Option<(&FishingHook, i64)>,
+    retrievable: Option<&Retrievable>,
+    critical: bool,
+) -> BedrockProtocol {
     let (position, velocity, rotation) = (transform.position, transform.velocity, transform.rotation);
     let mut actor_data = Vec::new();
     if let Some(owner) = owner {
@@ -62,7 +70,8 @@ fn spawn_packet(projectile: &Projectile, actor: &ActorId, transform: &Transform,
     if let Some((hook, target)) = hook {
         actor_data.extend(crate::actor::fishing::sync::hook_data(hook, target));
     }
-    if let Some(flags) = retrieval_flags(projectile, retrievable) {
+    let flags = retrieval_flags(projectile, retrievable).unwrap_or(0) | (i64::from(critical) << ActorFlags::Critical as i64);
+    if flags != 0 {
         actor_data.push(DataItem {
             data_item_id: ActorDataIDs::Reserved0,
             data_item_type: DataItemType::Int64(flags),
@@ -132,12 +141,12 @@ pub fn send_return_flags(mut projectiles: Query<(&Projectile, &mut Retrievable, 
 
 pub fn send_projectile_spawns(
     mut reader: MessageReader<ActorShown>,
-    projectiles: Query<(&Projectile, &ActorId, &Transform, Option<&FishingHook>, Option<&Retrievable>)>,
+    projectiles: Query<(&Projectile, &ActorId, &Transform, Option<&FishingHook>, Option<&Retrievable>, Has<Critical>)>,
     owners: Query<&ActorId>,
     mut sessions: Query<&mut Session>,
 ) {
     for shown in reader.read() {
-        let (Ok((projectile, actor, transform, hook, retrievable)), Ok(mut session)) = (projectiles.get(shown.actor), sessions.get_mut(shown.viewer)) else {
+        let (Ok((projectile, actor, transform, hook, retrievable, critical)), Ok(mut session)) = (projectiles.get(shown.actor), sessions.get_mut(shown.viewer)) else {
             continue;
         };
         if session.get_state() != SessionState::Play {
@@ -145,7 +154,7 @@ pub fn send_projectile_spawns(
         }
         let owner = projectile.owner.and_then(|owner| owners.get(owner).ok()).map(|owner| owner.unique_id);
         let hooked = hook.map(|hook| (hook, hook.target.and_then(|target| owners.get(target).ok()).map_or(0, |target| target.unique_id)));
-        session.send(spawn_packet(projectile, actor, transform, owner, hooked, retrievable));
+        session.send(spawn_packet(projectile, actor, transform, owner, hooked, retrievable, critical));
     }
 }
 
@@ -193,6 +202,21 @@ mod tests {
         assert_eq!(projectiles.launchers["minecraft:splash_potion"].origin(eye), eye);
         assert!(projectiles.launchers["minecraft:snowball"].origin(eye).abs_diff_eq(eye - Vec3::splat(0.1), 1e-6));
         assert_eq!(projectiles.traits["minecraft:arrow"].offset, Some([0.0, -0.1, 0.0]));
+    }
+
+    #[test]
+    fn the_experience_bottle_is_lobbed_like_a_splash_potion_and_drops_three_to_ten_experience() {
+        let projectiles = vanilla_projectiles();
+        let launcher = &projectiles.launchers["minecraft:experience_bottle"];
+        assert_eq!(launcher.projectile, "minecraft:xp_bottle");
+        assert_eq!((launcher.power, launcher.pitch_offset), (0.5, -20.0));
+        assert_eq!(launcher.speed(None), Some(0.5));
+        let bottle = &projectiles.definitions["minecraft:xp_bottle"];
+        assert_eq!((bottle.gravity, bottle.inertia, bottle.liquid_inertia), (0.05, 0.99, 0.6));
+        assert!(bottle.damage.is_none());
+        let experience = bottle.experience.as_ref().unwrap();
+        assert_eq!((experience.roll(|_| 0), experience.roll(|bound| bound - 1)), (3, 10));
+        assert_eq!(experience.event_data() as u32, 0xFF38_5DC6);
     }
 
     #[test]

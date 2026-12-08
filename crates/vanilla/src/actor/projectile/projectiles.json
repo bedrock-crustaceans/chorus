@@ -46,6 +46,14 @@
       "inertia": 0.99,
       "liquid_inertia": 0.6
     },
+    "minecraft:ender_pearl": {
+      "gravity": 0.03,
+      "inertia": 0.99,
+      "liquid_inertia": 0.6,
+      "teleport": {
+        "owner_damage": 5.0
+      }
+    },
     "minecraft:wind_charge_projectile": {
       "gravity": 0.0,
       "inertia": 1.0,
@@ -88,6 +96,19 @@
       "gravity": 0.05,
       "inertia": 0.99,
       "liquid_inertia": 0.6
+    },
+    "minecraft:xp_bottle": {
+      "gravity": 0.05,
+      "inertia": 0.99,
+      "liquid_inertia": 0.6,
+      "experience": {
+        "min": 3,
+        "spread": 8,
+        "level_event": 2002,
+        "colour": 3694022,
+        "sound": "random.glass",
+        "sound_range": 32.0
+      }
     },
     "minecraft:thrown_trident": {
       "gravity": 0.1,
@@ -236,6 +257,13 @@
         0.0
       ]
     },
+    "minecraft:ender_pearl": {
+      "offset": [
+        0.0,
+        -0.1,
+        0.0
+      ]
+    },
     "minecraft:thrown_trident": {
       "offset": [
         0.0,
@@ -248,6 +276,7 @@
   "launchers": {
     "minecraft:bow": {
       "projectile": "minecraft:arrow",
+      "release_sound": "bow",
       "power": 3.0,
       "draw": {
         "min_ticks": 3,
@@ -257,7 +286,21 @@
     },
     "minecraft:snowball": {
       "projectile": "minecraft:snowball",
+      "release_sound": "throw",
+      "release_sound_from_actor": true,
       "power": 1.5,
+      "spawn_offset": [
+        -0.1,
+        -0.1,
+        -0.1
+      ]
+    },
+    "minecraft:ender_pearl": {
+      "projectile": "minecraft:ender_pearl",
+      "release_sound": "throw",
+      "release_sound_from_actor": true,
+      "power": 1.5,
+      "cooldown": 20,
       "spawn_offset": [
         -0.1,
         -0.1,
@@ -266,11 +309,22 @@
     },
     "minecraft:splash_potion": {
       "projectile": "minecraft:splash_potion",
+      "release_sound": "throw",
+      "release_sound_from_actor": true,
       "power": 0.5,
       "pitch_offset": -20.0
     },
     "minecraft:lingering_potion": {
       "projectile": "minecraft:lingering_potion",
+      "release_sound": "throw",
+      "release_sound_from_actor": true,
+      "power": 0.5,
+      "pitch_offset": -20.0
+    },
+    "minecraft:experience_bottle": {
+      "projectile": "minecraft:xp_bottle",
+      "release_sound": "throw",
+      "release_sound_from_actor": true,
       "power": 0.5,
       "pitch_offset": -20.0
     },

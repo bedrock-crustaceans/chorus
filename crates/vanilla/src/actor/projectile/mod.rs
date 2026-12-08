@@ -1,26 +1,27 @@
 pub mod sync;
 
 use crate::actor::ai::AiRng;
+use crate::actor::orb::spawn_orbs;
 use crate::actor::firework::RocketDefinition;
 use crate::actor::fishing::BobberDefinition;
 use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::ticking::{Persistent, Ticking};
-use crate::actor::viewers::{Despawn, Viewers};
+use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::BlockId;
 use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
+use crate::entity::entity_id::PLAYER;
 use crate::inventory::{InventoryChanged, PlayerInventory};
 use crate::item::durability::{Wear, wear};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, Level};
-use crate::level::{LevelEventRequest, LevelSoundRequest};
+use crate::level::{LevelEventRequest, LevelSoundRequest, SoundSource};
 use crate::math::BlockPos;
-use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
@@ -28,6 +29,7 @@ use crate::player::interaction::PlayerAttacked;
 use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::player::riptide::Riptide;
 use crate::player::shield::{Shield, ShieldRules};
+use crate::player::{Player, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -116,6 +118,40 @@ pub struct ProjectileDefinition {
     pub explode: Option<ProjectileExplosion>,
     #[serde(default)]
     pub reflect_on_hurt: Option<Reflection>,
+    #[serde(default)]
+    pub teleport: Option<ProjectileTeleport>,
+    #[serde(default)]
+    pub experience: Option<ProjectileExperience>,
+}
+
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectileExperience {
+    pub min: u32,
+    pub spread: u32,
+    pub level_event: i32,
+    pub colour: u32,
+    pub sound: String,
+    pub sound_range: f32,
+}
+
+impl ProjectileExperience {
+    pub fn roll(&self, below: impl FnOnce(u32) -> u32) -> i32 {
+        let extra = if self.spread == 0 { 0 } else { below(self.spread) };
+        (self.min + extra) as i32
+    }
+
+    pub fn event_data(&self) -> i32 {
+        const OPAQUE: u32 = 0xFF00_0000;
+        (OPAQUE | self.colour) as i32
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectileTeleport {
+    #[serde(default)]
+    pub owner_damage: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -164,6 +200,9 @@ const MIN_PULL_LENGTH: f32 = 1e-4;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Spent;
+
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Critical;
 
 #[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -225,6 +264,10 @@ impl Draw {
         let progress = (held_ticks as f32 / self.full_ticks.max(1) as f32).min(1.0);
         Some((progress * progress + 2.0 * progress) / 3.0)
     }
+
+    pub fn is_full(&self, held_ticks: u32) -> bool {
+        self.scales_power && held_ticks >= self.full_ticks
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -255,6 +298,8 @@ pub struct Launcher {
     #[serde(default)]
     pub release_sound: Option<SoundName>,
     #[serde(default)]
+    pub release_sound_from_actor: bool,
+    #[serde(default)]
     pub riptide: Option<Riptide>,
 }
 
@@ -280,6 +325,7 @@ fn full_uncertainty() -> f32 {
 }
 
 const DATA_DRIVEN_SPAWN_OFFSET: [f32; 3] = [-0.1, -0.1, -0.1];
+const DATA_DRIVEN_RELEASE_SOUND: SoundName = SoundName("throw");
 
 impl Launcher {
     pub fn from_components(items: &ItemRegistry, id: i16) -> Option<Self> {
@@ -303,7 +349,8 @@ impl Launcher {
             toggle: None,
             durability: 0,
             melee_wear: 0,
-            release_sound: None,
+            release_sound: Some(DATA_DRIVEN_RELEASE_SOUND),
+            release_sound_from_actor: true,
             riptide: None,
         })
     }
@@ -508,6 +555,7 @@ pub fn body_box(feet: Vec3, width: f32, height: f32) -> (Vec3, Vec3) {
 }
 
 type Shooter = (
+    &'static ActorId,
     &'static Transform,
     &'static DimensionId,
     &'static Gamemode,
@@ -647,6 +695,10 @@ impl Launching<'_, '_> {
         });
         projectile
     }
+
+    pub fn mark_critical(&mut self, projectile: Entity) {
+        self.commands.entity(projectile).insert(Critical);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -770,6 +822,7 @@ pub fn launch_projectiles(
     shield_rules: Res<ShieldRules>,
     mut changed: MessageWriter<InventoryChanged>,
     mut sounds: MessageWriter<LevelSoundRequest>,
+    mut swings: MessageWriter<ActorSwung>,
     mut launching: Launching,
 ) {
     let now = launching.server_state.tick();
@@ -778,7 +831,7 @@ pub fn launch_projectiles(
         if launcher.toggle.is_some() || !launcher.fires_on(message.kind) || !launching.projectiles.definitions.contains_key(&launcher.projectile) {
             continue;
         }
-        let Ok((transform, dimension, gamemode, mut inventory, mut cooldowns, dead)) = shooters.get_mut(message.entity) else {
+        let Ok((actor, transform, dimension, gamemode, mut inventory, mut cooldowns, dead)) = shooters.get_mut(message.entity) else {
             continue;
         };
         let category = launcher.cooldown_category.clone().unwrap_or_else(|| items.identifier(message.item).unwrap_or_default().to_owned());
@@ -829,6 +882,9 @@ pub fn launch_projectiles(
             .is_some_and(|retrieval| item.enchantment_level(retrieval.return_enchantment) > 0)
             .then_some(message.slot);
         let projectile = launching.spawn(&launcher, message.entity, transform, *dimension, aim, speed, item);
+        if launcher.draw.as_ref().zip(message.held_ticks).is_some_and(|(draw, held)| draw.is_full(held)) {
+            launching.mark_critical(projectile);
+        }
         if launching.projectiles.definitions.get(&launcher.projectile).is_some_and(|definition| definition.retrieval.is_some()) {
             launching.commands.entity(projectile).insert(Retrievable {
                 player_owned: true,
@@ -843,7 +899,14 @@ pub fn launch_projectiles(
                 name: sound.0,
                 position: transform.position,
                 data: NO_SOUND_DATA,
+                source: launcher.release_sound_from_actor.then_some(SoundSource {
+                    identifier: PLAYER,
+                    unique_id: actor.unique_id,
+                }),
             });
+        }
+        if launcher.draw.is_none() {
+            swings.write(ActorSwung { actor: message.entity });
         }
     }
 }
@@ -1070,6 +1133,63 @@ pub fn burst_on_hit(
     }
 }
 
+pub fn grant_experience_on_hit(
+    mut hits: MessageReader<ProjectileHit>,
+    definitions: Res<Projectiles>,
+    mut rng: ResMut<AiRng>,
+    mut server_state: ResMut<ServerState>,
+    mut events: MessageWriter<LevelEventRequest>,
+    mut sounds: MessageWriter<PlaySoundRequest>,
+    mut commands: Commands,
+) {
+    for hit in hits.read() {
+        let Some(experience) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.experience.as_ref()) else {
+            continue;
+        };
+        events.write(LevelEventRequest {
+            dimension: hit.dimension,
+            event_id: experience.level_event,
+            position: hit.position,
+            data: experience.event_data(),
+        });
+        sounds.write(PlaySoundRequest::new(
+            Audience::Nearby {
+                dimension: hit.dimension,
+                radius: experience.sound_range,
+            },
+            experience.sound.clone(),
+            hit.position,
+        ));
+        spawn_orbs(&mut commands, &mut server_state, experience.roll(|bound| rng.below(bound)), hit.position, hit.dimension);
+    }
+}
+
+pub fn teleport_on_hit(
+    mut hits: MessageReader<ProjectileHit>,
+    definitions: Res<Projectiles>,
+    mut owners: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
+    mut ids: ResMut<DamageIds>,
+    mut requests: MessageWriter<DamageRequest>,
+) {
+    for hit in hits.read() {
+        let Some(teleport) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.teleport) else {
+            continue;
+        };
+        let Some(owner) = hit.owner else { continue };
+        let Ok((mut body, dimension, _, fall)) = owners.get_mut(owner) else {
+            continue;
+        };
+        if *dimension != hit.dimension {
+            continue;
+        }
+        body.teleport(hit.position, TeleportOptions::default());
+        if let Some(mut fall) = fall {
+            fall.reset();
+        }
+        requests.write(DamageRequest::new(ids.allocate(), owner, teleport.owner_damage, DamageSource::Fall));
+    }
+}
+
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProjectileSystems;
 
@@ -1088,6 +1208,8 @@ impl Plugin for ProjectilePlugin {
             .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
             .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, explode_on_hit.after(ProjectileSystems).before(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, teleport_on_hit.after(ProjectileSystems).before(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, grant_experience_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Players, reflect_on_hurt.after(crate::player::interaction::InteractionStage::Validate))
             .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(
@@ -1144,6 +1266,8 @@ mod tests {
             size: None,
             explode: None,
             reflect_on_hurt: None,
+            teleport: None,
+            experience: None,
         }
     }
 
@@ -1208,6 +1332,58 @@ mod tests {
     }
 
     #[test]
+    fn the_ender_pearl_is_thrown_with_a_cooldown_and_teleports_its_owner() {
+        let projectiles = sync::vanilla_projectiles();
+        let pearl = &projectiles.definitions["minecraft:ender_pearl"];
+        assert_eq!(pearl.teleport, Some(ProjectileTeleport { owner_damage: 5.0 }));
+        assert_eq!(pearl.gravity, 0.03);
+        let launcher = &projectiles.launchers["minecraft:ender_pearl"];
+        assert_eq!(launcher.projectile, "minecraft:ender_pearl");
+        assert_eq!(launcher.cooldown, 20);
+        assert_eq!(launcher.speed(None), Some(1.5));
+    }
+
+    #[test]
+    fn a_hit_teleports_the_owner_to_the_impact_and_hurts_it_once() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(sync::vanilla_projectiles());
+        world.init_resource::<DamageIds>();
+        world.init_resource::<Messages<ProjectileHit>>();
+        world.init_resource::<Messages<DamageRequest>>();
+        let owner = world.spawn((Transform::default(), DimensionId(0))).id();
+        let elsewhere = world.spawn((Transform::default(), DimensionId(1))).id();
+        let impact = Vec3::new(4.0, 70.0, -3.0);
+        for (identifier, owner, dimension) in [
+            ("minecraft:ender_pearl", owner, DimensionId(0)),
+            ("minecraft:snowball", owner, DimensionId(0)),
+            ("minecraft:ender_pearl", elsewhere, DimensionId(0)),
+        ] {
+            world.write_message(ProjectileHit {
+                projectile: owner,
+                identifier: identifier.to_owned(),
+                owner: Some(owner),
+                item: ItemStack::default(),
+                dimension,
+                position: impact,
+                velocity: Vec3::ZERO,
+                age: 0,
+                target: ProjectileTarget::Actor(owner),
+            });
+        }
+        world.run_system_once(teleport_on_hit).unwrap();
+        assert_eq!(world.get::<Transform>(owner).unwrap().position, impact);
+        assert_eq!(world.get::<Transform>(elsewhere).unwrap().position, Vec3::ZERO);
+        let requests: Vec<(Entity, f32, DamageSource)> = world
+            .resource_mut::<Messages<DamageRequest>>()
+            .drain()
+            .map(|request| (request.entity, request.amount, request.source))
+            .collect();
+        assert_eq!(requests, vec![(owner, 5.0, DamageSource::Fall)]);
+    }
+
+    #[test]
     fn a_reflection_turns_the_projectile_to_unit_speed_along_the_look() {
         assert!((reflect(Vec3::new(0.0, 0.0, 3.0)) - Vec3::Z).length() < 1e-6);
         assert_eq!(reflect(Vec3::ZERO), Vec3::ZERO);
@@ -1232,6 +1408,8 @@ mod tests {
         assert_eq!(draw.charge(20), Some(1.0));
         assert_eq!(draw.charge(60), Some(1.0));
         assert!(draw.charge(10).unwrap() < 1.0);
+        assert!(!draw.is_full(19) && draw.is_full(20) && draw.is_full(60));
+        assert!(!Draw { scales_power: false, ..draw }.is_full(60));
     }
 
     #[test]
@@ -1250,6 +1428,7 @@ mod tests {
             durability: 0,
             melee_wear: 0,
             release_sound: None,
+            release_sound_from_actor: false,
             riptide: None,
         };
         let drawn = Launcher {
@@ -1348,6 +1527,7 @@ mod tests {
             durability: 0,
             melee_wear: 0,
             release_sound: None,
+            release_sound_from_actor: false,
             riptide: None,
         };
         let spread = launcher.spread(Vec3::new(0.0, 0.0, 4.0), || 1.0);

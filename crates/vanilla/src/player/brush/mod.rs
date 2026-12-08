@@ -247,6 +247,7 @@ pub fn brush_blocks(
                 name: rules.brushing_sound,
                 position: centre(position),
                 data: default_state.raw(),
+                source: None,
             });
             match sound_cooldown {
                 Some(mut cooldown) => cooldown.0 = now + rules.sound_interval,
@@ -294,6 +295,7 @@ pub fn finish_brushing(
             name: rules.completed_sound,
             position: centre(position),
             data: -1,
+            source: None,
         });
         events.write(LevelEventRequest {
             dimension,

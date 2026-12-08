@@ -182,6 +182,7 @@ pub fn smash_effects(
             name: sound(victim_grounded, fall),
             position: attacker_feet,
             data: NO_SOUND_DATA,
+            source: None,
         });
         if victim_grounded || submerged_or_dusty(level.as_deref(), &blocks, dimension, victim_feet, &GROUND_DUST_BLOCKS) {
             events.write(LevelEventRequest {

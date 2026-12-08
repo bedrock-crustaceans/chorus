@@ -236,6 +236,7 @@ pub fn tick_rockets(
                 name: definition.launch_sound.0,
                 position: transform.position,
                 data: NO_SOUND_DATA,
+                source: None,
             });
         }
         rocket.age += 1;

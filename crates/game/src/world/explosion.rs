@@ -576,6 +576,7 @@ pub fn apply_explosions(mut queue: ResMut<ExplosionQueue>, mut world: ExplosionW
                 name: sound,
                 position: center,
                 data: -1,
+                source: None,
             });
         }
         if let Some(particle) = request.particle {

@@ -442,6 +442,7 @@ impl<'a> Engine<'a> {
                         name,
                         position: position.as_vec3() + Vec3::splat(0.5),
                         data,
+                        source: None,
                     });
                 }
                 Effect::ComparatorOutput { position, signal } => self.store_comparator_output(dimension, position, signal),

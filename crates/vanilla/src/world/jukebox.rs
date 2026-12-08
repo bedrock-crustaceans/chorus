@@ -104,6 +104,7 @@ pub fn use_jukebox(
                 name: SOUND_RECORD,
                 position: center,
                 data: 0,
+                source: None,
             });
         } else {
             continue;

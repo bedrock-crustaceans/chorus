@@ -258,7 +258,7 @@ pub fn fire_charged(
             if launching.spawn_rocket(loaded.id, &items, ItemStack { count: 1, ..loaded.clone() }, transform.position, rotated_offset(aim, angle), *dimension) {
                 continue;
             }
-            launching.spawn(
+            let arrow = launching.spawn(
                 &rules.launcher,
                 message.entity,
                 transform,
@@ -267,12 +267,14 @@ pub fn fire_charged(
                 rules.launcher.power,
                 ItemStack { count: 1, ..loaded.clone() },
             );
+            launching.mark_critical(arrow);
         }
         sounds.write(LevelSoundRequest {
             dimension: *dimension,
             name: rules.fire_sound,
             position: transform.position,
             data: NO_SOUND_DATA,
+            source: None,
         });
         wear.write(ItemWearRequest {
             entity: message.entity,
@@ -321,6 +323,7 @@ mod tests {
                 durability: 0,
                 melee_wear: 0,
                 release_sound: None,
+                release_sound_from_actor: false,
                 riptide: None,
             },
             multishot: Some(Multishot {

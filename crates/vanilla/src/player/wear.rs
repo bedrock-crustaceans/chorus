@@ -114,6 +114,7 @@ pub fn apply_item_wear(
                     name: SOUND_ITEM_BREAK,
                     position: transform.position,
                     data: 0,
+                    source: None,
                 });
             }
         }

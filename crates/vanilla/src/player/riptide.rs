@@ -121,6 +121,7 @@ pub fn start_spin(
                 name: sound.0,
                 position: body.view().position(),
                 data: NO_SOUND_DATA,
+                source: None,
             });
         }
         flags.spinning = true;

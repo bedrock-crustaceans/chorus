@@ -293,6 +293,7 @@ pub fn apply_use_actions(
                 name,
                 position: transform.position,
                 data: NO_SOUND_DATA,
+                source: None,
             });
         };
         let actions = match message.stage {

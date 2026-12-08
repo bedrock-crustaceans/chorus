@@ -298,6 +298,7 @@ pub fn tick_drinking(
             name: potions.drink_sound,
             position: transform.position,
             data: NO_SOUND_DATA,
+            source: None,
         });
         let leaves = drinkable.and_then(|drinkable| drinkable.leaves.as_deref()).and_then(|identifier| items.get(identifier));
         let creative = *gamemode == Gamemode::Creative;

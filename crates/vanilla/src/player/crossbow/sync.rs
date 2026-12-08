@@ -39,6 +39,7 @@ pub fn vanilla_crossbow_rules() -> CrossbowRules {
             durability: 0,
             melee_wear: 0,
             release_sound: None,
+            release_sound_from_actor: false,
             riptide: None,
         },
         multishot: Some(Multishot {

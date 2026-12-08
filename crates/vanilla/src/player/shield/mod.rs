@@ -380,6 +380,7 @@ pub fn resolve_shield_blocks(
             name: rules.block_sound,
             position: transform.position,
             data: NO_SOUND_DATA,
+            source: None,
         });
         let mut next = flags.shield;
         next.blocked = true;
@@ -454,6 +455,7 @@ pub fn punish_attackers(
             name: rules.break_sound,
             position: blocker_position,
             data: NO_SOUND_DATA,
+            source: None,
         });
         cooldowns.write(ItemCooldownStarted {
             entity: message.blocker,
