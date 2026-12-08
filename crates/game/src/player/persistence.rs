@@ -7,10 +7,14 @@ use crate::level::DimensionId;
 use crate::level::Level;
 use crate::level::player_data::{PlayerData, StoredItem, StoredSlot, StoredSpawn, StoredVitals};
 use crate::level::storage::LevelStorage;
+use crate::level::world_state::WorldState;
 use crate::network::handler::play::PlayerConnectionChanged;
+use crate::network::handler::setup::on_enter_setup;
+use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::Player;
 use crate::player::effect::Effects;
+use crate::player::enchant_seed::{ENCHANT_SEED_KEY, EnchantSeed};
 use crate::player::experience::Experience;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, Health};
@@ -19,9 +23,6 @@ use crate::player::identity::PlayerIdentity;
 use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::level::world_state::WorldState;
-use crate::network::handler::setup::on_enter_setup;
-use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::save::LevelSaving;
 use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, Plugin};
@@ -45,10 +46,7 @@ pub struct PersistentComponents(Vec<PersistentComponent>);
 
 impl PersistentComponents {
     fn save(&self, entity: EntityRef) -> nbtx::Compound {
-        self.0
-            .iter()
-            .filter_map(|component| (component.save)(entity).map(|value| (component.key.into(), value)))
-            .collect()
+        self.0.iter().filter_map(|component| (component.save)(entity).map(|value| (component.key.into(), value))).collect()
     }
 }
 
@@ -96,6 +94,15 @@ impl AppPersistenceExt for App {
 
 #[derive(Component, Default)]
 pub struct JoinData(pub Option<PlayerData>);
+
+impl JoinData {
+    pub fn stored<C: for<'f> Facet<'f>>(&self, key: &str) -> Option<C> {
+        let value = self.0.as_ref()?.components.get(key.as_bytes())?;
+        nbtx::from_value::<C>(value.clone())
+            .inspect_err(|err| warn!("failed to load {}: {err}", std::any::type_name::<C>()))
+            .ok()
+    }
+}
 
 #[derive(Component)]
 pub struct JoinState {
@@ -386,10 +393,9 @@ pub struct PlayerPersistencePlugin;
 
 impl Plugin for PlayerPersistencePlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(save_players).add_systems(
-            Receive,
-            restore_joining_players.in_set(ReceiveStage::Connect).before(on_enter_setup),
-        );
+        app.register_persistent::<EnchantSeed>(ENCHANT_SEED_KEY);
+        app.add_observer(save_players)
+            .add_systems(Receive, restore_joining_players.in_set(ReceiveStage::Connect).before(on_enter_setup));
         app.add_systems(Finish, save_quitting_players.in_set(FinishStage::Cleanup));
     }
 }
@@ -413,7 +419,14 @@ fn restore_joining_players(
     }
 }
 
-pub fn save_quitting_players(mut quits: MessageReader<PlayerConnectionChanged>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>, components: Option<Res<PersistentComponents>>) {
+pub fn save_quitting_players(
+    mut quits: MessageReader<PlayerConnectionChanged>,
+    players: Query<Persisted>,
+    level: Res<Level>,
+    items: Res<ItemRegistry>,
+    blocks: Res<BlockRegistry>,
+    components: Option<Res<PersistentComponents>>,
+) {
     let Some(storage) = level.storage() else { return };
     let context = Context {
         items: &items,
@@ -471,6 +484,20 @@ mod tests {
         let joined = world.spawn((JoinData(Some(data)), Player)).id();
         world.flush();
         assert_eq!(world.get::<Coins>(joined), Some(&Coins(40)));
+    }
+
+    #[test]
+    fn the_enchant_seed_is_saved_and_read_back_at_join() {
+        let mut app = App::new();
+        app.register_persistent::<EnchantSeed>(ENCHANT_SEED_KEY);
+        let world = app.world_mut();
+        let player = world.spawn(EnchantSeed(5)).id();
+        let saved = world.resource::<PersistentComponents>().save(world.entity(player));
+        let mut data = PlayerData::from_nbt(&nbtx::Value::Compound(nbtx::Compound::new())).unwrap();
+        data.components = saved;
+        let data = PlayerData::from_nbt(&data.to_nbt()).unwrap();
+        assert_eq!(JoinData(Some(data)).stored::<EnchantSeed>(ENCHANT_SEED_KEY), Some(EnchantSeed(5)));
+        assert_eq!(JoinData(None).stored::<EnchantSeed>(ENCHANT_SEED_KEY), None);
     }
 
     #[test]

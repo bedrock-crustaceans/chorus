@@ -46,6 +46,7 @@ pub mod world {
 
     pub mod bed;
     pub mod bucket;
+    pub mod enchanting;
     pub mod fluid;
     pub mod furnace;
     pub mod jukebox;

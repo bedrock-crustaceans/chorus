@@ -90,6 +90,25 @@ mod tests {
     }
 
     #[test]
+    fn tools_and_armor_are_enchantable_by_their_material() {
+        let table = vanilla_loot_tables().enchantments;
+        let value = |item: &str| table.items.get(item).map(|item| item.value);
+        assert_eq!(value("minecraft:wooden_sword"), Some(15));
+        assert_eq!(value("minecraft:stone_pickaxe"), Some(5));
+        assert_eq!(value("minecraft:iron_spear"), Some(14));
+        assert_eq!(value("minecraft:golden_shovel"), Some(22));
+        assert_eq!(value("minecraft:copper_hoe"), Some(13));
+        assert_eq!(value("minecraft:diamond_axe"), Some(10));
+        assert_eq!(value("minecraft:netherite_sword"), Some(15));
+        assert_eq!(value("minecraft:leather_boots"), Some(15));
+        assert_eq!(value("minecraft:chainmail_helmet"), Some(12));
+        assert_eq!(value("minecraft:copper_leggings"), Some(8));
+        assert_eq!(value("minecraft:golden_chestplate"), Some(25));
+        assert_eq!(value("minecraft:turtle_helmet"), Some(9));
+        assert_eq!(value("minecraft:elytra"), None);
+    }
+
+    #[test]
     fn the_fishing_treasure_book_enchants_into_an_enchanted_book() {
         let tables = vanilla_loot_tables();
         let drop = crate::loot::LootDrop {

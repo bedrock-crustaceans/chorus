@@ -9,6 +9,7 @@ use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
+use crate::player::enchant_seed::{ENCHANT_SEED_KEY, EnchantSeed};
 use crate::player::gamemode::Gamemode;
 use crate::player::persistence::JoinState;
 use crate::player::server_auth::ServerAuthConfig;
@@ -157,6 +158,7 @@ pub fn on_enter_setup(params: SetupParams) {
                 .into(),
             ));
         }
+        let enchant_seed = data.stored(ENCHANT_SEED_KEY).unwrap_or_else(EnchantSeed::random);
         send_start_game(
             &actor,
             gamemode,
@@ -168,6 +170,7 @@ pub fn on_enter_setup(params: SetupParams) {
             player_properties,
             start_game_block_properties(&blocks),
             config.movement.rewind_history_size(),
+            enchant_seed,
             &mut session,
         );
         if let Some(actors) = &actors {
@@ -194,6 +197,7 @@ pub fn on_enter_setup(params: SetupParams) {
             data,
             effects,
             experience,
+            enchant_seed,
         ));
         if let Some(spawn) = spawn {
             commands.entity(ev.entity).insert(spawn);
@@ -259,6 +263,7 @@ fn send_start_game(
     player_properties: std::collections::HashMap<String, nbtx::Value>,
     block_properties: Vec<BlockProperty>,
     rewind_history_size: i32,
+    enchant_seed: EnchantSeed,
     session: &mut Session,
 ) {
     session.send_immediate(BedrockProtocol::StartGamePacket(
@@ -340,7 +345,7 @@ fn send_start_game(
                 server_authoritative_block_breaking: true,
             },
             current_level_time: world_state.world_ticks as u64,
-            enchantment_seed: 0,
+            enchantment_seed: enchant_seed.0,
             block_properties,
             multiplayer_correlation_id: "".to_string(),
             enable_item_stack_net_manager: true,
