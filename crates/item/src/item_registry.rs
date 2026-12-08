@@ -977,4 +977,14 @@ mod tests {
         let registry = registry();
         assert_eq!(registry.armor.len(), ARMOR.lines().filter(|line| line.contains("\"slot\"")).count());
     }
+
+    #[test]
+    fn every_armor_piece_has_an_equip_sound_by_material() {
+        let registry = registry();
+        assert!(registry.armor.values().all(|armor| armor.equip_sound.is_some()));
+        let sound = |name: &str| registry.armor(registry.get(name).unwrap()).and_then(|armor| armor.equip_sound).map(|sound| sound.0);
+        assert_eq!(sound("minecraft:iron_chestplate"), Some("armor.equip_iron"));
+        assert_eq!(sound("minecraft:golden_boots"), Some("armor.equip_gold"));
+        assert_eq!(sound("minecraft:chainmail_helmet"), Some("armor.equip_chain"));
+    }
 }

@@ -3,7 +3,7 @@ use crate::actor::query::ActorView;
 use crate::block::BlockId;
 use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::fall_damage_component::FallDamageComponent;
-use crate::level::DimensionId;
+use crate::level::{DimensionId, LevelSoundRequest};
 use crate::level::level::Level;
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
@@ -21,6 +21,12 @@ pub use chorus_game::player::fall::*;
 
 pub const SAFE_FALL_DISTANCE: f32 = 3.0;
 pub const FALL_PROTECTION_TICKS: u32 = 40;
+const FALL_BIG_DAMAGE: f32 = 5.0;
+const NO_SOUND_DATA: i32 = -1;
+const SOUND_FALL_SMALL: &str = "fall.small";
+const SOUND_FALL_BIG: &str = "fall.big";
+const SOUND_FALL: &str = "fall";
+const SOUND_LAND: &str = "land";
 
 pub fn fall_damage(distance: f32) -> f32 {
     fall_damage_with(distance, 0.0)
@@ -69,6 +75,7 @@ impl FallProtection {
 pub struct FallTracker {
     distance: f32,
     last_feet_y: Option<f32>,
+    landed: bool,
 }
 
 impl FallTracker {
@@ -78,6 +85,10 @@ impl FallTracker {
 
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn take_landed(&mut self) -> bool {
+        std::mem::take(&mut self.landed)
     }
 
     pub fn cap_distance(&mut self, limit: f32) {
@@ -98,7 +109,11 @@ impl FallTracker {
         }
         match footing {
             Footing::Airborne => 0.0,
-            Footing::Grounded => scaled_fall_damage(std::mem::take(&mut self.distance), forgiveness, multiplier),
+            Footing::Grounded => {
+                let distance = std::mem::take(&mut self.distance);
+                self.landed = distance > 0.0;
+                scaled_fall_damage(distance, forgiveness, multiplier)
+            }
             Footing::Cushioned => {
                 self.distance = 0.0;
                 0.0
@@ -202,6 +217,7 @@ pub fn track_falls(
     mut players: Query<Falling, (With<Player>, Without<Dead>)>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
+    mut sounds: MessageWriter<LevelSoundRequest>,
 ) {
     let air = Some(blocks.air());
     for (entity, actor, dimension, gamemode, pending, mut tracker, effects, mut locomotion, flags, protection) in &mut players {
@@ -218,14 +234,21 @@ pub fn track_falls(
             air,
             moving: moving.as_deref(),
         };
-        let damage = if locomotion.simulated {
+        let below = {
+            let feet = actor.feet();
+            IVec3::new(feet.x.floor() as i32, (feet.y - GROUND_TOLERANCE).floor() as i32, feet.z.floor() as i32)
+        };
+        let (damage, touchdown) = if locomotion.simulated {
             tracker.reset();
-            landing.map_or(0.0, |landing| {
-                let multiplier = landing.block.and_then(|block| fall_multiplier(&collision, block)).unwrap_or(1.0);
-                let feet_y = actor.feet().y;
-                let distance = protection.map_or(landing.distance, |protection| protection.effective_distance(feet_y, landing.distance));
-                scaled_fall_damage(distance, effects.jump_boost_level(), multiplier)
-            })
+            match landing {
+                Some(landing) => {
+                    let multiplier = landing.block.and_then(|block| fall_multiplier(&collision, block)).unwrap_or(1.0);
+                    let feet_y = actor.feet().y;
+                    let distance = protection.map_or(landing.distance, |protection| protection.effective_distance(feet_y, landing.distance));
+                    (scaled_fall_damage(distance, effects.jump_boost_level(), multiplier), Some(landing.block.unwrap_or(below)))
+                }
+                None => (0.0, None),
+            }
         } else {
             let feet = actor.feet();
             let footing = resolve_footing(is_cushioned(&collision, feet), locomotion.grounded);
@@ -234,8 +257,25 @@ pub fn track_falls(
                 let limit = protection.effective_distance(feet.y, tracker.distance());
                 tracker.cap_distance(limit);
             }
-            tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier)
+            let damage = tracker.update_landing(feet.y, footing, effects.fall_forgiveness(), multiplier);
+            (damage, tracker.take_landed().then_some(below))
         };
+        if let Some(block) = touchdown {
+            let mut play = |name: &'static str, data: i32| {
+                sounds.write(LevelSoundRequest {
+                    dimension: *dimension,
+                    name,
+                    position: actor.position(),
+                    data,
+                    source: None,
+                });
+            };
+            if damage > 0.0 {
+                play(if damage < FALL_BIG_DAMAGE { SOUND_FALL_SMALL } else { SOUND_FALL_BIG }, NO_SOUND_DATA);
+            }
+            let ground = level.get_block(*dimension, block.into(), 0).map_or(NO_SOUND_DATA, |id| id.raw());
+            play(if damage >= 1.0 { SOUND_FALL } else { SOUND_LAND }, ground);
+        }
         if damage > 0.0 {
             requests.write(DamageRequest::new(ids.allocate(), entity, damage, DamageSource::Fall));
         }
@@ -257,6 +297,17 @@ mod tests {
         assert_eq!(fall_damage(23.0), 20.0);
         assert_eq!(fall_damage(f32::NAN), 0.0);
         assert_eq!(fall_damage(f32::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn touching_down_after_a_drop_is_reported_once_even_without_damage() {
+        let mut tracker = FallTracker::default();
+        tracker.update(12.0, Footing::Airborne);
+        assert_eq!(tracker.update(11.0, Footing::Grounded), 0.0);
+        assert!(tracker.take_landed());
+        assert!(!tracker.take_landed());
+        tracker.update(11.0, Footing::Grounded);
+        assert!(!tracker.take_landed());
     }
 
     #[test]

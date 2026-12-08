@@ -80,6 +80,7 @@ pub fn use_jukebox(
         }
         let center = position.as_vec3() + Vec3::splat(0.5);
         if let Some(record) = stored_record(&level, dimension, position) {
+            // TODO: stop the record sound on eject
             level.set_block_entity(dimension, position.into(), jukebox_tag(position, None));
             if let Some(id) = items.get(&record) {
                 let stack = ItemStack {

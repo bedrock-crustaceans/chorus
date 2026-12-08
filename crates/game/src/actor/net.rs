@@ -17,7 +17,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::item_use::{ConsumingReported, ItemConsuming};
-use crate::player::{NametagVisibility, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
+use crate::player::{ArmorChanged, NametagVisibility, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
 
 use crate::inventory::{ARMOR_SIZE, PlayerInventory};
 use crate::player::effect::sync::visible_effects_item;
@@ -58,6 +58,7 @@ use bedrock::protocol::v2225::packets::AddPlayerPacket;
 use bedrock::protocol::v2225::packets::AnimatePacket;
 use bedrock::protocol::v2225::packets::PlayerListEntry;
 use bedrock::protocol::v2225::packets::PlayerListPacket;
+use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
 use glam::Vec3;
@@ -342,8 +343,16 @@ pub fn broadcast_player_flags(changed: Query<(&ActorId, &Gamemode, &PlayerFlags,
     }
 }
 
-pub fn broadcast_equipment(mut changed: Query<(&ActorId, &PlayerInventory, &Viewers, &mut SyncedEquipment), Changed<PlayerInventory>>, mut sessions: Query<&mut Session>) {
-    for (actor, inventory, viewers, mut synced) in &mut changed {
+fn same_piece(before: &ItemStack, after: &ItemStack) -> bool {
+    before.id == after.id && before.meta == after.meta
+}
+
+pub fn broadcast_equipment(
+    mut changed: Query<(Entity, &ActorId, &PlayerInventory, &Viewers, &mut SyncedEquipment), Changed<PlayerInventory>>,
+    mut sessions: Query<&mut Session>,
+    mut armor_changes: MessageWriter<ArmorChanged>,
+) {
+    for (entity, actor, inventory, viewers, mut synced) in &mut changed {
         let current = SyncedEquipment::of(inventory);
         if current == *synced {
             continue;
@@ -353,6 +362,13 @@ pub fn broadcast_equipment(mut changed: Query<(&ActorId, &PlayerInventory, &View
         }
         if current.armor != synced.armor {
             send_to_viewers(viewers, &mut sessions, &armor_packet(actor, &current.armor));
+            if !synced.is_added() {
+                for (slot, (before, after)) in synced.armor.iter().zip(&current.armor).enumerate() {
+                    if !same_piece(before, after) {
+                        armor_changes.write(ArmorChanged { entity, slot, stack: after.clone() });
+                    }
+                }
+            }
         }
         *synced = current;
     }

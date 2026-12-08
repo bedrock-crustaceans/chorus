@@ -6,7 +6,7 @@ use crate::block_edit::BlockBroken;
 use crate::inventory::Inventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
-use crate::level::BlockUpdated;
+use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::ChunkEvent;
@@ -60,11 +60,18 @@ pub struct BlockEntityChanges {
     pub progress: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockEntitySound {
+    pub name: &'static str,
+    pub data: i32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct BlockEntityOutcome {
     pub dirty: bool,
     pub replace_block: Option<BlockId>,
     pub changed: BlockEntityChanges,
+    pub sounds: Vec<BlockEntitySound>,
 }
 
 pub struct BlockEntityContext<'a> {
@@ -307,6 +314,7 @@ pub struct BlockEntityUpdated {
     pub key: BlockEntityKey,
     pub changed: BlockEntityChanges,
     pub editors: Vec<Entity>,
+    pub sounds: Vec<BlockEntitySound>,
 }
 
 pub fn group_by_key<K: std::hash::Hash + Eq, T>(entries: impl Iterator<Item = (K, T)>) -> HashMap<K, Vec<T>> {
@@ -426,11 +434,12 @@ pub fn tick_entries(
             let nbt = entry.state.to_nbt(&context(blocks, items, recipes, level, key, block_id));
             level.set_block_entity(key.dimension, key.position.into(), nbt);
         }
-        if outcome.changed.items || outcome.changed.progress || editors.is_some() {
+        if outcome.changed.items || outcome.changed.progress || editors.is_some() || !outcome.sounds.is_empty() {
             updates.push(BlockEntityUpdated {
                 key,
                 changed: outcome.changed,
                 editors: editors.cloned().unwrap_or_default(),
+                sounds: outcome.sounds,
             });
         }
         if idle {
@@ -479,11 +488,21 @@ pub fn tick_block_entities(
     recipes: Res<RecipeRegistry>,
     mut block_writer: MessageWriter<BlockUpdated>,
     mut updates: MessageWriter<BlockEntityUpdated>,
+    mut sounds: MessageWriter<LevelSoundRequest>,
 ) {
     let produced = tick_entries(&mut store, &mut level, &blocks, &items, &recipes, &mut |level, key, block| {
         level.set_block(key.dimension, key.position.into(), 0, block, &mut block_writer);
     });
     for update in produced {
+        for sound in &update.sounds {
+            sounds.write(LevelSoundRequest {
+                dimension: update.key.dimension,
+                name: sound.name,
+                position: update.key.position.as_vec3() + Vec3::splat(0.5),
+                data: sound.data,
+                source: None,
+            });
+        }
         updates.write(update);
     }
 }
@@ -620,6 +639,7 @@ mod tests {
                 dirty: true,
                 replace_block: self.replacement.take(),
                 changed: BlockEntityChanges::default(),
+                sounds: if self.ticks == self.lifetime { vec![BlockEntitySound { name: "test.done", data: -1 }] } else { Vec::new() },
             }
         }
 
@@ -836,6 +856,21 @@ mod tests {
             (x, z) == (0, 0)
         });
         assert_eq!(fixture.stored_ticks(position), Some(3));
+    }
+
+    #[test]
+    fn a_sound_from_a_tick_is_reported_once_with_the_update() {
+        let mut fixture = Fixture::new(Activation::Always, 2, None);
+        let position = IVec3::new(4, 10, 4);
+        fixture.place(position, 0);
+        fixture.track();
+        let mut tick = |fixture: &mut Fixture| tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, &mut |_, _, _| {});
+
+        assert!(tick(&mut fixture).is_empty());
+        let updates = tick(&mut fixture);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].sounds, vec![BlockEntitySound { name: "test.done", data: -1 }]);
+        assert!(tick(&mut fixture).is_empty());
     }
 
     #[test]

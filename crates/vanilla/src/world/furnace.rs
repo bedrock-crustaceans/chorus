@@ -328,6 +328,7 @@ impl BlockEntityState for FurnaceState {
             dirty: changed.items,
             replace_block,
             changed,
+            sounds: Vec::new(),
         }
     }
 

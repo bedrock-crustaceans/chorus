@@ -10,6 +10,17 @@ pub struct Armor {
     pub toughness: f32,
     #[serde(default)]
     pub knockback_resistance: f32,
+    #[serde(default)]
+    pub equip_sound: Option<SoundName>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoundName(pub &'static str);
+
+impl<'de> Deserialize<'de> for SoundName {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(Box::leak(String::deserialize(deserializer)?.into_boxed_str())))
+    }
 }
 
 pub(crate) fn parse_armor(source: &str, resolve: &dyn Fn(&str) -> Option<i16>) -> Result<HashMap<i16, Armor>, serde_json::Error> {

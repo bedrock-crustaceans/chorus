@@ -1103,6 +1103,7 @@ mod tests {
             key: follower,
             changed: BlockEntityChanges::default(),
             editors: vec![first],
+            sounds: Vec::new(),
         });
         harness.world.run_system_once(crate::inventory::block_window::relay_block_window_updates).unwrap();
         let refreshed: Vec<(Entity, bool)> = harness

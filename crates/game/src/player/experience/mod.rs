@@ -5,6 +5,9 @@ use bevy_ecs::prelude::Component;
 
 pub const MAX_LEVEL: i32 = 24791;
 
+const LEVEL_UP_SOUND_INTERVAL: i32 = 5;
+const LEVEL_UP_SOUND_COOLDOWN_TICKS: i64 = 100;
+
 pub const LEVEL_ATTRIBUTE: &str = "minecraft:player.level";
 pub const EXPERIENCE_ATTRIBUTE: &str = "minecraft:player.experience";
 
@@ -51,6 +54,8 @@ pub struct Experience {
     level: i32,
     into_level: i32,
     dirty: bool,
+    level_up: Option<i32>,
+    last_level_up: Option<i64>,
 }
 
 impl Experience {
@@ -62,7 +67,7 @@ impl Experience {
             let progress = if stored.progress.is_finite() { stored.progress.clamp(0.0, 1.0) } else { 0.0 };
             (level, ((progress * points_to_next_level(level) as f32).round() as i32).min(points_to_next_level(level) - 1))
         };
-        Self { level, into_level, dirty: false }
+        Self { level, into_level, ..Self::default() }
     }
 
     fn with_points(mut self, amount: i32) -> Self {
@@ -104,6 +109,7 @@ impl Experience {
         while into_level >= i64::from(points_to_next_level(self.level)) && self.level < MAX_LEVEL {
             into_level -= i64::from(points_to_next_level(self.level));
             self.level += 1;
+            self.note_level_up();
         }
         while into_level < 0 && self.level > 0 {
             self.level -= 1;
@@ -124,6 +130,24 @@ impl Experience {
 
     pub fn add_levels(&mut self, amount: i32) {
         self.set_level(self.level.saturating_add(amount));
+        if amount > 0 {
+            self.note_level_up();
+        }
+    }
+
+    fn note_level_up(&mut self) {
+        if self.level % LEVEL_UP_SOUND_INTERVAL == 0 {
+            self.level_up.get_or_insert(self.level);
+        }
+    }
+
+    pub fn take_level_up(&mut self, tick: i64) -> Option<i32> {
+        let level = self.level_up.take()?;
+        if self.last_level_up.is_some_and(|last| last >= tick - LEVEL_UP_SOUND_COOLDOWN_TICKS) {
+            return None;
+        }
+        self.last_level_up = Some(tick);
+        Some(level)
     }
 
     pub fn remove_levels(&mut self, amount: i32) {
@@ -178,6 +202,25 @@ mod tests {
         assert_eq!((experience.level(), experience.points_in_level(), experience.total()), (31, 0, 1507));
         experience.add_points(60);
         assert_eq!((experience.level(), experience.points_in_level()), (31, 60));
+    }
+
+    #[test]
+    fn every_fifth_level_gained_is_a_level_up_at_most_once_per_hundred_ticks() {
+        let mut experience = Experience::default();
+        experience.add_levels(3);
+        assert_eq!(experience.take_level_up(1000), None);
+        experience.add_levels(2);
+        assert_eq!(experience.take_level_up(1000), Some(5));
+        experience.add_levels(5);
+        assert_eq!(experience.take_level_up(1100), None);
+        experience.add_levels(5);
+        assert_eq!(experience.take_level_up(1101), Some(15));
+        experience.remove_levels(5);
+        assert_eq!(experience.take_level_up(2000), None);
+        experience.add_points(points_to_next_level(10) - experience.points_in_level());
+        assert_eq!(experience.take_level_up(2000), None);
+        experience.add_points(points_to_next_level(11) + points_to_next_level(12) + points_to_next_level(13) + points_to_next_level(14));
+        assert_eq!(experience.take_level_up(2000), Some(15));
     }
 
     #[test]

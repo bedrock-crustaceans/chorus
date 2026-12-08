@@ -190,7 +190,13 @@ pub fn send_attack_effects(mut reader: MessageReader<Attacked>, actors: Query<&A
             AttackOutcome::Hit => SOUND_ATTACK_HIT,
             AttackOutcome::Critical => SOUND_ATTACK_CRITICAL,
         };
-        send_to_viewers(watching, &mut sessions, &sound_packet(name, attacked.position));
+        let packet = sound_packet(name, attacked.position);
+        send_to_viewers(watching, &mut sessions, &packet);
+        if let Ok(mut session) = sessions.get_mut(attacked.attacker)
+            && session.get_state() == SessionState::Play
+        {
+            session.send(packet);
+        }
     }
 }
 

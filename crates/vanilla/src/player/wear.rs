@@ -5,6 +5,7 @@ use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::combat::armor_stats;
 use crate::player::elytra::{GlideTime, grant_glide, wear_elytra};
+use crate::player::ArmorChanged;
 use crate::player::health::{DamageDealt, DamageSource, DamageStage};
 use crate::player::movement::MovementAbilitySystems;
 use crate::player::powder_snow::{grant_mob_powder_snow_walking, grant_powder_snow_walking};
@@ -18,6 +19,7 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 pub use chorus_game::player::wear::*;
 
 const SOUND_ITEM_BREAK: &str = "item.break";
+const NO_SOUND_DATA: i32 = -1;
 const ARMOR_DAMAGE_DIVISOR: i32 = 4;
 
 pub struct ArmorPlugin;
@@ -34,10 +36,32 @@ impl Plugin for ArmorPlugin {
                 crate::schedule::Actors,
                 (
                     wear_armor.in_set(DamageStage::Done),
+                    play_equip_sounds.in_set(crate::schedule::ActorStage::Tick),
                     grant_mob_powder_snow_walking.in_set(crate::schedule::ActorStage::Tick),
                     (wear_elytra, apply_item_wear).chain().in_set(crate::schedule::ActorStage::Sync).before(crate::schedule::SyncSystems),
                 ),
             );
+    }
+}
+
+pub fn play_equip_sounds(
+    mut changes: MessageReader<ArmorChanged>,
+    items: Res<ItemRegistry>,
+    wearers: Query<(&Transform, &DimensionId)>,
+    mut sounds: MessageWriter<LevelSoundRequest>,
+) {
+    for change in changes.read() {
+        let Some(name) = items.armor(change.stack.id).and_then(|armor| armor.equip_sound).map(|sound| sound.0).filter(|_| !change.stack.is_empty()) else {
+            continue;
+        };
+        let Ok((transform, dimension)) = wearers.get(change.entity) else { continue };
+        sounds.write(LevelSoundRequest {
+            dimension: *dimension,
+            name,
+            position: transform.position,
+            data: NO_SOUND_DATA,
+            source: None,
+        });
     }
 }
 

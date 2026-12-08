@@ -195,6 +195,13 @@ impl PlayerFlags {
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyncedVisibleEffects(pub i64);
 
+#[derive(Message, Clone, Debug)]
+pub struct ArmorChanged {
+    pub entity: Entity,
+    pub slot: usize,
+    pub stack: ItemStack,
+}
+
 #[derive(Component, Default, Clone, Debug, PartialEq)]
 pub struct SyncedEquipment {
     pub held: ItemStack,

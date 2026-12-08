@@ -373,6 +373,7 @@ fn updates_are_relayed_once_to_each_viewer_of_the_block_entity_only() {
         key: spot_key(),
         changed: BlockEntityChanges { items: true, progress: true },
         editors: Vec::new(),
+        sounds: Vec::new(),
     };
 
     let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
@@ -396,6 +397,7 @@ fn a_viewer_who_made_the_edit_only_gets_the_changes_it_did_not_cause() {
         key: spot_key(),
         changed: BlockEntityChanges::default(),
         editors: vec![editor],
+        sounds: Vec::new(),
     };
 
     let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
@@ -415,6 +417,7 @@ fn a_paired_window_is_refreshed_by_either_of_its_blocks() {
         key: spot_key(),
         changed: BlockEntityChanges { items: true, progress: false },
         editors: Vec::new(),
+        sounds: Vec::new(),
     };
     let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
     assert_eq!(refreshed(&refreshes, reader), Some((true, false)));
