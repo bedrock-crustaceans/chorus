@@ -425,6 +425,7 @@ mod startup_tests {
             inventory::window::WindowPlugin,
             furnace::FurnacePlugin,
             enchanting::EnchantingPlugin,
+            anvil::AnvilPlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
             structure::StructurePlugin,

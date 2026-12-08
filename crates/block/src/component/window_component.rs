@@ -10,6 +10,7 @@ pub enum WindowKind {
     BlastFurnace,
     Smoker,
     Enchanting,
+    Anvil,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

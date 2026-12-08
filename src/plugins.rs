@@ -50,6 +50,7 @@ use crate::schedule::TickPlugin;
 use crate::server::Server;
 use crate::server::profile::ProfilePlugin;
 use crate::world::WorldPlugin;
+use crate::world::anvil::AnvilPlugin;
 use crate::world::bed::BedPlugin;
 use crate::world::behavior::BlockBehaviorPlugin;
 use crate::world::block_entity::BlockEntityPlugin;
@@ -155,6 +156,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(WorkbenchPlugin)
             .add(FurnacePlugin)
             .add(EnchantingPlugin)
+            .add(AnvilPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
             .add(StructurePlugin)

@@ -3,7 +3,7 @@ pub mod sync;
 use crate::block::BlockId;
 use crate::block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
 use crate::entity::components::transform::Transform;
-use crate::inventory::{EnderChest, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory, WindowScratch};
+use crate::inventory::{CraftOffer, EnderChest, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory, WindowScratch};
 use crate::item::item_stack::ItemStack;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
@@ -62,6 +62,10 @@ pub trait WindowBehavior: Send + Sync {
     fn accepts(&self, items: &ItemRegistry, recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool;
 
     fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol>;
+
+    fn offer(&self, _items: &ItemRegistry, _open: &Inventory, _rename: Option<&str>, _creative: bool, _levels: i32) -> Option<CraftOffer> {
+        None
+    }
 
     fn data_packets(&self, _window: ContainerID, _state: &dyn BlockEntityState) -> Vec<BedrockProtocol> {
         Vec::new()

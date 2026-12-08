@@ -44,6 +44,7 @@ pub mod registry {
 pub mod world {
     pub use chorus_game::world::*;
 
+    pub mod anvil;
     pub mod bed;
     pub mod bucket;
     pub mod enchanting;

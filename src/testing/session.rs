@@ -467,6 +467,7 @@ session_without! {
     the_session_runs_without_workbench: crate::world::workbench::WorkbenchPlugin,
     the_session_runs_without_furnace: crate::world::furnace::FurnacePlugin,
     the_session_runs_without_enchanting: crate::world::enchanting::EnchantingPlugin,
+    the_session_runs_without_anvil: crate::world::anvil::AnvilPlugin,
     the_session_runs_without_tnt: crate::world::tnt::TntPlugin,
     the_session_runs_without_jukebox: crate::world::jukebox::JukeboxPlugin,
     the_session_runs_without_structure: crate::world::structure::StructurePlugin,

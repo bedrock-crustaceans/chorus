@@ -44,6 +44,7 @@ pub enum StackAction {
     CraftCreative { item: ItemStack },
     CraftRecipe { recipe: Recipe, times: u16 },
     CraftOffer { offer: CraftOffer },
+    CraftAnvil { rename: Option<String> },
     Consume { amount: u16, source: SlotRef },
 }
 
@@ -63,6 +64,7 @@ pub enum StackError {
 
 pub type OpenAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 pub type ArmorAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
+pub type OfferEvaluator<'a> = &'a dyn Fn(&Inventory, Option<&str>, bool, i32) -> Option<CraftOffer>;
 
 pub struct RequestRules<'a> {
     pub creative: bool,
@@ -71,6 +73,7 @@ pub struct RequestRules<'a> {
     pub max_stack: &'a dyn Fn(&ItemStack) -> u16,
     pub open_accepts: Option<OpenAccepts<'a>>,
     pub armor_accepts: Option<ArmorAccepts<'a>>,
+    pub craft_offer: Option<OfferEvaluator<'a>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -134,6 +137,7 @@ impl RequestContext<'_> {
             StackAction::CraftCreative { item } => self.craft_creative(item),
             StackAction::CraftRecipe { recipe, times } => self.craft_recipe(recipe, *times),
             StackAction::CraftOffer { offer } => self.craft_offer(offer),
+            StackAction::CraftAnvil { rename } => self.craft_anvil(rename.as_deref()),
             StackAction::Consume { amount, source } => self.consume(*amount, source),
         }
     }
@@ -162,6 +166,13 @@ impl RequestContext<'_> {
         self.created = recipe.output_times(times);
         self.crafting = Some(PendingCraft { owed });
         Ok(())
+    }
+
+    fn craft_anvil(&mut self, rename: Option<&str>) -> Result<(), StackError> {
+        let evaluate = self.rules.craft_offer.ok_or(StackError::NotAllowed)?;
+        let open = self.inventory(Container::Open).ok_or(StackError::InvalidSlot)?;
+        let offer = evaluate(open, rename, self.rules.creative, self.rules.levels).ok_or(StackError::RecipeMismatch)?;
+        self.craft_offer(&offer)
     }
 
     fn craft_offer(&mut self, offer: &CraftOffer) -> Result<(), StackError> {
@@ -426,6 +437,7 @@ mod tests {
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
+        craft_offer: None,
     };
 
     const SURVIVAL: RequestRules = RequestRules {
@@ -435,6 +447,7 @@ mod tests {
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
+        craft_offer: None,
     };
 
     fn stack(id: i16, count: u16) -> ItemStack {
@@ -1147,5 +1160,107 @@ mod tests {
         let mut table = table(5);
         let actions = [StackAction::CraftOffer { offer: offer() }, StackAction::CraftOffer { offer: offer() }];
         assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::InvalidAmount));
+    }
+
+    fn anvil_offer(open: &Inventory, rename: Option<&str>, creative: bool, _levels: i32) -> Option<CraftOffer> {
+        let base = open.get(0).filter(|stack| !stack.is_empty())?;
+        let material = open.get(1).filter(|stack| !stack.is_empty())?;
+        let cost = if creative { 0 } else { rename.map_or(3, |name| name.len() as i32) };
+        Some(CraftOffer {
+            output: stack(OUTPUT, 1),
+            consumed: vec![
+                OfferCost { slot: 0, stack: base.clone() },
+                OfferCost {
+                    slot: 1,
+                    stack: ItemStack { count: 1, ..material.clone() },
+                },
+            ],
+            charged: Vec::new(),
+            levels_required: cost,
+            levels_spent: cost,
+        })
+    }
+
+    fn anvil_request(table: &Inventory, rename: Option<&str>) -> Vec<StackAction> {
+        let created = SlotRef {
+            address: SlotAddress::new(Container::CreatedOutput, 0),
+            stack_id: 0,
+        };
+        vec![
+            StackAction::CraftAnvil { rename: rename.map(str::to_owned) },
+            StackAction::Consume { amount: 1, source: open(0, table) },
+            StackAction::Consume { amount: 1, source: open(1, table) },
+            StackAction::Take {
+                amount: 1,
+                source: created,
+                destination: open(0, table),
+            },
+        ]
+    }
+
+    fn anvil_rules(levels: i32, creative: bool) -> RequestRules<'static> {
+        RequestRules {
+            creative,
+            levels,
+            craft_offer: Some(&anvil_offer),
+            ..SURVIVAL
+        }
+    }
+
+    #[test]
+    fn an_anvil_craft_consumes_both_inputs_and_charges_the_evaluated_cost() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(4);
+        let actions = anvil_request(&table, Some("four"));
+        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(10, false)).unwrap();
+        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
+        assert_eq!(table.get(1), Some(&stack(MATERIAL, 3)));
+        assert_eq!((applied.levels_spent, applied.offers_crafted), (4, 1));
+    }
+
+    #[test]
+    fn an_anvil_craft_without_a_rename_is_evaluated_without_one() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(1);
+        let actions = anvil_request(&table, None);
+        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(10, false)).unwrap();
+        assert_eq!(applied.levels_spent, 3);
+    }
+
+    #[test]
+    fn an_anvil_craft_the_evaluator_rejects_changes_nothing() {
+        let mut inventory = PlayerInventory::new();
+        let mut empty = table(0);
+        let actions = anvil_request(&empty, None);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut empty), &actions, &anvil_rules(10, false)), Err(StackError::RecipeMismatch));
+        assert_eq!(empty.slots(), table(0).slots());
+    }
+
+    #[test]
+    fn an_anvil_craft_needs_the_levels_the_evaluator_asks_for() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(4);
+        let actions = anvil_request(&table, Some("four"));
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(3, false)), Err(StackError::InsufficientLevels));
+    }
+
+    #[test]
+    fn creative_anvil_crafts_still_consume_both_inputs_but_charge_nothing() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(4);
+        let actions = anvil_request(&table, Some("four"));
+        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(0, true)).unwrap();
+        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
+        assert_eq!(table.get(1), Some(&stack(MATERIAL, 3)));
+        assert_eq!((applied.levels_spent, applied.offers_crafted), (0, 1));
+    }
+
+    #[test]
+    fn an_anvil_craft_needs_an_evaluator_and_an_open_container() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(4);
+        let actions = anvil_request(&table, None);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::NotAllowed));
+        assert_eq!(apply(&mut inventory, &actions, &anvil_rules(30, false)), Err(StackError::InvalidSlot));
     }
 }

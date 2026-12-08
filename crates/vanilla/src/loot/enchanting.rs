@@ -90,6 +90,19 @@ impl Enchantment {
         self.group == 0 || other.group != self.group
     }
 
+    fn cost_multiplier(&self, book: bool) -> i32 {
+        match (self.frequency, book) {
+            (1, false) => 8,
+            (3, false) => 4,
+            (10, false) => 2,
+            (30, false) => 1,
+            (1, true) => 4,
+            (3, true) => 2,
+            (_, true) => 1,
+            (_, false) => 0,
+        }
+    }
+
     fn fits(&self, slot: u32) -> bool {
         slot == u32::MAX || (self.primary | self.secondary) & slot != 0
     }
@@ -179,6 +192,44 @@ impl Enchantments {
         if chosen.iter().all(|(existing, _)| picked.0.is_compatible_with(existing)) {
             chosen.push(picked);
         }
+    }
+
+    pub fn merge(&self, base: &[(u16, u16)], material: &[(u16, u16)], slot: u32) -> (Vec<(u16, u16)>, bool) {
+        let mut merged = base.to_vec();
+        let mut applied = false;
+        for &(id, level) in material {
+            let Some(enchantment) = self.get(id) else { continue };
+            if slot == 0 || !enchantment.fits(slot) {
+                continue;
+            }
+            if let Some(existing) = merged.iter_mut().find(|(existing, _)| *existing == id) {
+                if existing.1 >= enchantment.max_level {
+                    continue;
+                }
+                existing.1 = match existing.1.cmp(&level) {
+                    std::cmp::Ordering::Greater => existing.1,
+                    std::cmp::Ordering::Equal => existing.1 + 1,
+                    std::cmp::Ordering::Less => level,
+                };
+                applied = true;
+                continue;
+            }
+            let conflicts = merged.iter().filter_map(|(existing, _)| self.get(*existing)).any(|existing| {
+                existing.activation == enchantment.activation && !existing.is_compatible_with(enchantment)
+            });
+            if !conflicts {
+                merged.push((id, level));
+                applied = true;
+            }
+        }
+        (merged, applied)
+    }
+
+    pub fn total_value(&self, enchantments: &[(u16, u16)], book: bool) -> i32 {
+        enchantments
+            .iter()
+            .filter_map(|&(id, level)| Some(self.get(id)?.cost_multiplier(book) * i32::from(level)))
+            .sum()
     }
 
     pub fn randomly_enchant(&self, item: &str, levels: i32, treasure: bool, random: &mut impl EnchantRandom) -> Option<Enchanted> {
@@ -338,5 +389,102 @@ mod tests {
             belows: vec![0, 0, 0, 49],
         };
         assert_eq!(table.randomly_enchant("bow", 30, false, &mut random).unwrap().item, None);
+    }
+
+    fn merging() -> Enchantments {
+        let mut table = table();
+        table.enchantments = vec![
+            Enchantment {
+                activation: 1,
+                secondary: 0x20,
+                ..enchantment(9, 30, 1, 11, -10, 5, 0x10)
+            },
+            Enchantment {
+                activation: 1,
+                ..enchantment(10, 10, 1, 5, 0, 5, 0x10)
+            },
+            Enchantment {
+                activation: 1,
+                ..enchantment(13, 3, 0, 10, 0, 2, 0x10)
+            },
+            Enchantment {
+                activation: 2,
+                incompatible: vec![9],
+                ..enchantment(15, 1, 0, 10, 0, 3, 0x10)
+            },
+            enchantment(19, 30, 0, 10, -9, 5, 0x20),
+        ];
+        table
+    }
+
+    #[test]
+    fn equal_levels_merge_one_higher() {
+        let (merged, applied) = merging().merge(&[(9, 2)], &[(9, 2)], 0x10);
+        assert_eq!(merged, vec![(9, 3)]);
+        assert!(applied);
+    }
+
+    #[test]
+    fn unequal_levels_keep_the_higher_without_a_bonus() {
+        let table = merging();
+        assert_eq!(table.merge(&[(9, 3)], &[(9, 2)], 0x10).0, vec![(9, 3)]);
+        assert_eq!(table.merge(&[(9, 2)], &[(9, 4)], 0x10).0, vec![(9, 4)]);
+    }
+
+    #[test]
+    fn a_type_at_its_maximum_is_rejected() {
+        let (merged, applied) = merging().merge(&[(9, 5)], &[(9, 5)], 0x10);
+        assert_eq!(merged, vec![(9, 5)]);
+        assert!(!applied);
+        assert_eq!(merging().merge(&[(13, 2)], &[(13, 2)], 0x10).0, vec![(13, 2)]);
+    }
+
+    #[test]
+    fn a_level_above_the_maximum_is_added_unclamped() {
+        assert_eq!(merging().merge(&[], &[(9, 9)], 0x10).0, vec![(9, 9)]);
+        assert_eq!(merging().merge(&[(9, 1)], &[(9, 9)], 0x10).0, vec![(9, 9)]);
+    }
+
+    #[test]
+    fn an_incompatible_enchantment_is_skipped_while_the_others_apply() {
+        let (merged, applied) = merging().merge(&[(9, 2)], &[(10, 3), (13, 1)], 0x10);
+        assert_eq!(merged, vec![(9, 2), (13, 1)]);
+        assert!(applied);
+    }
+
+    #[test]
+    fn incompatibility_is_only_checked_within_the_activation_list() {
+        assert_eq!(merging().merge(&[(9, 2)], &[(15, 1)], 0x10).0, vec![(9, 2), (15, 1)]);
+    }
+
+    #[test]
+    fn enchantments_that_do_not_fit_the_slot_are_rejected() {
+        let table = merging();
+        assert_eq!(table.merge(&[], &[(19, 3)], 0x10), (vec![], false));
+        assert_eq!(table.merge(&[], &[(9, 1)], 0), (vec![], false));
+        assert_eq!(table.merge(&[], &[(9, 1)], 0x20).0, vec![(9, 1)]);
+        assert_eq!(table.merge(&[], &[(19, 1), (9, 1)], u32::MAX).0, vec![(19, 1), (9, 1)]);
+    }
+
+    #[test]
+    fn book_values_are_four_two_one_and_at_least_one() {
+        let table = merging();
+        assert_eq!(table.total_value(&[(13, 2)], true), 4);
+        assert_eq!(table.total_value(&[(10, 3)], true), 3);
+        assert_eq!(table.total_value(&[(15, 1)], true), 4);
+        assert_eq!(table.total_value(&[(9, 3)], true), 3);
+    }
+
+    #[test]
+    fn tool_values_are_eight_four_two_one_and_zero_otherwise() {
+        let table = merging();
+        assert_eq!(table.total_value(&[(15, 2)], false), 16);
+        assert_eq!(table.total_value(&[(13, 2)], false), 8);
+        assert_eq!(table.total_value(&[(10, 3)], false), 6);
+        assert_eq!(table.total_value(&[(9, 3)], false), 3);
+        let mut table = table;
+        table.enchantments[4].frequency = 7;
+        assert_eq!(table.total_value(&[(19, 3)], false), 0);
+        assert_eq!(table.total_value(&[(19, 3)], true), 3);
     }
 }

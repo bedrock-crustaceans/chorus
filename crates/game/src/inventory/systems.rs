@@ -2,7 +2,7 @@ use super::messages::InventoryActivity;
 use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved};
 use super::slots::PlayerInventory;
-use super::stack_request::{Applied, Container, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
+use super::stack_request::{Applied, Container, OfferEvaluator, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
 use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
 use crate::inventory::slots::{EnderChest, WindowScratch};
@@ -212,6 +212,7 @@ fn apply_stack(
     let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
     let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, recipes, slot, stack));
     let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
+    let evaluate_offer = behavior.map(|behavior| move |open: &Inventory, rename: Option<&str>, creative: bool, levels: i32| behavior.offer(items, open, rename, creative, levels));
     let rules = RequestRules {
         creative: gamemode == Gamemode::Creative,
         can_drop: gamemode.allows_interaction(),
@@ -219,6 +220,7 @@ fn apply_stack(
         max_stack: &|stack| items.max_stack_size(stack.id),
         open_accepts: window_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
         armor_accepts: Some(&armor_accepts),
+        craft_offer: evaluate_offer.as_ref().map(|evaluate| evaluate as OfferEvaluator),
     };
     let mut open_inventory = window.and_then(|window| {
         window_inventory(

@@ -442,6 +442,7 @@ type SlotLayout = Vec<(SlotAddress, FullContainerName<BedrockProtocol>, i8)>;
 struct Window<'a> {
     open: Option<&'a dyn WindowBehavior>,
     offers: Option<&'a CraftOffers>,
+    filtered: &'a [String],
     workbench: bool,
 }
 
@@ -468,6 +469,7 @@ fn convert_request(
     let window = Window {
         open,
         offers: open.and(offers),
+        filtered: &request.strings_to_filter,
         workbench,
     };
     let mut layout = SlotLayout::new();
@@ -522,6 +524,9 @@ fn convert_action(items: &ItemRegistry, recipes: &RecipeRegistry, action: &ItemS
                 recipe: recipes.recipe(*recipe_network_id)?.clone(),
                 times: amount_of(*number_of_requested_crafts)?,
             },
+        },
+        ItemStackRequestActionType::CraftRecipeOptional { filtered_strings_index, .. } if window.open.is_some() => StackAction::CraftAnvil {
+            rename: usize::try_from(*filtered_strings_index).ok().and_then(|index| window.filtered.get(index)).cloned(),
         },
         ItemStackRequestActionType::CraftCreative { creative_item_network_id, .. } => StackAction::CraftCreative {
             item: items.creative_item(*creative_item_network_id)?,
@@ -909,6 +914,7 @@ mod tests {
         let window = Window {
             open: None,
             offers: Some(&offers),
+            filtered: &[],
             workbench: false,
         };
         let action = convert_action(&items, &recipes, &craft(offers.first_id()), window, &mut SlotLayout::new());
@@ -925,9 +931,73 @@ mod tests {
         let window = Window {
             open: None,
             offers: Some(&offers),
+            filtered: &[],
             workbench: false,
         };
         let action = convert_action(&items, &recipes, &craft(recipe), window, &mut SlotLayout::new());
         assert!(matches!(action, Some(StackAction::CraftRecipe { .. })));
+    }
+
+    struct Plain;
+
+    impl WindowBehavior for Plain {
+        fn window_id(&self) -> ContainerID {
+            ContainerID(9)
+        }
+
+        fn container_type(&self) -> ContainerType {
+            ContainerType::Anvil
+        }
+
+        fn slot_of(&self, _container: &ContainerEnumName, _slot: usize) -> Option<usize> {
+            None
+        }
+
+        fn accepts(&self, _items: &ItemRegistry, _recipes: &RecipeRegistry, _slot: usize, _stack: &ItemStack) -> bool {
+            true
+        }
+
+        fn slot_packets(&self, _window: ContainerID, _inventory: &Inventory) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+    }
+
+    fn optional_craft(index: i32) -> ItemStackRequestActionType<BedrockProtocol> {
+        ItemStackRequestActionType::CraftRecipeOptional {
+            recipe_network_id: 1,
+            filtered_strings_index: index,
+        }
+    }
+
+    fn converted_rename(open: Option<&dyn WindowBehavior>, filtered: &[String], index: i32) -> Option<StackAction> {
+        let items = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&items);
+        let window = Window {
+            open,
+            offers: None,
+            filtered,
+            workbench: false,
+        };
+        convert_action(&items, &recipes, &optional_craft(index), window, &mut SlotLayout::new())
+    }
+
+    #[test]
+    fn an_optional_craft_in_an_open_window_carries_the_filtered_string() {
+        let filtered = ["Excalibur".to_string(), String::new()];
+        let rename = |index| converted_rename(Some(&Plain), &filtered, index);
+        assert_eq!(rename(0), Some(StackAction::CraftAnvil { rename: Some("Excalibur".into()) }));
+        assert_eq!(rename(1), Some(StackAction::CraftAnvil { rename: Some(String::new()) }));
+    }
+
+    #[test]
+    fn an_optional_craft_with_no_valid_string_index_has_no_rename() {
+        let filtered = ["Excalibur".to_string()];
+        assert_eq!(converted_rename(Some(&Plain), &filtered, -1), Some(StackAction::CraftAnvil { rename: None }));
+        assert_eq!(converted_rename(Some(&Plain), &filtered, 1), Some(StackAction::CraftAnvil { rename: None }));
+    }
+
+    #[test]
+    fn an_optional_craft_without_an_open_window_is_unsupported() {
+        assert_eq!(converted_rename(None, &["Excalibur".to_string()], 0), None);
     }
 }
