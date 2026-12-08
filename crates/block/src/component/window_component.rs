@@ -9,6 +9,7 @@ pub enum WindowKind {
     Furnace,
     BlastFurnace,
     Smoker,
+    Enchanting,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

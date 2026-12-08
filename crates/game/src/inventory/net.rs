@@ -2,8 +2,8 @@ use crate::entity::components::actor_id::ActorId;
 use crate::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::window::{OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequested, window_inventory};
 use crate::inventory::{
-    ARMOR_SIZE, CURSOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryChanged, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE,
-    OFFHAND_SIZE, PlayerInventory, RequestTag,
+    ARMOR_SIZE, CURSOR_SIZE, CraftOffers, EnderChest, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryChanged, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved,
+    MAIN_SIZE, OFFHAND_SIZE, PlayerInventory, RequestTag, WindowScratch,
 };
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
@@ -59,6 +59,8 @@ type InventoryActor = (
     Option<&'static OpenWorkbench>,
     Option<&'static OpenWindow>,
     Option<&'static EnderChest>,
+    Option<&'static WindowScratch>,
+    Option<&'static CraftOffers>,
 );
 
 pub fn send_changed_inventories(mut reader: MessageReader<InventoryChanged>, mut players: Query<(&mut Session, &PlayerInventory)>) {
@@ -157,7 +159,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
         .chain(stack_requests.read().map(|ev| (ev.sequence, (ev.entity, InventoryPacket::Stack(&ev.packet)))))
         .collect();
     for (entity, packet) in in_arrival_order(received) {
-        let Ok((mut session, inventory, actor, dead, workbench, window, ender)) = query.get_mut(entity) else {
+        let Ok((mut session, inventory, actor, dead, workbench, window, ender, scratch, offers)) = query.get_mut(entity) else {
             continue;
         };
         if dead || session.get_state() != SessionState::Play {
@@ -233,7 +235,8 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
             }
             InventoryPacket::Stack(packet) => {
                 let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
-                let open_inventory = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
+                let open_inventory =
+                    window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
                 let open_layout = open_inventory.as_ref().and(behavior);
                 let mut rejected = Vec::new();
 
@@ -250,7 +253,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                         rejected.push(error_response(request.client_request_id));
                         continue;
                     }
-                    let Some((actions, layout)) = convert_request(&items, request, open_layout, workbench.is_some()) else {
+                    let Some((actions, layout)) = convert_request(&items, request, open_layout, offers, workbench.is_some()) else {
                         debug!(
                             "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={} workbench={}",
                             request.client_request_id,
@@ -298,6 +301,7 @@ type ResultActor = (
     Option<&'static OpenWorkbench>,
     Option<&'static OpenWindow>,
     Option<&'static EnderChest>,
+    Option<&'static WindowScratch>,
 );
 
 pub fn send_inventory_results(
@@ -312,7 +316,7 @@ pub fn send_inventory_results(
         let Some((_, reply)) = replies.pending.remove(&result.tag) else {
             continue;
         };
-        let Ok((mut session, inventory, actor, _workbench, window, ender)) = players.get_mut(result.entity) else {
+        let Ok((mut session, inventory, actor, _workbench, window, ender, scratch)) = players.get_mut(result.entity) else {
             continue;
         };
         match (reply, &result.outcome) {
@@ -343,7 +347,7 @@ pub fn send_inventory_results(
             (PendingReply::Stack { client_request_id, layout }, outcome) => {
                 let (response, rejected) = match outcome {
                     InventoryOutcome::Applied(applied) => {
-                        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
+                        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
                         (success_response(inventory, open.as_ref(), client_request_id, applied, &layout), false)
                     }
                     InventoryOutcome::Rejected => (error_response(client_request_id), true),
@@ -360,7 +364,7 @@ pub fn send_inventory_results(
     }
 
     for (entity, responses, rejected) in batches {
-        let Ok((mut session, inventory, actor, workbench, window, ender)) = players.get_mut(entity) else {
+        let Ok((mut session, inventory, actor, workbench, window, ender, scratch)) = players.get_mut(entity) else {
             continue;
         };
         session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
@@ -376,7 +380,7 @@ pub fn send_inventory_results(
         send_grid(&mut session, inventory, workbench.is_some());
         send_held_item(&mut session, inventory, actor);
         let behavior = window.and_then(|window| windows.get(window.kind));
-        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, ender.map(|chest| &chest.0)));
+        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
         if let (Some(window), Some(behavior), Some(contents)) = (window, behavior, open.as_ref()) {
             for packet in behavior.slot_packets(window.window, contents) {
                 session.send(packet);
@@ -393,6 +397,7 @@ type SlotLayout = Vec<(SlotAddress, FullContainerName<BedrockProtocol>, i8)>;
 #[derive(Clone, Copy)]
 struct Window<'a> {
     open: Option<&'a dyn WindowBehavior>,
+    offers: Option<&'a CraftOffers>,
     workbench: bool,
 }
 
@@ -408,8 +413,18 @@ fn action_names(request: &RequestsEntry<BedrockProtocol>) -> String {
         .join(",")
 }
 
-fn convert_request(items: &ItemRegistry, request: &RequestsEntry<BedrockProtocol>, open: Option<&dyn WindowBehavior>, workbench: bool) -> Option<(Vec<StackAction>, SlotLayout)> {
-    let window = Window { open, workbench };
+fn convert_request(
+    items: &ItemRegistry,
+    request: &RequestsEntry<BedrockProtocol>,
+    open: Option<&dyn WindowBehavior>,
+    offers: Option<&CraftOffers>,
+    workbench: bool,
+) -> Option<(Vec<StackAction>, SlotLayout)> {
+    let window = Window {
+        open,
+        offers: open.and(offers),
+        workbench,
+    };
     let mut layout = SlotLayout::new();
     let mut actions = Vec::with_capacity(request.actions.len());
 
@@ -456,9 +471,12 @@ fn convert_action(items: &ItemRegistry, action: &ItemStackRequestActionType<Bedr
         ItemStackRequestActionType::CraftRecipe {
             recipe_network_id,
             number_of_requested_crafts,
-        } => StackAction::CraftRecipe {
-            recipe: items.recipe(*recipe_network_id)?.clone(),
-            times: amount_of(*number_of_requested_crafts)?,
+        } => match window.offers.and_then(|offers| offers.get(*recipe_network_id)) {
+            Some(offer) => StackAction::CraftOffer { offer: offer.clone() },
+            None => StackAction::CraftRecipe {
+                recipe: items.recipe(*recipe_network_id)?.clone(),
+                times: amount_of(*number_of_requested_crafts)?,
+            },
         },
         ItemStackRequestActionType::CraftCreative { creative_item_network_id, .. } => StackAction::CraftCreative {
             item: items.creative_item(*creative_item_network_id)?,
@@ -701,5 +719,59 @@ fn container_name(container: &ContainerID) -> ContainerEnumName {
         ContainerID::OFFHAND => ContainerEnumName::OffhandContainer,
         ContainerID::ARMOR => ContainerEnumName::ArmorContainer,
         _ => ContainerEnumName::CombinedHotbarAndInventoryContainer,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inventory::CraftOffer;
+
+    fn offers_of(levels: i32) -> (CraftOffers, CraftOffer) {
+        let offer = CraftOffer {
+            output: ItemStack::air(),
+            consumed: Vec::new(),
+            charged: Vec::new(),
+            levels_required: levels,
+            levels_spent: 1,
+        };
+        let mut offers = CraftOffers::default();
+        offers.replace(vec![Some(offer.clone())]);
+        (offers, offer)
+    }
+
+    fn craft(id: u32) -> ItemStackRequestActionType<BedrockProtocol> {
+        ItemStackRequestActionType::CraftRecipe {
+            recipe_network_id: id,
+            number_of_requested_crafts: 1,
+        }
+    }
+
+    #[test]
+    fn a_recipe_craft_naming_an_offer_converts_to_that_offer() {
+        let items = ItemRegistry::vanilla();
+        let (offers, offer) = offers_of(3);
+        let window = Window {
+            open: None,
+            offers: Some(&offers),
+            workbench: false,
+        };
+        let action = convert_action(&items, &craft(offers.first_id()), window, &mut SlotLayout::new());
+        assert_eq!(action, Some(StackAction::CraftOffer { offer }));
+    }
+
+    #[test]
+    fn a_recipe_craft_naming_no_offer_converts_to_the_recipe() {
+        let items = ItemRegistry::vanilla();
+        let (offers, _) = offers_of(3);
+        let recipe = items.recipes().last().expect("the registry has recipes").network_id;
+        assert!(recipe > offers.first_id());
+        let window = Window {
+            open: None,
+            offers: Some(&offers),
+            workbench: false,
+        };
+        let action = convert_action(&items, &craft(recipe), window, &mut SlotLayout::new());
+        assert!(matches!(action, Some(StackAction::CraftRecipe { .. })));
     }
 }

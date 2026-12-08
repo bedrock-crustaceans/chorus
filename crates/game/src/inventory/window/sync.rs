@@ -1,7 +1,7 @@
 use crate::inventory::container::BlockEntityChanged;
 use crate::inventory::net::send_grid;
 use crate::inventory::window::{BlockEventRequest, CraftingGridChanged, WindowBehaviors, WindowForceClosed, WindowOpened, WindowRefreshRequest, WindowTarget, window_inventory};
-use crate::inventory::{EnderChest, PlayerInventory};
+use crate::inventory::{EnderChest, PlayerInventory, WindowScratch};
 use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -44,16 +44,21 @@ fn block_position(position: IVec3) -> NetworkBlockPosition {
     }
 }
 
-pub fn send_window_opened(mut reader: MessageReader<WindowOpened>, windows: Res<WindowBehaviors>, store: Res<ActiveBlockEntities>, mut players: Query<(&mut Session, Option<&EnderChest>)>) {
+pub fn send_window_opened(
+    mut reader: MessageReader<WindowOpened>,
+    windows: Res<WindowBehaviors>,
+    store: Res<ActiveBlockEntities>,
+    mut players: Query<(&mut Session, Option<&EnderChest>, Option<&WindowScratch>)>,
+) {
     for message in reader.read() {
-        let Ok((mut session, ender)) = players.get_mut(message.entity) else {
+        let Ok((mut session, ender, scratch)) = players.get_mut(message.entity) else {
             continue;
         };
         let open = message.open;
         let Some(behavior) = windows.get(open.kind) else {
             continue;
         };
-        let Some(inventory) = window_inventory(&open.source, &store, ender.map(|chest| &chest.0)) else {
+        let Some(inventory) = window_inventory(&open.source, &store, open.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))) else {
             continue;
         };
         let anchor = open.key();

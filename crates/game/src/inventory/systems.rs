@@ -5,13 +5,14 @@ use super::slots::PlayerInventory;
 use super::stack_request::{Applied, Container, RequestRules, SlotAddress, StackAction, apply_with_open};
 use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
-use crate::inventory::slots::EnderChest;
+use crate::inventory::slots::{EnderChest, WindowScratch};
 use crate::inventory::window::{OpenWindow, WindowBehaviors, WindowSource, commit_window_inventory, note_edit, window_inventory};
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::math::BlockPos;
 use crate::player::chunk_view::ChunkView;
 use crate::player::combat::armor_slot;
+use crate::player::experience::Experience;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::interaction::InteractionRules;
@@ -37,6 +38,8 @@ type InventoryActor = (
     Has<Dead>,
     Option<&'static OpenWindow>,
     Option<&'static mut EnderChest>,
+    Option<&'static mut WindowScratch>,
+    Option<&'static mut Experience>,
 );
 
 #[derive(SystemParam)]
@@ -68,7 +71,7 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
     } = params;
     for message in requests.read() {
         let outcome = match players.get_mut(message.entity) {
-            Ok((mut inventory, gamemode, view, transform, dead, window, ender)) if !dead => match &message.request {
+            Ok((mut inventory, gamemode, view, transform, dead, window, ender, scratch, experience)) if !dead => match &message.request {
                 InventoryRequest::SelectSlot { slot } => select_slot(message.entity, &mut inventory, *slot, &mut messages),
                 InventoryRequest::PickBlock { position } if !rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative) => {
                     debug!("pick block at {} refused: out of reach", position);
@@ -81,6 +84,8 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
                     *gamemode,
                     window,
                     ender,
+                    scratch,
+                    experience,
                     &items,
                     &windows,
                     &mut block_entities,
@@ -164,6 +169,8 @@ fn apply_stack(
     gamemode: Gamemode,
     window: Option<&OpenWindow>,
     mut ender: Option<Mut<EnderChest>>,
+    mut scratch: Option<Mut<WindowScratch>>,
+    mut experience: Option<Mut<Experience>>,
     items: &ItemRegistry,
     windows: &WindowBehaviors,
     block_entities: &mut ActiveBlockEntities,
@@ -177,11 +184,18 @@ fn apply_stack(
     let rules = RequestRules {
         creative: gamemode == Gamemode::Creative,
         can_drop: gamemode.allows_interaction(),
+        levels: experience.as_deref().map_or(0, Experience::level),
         max_stack: &|stack| items.max_stack_size(stack.id),
         open_accepts: window_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
         armor_accepts: Some(&armor_accepts),
     };
-    let mut open_inventory = window.and_then(|window| window_inventory(&window.source, block_entities, ender.as_deref().map(|chest| &chest.0)));
+    let mut open_inventory = window.and_then(|window| {
+        window_inventory(
+            &window.source,
+            block_entities,
+            window.source.personal(ender.as_deref().map(|chest| &chest.0), scratch.as_deref().map(|scratch| &scratch.0)),
+        )
+    });
     let before = open_inventory.clone();
 
     let applied = match apply_with_open(inventory, open_inventory.as_mut(), actions, &rules) {
@@ -209,6 +223,16 @@ fn apply_stack(
     for (stack, randomly) in applied.drops.iter().cloned() {
         messages.write(InventoryActivity::Dropped { entity, stack, randomly });
     }
+    if applied.levels_spent > 0
+        && let Some(experience) = experience.as_deref_mut()
+    {
+        experience.remove_levels(applied.levels_spent);
+    }
+    if let Some(window) = window {
+        for _ in 0..applied.offers_crafted {
+            messages.write(InventoryActivity::OfferCrafted { entity, window: window.kind });
+        }
+    }
     let held = SlotAddress::new(Container::Main, inventory.held_slot() as usize);
     if applied.touched.contains(&held) {
         messages.write(InventoryActivity::HeldItemChanged { entity, slot: inventory.held_slot() });
@@ -222,7 +246,14 @@ fn apply_stack(
                 .sum(),
             _ => 0,
         };
-        commit_window_inventory(&window.source, block_entities, ender.as_deref_mut().map(|chest| &mut chest.0), edited);
+        commit_window_inventory(
+            &window.source,
+            block_entities,
+            window
+                .source
+                .personal(ender.as_deref_mut().map(|chest| &mut chest.0), scratch.as_deref_mut().map(|scratch| &mut scratch.0)),
+            edited,
+        );
         note_edit(block_entities, &window.source, entity);
         if experience > 0 {
             messages.write(InventoryActivity::ExperienceEarned { entity, amount: experience });

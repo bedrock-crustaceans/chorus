@@ -925,8 +925,10 @@ pub struct FishingPlugin;
 
 impl Plugin for FishingPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(crate::loot::vanilla::vanilla_loot_tables())
-            .add_message::<HookRetrieval>()
+        if !app.is_plugin_added::<crate::loot::LootPlugin>() {
+            app.add_plugins(crate::loot::LootPlugin);
+        }
+        app.add_message::<HookRetrieval>()
             .add_message::<HookEventOccurred>()
             .add_systems(
                 crate::schedule::Actors,

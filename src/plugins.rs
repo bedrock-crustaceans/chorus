@@ -55,6 +55,7 @@ use crate::world::behavior::BlockBehaviorPlugin;
 use crate::world::block_entity::BlockEntityPlugin;
 use crate::world::bucket::BucketPlugin;
 use crate::world::fluid::FluidPlugin;
+use crate::world::enchanting::EnchantingPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
 use crate::world::structure::StructurePlugin;
@@ -153,6 +154,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(FluidPlugin)
             .add(WorkbenchPlugin)
             .add(FurnacePlugin)
+            .add(EnchantingPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
             .add(StructurePlugin)

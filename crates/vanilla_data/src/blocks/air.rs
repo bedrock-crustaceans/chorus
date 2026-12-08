@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::allows_runes_component::AllowsRunesComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -21,6 +22,7 @@ pub static AIR: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
+        AllowsRunesComponent,
         liquid::BROKEN_BY_WATER_AND_LAVA,
     ],
     permutations: [],

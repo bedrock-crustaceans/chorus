@@ -1,5 +1,7 @@
+pub mod allows_runes_component;
 pub mod attachment_component;
 pub mod bed_component;
+pub mod bookshelf_component;
 pub mod block_component;
 pub mod block_components;
 pub mod block_entity_component;

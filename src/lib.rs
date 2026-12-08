@@ -297,12 +297,13 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 33] = [
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 35] = [
         "chorus_core::dimension::DimensionId",
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::block_edit::breaking::BlockBreaking",
         "chorus_game::debug::hud::DebugHud",
         "chorus_game::form::PendingForms",
+        "chorus_game::inventory::offers::CraftOffers",
         "chorus_game::inventory::slots::PlayerInventory",
         "chorus_game::player::PendingTeleport",
         "chorus_game::player::Player",
@@ -331,9 +332,10 @@ mod startup_tests {
         "chorus_vanilla::player::elytra::GlideTime",
         "chorus_vanilla::player::fall::FallTracker",
         "chorus_vanilla::player::shield::Shield",
+        "chorus_vanilla::world::enchanting::table::ShownOptions",
     ];
 
-    const SURVIVAL_PLAYER_COMPONENTS: [&str; 8] = [
+    const SURVIVAL_PLAYER_COMPONENTS: [&str; 9] = [
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::player::food::Eater",
         "chorus_game::player::hunger::Hunger",
@@ -342,6 +344,7 @@ mod startup_tests {
         "chorus_vanilla::player::elytra::GlideTime",
         "chorus_vanilla::player::fall::FallTracker",
         "chorus_vanilla::player::shield::Shield",
+        "chorus_vanilla::world::enchanting::table::ShownOptions",
     ];
 
     #[test]
@@ -420,6 +423,7 @@ mod startup_tests {
             workbench::WorkbenchPlugin,
             inventory::window::WindowPlugin,
             furnace::FurnacePlugin,
+            enchanting::EnchantingPlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
             structure::StructurePlugin,

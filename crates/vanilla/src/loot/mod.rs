@@ -1,6 +1,7 @@
 pub mod enchanting;
 pub mod vanilla;
 
+use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::Resource;
 use enchanting::{EnchantRandom, Enchanted, Enchantments};
 use serde::Deserialize;
@@ -166,6 +167,14 @@ pub struct LootTables {
     pub tables: HashMap<String, LootTable>,
     pub legacy_items: HashMap<String, String>,
     pub enchantments: Enchantments,
+}
+
+pub struct LootPlugin;
+
+impl Plugin for LootPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(vanilla::vanilla_loot_tables());
+    }
 }
 
 impl LootTables {

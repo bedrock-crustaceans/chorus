@@ -553,3 +553,30 @@ fn lava_next_to_water_turns_into_obsidian() {
     run_fluids(&mut fixture, 60);
     assert_eq!(fixture.at(origin.x, origin.y, origin.z), Some(obsidian));
 }
+
+#[test]
+fn bookshelves_around_an_enchanting_table_count_through_air_only() {
+    use crate::world::enchanting::shelves::{LevelRunes, shelf_count};
+
+    let mut fixture = Fixture::new();
+    let table = IVec3::new(8, 10, 8);
+    fixture.put(table, "minecraft:enchanting_table");
+    for height in 0..2 {
+        fixture.put(table + IVec3::new(2, height, 0), "minecraft:bookshelf");
+        fixture.put(table + IVec3::new(-2, height, 0), "minecraft:bookshelf");
+    }
+    let count = |fixture: &Fixture| {
+        shelf_count(
+            &LevelRunes {
+                level: &fixture.level,
+                blocks: &fixture.blocks,
+                dimension: DimensionId(0),
+            },
+            table,
+        )
+    };
+    assert_eq!(count(&fixture), 4);
+
+    fixture.put(table + IVec3::new(1, 1, 0), "minecraft:stone");
+    assert_eq!(count(&fixture), 2);
+}

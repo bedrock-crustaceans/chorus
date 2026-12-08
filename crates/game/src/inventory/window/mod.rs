@@ -3,7 +3,7 @@ pub mod sync;
 use crate::block::BlockId;
 use crate::block::component::window_component::{OpeningFeedback, WindowComponent, WindowKind};
 use crate::entity::components::transform::Transform;
-use crate::inventory::{EnderChest, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory};
+use crate::inventory::{EnderChest, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory, WindowScratch};
 use crate::item::item_stack::ItemStack;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
@@ -100,6 +100,7 @@ pub enum WindowSource {
     Block(BlockEntityKey),
     Paired([BlockEntityKey; 2]),
     Player { owner: Entity, anchor: BlockEntityKey },
+    Scratch(BlockEntityKey),
 }
 
 impl WindowSource {
@@ -111,7 +112,7 @@ impl WindowSource {
         match self {
             Self::Block(key) => std::slice::from_ref(key),
             Self::Paired(keys) => keys,
-            Self::Player { .. } => &[],
+            Self::Player { .. } | Self::Scratch(_) => &[],
         }
     }
 
@@ -119,18 +120,26 @@ impl WindowSource {
         match self {
             Self::Block(key) => *key,
             Self::Paired(keys) => keys[0],
-            Self::Player { anchor, .. } => *anchor,
+            Self::Player { anchor, .. } | Self::Scratch(anchor) => *anchor,
         }
     }
 
     pub fn is_personal(&self) -> bool {
-        matches!(self, Self::Player { .. })
+        matches!(self, Self::Player { .. } | Self::Scratch(_))
+    }
+
+    pub fn personal<P>(&self, ender_chest: Option<P>, scratch: Option<P>) -> Option<P> {
+        match self {
+            Self::Player { .. } => ender_chest,
+            Self::Scratch(_) => scratch,
+            Self::Block(_) | Self::Paired(_) => None,
+        }
     }
 }
 
 pub fn window_inventory(source: &WindowSource, store: &ActiveBlockEntities, personal: Option<&Inventory>) -> Option<Inventory> {
     match source {
-        WindowSource::Player { .. } => personal.cloned(),
+        WindowSource::Player { .. } | WindowSource::Scratch(_) => personal.cloned(),
         WindowSource::Block(key) => store.inventory(key).cloned(),
         WindowSource::Paired([lead, follower]) => Some(Inventory::joined(store.inventory(lead)?, store.inventory(follower)?)),
     }
@@ -138,7 +147,7 @@ pub fn window_inventory(source: &WindowSource, store: &ActiveBlockEntities, pers
 
 pub fn commit_window_inventory(source: &WindowSource, store: &mut ActiveBlockEntities, personal: Option<&mut Inventory>, edited: Inventory) {
     match source {
-        WindowSource::Player { .. } => {
+        WindowSource::Player { .. } | WindowSource::Scratch(_) => {
             if let Some(personal) = personal {
                 *personal = edited;
             }
@@ -226,7 +235,8 @@ pub struct WindowEnv<'a> {
 pub struct Viewer<'a> {
     pub entity: Entity,
     pub transform: &'a Transform,
-    pub personal: Option<&'a Inventory>,
+    pub ender_chest: Option<&'a Inventory>,
+    pub scratch: Option<&'a Inventory>,
 }
 
 pub struct OpenedWindow {
@@ -306,7 +316,7 @@ pub fn open_window(env: WindowEnv, store: &mut ActiveBlockEntities, viewer: View
         kind,
     };
 
-    window_inventory(&source, store, viewer.personal)?;
+    window_inventory(&source, store, source.personal(viewer.ender_chest, viewer.scratch))?;
     for key in source.keys() {
         store.pin(*key);
     }
@@ -415,6 +425,7 @@ type Opening = (
     Has<OpenWorkbench>,
     Has<OpenWindow>,
     Option<&'static EnderChest>,
+    Option<&'static WindowScratch>,
 );
 
 #[derive(SystemParam)]
@@ -460,7 +471,7 @@ pub fn open_windows(params: OpenWindowsParams) {
         }) {
             continue;
         }
-        let Ok((entity, session, transform, view, dead, workbench_open, window_open, ender)) = players.get_mut(request.entity) else {
+        let Ok((entity, session, transform, view, dead, workbench_open, window_open, ender, scratch)) = players.get_mut(request.entity) else {
             continue;
         };
         let valid = !dead && !workbench_open && !window_open && session.get_state() == SessionState::Play && view.dimension == request.dimension;
@@ -479,7 +490,8 @@ pub fn open_windows(params: OpenWindowsParams) {
         let viewer = Viewer {
             entity,
             transform,
-            personal: ender.map(|chest| &chest.0),
+            ender_chest: ender.map(|chest| &chest.0),
+            scratch: scratch.map(|scratch| &scratch.0),
         };
         let Some(OpenedWindow { open, effects }) = open_window(env, &mut store, viewer, request.dimension, request.position) else {
             continue;
@@ -548,6 +560,34 @@ pub fn settle_closed_windows(
     let viewers: Vec<(Entity, OpenWindow)> = viewers.iter().map(|(viewer, open)| (viewer, *open)).collect();
     let effects = closing_effects(&closing, &viewers, &level, &blocks, &windows);
     apply_effects(effects, &mut level, &mut events, &mut updated);
+}
+
+pub fn settle_scratch(
+    mut reader: MessageReader<WindowClosed>,
+    items: Res<ItemRegistry>,
+    mut players: Query<(&mut WindowScratch, &mut PlayerInventory)>,
+    mut dropped: MessageWriter<InventoryActivity>,
+    mut changed: MessageWriter<InventoryChanged>,
+) {
+    for message in reader.read().filter(|message| matches!(message.open.source, WindowSource::Scratch(_))) {
+        let Ok((mut scratch, mut inventory)) = players.get_mut(message.entity) else {
+            continue;
+        };
+        let returned = scratch.0.take_all();
+        if returned.is_empty() {
+            continue;
+        }
+        for stack in returned {
+            if !inventory.main_mut().add(stack.clone(), items.max_stack_size(stack.id)) {
+                dropped.write(InventoryActivity::Dropped {
+                    entity: message.entity,
+                    stack,
+                    randomly: false,
+                });
+            }
+        }
+        changed.write(InventoryChanged { entity: message.entity });
+    }
 }
 
 pub fn pin_open_windows(mut store: ResMut<ActiveBlockEntities>, open: Query<&OpenWindow>) {
@@ -647,7 +687,14 @@ impl Plugin for WindowPlugin {
             .add_systems(Blocks, pin_open_windows.before(BlockEntitySystems).in_set(BlockStage::Entities))
             .add_systems(
                 Players,
-                (relay_window_updates, close_leaving_windows, close_unreachable_windows, open_windows, settle_closed_windows)
+                (
+                    relay_window_updates,
+                    close_leaving_windows,
+                    close_unreachable_windows,
+                    open_windows,
+                    settle_closed_windows,
+                    settle_scratch,
+                )
                     .chain()
                     .in_set(WindowStage::Update),
             )
@@ -876,7 +923,8 @@ mod tests {
             let viewer = Viewer {
                 entity: Entity::PLACEHOLDER,
                 transform,
-                personal: None,
+                ender_chest: None,
+                scratch: None,
             };
             open_window(env, &mut self.store, viewer, DimensionId(0), position)
         }
@@ -1110,6 +1158,81 @@ mod tests {
             .iter_current_update_messages()
             .any(|message| matches!(message, InventoryActivity::Closed { container_id, .. } if *container_id == WORKBENCH_WINDOW.0 as u32));
         assert!(closed);
+    }
+
+    fn scratch_world(full: bool) -> (World, Entity) {
+        use bevy_ecs::message::Messages;
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        world.init_resource::<Messages<WindowClosed>>();
+        world.init_resource::<Messages<InventoryActivity>>();
+        world.init_resource::<Messages<InventoryChanged>>();
+        let stone = world.resource::<ItemRegistry>().get("minecraft:stone").expect("stone exists");
+        let mut scratch = WindowScratch::default();
+        scratch.0.set(
+            0,
+            ItemStack {
+                id: stone,
+                count: 2,
+                meta: 0,
+                block_runtime_id: 0,
+                data: None,
+            },
+        );
+        let mut inventory = PlayerInventory::default();
+        for slot in (0..crate::inventory::MAIN_SIZE).filter(|_| full) {
+            inventory.main_mut().set(
+                slot,
+                ItemStack {
+                    id: stone,
+                    count: 64,
+                    meta: 0,
+                    block_runtime_id: 0,
+                    data: None,
+                },
+            );
+        }
+        let player = world.spawn((scratch, inventory)).id();
+        let open = OpenWindow {
+            source: WindowSource::Scratch(BlockEntityKey::new(DimensionId(0), SPOT)),
+            window: ContainerID(7),
+            kind: WindowKind::Enchanting,
+        };
+        world.write_message(WindowClosed { entity: player, open });
+        world.run_system_once(settle_scratch).expect("system runs");
+        (world, player)
+    }
+
+    #[test]
+    fn closing_a_scratch_window_returns_its_items_to_the_inventory() {
+        use bevy_ecs::message::Messages;
+        let (world, player) = scratch_world(false);
+        assert!(world.get::<WindowScratch>(player).unwrap().0.slots().iter().all(ItemStack::is_empty));
+        let returned: Vec<u16> = world
+            .get::<PlayerInventory>(player)
+            .unwrap()
+            .main()
+            .slots()
+            .iter()
+            .filter(|stack| !stack.is_empty())
+            .map(|stack| stack.count)
+            .collect();
+        assert_eq!(returned, vec![2]);
+        assert_eq!(world.resource::<Messages<InventoryChanged>>().len(), 1);
+        assert!(world.resource::<Messages<InventoryActivity>>().is_empty());
+    }
+
+    #[test]
+    fn scratch_items_that_do_not_fit_are_dropped() {
+        use bevy_ecs::message::Messages;
+        let (world, player) = scratch_world(true);
+        assert!(world.get::<WindowScratch>(player).unwrap().0.slots().iter().all(ItemStack::is_empty));
+        let dropped = world
+            .resource::<Messages<InventoryActivity>>()
+            .iter_current_update_messages()
+            .filter(|message| matches!(message, InventoryActivity::Dropped { stack, .. } if stack.count == 2))
+            .count();
+        assert_eq!(dropped, 1);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use super::offers::{CraftOffer, OfferCost};
 use super::slots::{Inventory, PlayerInventory};
 use crate::item::item_data::ItemLock;
 use crate::item::item_stack::ItemStack;
@@ -42,6 +43,7 @@ pub enum StackAction {
     Destroy { amount: u16, source: SlotRef },
     CraftCreative { item: ItemStack },
     CraftRecipe { recipe: Recipe, times: u16 },
+    CraftOffer { offer: CraftOffer },
     Consume { amount: u16, source: SlotRef },
 }
 
@@ -55,6 +57,8 @@ pub enum StackError {
     StackFull,
     NotAllowed,
     RecipeMismatch,
+    MissingMaterials,
+    InsufficientLevels,
 }
 
 pub type OpenAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
@@ -63,6 +67,7 @@ pub type ArmorAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 pub struct RequestRules<'a> {
     pub creative: bool,
     pub can_drop: bool,
+    pub levels: i32,
     pub max_stack: &'a dyn Fn(&ItemStack) -> u16,
     pub open_accepts: Option<OpenAccepts<'a>>,
     pub armor_accepts: Option<ArmorAccepts<'a>>,
@@ -72,6 +77,8 @@ pub struct RequestRules<'a> {
 pub struct Applied {
     pub touched: Vec<SlotAddress>,
     pub drops: Vec<(ItemStack, bool)>,
+    pub levels_spent: i32,
+    pub offers_crafted: u32,
 }
 
 /// Runs every action against a scratch copy of the inventory and only commits it when all of them
@@ -112,9 +119,9 @@ struct RequestContext<'a> {
     rules: &'a RequestRules<'a>,
 }
 
-/// What a recipe request still has to take out of the crafting grid, per slot.
+/// What a crafting request still has to take out of its slots.
 struct PendingCraft {
-    owed: [u16; GRID_SIZE],
+    owed: Vec<(SlotAddress, u16)>,
 }
 
 impl RequestContext<'_> {
@@ -126,6 +133,7 @@ impl RequestContext<'_> {
             StackAction::Destroy { amount, source } => self.destroy(*amount, source),
             StackAction::CraftCreative { item } => self.craft_creative(item),
             StackAction::CraftRecipe { recipe, times } => self.craft_recipe(recipe, *times),
+            StackAction::CraftOffer { offer } => self.craft_offer(offer),
             StackAction::Consume { amount, source } => self.consume(*amount, source),
         }
     }
@@ -140,7 +148,7 @@ impl RequestContext<'_> {
             return Err(StackError::RecipeMismatch);
         }
 
-        let mut owed = [0; GRID_SIZE];
+        let mut owed = Vec::new();
         for (slot, stack) in grid.iter().enumerate().take(GRID_SIZE) {
             if stack.is_empty() {
                 continue;
@@ -148,7 +156,7 @@ impl RequestContext<'_> {
             if stack.count < times {
                 return Err(StackError::RecipeMismatch);
             }
-            owed[slot] = times;
+            owed.push((SlotAddress::new(Container::Crafting, slot), times));
         }
 
         self.created = recipe.output_times(times);
@@ -156,28 +164,53 @@ impl RequestContext<'_> {
         Ok(())
     }
 
-    fn consume(&mut self, amount: u16, source: &SlotRef) -> Result<(), StackError> {
-        if source.address.container != Container::Crafting {
-            return Err(StackError::InvalidSlot);
+    fn craft_offer(&mut self, offer: &CraftOffer) -> Result<(), StackError> {
+        if self.crafting.is_some() {
+            return Err(StackError::InvalidAmount);
         }
+
+        let creative = self.rules.creative;
+        let charged: &[OfferCost] = if creative { &[] } else { &offer.charged };
+        let mut owed = Vec::new();
+        for cost in offer.consumed.iter().chain(charged) {
+            let held = self.inventory(Container::Open).and_then(|open| open.get(cost.slot)).ok_or(StackError::InvalidSlot)?;
+            if !held.is_same(&cost.stack) || held.count < cost.stack.count {
+                return Err(StackError::MissingMaterials);
+            }
+            owed.push((SlotAddress::new(Container::Open, cost.slot), cost.stack.count));
+        }
+        if !creative && self.rules.levels < offer.levels_required {
+            return Err(StackError::InsufficientLevels);
+        }
+
+        self.created = offer.output.clone();
+        self.crafting = Some(PendingCraft { owed });
+        self.applied.offers_crafted += 1;
+        if !creative {
+            self.applied.levels_spent += offer.levels_spent;
+        }
+        Ok(())
+    }
+
+    fn consume(&mut self, amount: u16, source: &SlotRef) -> Result<(), StackError> {
         let Some(pending) = self.crafting.as_ref() else {
             return Err(StackError::RecipeMismatch);
         };
-        if pending.owed.get(source.address.slot).is_none_or(|owed| *owed < amount) {
+        let Some(position) = pending.owed.iter().position(|(address, owed)| *address == source.address && *owed >= amount) else {
             return Err(StackError::RecipeMismatch);
-        }
+        };
 
         let stack = self.checked_source(source, amount)?;
         self.store(source.address, remaining(stack, amount));
         if let Some(pending) = self.crafting.as_mut() {
-            pending.owed[source.address.slot] -= amount;
+            pending.owed[position].1 -= amount;
         }
         Ok(())
     }
 
     fn finish_crafting(&self) -> Result<(), StackError> {
         match &self.crafting {
-            Some(pending) if pending.owed.iter().any(|owed| *owed != 0) || !self.created.is_empty() => Err(StackError::RecipeMismatch),
+            Some(pending) if pending.owed.iter().any(|(_, owed)| *owed != 0) || !self.created.is_empty() => Err(StackError::RecipeMismatch),
             _ => Ok(()),
         }
     }
@@ -389,6 +422,7 @@ mod tests {
     const ALL: RequestRules = RequestRules {
         creative: true,
         can_drop: true,
+        levels: 0,
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
@@ -397,6 +431,7 @@ mod tests {
     const SURVIVAL: RequestRules = RequestRules {
         creative: false,
         can_drop: true,
+        levels: 0,
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
@@ -983,5 +1018,134 @@ mod tests {
         apply_with_open(&mut inventory, None, &[one], &rules).unwrap();
         assert_eq!(inventory.armor().get(0), Some(&stack(1, 1)));
         assert_eq!(inventory.main().get(0), Some(&stack(1, 1)));
+    }
+
+    const INPUT: i16 = 7;
+    const OUTPUT: i16 = 8;
+    const MATERIAL: i16 = 9;
+
+    fn offer() -> CraftOffer {
+        CraftOffer {
+            output: stack(OUTPUT, 1),
+            consumed: vec![OfferCost { slot: 0, stack: stack(INPUT, 1) }],
+            charged: vec![OfferCost { slot: 1, stack: stack(MATERIAL, 2) }],
+            levels_required: 5,
+            levels_spent: 2,
+        }
+    }
+
+    fn table(material: u16) -> Inventory {
+        let mut table = Inventory::new(2);
+        table.set(0, stack(INPUT, 1));
+        table.set(1, stack(MATERIAL, material));
+        table
+    }
+
+    fn crafting_request(table: &Inventory, material: u16) -> Vec<StackAction> {
+        let created = SlotRef {
+            address: SlotAddress::new(Container::CreatedOutput, 0),
+            stack_id: 0,
+        };
+        let mut actions = vec![StackAction::CraftOffer { offer: offer() }, StackAction::Consume { amount: 1, source: open(0, table) }];
+        if material > 0 {
+            actions.push(StackAction::Consume {
+                amount: material,
+                source: open(1, table),
+            });
+        }
+        actions.push(StackAction::Take {
+            amount: 1,
+            source: created,
+            destination: open(0, table),
+        });
+        actions
+    }
+
+    fn paying(levels: i32) -> RequestRules<'static> {
+        RequestRules { levels, ..SURVIVAL }
+    }
+
+    #[test]
+    fn an_offer_takes_its_materials_and_hands_over_its_output() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(5);
+        let actions = crafting_request(&table, 2);
+        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(5)).unwrap();
+        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
+        assert_eq!(table.get(1), Some(&stack(MATERIAL, 3)));
+        assert_eq!((applied.levels_spent, applied.offers_crafted), (2, 1));
+    }
+
+    #[test]
+    fn an_offer_needs_the_levels_it_requires_but_spends_only_its_charge() {
+        let mut inventory = PlayerInventory::new();
+        let mut short = table(5);
+        let actions = crafting_request(&short, 2);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut short), &actions, &paying(4)), Err(StackError::InsufficientLevels));
+        assert_eq!(short.slots(), table(5).slots());
+        assert!(apply_with_open(&mut inventory, Some(&mut short), &actions, &paying(5)).is_ok());
+    }
+
+    #[test]
+    fn an_offer_needs_enough_of_the_charged_material_and_the_right_input() {
+        let mut inventory = PlayerInventory::new();
+        let mut thin = table(1);
+        let actions = crafting_request(&thin, 1);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut thin), &actions, &paying(30)), Err(StackError::MissingMaterials));
+
+        let mut swapped = table(5);
+        swapped.set(0, stack(INPUT + 10, 1));
+        let actions = crafting_request(&swapped, 2);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut swapped), &actions, &paying(30)), Err(StackError::MissingMaterials));
+
+        let mut empty = table(5);
+        empty.set(0, ItemStack::air());
+        let actions = crafting_request(&empty, 2);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut empty), &actions, &paying(30)), Err(StackError::MissingMaterials));
+    }
+
+    #[test]
+    fn an_offer_without_an_open_container_is_refused() {
+        let mut inventory = PlayerInventory::new();
+        let actions = [StackAction::CraftOffer { offer: offer() }];
+        assert_eq!(apply(&mut inventory, &actions, &paying(30)), Err(StackError::InvalidSlot));
+    }
+
+    #[test]
+    fn creative_players_pay_neither_levels_nor_the_charged_material() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(0);
+        let actions = crafting_request(&table, 0);
+        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &ALL).unwrap();
+        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
+        assert_eq!((applied.levels_spent, applied.offers_crafted), (0, 1));
+    }
+
+    #[test]
+    fn the_materials_must_be_taken_exactly_as_the_offer_states() {
+        let mut inventory = PlayerInventory::new();
+        let mut taken = table(5);
+        let mut actions = crafting_request(&taken, 3);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut taken), &actions, &paying(30)), Err(StackError::RecipeMismatch));
+        actions.remove(2);
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut taken), &actions, &paying(30)), Err(StackError::RecipeMismatch));
+        assert_eq!(taken.slots(), table(5).slots());
+    }
+
+    #[test]
+    fn the_output_cannot_be_kept_without_taking_it() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(5);
+        let mut actions = crafting_request(&table, 2);
+        actions.pop();
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::RecipeMismatch));
+    }
+
+    #[test]
+    fn a_second_craft_in_one_request_is_refused() {
+        let mut inventory = PlayerInventory::new();
+        let mut table = table(5);
+        let actions = [StackAction::CraftOffer { offer: offer() }, StackAction::CraftOffer { offer: offer() }];
+        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::InvalidAmount));
     }
 }

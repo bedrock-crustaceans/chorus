@@ -171,7 +171,17 @@ impl Inventory {
     }
 }
 
+pub const SCRATCH_SIZE: usize = 2;
 pub const ENDER_CHEST_SIZE: usize = 27;
+
+#[derive(Component, Clone)]
+pub struct WindowScratch(pub Inventory);
+
+impl Default for WindowScratch {
+    fn default() -> Self {
+        Self(Inventory::new(SCRATCH_SIZE))
+    }
+}
 
 #[derive(Component, Clone)]
 pub struct EnderChest(pub Inventory);
