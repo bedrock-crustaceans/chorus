@@ -2,7 +2,7 @@ use super::messages::InventoryActivity;
 use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved};
 use super::slots::PlayerInventory;
-use super::stack_request::{Applied, Container, RequestRules, SlotAddress, StackAction, apply_with_open};
+use super::stack_request::{Applied, Container, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
 use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
 use crate::inventory::slots::{EnderChest, WindowScratch};
@@ -78,6 +78,31 @@ pub fn handle_inventory_requests(params: InventoryRequestParams) {
                     InventoryOutcome::Rejected
                 }
                 InventoryRequest::PickBlock { position } => pick_block(&mut inventory, *gamemode, view, &level, &blocks, &items, position.to_array()),
+                InventoryRequest::Drop { slot, amount, randomly } => {
+                    let source = SlotRef {
+                        address: SlotAddress::new(Container::Main, *slot),
+                        stack_id: inventory.main().stack_id(*slot),
+                    };
+                    apply_stack(
+                        message.entity,
+                        &mut inventory,
+                        *gamemode,
+                        window,
+                        ender,
+                        scratch,
+                        experience,
+                        &items,
+                        &windows,
+                        &mut block_entities,
+                        0,
+                        &[StackAction::Drop {
+                            amount: *amount,
+                            source,
+                            randomly: *randomly,
+                        }],
+                        &mut messages,
+                    )
+                }
                 InventoryRequest::Stack { request_id, actions } => apply_stack(
                     message.entity,
                     &mut inventory,
@@ -305,7 +330,6 @@ mod tests {
 
     use super::*;
     use crate::inventory::requests::RequestTag;
-    use crate::inventory::stack_request::SlotRef;
     use crate::inventory::window::WindowBehaviors;
     use crate::world::block_entity::ActiveBlockEntities;
     use bevy_ecs::message::Messages;
@@ -378,6 +402,42 @@ mod tests {
         world.run_system_once(handle_inventory_requests).unwrap();
         let outcome = world.resource_mut::<Messages<InventoryResolved>>().drain().next().expect("a result").outcome;
         assert!(matches!(outcome, InventoryOutcome::Rejected));
+    }
+
+    fn drop_from_slot(world: &mut World, player: Entity, slot: usize, amount: u16) -> InventoryOutcome {
+        world.write_message(InventoryRequested {
+            entity: player,
+            tag: 1,
+            request: InventoryRequest::Drop { slot, amount, randomly: false },
+        });
+        world.run_system_once(handle_inventory_requests).unwrap();
+        world.resource_mut::<Messages<InventoryResolved>>().drain().next().expect("a result").outcome
+    }
+
+    #[test]
+    fn a_hotbar_drop_takes_the_amount_from_the_slot_and_announces_it() {
+        let (mut world, player) = world_with_player();
+        let stone = ItemStack {
+            count: 5,
+            ..stack_of(&world, "minecraft:stone")
+        };
+        world.get_mut::<PlayerInventory>(player).unwrap().main_mut().set(2, stone);
+        assert!(matches!(drop_from_slot(&mut world, player, 2, 2), InventoryOutcome::Applied(_)));
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(2).unwrap().count, 3);
+        let dropped: Vec<_> = world.resource_mut::<Messages<InventoryActivity>>().drain().collect();
+        assert!(dropped.iter().any(|activity| matches!(activity, InventoryActivity::Dropped { stack, .. } if stack.count == 2)));
+    }
+
+    #[test]
+    fn a_hotbar_drop_of_more_than_the_slot_holds_is_rejected() {
+        let (mut world, player) = world_with_player();
+        let stone = ItemStack {
+            count: 1,
+            ..stack_of(&world, "minecraft:stone")
+        };
+        world.get_mut::<PlayerInventory>(player).unwrap().main_mut().set(2, stone);
+        assert!(matches!(drop_from_slot(&mut world, player, 2, 2), InventoryOutcome::Rejected));
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(2).unwrap().count, 1);
     }
 
     #[test]

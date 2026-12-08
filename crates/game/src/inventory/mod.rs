@@ -24,6 +24,7 @@ use bedrock::protocol::v662::packets::ItemStackRequestPacket;
 use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v898::packets::InteractPacket;
 use bedrock::protocol::v975::packets::MobEquipmentPacket;
+use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 
 pub struct InventoryPlugin;
 
@@ -48,6 +49,7 @@ impl bevy_app::Plugin for InventoryPlugin {
         app.route_packet::<InteractPacket<BedrockProtocol>>()
             .route_packet::<ContainerClosePacket<BedrockProtocol>>()
             .route_packet::<MobEquipmentPacket<BedrockProtocol>>()
+            .route_packet::<InventoryTransactionPacket<BedrockProtocol>>()
             .route_packet::<BlockPickRequestPacket<BedrockProtocol>>()
             .route_packet::<ItemStackRequestPacket<BedrockProtocol>>()
             .init_resource::<net::InventoryReplies>()

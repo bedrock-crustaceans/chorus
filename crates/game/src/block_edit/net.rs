@@ -1,7 +1,7 @@
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest};
 use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest};
 use crate::inventory::PlayerInventory;
-use crate::inventory::net::send_slot;
+use crate::inventory::net::send_held_item;
 use crate::inventory::window::sync::block_actor_data_packet;
 use crate::level::DimensionId;
 use crate::level::{BlockUpdated, Level, LevelEventRequest, LevelSoundRequest};
@@ -9,7 +9,6 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::{BedrockProtocol, PacketReceived, write_in_arrival_order};
-use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::enums::ItemUseInventoryTransactionType;
 use bedrock::protocol::v662::enums::PlayerActionType as BlockActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
@@ -231,7 +230,7 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
         };
         if !held_resynced.contains(&rejection.entity) {
             held_resynced.push(rejection.entity);
-            send_slot(&mut session, inventory, ContainerID::INVENTORY, inventory.held_slot() as usize);
+            send_held_item(&mut session, inventory);
         }
         let blocks = authoritative_blocks(&level, view.dimension, &resync_cells(rejection));
         debug!(
