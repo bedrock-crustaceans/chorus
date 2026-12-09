@@ -13,6 +13,7 @@ pub mod palette;
 pub mod player_data;
 pub mod plugin;
 pub mod section_store;
+pub mod shapes;
 pub mod storage;
 pub mod sub_chunk;
 pub mod tick;

@@ -471,6 +471,7 @@ session_without! {
     the_session_runs_without_anvil: crate::world::anvil::AnvilPlugin,
     the_session_runs_without_tnt: crate::world::tnt::TntPlugin,
     the_session_runs_without_jukebox: crate::world::jukebox::JukeboxPlugin,
+    the_session_runs_without_scaffolding: crate::world::scaffolding::ScaffoldingPlugin,
     the_session_runs_without_structure: crate::world::structure::StructurePlugin,
     the_session_runs_without_fishing: crate::actor::fishing::FishingPlugin,
     the_session_runs_without_trident: crate::player::trident::TridentPlugin,

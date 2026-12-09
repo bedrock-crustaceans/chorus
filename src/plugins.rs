@@ -61,6 +61,7 @@ use crate::world::fluid::FluidPlugin;
 use crate::world::enchanting::EnchantingPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
+use crate::world::scaffolding::ScaffoldingPlugin;
 use crate::world::structure::StructurePlugin;
 use crate::world::tnt::TntPlugin;
 use crate::world::workbench::WorkbenchPlugin;
@@ -163,6 +164,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(AnvilPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
+            .add(ScaffoldingPlugin)
             .add(StructurePlugin)
             .add(FishingPlugin)
             .add(TridentPlugin)

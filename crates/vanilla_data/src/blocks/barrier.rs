@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -11,6 +12,7 @@ pub static BARRIER: BlockDefinition = const_block! {
     identifier: block_id::BARRIER,
     states: [],
     components: [
+        shape::NEVER_JOINED,
         ExplosionResistanceComponent { resistance: 3600000.8 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),

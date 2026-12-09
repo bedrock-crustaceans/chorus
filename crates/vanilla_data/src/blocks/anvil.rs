@@ -1,6 +1,6 @@
 use crate::block_id;
-use crate::window_kind;
 use crate::permutation_tables;
+use crate::window_kind;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;

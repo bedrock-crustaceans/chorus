@@ -1,7 +1,7 @@
 use crate::block_id;
-use crate::window_kind;
 use crate::signal;
 use crate::tick::liquid;
+use crate::window_kind;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};

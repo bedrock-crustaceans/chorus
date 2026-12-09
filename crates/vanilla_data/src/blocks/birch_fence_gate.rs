@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -16,6 +17,7 @@ pub static BIRCH_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::BIRCH_FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        shape::FENCE_GATE,
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::FENCE_GATE,
         InteractableComponent::always(),

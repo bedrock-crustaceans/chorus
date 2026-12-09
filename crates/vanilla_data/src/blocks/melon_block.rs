@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -11,6 +12,7 @@ pub static MELON_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::MELON_BLOCK,
     states: [],
     components: [
+        shape::NEVER_JOINED,
         ExplosionResistanceComponent { resistance: 1.0 },
         MapColorComponent { r: 127, g: 204, b: 25, a: 255 },
         MineableComponent::hardness(1.0),

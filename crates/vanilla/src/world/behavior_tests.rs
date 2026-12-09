@@ -49,6 +49,7 @@ impl Fixture {
         let mut reactions = NeighborReactions::default();
         crate::world::fluid::install(&mut reactions);
         crate::world::bed::install(&mut reactions);
+        crate::world::scaffolding::install(&mut reactions);
         Self {
             level,
             blocks,
@@ -579,4 +580,296 @@ fn bookshelves_around_an_enchanting_table_count_through_air_only() {
 
     fixture.put(table + IVec3::new(1, 1, 0), "minecraft:stone");
     assert_eq!(count(&fixture), 2);
+}
+
+fn scaffolding_state(fixture: &Fixture, x: i32, y: i32, z: i32) -> (i32, bool) {
+    let block = fixture.at(x, y, z).unwrap();
+    let permutation = fixture.blocks.get_permutation(block).unwrap();
+    assert_eq!(permutation.get_identifier(), "minecraft:scaffolding");
+    let stability = match permutation.get_state_value("stability") {
+        Some(BlockState::Int(stability)) => *stability,
+        other => panic!("unexpected stability {other:?}"),
+    };
+    (stability, matches!(permutation.get_state_value("bottom"), Some(BlockState::Bool(true))))
+}
+
+#[test]
+fn scaffolding_on_the_ground_is_stable_without_a_bottom() {
+    let mut fixture = Fixture::new();
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:scaffolding");
+    fixture.process();
+    assert_eq!(scaffolding_state(&fixture, 0, 4, 0), (0, false));
+}
+
+#[test]
+fn scaffolding_held_from_the_side_shows_its_bottom() {
+    let mut fixture = Fixture::new();
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(0, 5, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(1, 5, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(2, 5, 0), "minecraft:scaffolding");
+    fixture.process();
+    assert_eq!(scaffolding_state(&fixture, 0, 5, 0), (0, false), "stacked on scaffolding that stands on the ground");
+    assert_eq!(scaffolding_state(&fixture, 1, 5, 0), (1, true));
+    assert_eq!(scaffolding_state(&fixture, 2, 5, 0), (2, true));
+}
+
+#[test]
+fn scaffolding_loses_its_bottom_when_a_scaffolding_fills_the_space_below() {
+    let mut fixture = Fixture::new();
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(0, 5, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(1, 5, 0), "minecraft:scaffolding");
+    fixture.process();
+    assert_eq!(scaffolding_state(&fixture, 1, 5, 0), (1, true));
+
+    fixture.place(IVec3::new(1, 4, 0), "minecraft:scaffolding");
+    fixture.process();
+    assert_eq!(scaffolding_state(&fixture, 1, 4, 0), (0, false));
+    assert_eq!(scaffolding_state(&fixture, 1, 5, 0), (0, false));
+}
+
+#[test]
+fn scaffolding_restores_its_bottom_when_the_support_is_removed() {
+    let mut fixture = Fixture::new();
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(0, 5, 0), "minecraft:scaffolding");
+    fixture.place(IVec3::new(1, 5, 0), "minecraft:scaffolding");
+    fixture.process();
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:air");
+    fixture.process();
+    assert_eq!(scaffolding_state(&fixture, 0, 5, 0), (7, true));
+    assert_eq!(scaffolding_state(&fixture, 1, 5, 0), (7, true));
+}
+
+const FENCE_SIDES: [&str; 4] = ["minecraft:connection_north", "minecraft:connection_east", "minecraft:connection_south", "minecraft:connection_west"];
+
+impl Fixture {
+    fn settle(&mut self) {
+        for _ in 0..16 {
+            if self.updates.is_empty() {
+                return;
+            }
+            self.process();
+        }
+        panic!("block updates never settled");
+    }
+
+    fn place_id(&mut self, position: IVec3, id: BlockId) {
+        assert!(self.level.dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, id));
+        self.updates.notify(DimensionId(0), position);
+    }
+
+    fn state_of(&self, position: IVec3, name: &str) -> BlockState {
+        let id = self.at(position.x, position.y, position.z).expect("loaded");
+        self.blocks.get_permutation(id).unwrap().get_state_value(name).cloned().expect(name)
+    }
+
+    fn joined(&self, position: IVec3) -> [bool; 4] {
+        FENCE_SIDES.map(|side| self.state_of(position, side) == BlockState::Bool(true))
+    }
+
+    fn stairs(&self, identifier: &str, facing: i32, upside_down: bool) -> BlockId {
+        self.blocks
+            .get_block_id_with_states(identifier, &[("weirdo_direction", BlockState::Int(facing)), ("upside_down_bit", BlockState::Bool(upside_down))])
+            .unwrap()
+    }
+
+    fn corner(&self, position: IVec3) -> String {
+        match self.state_of(position, "minecraft:corner") {
+            BlockState::Enum(value) => value.to_string(),
+            other => panic!("unexpected corner state {other:?}"),
+        }
+    }
+}
+
+const ORIGIN: IVec3 = IVec3::new(0, 10, 0);
+
+#[test]
+fn a_fence_joins_a_fence_beside_it() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+
+    fixture.place(ORIGIN + IVec3::X, "minecraft:spruce_fence");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false, true, false, false]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false, false, false, true]);
+}
+
+#[test]
+fn a_fence_joins_a_solid_block_but_not_air() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:stone");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false, false, true, false]);
+}
+
+#[test]
+fn a_fence_does_not_join_the_other_fence_family_or_see_through_blocks() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:nether_brick_fence");
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:oak_leaves");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:glass");
+    fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:pumpkin");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false; 4]);
+}
+
+#[test]
+fn a_fence_joins_a_gate_only_across_its_open_sides() {
+    let mut fixture = Fixture::new();
+    let gate = |fixture: &Fixture, direction: &str| {
+        fixture
+            .blocks
+            .get_block_id_with_states("minecraft:fence_gate", &[("minecraft:cardinal_direction", BlockState::from(direction))])
+            .unwrap()
+    };
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    let along = gate(&fixture, "north");
+    fixture.place_id(ORIGIN + IVec3::X, along);
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false, true, false, false]);
+
+    let across = gate(&fixture, "east");
+    fixture.place_id(ORIGIN + IVec3::X, across);
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+}
+
+#[test]
+fn removing_a_neighbour_clears_the_connection() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:stone");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [true, true, false, false]);
+
+    fixture.place(ORIGIN + IVec3::X, "minecraft:air");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [true, false, false, false]);
+    fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:air");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+}
+
+#[test]
+fn panes_join_panes_bars_and_solid_blocks_but_not_glass() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:glass_pane");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:iron_bars");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:red_stained_glass_pane");
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:glass");
+    fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:stone");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [true, true, false, true]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false, false, false, true]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::NEG_X), [false, true, false, false]);
+}
+
+#[test]
+fn panes_do_not_join_fences() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:glass_pane");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:oak_fence");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false; 4]);
+}
+
+const SOUTH: i32 = 2;
+const WEST: i32 = 1;
+const NORTH: i32 = 3;
+const EAST: i32 = 0;
+
+fn offset(facing: i32) -> IVec3 {
+    match facing {
+        SOUTH => IVec3::Z,
+        WEST => IVec3::NEG_X,
+        NORTH => IVec3::NEG_Z,
+        _ => IVec3::X,
+    }
+}
+
+#[test]
+fn stairs_take_outer_and_inner_corners_from_neighbouring_stairs_in_every_rotation() {
+    let cases = [(SOUTH, EAST, WEST), (WEST, SOUTH, NORTH), (NORTH, WEST, EAST), (EAST, NORTH, SOUTH)];
+    for upside_down in [false, true] {
+        for (facing, left, right) in cases {
+            for (neighbour_facing, ahead, expected) in [(left, true, "outer_left"), (right, true, "outer_right"), (left, false, "inner_left"), (right, false, "inner_right")] {
+                let mut fixture = Fixture::new();
+                let side = if ahead { offset(facing) } else { -offset(facing) };
+                let own = fixture.stairs("minecraft:stone_stairs", facing, upside_down);
+                let other = fixture.stairs("minecraft:stone_stairs", neighbour_facing, upside_down);
+                fixture.place_id(ORIGIN + side, other);
+                fixture.place_id(ORIGIN, own);
+                fixture.settle();
+                assert_eq!(fixture.corner(ORIGIN), expected, "facing {facing} neighbour {neighbour_facing} ahead {ahead} flipped {upside_down}");
+            }
+        }
+    }
+}
+
+#[test]
+fn stairs_stay_straight_beside_a_matching_stair_or_a_stair_of_the_other_half() {
+    let mut fixture = Fixture::new();
+    let own = fixture.stairs("minecraft:stone_stairs", SOUTH, false);
+    let ahead = fixture.stairs("minecraft:stone_stairs", EAST, false);
+    fixture.place_id(ORIGIN + IVec3::Z, ahead);
+    fixture.place_id(ORIGIN + IVec3::NEG_X, own);
+    fixture.place_id(ORIGIN, own);
+    fixture.settle();
+    assert_eq!(fixture.corner(ORIGIN), "none");
+
+    let mut fixture = Fixture::new();
+    let flipped = fixture.stairs("minecraft:stone_stairs", EAST, true);
+    fixture.place_id(ORIGIN + IVec3::Z, flipped);
+    fixture.place_id(ORIGIN, own);
+    fixture.settle();
+    assert_eq!(fixture.corner(ORIGIN), "none");
+}
+
+#[test]
+fn a_stair_loses_its_corner_when_the_neighbour_is_removed() {
+    let mut fixture = Fixture::new();
+    let own = fixture.stairs("minecraft:stone_stairs", SOUTH, false);
+    let ahead = fixture.stairs("minecraft:stone_stairs", EAST, false);
+    fixture.place_id(ORIGIN, own);
+    fixture.place_id(ORIGIN + IVec3::Z, ahead);
+    fixture.settle();
+    assert_eq!(fixture.corner(ORIGIN), "outer_left");
+
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:air");
+    fixture.settle();
+    assert_eq!(fixture.corner(ORIGIN), "none");
+}
+
+#[test]
+fn recomputing_a_region_fixes_blocks_stored_without_their_shape() {
+    let mut fixture = Fixture::new();
+    fixture.put(ORIGIN, "minecraft:oak_fence");
+    fixture.put(ORIGIN + IVec3::X, "minecraft:oak_fence");
+    fixture.put(ORIGIN + IVec3::Y * 2, "minecraft:glass_pane");
+    fixture.put(ORIGIN + IVec3::Y * 2 + IVec3::Z, "minecraft:iron_bars");
+    let own = fixture.stairs("minecraft:stone_stairs", SOUTH, false);
+    let ahead = fixture.stairs("minecraft:stone_stairs", EAST, false);
+    assert!(fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block((ORIGIN + IVec3::Z * 6).into(), 0, own));
+    assert!(fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block((ORIGIN + IVec3::Z * 7).into(), 0, ahead));
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+
+    let changed = fixture
+        .level
+        .dimension_mut(DimensionId(0))
+        .unwrap()
+        .recompute_shapes(&fixture.blocks, ORIGIN - IVec3::ONE, ORIGIN + IVec3::new(2, 3, 8));
+    assert_eq!(changed, 5);
+    assert_eq!(fixture.joined(ORIGIN), [false, true, false, false]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false, false, false, true]);
+    assert_eq!(fixture.joined(ORIGIN + IVec3::Y * 2), [false, false, true, false]);
+    assert_eq!(fixture.corner(ORIGIN + IVec3::Z * 6), "outer_left");
 }

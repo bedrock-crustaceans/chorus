@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static RESIN_BRICK_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::RESIN_BRICK_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        shape::STAIRCASE,
         ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 159, g: 82, b: 36, a: 255 },

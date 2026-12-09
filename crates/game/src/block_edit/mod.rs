@@ -3,6 +3,7 @@ use crate::block::BlockId;
 use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
+use crate::block::shape;
 use crate::block::support;
 use crate::block_edit::block_use::{BlockInteractAttempt, BlockUsed, Interaction, interact_command};
 use crate::core::math::enums::block_face::BlockFace;
@@ -459,7 +460,8 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 refuse(rejected, level, RejectReason::Unsupported);
                 return;
             }
-            if !level.set_block(edit.dimension, position.into(), 0, edit.block_id, blocks) {
+            let shaped = shape::resolve(registry, edit.block_id, position, |cell| level.get_block(edit.dimension, cell.into(), 0));
+            if !level.set_block(edit.dimension, position.into(), 0, shaped, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }

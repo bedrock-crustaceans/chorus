@@ -11,6 +11,7 @@ pub mod blocks;
 pub mod neighbor;
 pub mod permutation_tables;
 pub mod placement;
+pub mod shape;
 pub mod signal;
 pub mod tick;
 pub mod window_kind;

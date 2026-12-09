@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -13,6 +14,7 @@ pub static POLISHED_CALCITE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_CALCITE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        shape::STAIRCASE,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },
         LightDampeningComponent { dampening: 15 },

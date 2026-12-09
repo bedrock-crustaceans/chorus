@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static LIME_CONCRETE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::LIME_CONCRETE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        shape::STAIRCASE,
         ExplosionResistanceComponent { resistance: 0.35999998 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 127, g: 204, b: 25, a: 255 },

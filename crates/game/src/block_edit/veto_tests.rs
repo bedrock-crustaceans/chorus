@@ -1,6 +1,7 @@
 use super::block_use::{BlockInteractAttempt, BlockUsed};
 use super::net::resync_rejected_edits;
 use super::*;
+use crate::block::state::block_state::BlockState;
 use crate::chat::PlayerTextRequest;
 use crate::core::config::NetworkLimitsConfig;
 use crate::network::session::login::LoginConfig;
@@ -287,4 +288,17 @@ fn a_vetoed_window_open_is_dropped() {
     assert!(harness.world.resource::<Messages<BlockUsed>>().is_empty());
     assert_eq!(harness.rejections(), vec![(ABOVE, BlockActionKind::Place, RejectReason::Vetoed)]);
     assert!(harness.world.resource::<Messages<PlayerTextRequest>>().is_empty());
+}
+
+#[test]
+fn a_placed_fence_takes_its_connection_from_the_fence_beside_it() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:oak_fence", 2);
+    harness.set(ABOVE + IVec3::X, "minecraft:oak_fence");
+    harness.act(BlockAction::Place, TARGET);
+
+    let registry = harness.world.resource::<BlockRegistry>();
+    let placed = registry.get_permutation(harness.at(ABOVE)).unwrap();
+    assert_eq!(placed.get_state_value("minecraft:connection_east"), Some(&BlockState::Bool(true)));
+    assert_eq!(placed.get_state_value("minecraft:connection_west"), Some(&BlockState::Bool(false)));
 }

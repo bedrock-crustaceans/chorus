@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -13,6 +14,7 @@ pub static NETHER_BRICK_FENCE: BlockDefinition = const_block! {
     identifier: block_id::NETHER_BRICK_FENCE,
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        shape::NETHER_FENCE,
         ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },

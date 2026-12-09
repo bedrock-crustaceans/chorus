@@ -1,6 +1,7 @@
 use crate::block::BlockId;
 use crate::block::component::gravity_component::GravityComponent;
 use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent};
+use crate::block::shape;
 use crate::block::support;
 use crate::block::tick::TickComponent;
 use crate::block_edit::BlockDestroyed;
@@ -218,9 +219,11 @@ impl Runner<'_> {
         let Some(block) = dim.get_block(position.into(), 0) else {
             return;
         };
-        let Some(component) = self.registry.component::<NeighborReactionComponent>(block) else {
+        let reactive = self.registry.component::<NeighborReactionComponent>(block);
+        let shaped = shape::derives_shape(self.registry, block);
+        if reactive.is_none() && !shaped {
             return;
-        };
+        }
         let mut context = NeighborContext {
             dimension: dim,
             registry: self.registry,
@@ -230,8 +233,14 @@ impl Runner<'_> {
             schedules: Vec::new(),
             destroyed: false,
         };
-        for reaction in component.reactions.iter().filter_map(|key| self.reactions.get(key)) {
+        for reaction in reactive.iter().flat_map(|component| component.reactions).filter_map(|key| self.reactions.get(key)) {
             reaction.neighbor_changed(&mut context);
+        }
+        if shaped && !context.destroyed {
+            let reshaped = shape::resolve(self.registry, block, position, |cell| context.block_at(cell));
+            if reshaped != block {
+                context.set_block(position, reshaped);
+            }
         }
         let NeighborContext { edits, schedules, destroyed, .. } = context;
         let Some(dim) = self.level.dimension_mut(dimension) else {

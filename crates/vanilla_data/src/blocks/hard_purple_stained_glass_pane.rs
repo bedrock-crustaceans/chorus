@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -12,6 +13,7 @@ pub static HARD_PURPLE_STAINED_GLASS_PANE: BlockDefinition = const_block! {
     identifier: block_id::HARD_PURPLE_STAINED_GLASS_PANE,
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        shape::PANE,
         ExplosionResistanceComponent { resistance: 10.0 },
         TransparentComponent { transparent: true },
         LightDampeningComponent { dampening: 0 },

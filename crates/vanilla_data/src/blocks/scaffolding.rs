@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::neighbor;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -28,6 +29,7 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         CollisionBoxComponent::new(Vec3::new(0.0, 0.875, 0.0), Vec3::new(1.0, 0.125, 1.0)),
         SupportComponent::TOP,
+        neighbor::SCAFFOLDING,
     ],
     permutations: [],
 };

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -13,6 +14,7 @@ pub static LIT_PUMPKIN: BlockDefinition = const_block! {
     identifier: block_id::LIT_PUMPKIN,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        shape::NEVER_JOINED,
         ExplosionResistanceComponent { resistance: 1.0 },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         LightEmissionComponent { emission: 15 },

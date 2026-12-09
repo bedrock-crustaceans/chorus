@@ -53,6 +53,7 @@ pub mod world {
     pub mod fluid;
     pub mod furnace;
     pub mod jukebox;
+    pub mod scaffolding;
     pub mod structure;
     pub mod tnt;
     pub mod workbench;

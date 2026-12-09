@@ -1,6 +1,6 @@
 use crate::block_id;
-use crate::window_kind;
 use crate::signal;
+use crate::window_kind;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;

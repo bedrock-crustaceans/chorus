@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -13,6 +14,7 @@ pub static WARPED_FENCE: BlockDefinition = const_block! {
     identifier: block_id::WARPED_FENCE,
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        shape::WOODEN_FENCE,
         ExplosionResistanceComponent { resistance: 3.0 },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 76, g: 127, b: 153, a: 255 },
