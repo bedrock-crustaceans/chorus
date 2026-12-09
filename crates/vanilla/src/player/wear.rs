@@ -4,7 +4,7 @@ use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::combat::armor_stats;
-use crate::player::elytra::{GlideTime, grant_glide, wear_elytra};
+use crate::player::elytra::{GlideTime, grant_glide, is_elytra, wear_elytra};
 use crate::player::ArmorChanged;
 use crate::player::health::{DamageDealt, DamageSource, DamageStage};
 use crate::player::movement::MovementAbilitySystems;
@@ -12,8 +12,8 @@ use crate::player::powder_snow::{grant_mob_powder_snow_walking, grant_powder_sno
 use crate::player::tool::ToolKind;
 use crate::registry::item_registry::ItemRegistry;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Query, Res};
+use bevy_ecs::message::{MessageCursor, MessageReader, MessageWriter, Messages};
+use bevy_ecs::prelude::{Local, Query, Res, World};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub use chorus_game::player::wear::*;
@@ -102,51 +102,150 @@ pub fn wear_armor(mut dealt: MessageReader<DamageDealt>, players: Query<&PlayerI
     }
 }
 
-pub fn apply_item_wear(
-    mut messages: MessageReader<ItemWearRequest>,
-    mut players: Query<(&mut PlayerInventory, &Transform, &DimensionId)>,
-    items: Res<ItemRegistry>,
-    mut sounds: MessageWriter<LevelSoundRequest>,
-) {
-    for message in messages.read() {
-        let Ok((mut inventory, transform, dimension)) = players.get_mut(message.entity) else {
+pub fn apply_item_wear(world: &mut World, mut cursor: Local<MessageCursor<ItemWearRequest>>) {
+    let pending: Vec<ItemWearRequest> = cursor.read(world.resource::<Messages<ItemWearRequest>>()).copied().collect();
+    for message in pending {
+        let Some((stack, max, glider)) = worn_stack(world, &message) else { continue };
+        let Some(amount) = review_wear(world, message.entity, Some(message.target), stack.clone(), message.amount) else {
             continue;
         };
-        let (WearTarget::Main(slot) | WearTarget::Offhand(slot) | WearTarget::Armor(slot)) = message.target;
-        let inventory = &mut *inventory;
-        let storage = match message.target {
-            WearTarget::Main(_) => inventory.main_mut(),
-            WearTarget::Offhand(_) => inventory.offhand_mut(),
-            WearTarget::Armor(_) => inventory.armor_mut(),
-        };
-        let Some(mut stack) = storage.get(slot).cloned().filter(|stack| !stack.is_empty()) else {
-            continue;
-        };
-        let Some(max) = items.max_durability(stack.id) else { continue };
-
-        match wear(&mut stack, max, message.amount, &mut |bound| rand::random_range(0..bound)) {
-            Wear::Unchanged => continue,
-            Wear::Worn => {
-                storage.set(slot, stack);
-            }
-            Wear::Broken => {
-                storage.set(slot, ItemStack::air());
-                sounds.write(LevelSoundRequest {
-                    dimension: *dimension,
-                    name: SOUND_ITEM_BREAK,
-                    position: transform.position,
-                    data: 0,
-                    source: None,
-                });
-            }
-        }
+        apply_wear(world, &message, stack, max, glider, amount);
     }
+}
+
+fn worn_stack(world: &World, message: &ItemWearRequest) -> Option<(ItemStack, i32, bool)> {
+    let inventory = world.get::<PlayerInventory>(message.entity)?;
+    let (WearTarget::Main(slot) | WearTarget::Offhand(slot) | WearTarget::Armor(slot)) = message.target;
+    let storage = match message.target {
+        WearTarget::Main(_) => inventory.main(),
+        WearTarget::Offhand(_) => inventory.offhand(),
+        WearTarget::Armor(_) => inventory.armor(),
+    };
+    let stack = storage.get(slot).filter(|stack| !stack.is_empty())?.clone();
+    let items = world.resource::<ItemRegistry>();
+    let max = items.max_durability(stack.id)?;
+    let glider = is_elytra(&stack, items);
+    Some((stack, max, glider))
+}
+
+fn apply_wear(world: &mut World, message: &ItemWearRequest, mut stack: ItemStack, max: i32, glider: bool, amount: i32) {
+    let (WearTarget::Main(slot) | WearTarget::Offhand(slot) | WearTarget::Armor(slot)) = message.target;
+    let outcome = wear(&mut stack, max, amount, &mut |bound| rand::random_range(0..bound));
+    let replacement = match outcome {
+        Wear::Unchanged => return,
+        Wear::Worn => stack,
+        Wear::Broken if glider => {
+            stack.edit_data(|data| data.damage = max - 1);
+            stack
+        }
+        Wear::Broken => ItemStack::air(),
+    };
+    let broke = replacement.is_empty();
+    let Some(mut inventory) = world.get_mut::<PlayerInventory>(message.entity) else { return };
+    match message.target {
+        WearTarget::Main(_) => inventory.main_mut().set(slot, replacement),
+        WearTarget::Offhand(_) => inventory.offhand_mut().set(slot, replacement),
+        WearTarget::Armor(_) => inventory.armor_mut().set(slot, replacement),
+    };
+    if !broke {
+        return;
+    }
+    let (Some(transform), Some(dimension)) = (world.get::<Transform>(message.entity), world.get::<DimensionId>(message.entity)) else {
+        return;
+    };
+    let sound = LevelSoundRequest {
+        dimension: *dimension,
+        name: SOUND_ITEM_BREAK,
+        position: transform.position,
+        data: 0,
+        source: None,
+    };
+    world.write_message(sound);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bevy_ecs::entity::Entity;
+    use bevy_ecs::prelude::On;
+    use bevy_ecs::system::RunSystemOnce;
+
+    fn registry() -> ItemRegistry {
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.remove_resource::<ItemRegistry>().unwrap()
+    }
+
+    fn worn_world(cancel: bool) -> (World, Entity, i16) {
+        let items = registry();
+        let sword = items.get("minecraft:iron_sword").unwrap();
+        let mut world = World::new();
+        world.insert_resource(items);
+        world.init_resource::<Messages<ItemWearRequest>>();
+        world.init_resource::<Messages<LevelSoundRequest>>();
+        if cancel {
+            world.add_observer(|mut attempt: On<ItemWearAttempt>| attempt.cancel());
+        }
+        let mut inventory = PlayerInventory::default();
+        let stack = ItemStack {
+            id: sword,
+            count: 1,
+            ..ItemStack::default()
+        };
+        inventory.main_mut().set(0, stack.clone());
+        inventory.offhand_mut().set(0, stack.clone());
+        inventory.armor_mut().set(0, stack);
+        inventory.clean();
+        let player = world.spawn((inventory, Transform::default(), DimensionId::default())).id();
+        (world, player, sword)
+    }
+
+    fn wear_all_targets(world: &mut World, player: Entity) {
+        for target in [WearTarget::Main(0), WearTarget::Offhand(0), WearTarget::Armor(0)] {
+            world.write_message(ItemWearRequest {
+                entity: player,
+                target,
+                amount: 1,
+            });
+        }
+        world.run_system_once(apply_item_wear).unwrap();
+    }
+
+    #[test]
+    fn uncancelled_wear_damages_every_target() {
+        let (mut world, player, _) = worn_world(false);
+        wear_all_targets(&mut world, player);
+        let inventory = world.get::<PlayerInventory>(player).unwrap();
+        assert_eq!(inventory.main().get(0).unwrap().damage(), 1);
+        assert_eq!(inventory.offhand().get(0).unwrap().damage(), 1);
+        assert_eq!(inventory.armor().get(0).unwrap().damage(), 1);
+    }
+
+    #[test]
+    fn cancelled_wear_leaves_every_target_undamaged_and_resends_the_slots() {
+        let (mut world, player, _) = worn_world(true);
+        wear_all_targets(&mut world, player);
+        let inventory = world.get::<PlayerInventory>(player).unwrap();
+        assert_eq!(inventory.main().get(0).unwrap().damage(), 0);
+        assert_eq!(inventory.offhand().get(0).unwrap().damage(), 0);
+        assert_eq!(inventory.armor().get(0).unwrap().damage(), 0);
+        assert!(inventory.main().dirty_slots().contains(&0));
+        assert!(inventory.offhand().dirty_slots().contains(&0));
+        assert!(inventory.armor().dirty_slots().contains(&0));
+    }
+
+    #[test]
+    fn a_breaking_wear_removes_the_item_and_plays_the_break_sound() {
+        let (mut world, player, _) = worn_world(false);
+        world.write_message(ItemWearRequest {
+            entity: player,
+            target: WearTarget::Main(0),
+            amount: 10_000,
+        });
+        world.run_system_once(apply_item_wear).unwrap();
+        assert!(world.get::<PlayerInventory>(player).unwrap().main().get(0).unwrap().is_empty());
+        assert_eq!(world.resource::<Messages<LevelSoundRequest>>().len(), 1);
+    }
 
     #[test]
     fn swords_cost_two_on_blocks_and_one_in_combat() {

@@ -29,6 +29,7 @@ use crate::player::interaction::PlayerAttacked;
 use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::player::riptide::Riptide;
 use crate::player::shield::{Shield, ShieldRules};
+use crate::player::wear::review_wear;
 use crate::player::{Player, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -38,9 +39,9 @@ use crate::world::presentation::{Audience, PlaySoundRequest};
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without, World};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
-use bevy_ecs::system::SystemParam;
+use bevy_ecs::system::{Command, SystemParam};
 use chorus_vanilla_data::tick::liquid;
 use glam::{IVec3, Vec2, Vec3};
 use serde::Deserialize;
@@ -637,10 +638,18 @@ fn take_ammunition(inventory: &mut PlayerInventory, id: i16, preferred: usize) -
     Some(ItemStack { count: 1, ..stack })
 }
 
-fn wear_thrown(item: &mut ItemStack, items: &ItemRegistry, amount: i32, rng: &mut AiRng) {
-    let Some(max) = items.max_durability(item.id) else { return };
-    if wear(item, max, amount, &mut |bound| rng.below(bound)) == Wear::Broken {
-        item.edit_data(|data| data.damage = max);
+fn wear_thrown(holder: Entity, projectile: Entity, amount: i32) -> impl Command {
+    move |world: &mut World| {
+        let Some(item) = world.get::<Projectile>(projectile).map(|projectile| projectile.item.clone()) else { return };
+        let Some(max) = world.resource::<ItemRegistry>().max_durability(item.id) else { return };
+        let Some(amount) = review_wear(world, holder, None, item.clone(), amount) else { return };
+        let mut worn = item;
+        if wear(&mut worn, max, amount, &mut |bound| rand::random_range(0..bound)) == Wear::Broken {
+            worn.edit_data(|data| data.damage = max);
+        }
+        if let Some(mut projectile) = world.get_mut::<Projectile>(projectile) {
+            projectile.item = worn;
+        }
     }
 }
 
@@ -937,9 +946,6 @@ pub fn launch_projectiles(
                 item.edit_data(|data| data.enchant(piercing, level));
             }
         }
-        if consumes && launcher.durability > 0 {
-            wear_thrown(&mut item, &items, launcher.durability, &mut launching.rng);
-        }
         cooldowns.start(&category, launcher.cooldown, now);
 
         let aim = launcher.aim(transform.rotation);
@@ -948,6 +954,9 @@ pub fn launch_projectiles(
             .is_some_and(|retrieval| item.enchantment_level(retrieval.return_enchantment) > 0)
             .then_some(message.slot);
         let (projectile, projectile_id) = launching.spawn(&launcher, message.entity, transform, *dimension, aim, speed, item);
+        if consumes && launcher.durability > 0 {
+            launching.commands.queue(wear_thrown(message.entity, projectile, launcher.durability));
+        }
         if launcher.draw.as_ref().zip(message.held_ticks).is_some_and(|(draw, held)| draw.is_full(held)) {
             launching.mark_critical(projectile);
         }
@@ -1349,6 +1358,52 @@ impl Plugin for ProjectilePlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::wear::ItemWearAttempt;
+    use bevy_ecs::prelude::On;
+    use bevy_ecs::system::RunSystemOnce;
+
+    fn thrown_trident_world(cancel: bool) -> (World, Entity) {
+        let mut registry_world = World::new();
+        registry_world.run_system_once(ItemRegistry::init).unwrap();
+        let items = registry_world.remove_resource::<ItemRegistry>().unwrap();
+        let trident = items.get("minecraft:trident").unwrap();
+        let mut world = World::new();
+        world.insert_resource(items);
+        if cancel {
+            world.add_observer(|mut attempt: On<ItemWearAttempt>| attempt.cancel());
+        }
+        let holder = world.spawn_empty().id();
+        let projectile = world
+            .spawn(Projectile {
+                identifier: "minecraft:thrown_trident".to_owned(),
+                owner: Some(holder),
+                item: ItemStack {
+                    id: trident,
+                    count: 1,
+                    ..ItemStack::default()
+                },
+                age: 0,
+                stuck: None,
+            })
+            .id();
+        (world, projectile)
+    }
+
+    #[test]
+    fn a_thrown_trident_wears_when_nothing_objects() {
+        let (mut world, projectile) = thrown_trident_world(false);
+        let holder = world.get::<Projectile>(projectile).unwrap().owner.unwrap();
+        wear_thrown(holder, projectile, 1).apply(&mut world);
+        assert_eq!(world.get::<Projectile>(projectile).unwrap().item.damage(), 1);
+    }
+
+    #[test]
+    fn a_cancelled_thrown_wear_leaves_the_trident_undamaged() {
+        let (mut world, projectile) = thrown_trident_world(true);
+        let holder = world.get::<Projectile>(projectile).unwrap().owner.unwrap();
+        wear_thrown(holder, projectile, 1).apply(&mut world);
+        assert_eq!(world.get::<Projectile>(projectile).unwrap().item.damage(), 0);
+    }
 
     #[test]
     fn infinity_spares_plain_arrows_but_not_tipped_ones() {

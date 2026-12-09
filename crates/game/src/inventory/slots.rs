@@ -66,6 +66,12 @@ impl Inventory {
         !self.dirty.is_empty()
     }
 
+    pub fn resend(&mut self, slot: usize) {
+        if slot < self.slots.len() {
+            self.dirty.insert(slot);
+        }
+    }
+
     pub fn clean_slot(&mut self, slot: usize) {
         self.dirty.remove(&slot);
     }
