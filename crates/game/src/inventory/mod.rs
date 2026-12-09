@@ -6,7 +6,6 @@ pub mod net;
 pub mod offers;
 pub mod pick;
 pub mod requests;
-pub mod shown;
 pub mod slots;
 pub mod stack_request;
 pub mod systems;
@@ -18,7 +17,6 @@ pub use messages::InventoryActivity;
 pub use offers::{CraftOffer, CraftOffers, OfferCost};
 pub use pick::picked_item;
 pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, RequestTag, SlotSnapshot};
-pub use shown::ShownInventory;
 pub use slots::{ARMOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory, UI_CRAFTING, UI_CURSOR, UI_LARGE_GRID, UI_SIZE, UI_SMALL_GRID};
 pub use systems::InventoryStage;
 
@@ -35,8 +33,7 @@ pub struct InventoryPlugin;
 impl bevy_app::Plugin for InventoryPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.register_required_components::<crate::player::Player, PlayerInventory>()
-            .register_required_components::<crate::player::Player, CraftOffers>()
-            .register_required_components::<crate::player::Player, ShownInventory>();
+            .register_required_components::<crate::player::Player, CraftOffers>();
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.add_message::<InventoryRequested>()
             .add_message::<InventoryActivity>()

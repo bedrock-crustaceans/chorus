@@ -1,7 +1,8 @@
 use crate::item::item_stack::ItemStack;
-use crate::inventory::stack_request::SlotAddress;
+use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::item::recipe::{self, GRID_SIZE};
 use bevy_ecs::prelude::Component;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -28,6 +29,7 @@ fn fresh_stack_id() -> i32 {
 pub struct Inventory {
     slots: Vec<ItemStack>,
     stack_ids: Vec<i32>,
+    dirty: BTreeSet<usize>,
 }
 
 impl Inventory {
@@ -35,6 +37,7 @@ impl Inventory {
         Self {
             slots: vec![ItemStack::air(); size],
             stack_ids: vec![0; size],
+            dirty: BTreeSet::new(),
         }
     }
 
@@ -43,8 +46,32 @@ impl Inventory {
         self.stack_ids.get(slot).copied().unwrap_or(0)
     }
 
+    fn set_stack_id(&mut self, slot: usize, stack_id: i32) {
+        if self.stack_ids[slot] != stack_id {
+            self.stack_ids[slot] = stack_id;
+            self.dirty.insert(slot);
+        }
+    }
+
     fn renew(&mut self, slot: usize) {
-        self.stack_ids[slot] = if self.slots[slot].is_empty() { 0 } else { fresh_stack_id() };
+        let stack_id = if self.slots[slot].is_empty() { 0 } else { fresh_stack_id() };
+        self.set_stack_id(slot, stack_id);
+    }
+
+    pub fn dirty_slots(&self) -> &BTreeSet<usize> {
+        &self.dirty
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty.is_empty()
+    }
+
+    pub fn clean_slot(&mut self, slot: usize) {
+        self.dirty.remove(&slot);
+    }
+
+    pub fn clean(&mut self) {
+        self.dirty.clear();
     }
 
     pub fn size(&self) -> usize {
@@ -55,6 +82,7 @@ impl Inventory {
         Inventory {
             slots: first.slots.iter().chain(&second.slots).cloned().collect(),
             stack_ids: first.stack_ids.iter().chain(&second.stack_ids).copied().collect(),
+            dirty: BTreeSet::new(),
         }
     }
 
@@ -64,6 +92,7 @@ impl Inventory {
         Inventory {
             slots: self.slots[start..end].to_vec(),
             stack_ids: self.stack_ids[start..end].to_vec(),
+            dirty: BTreeSet::new(),
         }
     }
 
@@ -149,7 +178,9 @@ impl Inventory {
     pub fn take_all(&mut self) -> Vec<ItemStack> {
         let taken = self.slots.iter().filter(|slot| !slot.is_empty()).cloned().collect();
         self.slots.fill(ItemStack::air());
-        self.stack_ids.fill(0);
+        for slot in 0..self.slots.len() {
+            self.set_stack_id(slot, 0);
+        }
         taken
     }
 
@@ -160,7 +191,7 @@ impl Inventory {
             if !self.slots[slot].is_empty() {
                 removed.push(std::mem::replace(&mut self.slots[slot], ItemStack::air()));
             }
-            self.stack_ids[slot] = 0;
+            self.set_stack_id(slot, 0);
         }
         removed
     }
@@ -170,7 +201,7 @@ impl Inventory {
         for slot in 0..self.slots.len() {
             if !self.slots[slot].is_empty() && taken(&self.slots[slot]) {
                 removed.push(std::mem::replace(&mut self.slots[slot], ItemStack::air()));
-                self.stack_ids[slot] = 0;
+                self.set_stack_id(slot, 0);
             }
         }
         removed
@@ -213,6 +244,7 @@ pub struct PlayerInventory {
     ui: Inventory,
 
     held_slot: u8,
+    held_slot_dirty: bool,
     requested: Vec<RequestedSlot>,
 }
 
@@ -238,6 +270,7 @@ impl PlayerInventory {
             ui: Inventory::new(UI_SIZE),
 
             held_slot: 0,
+            held_slot_dirty: false,
             requested: Vec::new(),
         }
     }
@@ -320,8 +353,43 @@ impl PlayerInventory {
             return false;
         }
 
-        self.held_slot = slot;
+        if self.held_slot != slot {
+            self.held_slot = slot;
+            self.held_slot_dirty = true;
+        }
         true
+    }
+
+    pub fn is_held_slot_dirty(&self) -> bool {
+        self.held_slot_dirty
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.held_slot_dirty || [&self.main, &self.offhand, &self.armor, &self.ui].into_iter().any(Inventory::is_dirty)
+    }
+
+    pub fn clean(&mut self) {
+        self.held_slot_dirty = false;
+        for inventory in [&mut self.main, &mut self.offhand, &mut self.armor, &mut self.ui] {
+            inventory.clean();
+        }
+    }
+
+    pub fn clean_held_slot(&mut self) {
+        self.held_slot_dirty = false;
+    }
+
+    pub fn acknowledge(&mut self, address: SlotAddress, stack_id: i32) {
+        let container = match address.container {
+            Container::Main => &mut self.main,
+            Container::Offhand => &mut self.offhand,
+            Container::Armor => &mut self.armor,
+            Container::Ui => &mut self.ui,
+            _ => return,
+        };
+        if container.stack_id(address.slot) == stack_id {
+            container.clean_slot(address.slot);
+        }
     }
 
     pub fn held_item(&self) -> &ItemStack {
