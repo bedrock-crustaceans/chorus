@@ -43,8 +43,7 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.init_resource::<Messages<BlockBroken>>();
     world.init_resource::<Messages<BlockPlaced>>();
     world.init_resource::<Messages<BlockEditRejected>>();
-    world.init_resource::<Messages<OpenWorkbenchRequest>>();
-    world.init_resource::<Messages<OpenWindowRequest>>();
+    world.init_resource::<Messages<BlockWindowRequest>>();
     world.init_resource::<Messages<SleepRequest>>();
     world.init_resource::<Messages<BlockUsed>>();
     world.init_resource::<Messages<PlayerTextRequest>>();
@@ -273,8 +272,7 @@ fn an_unvetoed_interaction_is_routed_to_the_block() {
     harness.act(BlockAction::Place, ABOVE + IVec3::X);
     harness.act(BlockAction::Place, ABOVE - IVec3::X);
     assert_eq!(harness.world.resource::<Messages<BlockUsed>>().len(), 1);
-    assert_eq!(harness.world.resource::<Messages<OpenWorkbenchRequest>>().len(), 1);
-    assert_eq!(harness.world.resource::<Messages<OpenWindowRequest>>().len(), 1);
+    assert_eq!(harness.world.resource::<Messages<BlockWindowRequest>>().len(), 2);
     assert!(harness.world.resource::<Seen>().0.is_empty());
     assert!(harness.rejections().is_empty());
 }
@@ -285,7 +283,7 @@ fn a_vetoed_window_open_is_dropped() {
     harness.set(ABOVE, "minecraft:chest");
     harness.world.add_observer(|mut attempt: On<BlockInteractAttempt>| attempt.cancel());
     harness.act(BlockAction::Place, ABOVE);
-    assert!(harness.world.resource::<Messages<OpenWindowRequest>>().is_empty());
+    assert!(harness.world.resource::<Messages<BlockWindowRequest>>().is_empty());
     assert!(harness.world.resource::<Messages<BlockUsed>>().is_empty());
     assert_eq!(harness.rejections(), vec![(ABOVE, BlockActionKind::Place, RejectReason::Vetoed)]);
     assert!(harness.world.resource::<Messages<PlayerTextRequest>>().is_empty());

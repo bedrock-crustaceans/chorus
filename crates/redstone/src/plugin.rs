@@ -38,7 +38,7 @@ use bevy_ecs::prelude::{Commands, DetectChanges, Has, IntoScheduleConfigs, Param
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
 use chorus_game::inventory::container::BlockEntityChanged;
-use chorus_game::inventory::container::ContainerChanged;
+use chorus_game::inventory::container::BlockContainerChanged;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 
@@ -198,7 +198,7 @@ pub(crate) fn orient_placement(mut edit: On<BlockEdit>, signals: Res<RedstoneBlo
 #[derive(SystemParam)]
 pub(crate) struct Inputs<'w, 's> {
     uses: MessageReader<'w, 's, BlockUsed>,
-    containers: MessageReader<'w, 's, ContainerChanged>,
+    containers: MessageReader<'w, 's, BlockContainerChanged>,
 }
 
 #[derive(SystemParam)]

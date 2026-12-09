@@ -1,9 +1,11 @@
+use chorus_vanilla_data::window_kind;
 use super::options::{EnchantOption, enchant_options};
 use super::shelves::{LevelRunes, shelf_count};
 use super::window::{INPUT_SLOT, MATERIAL, MATERIAL_SLOT};
-use crate::block::component::window_component::WindowKind;
-use crate::inventory::window::OpenWindow;
-use crate::inventory::{CraftOffer, CraftOffers, InventoryActivity, OfferCost, WindowScratch};
+use crate::inventory::stack_request::{Container, SlotAddress};
+use crate::inventory::block_window::BlockWindow;
+use crate::inventory::window::{OpenWindows, Window};
+use crate::inventory::{CraftOffer, CraftOffers, InventoryActivity, OfferCost, PlayerInventory};
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::loot::LootTables;
@@ -109,11 +111,11 @@ pub fn craft_offers(tables: &LootTables, items: &ItemRegistry, input: &ItemStack
             Some(CraftOffer {
                 output: enchanted_stack(tables, items, input, &option.enchants)?,
                 consumed: vec![OfferCost {
-                    slot: INPUT_SLOT,
+                    address: SlotAddress::new(Container::Ui, INPUT_SLOT),
                     stack: ItemStack { count: 1, ..input.clone() },
                 }],
                 charged: vec![OfferCost {
-                    slot: MATERIAL_SLOT,
+                    address: SlotAddress::new(Container::Ui, MATERIAL_SLOT),
                     stack: ItemStack {
                         id: material,
                         count: lapis,
@@ -165,24 +167,31 @@ pub fn options_packet(first_id: u32, slot: i32, enchantments: &Enchantments, opt
 
 type Enchanter = (
     &'static mut Session,
-    Option<&'static OpenWindow>,
-    &'static WindowScratch,
+    Option<&'static OpenWindows>,
+    &'static PlayerInventory,
     &'static EnchantSeed,
     &'static mut CraftOffers,
     &'static mut ShownOptions,
 );
 
-pub fn refresh_enchant_options(level: Res<Level>, blocks: Res<BlockRegistry>, items: Res<ItemRegistry>, tables: Res<LootTables>, mut players: Query<Enchanter>) {
-    for (mut session, window, scratch, seed, mut offers, mut shown) in &mut players {
-        let Some(window) = window.filter(|window| window.kind == WindowKind::Enchanting) else {
+pub fn refresh_enchant_options(
+    level: Res<Level>,
+    blocks: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
+    tables: Res<LootTables>,
+    windows: Query<(&Window, &BlockWindow)>,
+    mut players: Query<Enchanter>,
+) {
+    for (mut session, open, inventory, seed, mut offers, mut shown) in &mut players {
+        let table = open.and_then(OpenWindows::current).and_then(|window| windows.get(window).ok()).filter(|(window, _)| window.kind == window_kind::ENCHANTING_TABLE);
+        let Some((_, BlockWindow(anchor))) = table else {
             if !shown.0.is_empty() {
                 shown.0.clear();
                 offers.clear();
             }
             continue;
         };
-        let anchor = window.key();
-        let input = scratch.0.get(INPUT_SLOT).cloned().unwrap_or_default();
+        let input = inventory.ui().get(INPUT_SLOT).cloned().unwrap_or_default();
         let runes = LevelRunes {
             level: &level,
             blocks: &blocks,
@@ -202,7 +211,7 @@ pub fn reroll_enchant_seeds(mut activity: MessageReader<InventoryActivity>, mut 
     for message in activity.read() {
         let InventoryActivity::OfferCrafted {
             entity,
-            window: WindowKind::Enchanting,
+            window: window_kind::ENCHANTING_TABLE,
         } = message
         else {
             continue;
@@ -224,7 +233,7 @@ fn enchant_slot(tables: &LootTables, items: &ItemRegistry, input: &ItemStack) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::window::WindowSource;
+    use crate::inventory::window::WindowOf;
     use crate::level::DimensionId;
     use crate::loot::vanilla::vanilla_loot_tables;
     use crate::registry::recipe_registry::RecipeRegistry;
@@ -290,9 +299,15 @@ mod tests {
             assert_eq!(offer.levels_required, option.cost);
             assert_eq!(offer.levels_spent, i32::from(expected));
             assert_eq!(offer.consumed.len(), 1);
-            assert_eq!((offer.consumed[0].slot, offer.consumed[0].stack.id, offer.consumed[0].stack.count), (INPUT_SLOT, sword.id, 1));
+            assert_eq!(
+                (offer.consumed[0].address, offer.consumed[0].stack.id, offer.consumed[0].stack.count),
+                (SlotAddress::new(Container::Ui, INPUT_SLOT), sword.id, 1)
+            );
             assert_eq!(offer.charged.len(), 1);
-            assert_eq!((offer.charged[0].slot, offer.charged[0].stack.id, offer.charged[0].stack.count), (MATERIAL_SLOT, lapis, expected));
+            assert_eq!(
+                (offer.charged[0].address, offer.charged[0].stack.id, offer.charged[0].stack.count),
+                (SlotAddress::new(Container::Ui, MATERIAL_SLOT), lapis, expected)
+            );
             assert!(option.enchants.iter().all(|&(id, level)| offer.output.enchantment_level(id) == level));
         }
     }
@@ -367,21 +382,24 @@ mod tests {
             },
             &NetworkLimitsConfig::default(),
         );
-        let open = OpenWindow {
-            source: WindowSource::Scratch(BlockEntityKey::new(DimensionId(0), IVec3::new(0, 64, 0))),
-            window: ContainerID(5),
-            kind: WindowKind::Enchanting,
-        };
         let player = world
-            .spawn((session, open, WindowScratch::default(), EnchantSeed(5), CraftOffers::default(), ShownOptions::default()))
+            .spawn((session, PlayerInventory::default(), EnchantSeed(5), CraftOffers::default(), ShownOptions::default()))
             .id();
+        world.spawn((
+            Window {
+                kind: window_kind::ENCHANTING_TABLE,
+                id: ContainerID(5),
+            },
+            WindowOf(player),
+            BlockWindow(BlockEntityKey::new(DimensionId(0), IVec3::new(0, 64, 0))),
+        ));
         Table { world, player }
     }
 
     impl Table {
         fn put_input(&mut self, identifier: &str) {
             let stack = stack(self.world.resource::<ItemRegistry>(), identifier, 1);
-            self.world.get_mut::<WindowScratch>(self.player).unwrap().0.set(INPUT_SLOT, stack);
+            self.world.get_mut::<PlayerInventory>(self.player).unwrap().ui_mut().set(INPUT_SLOT, stack);
         }
 
         fn refresh(&mut self) -> Vec<usize> {
@@ -422,7 +440,7 @@ mod tests {
         table.refresh();
         table.sent_clear();
         let stale = table.world.get::<CraftOffers>(table.player).unwrap().first_id();
-        table.world.get_mut::<WindowScratch>(table.player).unwrap().0.take_all();
+        table.world.get_mut::<PlayerInventory>(table.player).unwrap().ui_mut().take_all();
         assert_eq!(table.refresh(), vec![0]);
         assert!(table.world.get::<CraftOffers>(table.player).unwrap().get(stale).is_none());
     }
@@ -434,7 +452,8 @@ mod tests {
         table.refresh();
         table.sent_clear();
         let stale = table.world.get::<CraftOffers>(table.player).unwrap().first_id();
-        table.world.entity_mut(table.player).remove::<OpenWindow>();
+        let window = table.world.get::<OpenWindows>(table.player).and_then(OpenWindows::current).unwrap();
+        table.world.despawn(window);
         assert!(table.refresh().is_empty());
         assert!(table.world.get::<ShownOptions>(table.player).unwrap().0.is_empty());
         assert!(table.world.get::<CraftOffers>(table.player).unwrap().get(stale).is_none());
@@ -459,7 +478,7 @@ mod tests {
 
     fn purchase(levels: i32, lapis: u16, gamemode: crate::player::gamemode::Gamemode) -> Purchase {
         use crate::inventory::window::WindowBehaviors;
-        use crate::inventory::{InventoryRequested, InventoryResolved, PlayerInventory};
+        use crate::inventory::{InventoryRequested, InventoryResolved};
         use crate::player::chunk_view::ChunkView;
         use crate::player::experience::Experience;
         use crate::player::interaction::InteractionRules;
@@ -483,20 +502,19 @@ mod tests {
         table.world.entity_mut(player).insert((
             experience,
             gamemode,
-            PlayerInventory::default(),
             ChunkView::default(),
             crate::entity::components::transform::Transform::at(glam::Vec3::new(0.5, 64.6, 0.5)),
         ));
-        let mut scratch = table.world.get_mut::<WindowScratch>(player).unwrap();
-        scratch.0.set(INPUT_SLOT, input.clone());
-        scratch.0.set(MATERIAL_SLOT, material);
+        let mut inventory = table.world.get_mut::<PlayerInventory>(player).unwrap();
+        inventory.ui_mut().set(INPUT_SLOT, input.clone());
+        inventory.ui_mut().set(MATERIAL_SLOT, material);
         table.refresh();
         Purchase { table, input }
     }
 
     impl Purchase {
         fn take_option(&mut self, index: u32, lapis_consumed: u16) -> crate::inventory::InventoryOutcome {
-            use crate::inventory::stack_request::{Container, SlotAddress, SlotRef, StackAction};
+            use crate::inventory::stack_request::{SlotRef, StackAction};
             use crate::inventory::systems::handle_inventory_requests;
             use crate::inventory::{InventoryRequest, InventoryRequested, InventoryResolved};
             use bevy_ecs::message::Messages;
@@ -506,10 +524,10 @@ mod tests {
                 let offers = self.table.world.get::<CraftOffers>(player).unwrap();
                 offers.get(offers.first_id() + index).expect("the option is on offer").clone()
             };
-            let scratch = self.table.world.get::<WindowScratch>(player).unwrap();
+            let inventory = self.table.world.get::<PlayerInventory>(player).unwrap();
             let open = |slot: usize| SlotRef {
-                address: SlotAddress::new(Container::Open, slot),
-                stack_id: scratch.0.stack_id(slot),
+                address: SlotAddress::new(Container::Ui, slot),
+                stack_id: inventory.ui().stack_id(slot),
             };
             let mut actions = vec![StackAction::CraftOffer { offer }, StackAction::Consume { amount: 1, source: open(INPUT_SLOT) }];
             if lapis_consumed > 0 {
@@ -536,8 +554,8 @@ mod tests {
             self.table.world.resource_mut::<Messages<InventoryResolved>>().drain().next().expect("the request resolves").outcome
         }
 
-        fn scratch(&self, slot: usize) -> ItemStack {
-            self.table.world.get::<WindowScratch>(self.table.player).unwrap().0.get(slot).cloned().unwrap()
+        fn ui_slot(&self, slot: usize) -> ItemStack {
+            self.table.world.get::<PlayerInventory>(self.table.player).unwrap().ui().get(slot).cloned().unwrap()
         }
 
         fn level(&self) -> i32 {
@@ -557,10 +575,10 @@ mod tests {
         let mut purchase = purchase(30, 5, Gamemode::Survival);
         let shown = purchase.table.world.get::<ShownOptions>(purchase.table.player).unwrap().0.clone();
         assert!(matches!(purchase.take_option(1, 2), InventoryOutcome::Applied(_)));
-        let enchanted = purchase.scratch(INPUT_SLOT);
+        let enchanted = purchase.ui_slot(INPUT_SLOT);
         assert_eq!(enchanted.id, purchase.input.id);
         assert!(shown[1].enchants.iter().all(|&(id, level)| enchanted.enchantment_level(id) == level));
-        assert_eq!(purchase.scratch(MATERIAL_SLOT).count, 3);
+        assert_eq!(purchase.ui_slot(MATERIAL_SLOT).count, 3);
         assert_eq!(purchase.level(), 28);
         assert_ne!(purchase.seed(), EnchantSeed(5));
         purchase.table.sent_clear();
@@ -574,8 +592,8 @@ mod tests {
 
         let mut purchase = purchase(0, 5, Gamemode::Survival);
         assert!(matches!(purchase.take_option(2, 3), InventoryOutcome::Rejected));
-        assert_eq!(purchase.scratch(INPUT_SLOT).data, purchase.input.data);
-        assert_eq!((purchase.scratch(MATERIAL_SLOT).count, purchase.level(), purchase.seed()), (5, 0, EnchantSeed(5)));
+        assert_eq!(purchase.ui_slot(INPUT_SLOT).data, purchase.input.data);
+        assert_eq!((purchase.ui_slot(MATERIAL_SLOT).count, purchase.level(), purchase.seed()), (5, 0, EnchantSeed(5)));
     }
 
     #[test]
@@ -585,7 +603,7 @@ mod tests {
 
         let mut purchase = purchase(0, 0, Gamemode::Creative);
         assert!(matches!(purchase.take_option(0, 0), InventoryOutcome::Applied(_)));
-        assert!(purchase.scratch(INPUT_SLOT).data.is_some());
+        assert!(purchase.ui_slot(INPUT_SLOT).data.is_some());
         assert_eq!(purchase.level(), 0);
         assert_ne!(purchase.seed(), EnchantSeed(5));
     }

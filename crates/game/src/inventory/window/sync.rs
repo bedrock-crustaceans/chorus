@@ -1,139 +1,90 @@
+use crate::inventory::block_window::block_position;
 use crate::inventory::container::BlockEntityChanged;
 use crate::inventory::net::send_grid;
-use crate::inventory::window::{BlockEventRequest, CraftingGridChanged, WindowBehaviors, WindowForceClosed, WindowOpened, WindowRefreshRequest, WindowTarget, window_inventory};
-use crate::inventory::{EnderChest, PlayerInventory, WindowScratch};
+use crate::inventory::window::{
+    BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseCause, WindowClosed, WindowOpened, WindowRefreshRequest, behavior_of, large_grid_of,
+    read_messages, window_behavior,
+};
+use crate::inventory::PlayerInventory;
 use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::BedrockProtocol;
-use crate::world::block_entity::ActiveBlockEntities;
-use crate::world::workbench::WorkbenchOpened;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::BlockActorDataPacket;
 use bedrock::protocol::v662::packets::BlockEventPacket;
-use bedrock::protocol::v662::packets::ContainerOpenPacket;
-use bedrock::protocol::v662::types::ActorUniqueID;
-use bedrock::protocol::v685::packets::ContainerClosePacket;
-use bedrock::protocol::v944::types::NetworkBlockPosition;
-use bedrock::protocol::v2259::enums::ContainerType;
-use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Query, Res};
+use bevy_ecs::message::{MessageCursor, MessageReader};
+use bevy_ecs::prelude::{Entity, Local, Query, Res, World};
 use glam::IVec3;
 use std::collections::HashMap;
 
-const BLOCK_CONTAINER_ACTOR: i64 = -1;
-
-fn block_container_open(container_id: ContainerID, container_type: ContainerType, position: IVec3) -> BedrockProtocol {
-    BedrockProtocol::ContainerOpenPacket(
-        ContainerOpenPacket {
-            container_id,
-            container_type,
-            position: block_position(position),
-            target_actor_id: ActorUniqueID(BLOCK_CONTAINER_ACTOR),
-        }
-        .into(),
-    )
-}
-
-fn block_position(position: IVec3) -> NetworkBlockPosition {
-    NetworkBlockPosition {
-        x: position.x,
-        y: position.y,
-        z: position.z,
+pub(crate) fn send_packets(world: &mut World, viewer: Entity, packets: Vec<BedrockProtocol>) {
+    let Some(mut session) = world.get_mut::<Session>(viewer) else {
+        return;
+    };
+    for packet in packets {
+        session.send(packet);
     }
 }
 
-pub fn send_window_opened(
-    mut reader: MessageReader<WindowOpened>,
+fn content_packets(world: &World, behavior: &dyn WindowBehavior, viewer: Entity, window: Entity, id: ContainerID) -> Option<Vec<BedrockProtocol>> {
+    let inventory = behavior.inventory(world, window)?;
+    let ui = world.get::<PlayerInventory>(viewer)?.ui();
+    Some(behavior.slot_packets(id, &inventory).into_iter().chain(behavior.ui_packets(id, ui)).collect())
+}
+
+pub fn send_window_opened(world: &mut World, mut cursor: Local<MessageCursor<WindowOpened>>) {
+    for message in read_messages(world, &mut cursor) {
+        let Some(behavior) = behavior_of(world, message.kind) else {
+            continue;
+        };
+        let Some(content) = content_packets(world, &*behavior, message.viewer, message.window, message.id) else {
+            continue;
+        };
+        let packets = behavior.open_packets(world, message.window).into_iter().chain(content).chain(behavior.data_packets(world, message.window)).collect();
+        send_packets(world, message.viewer, packets);
+    }
+}
+
+pub fn send_forced_closes(world: &mut World, mut cursor: Local<MessageCursor<WindowClosed>>) {
+    for message in read_messages(world, &mut cursor) {
+        if matches!(message.cause, WindowCloseCause::Player | WindowCloseCause::Disconnected) {
+            continue;
+        }
+        let Some(behavior) = behavior_of(world, message.kind) else {
+            continue;
+        };
+        let packets = behavior.close_packets(world, message.window);
+        send_packets(world, message.viewer, packets);
+    }
+}
+
+pub fn send_window_refreshes(world: &mut World, mut cursor: Local<MessageCursor<WindowRefreshRequest>>) {
+    for refresh in read_messages(world, &mut cursor) {
+        let (Some(behavior), Some(&Window { id, .. })) = (window_behavior(world, refresh.window), world.get::<Window>(refresh.window)) else {
+            continue;
+        };
+        let mut packets = Vec::new();
+        if refresh.slots {
+            packets.extend(content_packets(world, &*behavior, refresh.viewer, refresh.window, id).into_iter().flatten());
+        }
+        if refresh.progress {
+            packets.extend(behavior.data_packets(world, refresh.window));
+        }
+        send_packets(world, refresh.viewer, packets);
+    }
+}
+
+pub fn send_grid_changes(
+    mut reader: MessageReader<CraftingGridChanged>,
     windows: Res<WindowBehaviors>,
-    store: Res<ActiveBlockEntities>,
-    mut players: Query<(&mut Session, Option<&EnderChest>, Option<&WindowScratch>)>,
+    open: Query<&Window>,
+    mut players: Query<(&mut Session, &PlayerInventory, Option<&OpenWindows>)>,
 ) {
-    for message in reader.read() {
-        let Ok((mut session, ender, scratch)) = players.get_mut(message.entity) else {
-            continue;
-        };
-        let open = message.open;
-        let Some(behavior) = windows.get(open.kind) else {
-            continue;
-        };
-        let Some(inventory) = window_inventory(&open.source, &store, open.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))) else {
-            continue;
-        };
-        let anchor = open.key();
-        session.send(block_container_open(open.window, behavior.container_type(), anchor.position));
-        for packet in behavior.slot_packets(open.window, &inventory) {
-            session.send(packet);
-        }
-        if let Some(state) = store.state_of(&anchor) {
-            for packet in behavior.data_packets(open.window, state) {
-                session.send(packet);
-            }
-        }
-    }
-}
-
-pub fn send_workbench_opened(mut reader: MessageReader<WorkbenchOpened>, mut players: Query<&mut Session>) {
-    for message in reader.read() {
-        let Ok(mut session) = players.get_mut(message.entity) else {
-            continue;
-        };
-        session.send(block_container_open(message.open.window, ContainerType::Workbench, message.open.position));
-    }
-}
-
-pub fn send_forced_closes(mut reader: MessageReader<WindowForceClosed>, windows: Res<WindowBehaviors>, mut sessions: Query<&mut Session>) {
-    for message in reader.read() {
-        let Ok(mut session) = sessions.get_mut(message.entity) else {
-            continue;
-        };
-        let (container_id, container_type) = match message.target {
-            WindowTarget::Window(open) => {
-                let Some(behavior) = windows.get(open.kind) else {
-                    continue;
-                };
-                (open.window, behavior.container_type())
-            }
-            WindowTarget::Workbench(open) => (open.window, ContainerType::Workbench),
-        };
-        session.send(BedrockProtocol::ContainerClosePacket(
-            ContainerClosePacket {
-                container_id,
-                container_type,
-                server_initiated_close: true,
-            }
-            .into(),
-        ));
-    }
-}
-
-pub fn send_window_refreshes(mut reader: MessageReader<WindowRefreshRequest>, windows: Res<WindowBehaviors>, store: Res<ActiveBlockEntities>, mut sessions: Query<&mut Session>) {
-    for refresh in reader.read() {
-        let (Some(behavior), Ok(mut session)) = (windows.get(refresh.open.kind), sessions.get_mut(refresh.viewer)) else {
-            continue;
-        };
-        if refresh.slots
-            && let Some(inventory) = window_inventory(&refresh.open.source, &store, None)
-        {
-            for packet in behavior.slot_packets(refresh.open.window, &inventory) {
-                session.send(packet);
-            }
-        }
-        if refresh.progress
-            && let Some(state) = store.state_of(&refresh.key)
-        {
-            for packet in behavior.data_packets(refresh.open.window, state) {
-                session.send(packet);
-            }
-        }
-    }
-}
-
-pub fn send_grid_changes(mut reader: MessageReader<CraftingGridChanged>, mut players: Query<(&mut Session, &PlayerInventory)>) {
     for change in reader.read() {
-        if let Ok((mut session, inventory)) = players.get_mut(change.entity) {
-            send_grid(&mut session, inventory, change.workbench);
+        if let Ok((mut session, inventory, viewer_windows)) = players.get_mut(change.entity) {
+            send_grid(&mut session, inventory, large_grid_of(&windows, &open, viewer_windows));
         }
     }
 }
@@ -185,28 +136,6 @@ pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChanged>, lev
                 continue;
             }
             session.send(packet.clone());
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn block_containers_open_without_a_target_actor() {
-        for container_type in [
-            ContainerType::Container,
-            ContainerType::Dispenser,
-            ContainerType::Dropper,
-            ContainerType::Hopper,
-            ContainerType::Workbench,
-        ] {
-            let BedrockProtocol::ContainerOpenPacket(packet) = block_container_open(ContainerID::FIRST, container_type, IVec3::new(1, 2, 3)) else {
-                panic!("expected a container open packet");
-            };
-            assert_eq!(packet.target_actor_id.0, -1);
-            assert_eq!((packet.position.x, packet.position.y, packet.position.z), (1, 2, 3));
         }
     }
 }

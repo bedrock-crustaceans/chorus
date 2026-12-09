@@ -25,7 +25,6 @@ pub mod tick_area;
 pub mod time;
 pub mod tnt;
 pub mod weather;
-pub mod workbench;
 
 pub struct WorldPlugin;
 
@@ -34,7 +33,6 @@ impl Plugin for WorldPlugin {
         app.register_required_components::<crate::player::Player, crate::block_edit::BlockBreaking>();
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::net::transmit_pending_chunks);
         app.add_message::<crate::player::wear::ItemWearRequest>()
-            .add_message::<workbench::OpenWorkbenchRequest>()
             .add_message::<bed::SleepRequest>()
             .route_packet::<ClientCacheStatusPacket>()
             .route_packet::<ServerBoundLoadingScreenPacket>()

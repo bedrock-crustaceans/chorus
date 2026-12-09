@@ -1,9 +1,10 @@
+use super::stack_request::SlotAddress;
 use crate::item::item_stack::ItemStack;
 use bevy_ecs::prelude::Component;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OfferCost {
-    pub slot: usize,
+    pub address: SlotAddress,
     pub stack: ItemStack,
 }
 

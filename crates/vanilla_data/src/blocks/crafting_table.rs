@@ -1,11 +1,12 @@
 use crate::block_id;
+use crate::window_kind;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::crafting_table_component::CraftingTableComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::window_component::WindowComponent;
 use chorus_block::const_block;
 
 pub static CRAFTING_TABLE: BlockDefinition = const_block! {
@@ -17,7 +18,7 @@ pub static CRAFTING_TABLE: BlockDefinition = const_block! {
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         MineableComponent::hardness(2.5),
         SupportComponent::ALL,
-        CraftingTableComponent,
+        WindowComponent { window: window_kind::CRAFTING_TABLE, opening: None },
     ],
     permutations: [],
 };

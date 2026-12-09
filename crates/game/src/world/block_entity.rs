@@ -292,6 +292,11 @@ impl ActiveBlockEntities {
     }
 
     #[cfg(test)]
+    pub fn editors_of(&self, key: &BlockEntityKey) -> Vec<Entity> {
+        self.edited.iter().filter(|(edited, _)| edited == key).map(|(_, by)| *by).collect()
+    }
+
+    #[cfg(test)]
     pub fn forget_known_chunks(&mut self) {
         self.cursors.clear();
     }

@@ -175,6 +175,10 @@ pub fn grid_slot(slot: usize, workbench: bool) -> Option<usize> {
     (slot < SMALL_GRID_WIDTH * SMALL_GRID_WIDTH).then(|| slot / SMALL_GRID_WIDTH * GRID_WIDTH + slot % SMALL_GRID_WIDTH)
 }
 
+pub fn in_grid(grid_slot: usize, workbench: bool) -> bool {
+    workbench || (grid_slot % GRID_WIDTH < SMALL_GRID_WIDTH && grid_slot / GRID_WIDTH < SMALL_GRID_WIDTH)
+}
+
 pub fn client_slot(grid_slot: usize, workbench: bool) -> usize {
     if workbench {
         return 32 + grid_slot;

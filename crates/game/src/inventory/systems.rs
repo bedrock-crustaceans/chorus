@@ -1,13 +1,13 @@
 use super::messages::InventoryActivity;
 use super::pick::picked_item;
-use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved};
+use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, SlotSnapshot};
 use super::slots::PlayerInventory;
 use super::stack_request::{Applied, Container, OfferEvaluator, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
-use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
-use crate::inventory::slots::{EnderChest, WindowScratch};
-use crate::inventory::window::{OpenWindow, WindowBehaviors, WindowSource, commit_window_inventory, note_edit, window_inventory};
+use crate::chat::PlayerTextRequest;
+use crate::inventory::window::{ContainerChanged, Window, WindowBehavior, current_window, window_behavior};
 use crate::item::item_stack::ItemStack;
+use crate::level::DimensionId;
 use crate::level::level::Level;
 use crate::math::BlockPos;
 use crate::player::chunk_view::ChunkView;
@@ -19,10 +19,11 @@ use crate::player::interaction::InteractionRules;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::ActiveBlockEntities;
-use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Entity, Has, Mut, Query, Res, ResMut, SystemSet};
-use bevy_ecs::system::SystemParam;
+use crate::entity::components::transform::Transform;
+use bevy_ecs::message::{MessageCursor, Messages};
+use bevy_ecs::prelude::{Entity, Local, SystemSet, World};
+use glam::Vec3;
+use std::sync::Arc;
 use tracing::debug;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -31,115 +32,97 @@ pub enum InventoryStage {
     Encode,
 }
 
-type InventoryActor = (
-    &'static mut PlayerInventory,
-    &'static Gamemode,
-    &'static ChunkView,
-    &'static Transform,
-    Has<Dead>,
-    Option<&'static OpenWindow>,
-    Option<&'static mut EnderChest>,
-    Option<&'static mut WindowScratch>,
-    Option<&'static mut Experience>,
-);
-
-#[derive(SystemParam)]
-pub struct InventoryRequestParams<'w, 's> {
-    requests: MessageReader<'w, 's, InventoryRequested>,
-    blocks: Res<'w, BlockRegistry>,
-    items: Res<'w, ItemRegistry>,
-    recipes: Res<'w, RecipeRegistry>,
-    level: Res<'w, Level>,
-    block_entities: ResMut<'w, ActiveBlockEntities>,
-    windows: Res<'w, WindowBehaviors>,
-    rules: Res<'w, InteractionRules>,
-    players: Query<'w, 's, InventoryActor>,
-    messages: MessageWriter<'w, InventoryActivity>,
-    results: MessageWriter<'w, InventoryResolved>,
+struct Actor {
+    inventory: PlayerInventory,
+    gamemode: Gamemode,
+    dimension: DimensionId,
+    position: Vec3,
+    window: Option<Entity>,
 }
 
-pub fn handle_inventory_requests(params: InventoryRequestParams) {
-    let InventoryRequestParams {
-        mut requests,
-        blocks,
-        items,
-        recipes,
-        level,
-        mut block_entities,
-        windows,
-        rules,
-        mut players,
-        mut messages,
-        mut results,
-    } = params;
-    for message in requests.read() {
-        let outcome = match players.get_mut(message.entity) {
-            Ok((mut inventory, gamemode, view, transform, dead, window, ender, scratch, experience)) if !dead => match &message.request {
-                InventoryRequest::SelectSlot { slot } => select_slot(message.entity, &mut inventory, *slot, &mut messages),
-                InventoryRequest::PickBlock { position } if !rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative) => {
-                    debug!("pick block at {} refused: out of reach", position);
-                    InventoryOutcome::Rejected
-                }
-                InventoryRequest::PickBlock { position } => pick_block(&mut inventory, *gamemode, view, &level, &blocks, &items, position.to_array()),
-                InventoryRequest::Drop { slot, amount, randomly } => {
-                    let source = SlotRef {
-                        address: SlotAddress::new(Container::Main, *slot),
-                        stack_id: inventory.main().stack_id(*slot),
-                    };
-                    apply_stack(
-                        message.entity,
-                        &mut inventory,
-                        *gamemode,
-                        window,
-                        ender,
-                        scratch,
-                        experience,
-                        &items,
-                        &recipes,
-                        &windows,
-                        &mut block_entities,
-                        0,
-                        &[StackAction::Drop {
-                            amount: *amount,
-                            source,
-                            randomly: *randomly,
-                        }],
-                        &mut messages,
-                    )
-                }
-                InventoryRequest::Stack { request_id, actions } => apply_stack(
-                    message.entity,
-                    &mut inventory,
-                    *gamemode,
-                    window,
-                    ender,
-                    scratch,
-                    experience,
-                    &items,
-                    &recipes,
-                    &windows,
-                    &mut block_entities,
-                    *request_id,
-                    actions,
-                    &mut messages,
-                ),
-            },
-            _ => {
-                debug!(
-                    "inventory request {} rejected: player={:?} is dead or missing, request={}",
-                    message.tag,
-                    message.entity,
-                    summary(&message.request)
-                );
-                InventoryOutcome::Rejected
-            }
-        };
-        results.write(InventoryResolved {
+fn load_actor(world: &World, entity: Entity) -> Option<Actor> {
+    let actor = world.get_entity(entity).ok()?;
+    if actor.contains::<Dead>() {
+        return None;
+    }
+    Some(Actor {
+        inventory: actor.get::<PlayerInventory>()?.clone(),
+        gamemode: *actor.get::<Gamemode>()?,
+        dimension: actor.get::<ChunkView>()?.dimension(),
+        position: actor.get::<Transform>()?.position,
+        window: current_window(world, entity),
+    })
+}
+
+pub fn handle_inventory_requests(world: &mut World, mut cursor: Local<MessageCursor<InventoryRequested>>) {
+    let pending: Vec<InventoryRequested> = cursor.read(world.resource::<Messages<InventoryRequested>>()).cloned().collect();
+    for message in pending {
+        let (outcome, slots) = resolve_request(world, &message);
+        world.write_message(InventoryResolved {
             entity: message.entity,
             tag: message.tag,
             outcome,
+            slots,
         });
     }
+}
+
+fn resolve_request(world: &mut World, message: &InventoryRequested) -> (InventoryOutcome, Vec<SlotSnapshot>) {
+    let entity = message.entity;
+    let Some(mut actor) = load_actor(world, entity) else {
+        debug!(
+            "inventory request {} rejected: player={:?} is dead or missing, request={}",
+            message.tag,
+            entity,
+            summary(&message.request)
+        );
+        return (InventoryOutcome::Rejected, Vec::new());
+    };
+    let mut activity = Vec::new();
+    let (outcome, slots) = match &message.request {
+        InventoryRequest::SelectSlot { slot } => (select_slot(entity, &mut actor.inventory, *slot, &mut activity), Vec::new()),
+        InventoryRequest::PickBlock { position }
+            if !world
+                .resource::<InteractionRules>()
+                .block_reach
+                .contains(actor.position, position.as_vec3(), actor.gamemode == Gamemode::Creative) =>
+        {
+            debug!("pick block at {} refused: out of reach", position);
+            (InventoryOutcome::Rejected, Vec::new())
+        }
+        InventoryRequest::PickBlock { position } => {
+            let (level, blocks, items) = (world.resource::<Level>(), world.resource::<BlockRegistry>(), world.resource::<ItemRegistry>());
+            (pick_block(&mut actor.inventory, actor.gamemode, actor.dimension, level, blocks, items, position.to_array()), Vec::new())
+        }
+        InventoryRequest::Drop { slot, amount, randomly } => {
+            let source = SlotRef {
+                address: SlotAddress::new(Container::Main, *slot),
+                stack_id: actor.inventory.main().stack_id(*slot),
+            };
+            apply_stack(
+                world,
+                entity,
+                &mut actor,
+                0,
+                &[StackAction::Drop {
+                    amount: *amount,
+                    source,
+                    randomly: *randomly,
+                }],
+                &mut activity,
+            )
+        }
+        InventoryRequest::Stack { request_id, actions } => apply_stack(world, entity, &mut actor, *request_id, actions, &mut activity),
+    };
+    if matches!(outcome, InventoryOutcome::Applied(_))
+        && let Some(mut inventory) = world.get_mut::<PlayerInventory>(entity)
+    {
+        *inventory = actor.inventory;
+    }
+    for message in activity {
+        world.write_message(message);
+    }
+    (outcome, slots)
 }
 
 fn summary(request: &InventoryRequest) -> String {
@@ -155,21 +138,21 @@ fn truncated(text: String) -> String {
 
 const SUMMARY_LIMIT: usize = 400;
 
-fn select_slot(entity: Entity, inventory: &mut PlayerInventory, slot: u8, messages: &mut MessageWriter<InventoryActivity>) -> InventoryOutcome {
+fn select_slot(entity: Entity, inventory: &mut PlayerInventory, slot: u8, activity: &mut Vec<InventoryActivity>) -> InventoryOutcome {
     if !inventory.set_held_slot(slot) {
         debug!("hotbar slot {} refused for {:?}: out of range", slot, entity);
         return InventoryOutcome::Rejected;
     }
-    messages.write(InventoryActivity::HeldItemChanged { entity, slot });
+    activity.push(InventoryActivity::HeldItemChanged { entity, slot });
     InventoryOutcome::Applied(Applied::default())
 }
 
-fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, view: &ChunkView, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, position: [i32; 3]) -> InventoryOutcome {
+fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, dimension: DimensionId, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, position: [i32; 3]) -> InventoryOutcome {
     if !gamemode.allows_interaction() {
         debug!("pick block at {:?} refused: gamemode {:?} cannot interact", position, gamemode);
         return InventoryOutcome::Rejected;
     }
-    let Some(block_id) = level.get_block(view.dimension, BlockPos::new(position[0], position[1], position[2]), 0) else {
+    let Some(block_id) = level.get_block(dimension, BlockPos::new(position[0], position[1], position[2]), 0) else {
         debug!("pick block at {:?} refused: chunk not loaded", position);
         return InventoryOutcome::Rejected;
     };
@@ -193,106 +176,105 @@ fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, view: &ChunkV
     }
 }
 
-fn apply_stack(
-    entity: Entity,
-    inventory: &mut PlayerInventory,
-    gamemode: Gamemode,
-    window: Option<&OpenWindow>,
-    mut ender: Option<Mut<EnderChest>>,
-    mut scratch: Option<Mut<WindowScratch>>,
-    mut experience: Option<Mut<Experience>>,
-    items: &ItemRegistry,
-    recipes: &RecipeRegistry,
-    windows: &WindowBehaviors,
-    block_entities: &mut ActiveBlockEntities,
-    request_id: i32,
-    actions: &[StackAction],
-    messages: &mut MessageWriter<InventoryActivity>,
-) -> InventoryOutcome {
-    let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
-    let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, recipes, slot, stack));
-    let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
-    let evaluate_offer = behavior.map(|behavior| move |open: &Inventory, rename: Option<&str>, creative: bool, levels: i32| behavior.offer(items, open, rename, creative, levels));
-    let rules = RequestRules {
-        creative: gamemode == Gamemode::Creative,
-        can_drop: gamemode.allows_interaction(),
-        levels: experience.as_deref().map_or(0, Experience::level),
-        max_stack: &|stack| items.max_stack_size(stack.id),
-        open_accepts: window_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
-        armor_accepts: Some(&armor_accepts),
-        craft_offer: evaluate_offer.as_ref().map(|evaluate| evaluate as OfferEvaluator),
+fn apply_stack(world: &mut World, entity: Entity, actor: &mut Actor, request_id: i32, actions: &[StackAction], activity: &mut Vec<InventoryActivity>) -> (InventoryOutcome, Vec<SlotSnapshot>) {
+    let mut attempt = InventoryRequestAttempt {
+        viewer: entity,
+        window: actor.window,
+        actions: actions.to_vec(),
+        cancelled: None,
     };
-    let mut open_inventory = window.and_then(|window| {
-        window_inventory(
-            &window.source,
-            block_entities,
-            window.source.personal(ender.as_deref().map(|chest| &chest.0), scratch.as_deref().map(|scratch| &scratch.0)),
-        )
-    });
-    let before = open_inventory.clone();
+    world.trigger_ref(&mut attempt);
+    if let Some(reason) = attempt.cancelled {
+        debug!("item stack request cancelled: player={:?} actions={}", entity, truncated(format!("{actions:?}")));
+        if let Some(text) = reason {
+            world.write_message(PlayerTextRequest { entity, text });
+        }
+        return (InventoryOutcome::Rejected, Vec::new());
+    }
+    let behavior: Option<Arc<dyn WindowBehavior>> = actor.window.and_then(|window| window_behavior(world, window));
+    let kind = actor.window.and_then(|window| world.get::<Window>(window)).map(|open| open.kind);
+    let mut open_inventory = actor.window.zip(behavior.as_deref()).and_then(|(window, behavior)| behavior.inventory(world, window));
+    let levels = world.get::<Experience>(entity).map_or(0, Experience::level);
+    let result = {
+        let (items, recipes) = (world.resource::<ItemRegistry>(), world.resource::<RecipeRegistry>());
+        let behavior = behavior.as_deref();
+        let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, recipes, slot, stack));
+        let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
+        let evaluate_offer = behavior.map(|behavior| move |ui: &Inventory, rename: Option<&str>, creative: bool, levels: i32| behavior.offer(items, ui, rename, creative, levels));
+        let ui_accepts =
+            behavior.map(|behavior| move |slot: usize, stack: &ItemStack| !behavior.ui_slots().iter().any(|range| range.contains(&slot)) || behavior.accepts(items, recipes, slot, stack));
+        let rules = RequestRules {
+            creative: actor.gamemode == Gamemode::Creative,
+            can_drop: actor.gamemode.allows_interaction(),
+            levels,
+            large_grid: behavior.is_some_and(WindowBehavior::large_grid),
+            max_stack: &|stack| items.max_stack_size(stack.id),
+            open_accepts: window_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
+            armor_accepts: Some(&armor_accepts),
+            ui_accepts: ui_accepts.as_ref().map(|accepts| accepts as &dyn Fn(usize, &ItemStack) -> bool),
+            craft_offer: evaluate_offer.as_ref().map(|evaluate| evaluate as OfferEvaluator),
+        };
+        apply_with_open(&mut actor.inventory, open_inventory.as_mut(), actions, &rules)
+    };
 
-    let applied = match apply_with_open(inventory, open_inventory.as_mut(), actions, &rules) {
+    let applied = match result {
         Ok(applied) => applied,
         Err(error) => {
             debug!(
                 "item stack request rejected ({:?}): player={:?} gamemode={:?} window={} actions={:?}",
                 error,
                 entity,
-                gamemode,
-                window.map_or("none".to_string(), |window| format!("{:?}", window.kind)),
+                actor.gamemode,
+                kind.map_or("none".to_string(), |kind| format!("{kind:?}")),
                 truncated(format!("{actions:?}"))
             );
-            return InventoryOutcome::Rejected;
+            return (InventoryOutcome::Rejected, Vec::new());
         }
     };
 
     let stack_ids: Vec<(SlotAddress, i32)> = applied
         .touched
         .iter()
-        .map(|address| (*address, touched_stack_id(inventory, open_inventory.as_ref(), *address)))
+        .map(|address| (*address, touched_stack_id(&actor.inventory, open_inventory.as_ref(), *address)))
         .collect();
-    inventory.remember_request(request_id, stack_ids);
+    actor.inventory.remember_request(request_id, stack_ids);
+    let slots: Vec<SlotSnapshot> = applied
+        .touched
+        .iter()
+        .map(|address| {
+            let (stack, stack_id) = stack_at(&actor.inventory, open_inventory.as_ref(), *address);
+            SlotSnapshot { address: *address, stack, stack_id }
+        })
+        .collect();
 
     for (stack, randomly) in applied.drops.iter().cloned() {
-        messages.write(InventoryActivity::Dropped { entity, stack, randomly });
+        activity.push(InventoryActivity::Dropped { entity, stack, randomly });
     }
     if applied.levels_spent > 0
-        && let Some(experience) = experience.as_deref_mut()
+        && let Some(mut experience) = world.get_mut::<Experience>(entity)
     {
         experience.remove_levels(applied.levels_spent);
     }
-    if let Some(window) = window {
+    if let Some(kind) = kind {
         for _ in 0..applied.offers_crafted {
-            messages.write(InventoryActivity::OfferCrafted { entity, window: window.kind });
+            activity.push(InventoryActivity::OfferCrafted { entity, window: kind });
         }
     }
-    let held = SlotAddress::new(Container::Main, inventory.held_slot() as usize);
+    let held = SlotAddress::new(Container::Main, actor.inventory.held_slot() as usize);
     if applied.touched.contains(&held) {
-        messages.write(InventoryActivity::HeldItemChanged { entity, slot: inventory.held_slot() });
+        activity.push(InventoryActivity::HeldItemChanged {
+            entity,
+            slot: actor.inventory.held_slot(),
+        });
     }
     if applied.touched.iter().any(|address| address.container == Container::Open)
-        && let (Some(window), Some(edited)) = (window, open_inventory.take())
+        && let (Some(window), Some(behavior), Some(edited)) = (actor.window, behavior.as_deref(), open_inventory.take())
     {
-        let experience = match (&window.source, &before) {
-            (WindowSource::Block(key), Some(before)) => taken_from(before, &edited, &applied.touched)
-                .filter_map(|(slot, taken)| Some(block_entities.state_of_mut(key)?.experience_on_take(recipes, slot, &taken)))
-                .sum(),
-            _ => 0,
-        };
-        commit_window_inventory(
-            &window.source,
-            block_entities,
-            window
-                .source
-                .personal(ender.as_deref_mut().map(|chest| &mut chest.0), scratch.as_deref_mut().map(|scratch| &mut scratch.0)),
-            edited,
-        );
-        note_edit(block_entities, &window.source, entity);
-        if experience > 0 {
-            messages.write(InventoryActivity::ExperienceEarned { entity, amount: experience });
-        }
+        behavior.commit(world, window, edited);
+        let slots = applied.touched.iter().filter(|address| address.container == Container::Open).map(|address| address.slot).collect();
+        world.write_message(ContainerChanged { viewer: entity, window, slots });
     }
-    InventoryOutcome::Applied(applied)
+    (InventoryOutcome::Applied(applied), slots)
 }
 
 fn touched_stack_id(inventory: &PlayerInventory, open: Option<&Inventory>, address: SlotAddress) -> i32 {
@@ -300,28 +282,23 @@ fn touched_stack_id(inventory: &PlayerInventory, open: Option<&Inventory>, addre
         Container::Main => Some(inventory.main()),
         Container::Armor => Some(inventory.armor()),
         Container::Offhand => Some(inventory.offhand()),
-        Container::Cursor => Some(inventory.cursor()),
-        Container::Crafting => Some(inventory.craft()),
+        Container::Ui => Some(inventory.ui()),
         Container::Open => open,
         Container::CreatedOutput => None,
     };
     container.map_or(0, |container| container.stack_id(address.slot))
 }
 
-fn taken_from<'a>(before: &'a Inventory, after: &'a Inventory, touched: &'a [SlotAddress]) -> impl Iterator<Item = (usize, ItemStack)> + 'a {
-    touched.iter().filter(|address| address.container == Container::Open).filter_map(|address| {
-        let held = before.get(address.slot).filter(|stack| !stack.is_empty())?;
-        let left = after.get(address.slot).filter(|stack| stack.id == held.id).map_or(0, |stack| stack.count);
-        (left < held.count).then(|| {
-            (
-                address.slot,
-                ItemStack {
-                    count: held.count - left,
-                    ..held.clone()
-                },
-            )
-        })
-    })
+fn stack_at(inventory: &PlayerInventory, open: Option<&Inventory>, address: SlotAddress) -> (ItemStack, i32) {
+    let container = match address.container {
+        Container::Main => inventory.main(),
+        Container::Armor => inventory.armor(),
+        Container::Offhand => inventory.offhand(),
+        Container::Open => open.unwrap_or(inventory.ui()),
+        Container::Ui | Container::CreatedOutput => inventory.ui(),
+    };
+
+    (container.get(address.slot).cloned().unwrap_or_else(ItemStack::air), container.stack_id(address.slot))
 }
 
 #[cfg(test)]

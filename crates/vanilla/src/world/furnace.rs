@@ -1,10 +1,12 @@
+use chorus_vanilla_data::window_kind;
 use crate::block::BlockId;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::furnace_component::{FurnaceComponent, FurnaceType};
-use crate::block::component::window_component::WindowKind;
 use crate::block::state::block_state::BlockState;
 use crate::inventory::Inventory;
-use crate::inventory::window::{WindowBehavior, WindowBehaviors};
+use crate::inventory::block_window::{self, BlockWindow};
+use crate::inventory::window::{Window, WindowBehavior, WindowBehaviors, WindowOf};
+use crate::inventory::InventoryActivity;
 use crate::item::item_stack::ItemStack;
 use crate::item::smelting::{SmeltGroup, SmeltingTable};
 use crate::level::level::Level;
@@ -14,7 +16,7 @@ use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState};
+use crate::world::block_entity::{Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
 use bedrock::protocol::v729::types::FullContainerName;
@@ -22,10 +24,10 @@ use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_app::{App, Plugin};
+use bevy_ecs::prelude::{Entity, Mut, World};
 use std::any::Any;
 use std::sync::Arc;
 
-pub const FURNACE_WINDOW: ContainerID = ContainerID(4);
 pub const FURNACE_SLOTS: usize = 3;
 pub const INPUT_SLOT: usize = 0;
 pub const FUEL_SLOT: usize = 1;
@@ -426,11 +428,35 @@ impl FurnaceWindow {
     }
 }
 
-impl WindowBehavior for FurnaceWindow {
-    fn window_id(&self) -> ContainerID {
-        FURNACE_WINDOW
-    }
+fn taken_from<'a>(before: &'a Inventory, after: &'a Inventory) -> impl Iterator<Item = (usize, ItemStack)> + 'a {
+    (0..before.size()).filter_map(|slot| {
+        let held = before.get(slot).filter(|stack| !stack.is_empty())?;
+        let left = after.get(slot).filter(|stack| stack.id == held.id).map_or(0, |stack| stack.count);
+        (left < held.count).then(|| {
+            (
+                slot,
+                ItemStack {
+                    count: held.count - left,
+                    ..held.clone()
+                },
+            )
+        })
+    })
+}
 
+fn take_experience(world: &mut World, window: Entity, edited: &Inventory) -> i32 {
+    let (Some(BlockWindow(key)), Some(before)) = (world.get::<BlockWindow>(window).copied(), block_window::stored_inventory(world, window)) else {
+        return 0;
+    };
+    world.resource_scope(|world, mut store: Mut<ActiveBlockEntities>| {
+        let recipes = world.resource::<RecipeRegistry>();
+        taken_from(&before, edited)
+            .filter_map(|(slot, taken)| Some(store.state_of_mut(&key)?.experience_on_take(recipes, slot, &taken)))
+            .sum()
+    })
+}
+
+impl WindowBehavior for FurnaceWindow {
     fn container_type(&self) -> ContainerType {
         self.kind.container_type()
     }
@@ -447,8 +473,11 @@ impl WindowBehavior for FurnaceWindow {
         (INPUT_SLOT..FURNACE_SLOTS).filter_map(|slot| slot_packet(window, self.kind, inventory, slot)).collect()
     }
 
-    fn data_packets(&self, window: ContainerID, state: &dyn BlockEntityState) -> Vec<BedrockProtocol> {
-        let Some(furnace) = state.as_any().downcast_ref::<FurnaceState>() else {
+    fn data_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        let (Some(open), Some(BlockWindow(key))) = (world.get::<Window>(window), world.get::<BlockWindow>(window)) else {
+            return Vec::new();
+        };
+        let Some(furnace) = world.resource::<ActiveBlockEntities>().state::<FurnaceState>(key) else {
             return Vec::new();
         };
         [(DATA_COOK_TIME, furnace.cook_time), (DATA_BURN_TIME, furnace.burn_time), (DATA_BURN_DURATION, furnace.burn_duration)]
@@ -456,7 +485,7 @@ impl WindowBehavior for FurnaceWindow {
             .map(|(id, value)| {
                 BedrockProtocol::ContainerSetDataPacket(
                     ContainerSetDataPacket {
-                        container_id: window,
+                        container_id: open.id,
                         id,
                         value: i32::from(value),
                     }
@@ -464,6 +493,35 @@ impl WindowBehavior for FurnaceWindow {
                 )
             })
             .collect()
+    }
+
+    fn open(&self, world: &mut World, window: Entity) -> bool {
+        block_window::open_stored(world, window)
+    }
+
+    fn is_valid(&self, world: &World, window: Entity) -> bool {
+        block_window::is_valid(world, window)
+    }
+
+    fn inventory(&self, world: &World, window: Entity) -> Option<Inventory> {
+        block_window::stored_inventory(world, window)
+    }
+
+    fn commit(&self, world: &mut World, window: Entity, edited: Inventory) {
+        let experience = take_experience(world, window, &edited);
+        let viewer = world.get::<WindowOf>(window).map(|viewer| viewer.0);
+        block_window::commit_stored(world, window, edited);
+        if let (Some(entity), true) = (viewer, experience > 0) {
+            world.write_message(InventoryActivity::ExperienceEarned { entity, amount: experience });
+        }
+    }
+
+    fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::open_packets(self.container_type(), world, window)
+    }
+
+    fn close_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::close_packets(self.container_type(), world, window)
     }
 }
 
@@ -478,9 +536,9 @@ impl Plugin for FurnacePlugin {
         }
         let mut windows = app.world_mut().resource_mut::<WindowBehaviors>();
         for (window, kind) in [
-            (WindowKind::Furnace, FurnaceKind::Furnace),
-            (WindowKind::BlastFurnace, FurnaceKind::BlastFurnace),
-            (WindowKind::Smoker, FurnaceKind::Smoker),
+            (window_kind::FURNACE, FurnaceKind::Furnace),
+            (window_kind::BLAST_FURNACE, FurnaceKind::BlastFurnace),
+            (window_kind::SMOKER, FurnaceKind::Smoker),
         ] {
             windows.register(window, Arc::new(FurnaceWindow::new(kind)));
         }
@@ -815,5 +873,69 @@ mod tests {
         let lit_east = block_variant(&blocks, east, true).unwrap();
         assert_ne!(lit_east, lit);
         assert_eq!(block_variant(&blocks, lit_east, false), Some(east));
+    }
+
+    #[test]
+    fn taking_from_a_furnace_window_pays_the_experience_to_the_viewer_and_updates_the_block_entity() {
+        use crate::inventory::window::{Window, WindowOf};
+        use crate::level::DimensionId;
+        use crate::world::block_entity::{BlockEntityBehaviors, BlockEntityKey};
+        use bevy_ecs::message::Messages;
+        use glam::IVec3;
+
+        let (items, blocks) = registries();
+        let recipes = RecipeRegistry::vanilla(&items);
+        let at = IVec3::new(4, 10, 4);
+        let mut level = crate::tests::flat_level(&blocks);
+        let furnace = blocks.get_block_id("minecraft:furnace").unwrap();
+        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(at.into(), 0, furnace));
+        let ingot = ItemStack {
+            id: items.get("minecraft:iron_ingot").unwrap(),
+            count: 4,
+            ..ItemStack::default()
+        };
+        let mut behaviors = BlockEntityBehaviors::default();
+        behaviors.register("Furnace", Arc::new(FurnaceBehavior));
+
+        let mut world = World::new();
+        world.insert_resource(items);
+        world.insert_resource(blocks);
+        world.insert_resource(recipes);
+        world.insert_resource(level);
+        world.insert_resource(behaviors);
+        world.init_resource::<ActiveBlockEntities>();
+        world.init_resource::<Messages<InventoryActivity>>();
+        let viewer = world.spawn_empty().id();
+        let key = BlockEntityKey::new(DimensionId(0), at);
+        let window = world
+            .spawn((
+                Window {
+                    kind: window_kind::FURNACE,
+                    id: ContainerID(1),
+                },
+                WindowOf(viewer),
+                BlockWindow(key),
+            ))
+            .id();
+        let behavior = FurnaceWindow::new(FurnaceKind::Furnace);
+        assert!(behavior.open(&mut world, window));
+        world.resource_mut::<ActiveBlockEntities>().inventory_mut(&key).unwrap().set(OUTPUT_SLOT, ingot);
+
+        let mut edited = behavior.inventory(&world, window).unwrap();
+        edited.set(OUTPUT_SLOT, ItemStack::air());
+        behavior.commit(&mut world, window, edited);
+
+        assert!(world.resource::<ActiveBlockEntities>().inventory(&key).unwrap().get(OUTPUT_SLOT).is_none_or(ItemStack::is_empty));
+        let earned: Vec<(Entity, i32)> = world
+            .resource::<Messages<InventoryActivity>>()
+            .iter_current_update_messages()
+            .filter_map(|message| match message {
+                InventoryActivity::ExperienceEarned { entity, amount } => Some((*entity, *amount)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(earned.len(), 1);
+        assert_eq!(earned[0].0, viewer);
+        assert!(earned[0].1 > 0);
     }
 }

@@ -1,6 +1,6 @@
 use crate::block::BlockId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{EnderChest, Inventory, MAIN_SIZE, PlayerInventory};
+use crate::inventory::{EnderChest, Inventory, MAIN_SIZE, PlayerInventory, UI_CRAFTING, UI_CURSOR};
 use crate::item::item_data::ItemData;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
@@ -281,7 +281,7 @@ type Persisted = (
 fn main_with_pending(inventory: &PlayerInventory, items: &ItemRegistry) -> (Inventory, Vec<ItemStack>) {
     let mut main = inventory.main().clone();
     let mut overflow = Vec::new();
-    let pending = inventory.craft().slots().iter().chain(inventory.cursor().slots()).filter(|stack| !stack.is_empty());
+    let pending = inventory.ui().slots().iter().filter(|stack| !stack.is_empty());
     for stack in pending {
         if !main.add(stack.clone(), items.max_stack_size(stack.id)) {
             overflow.push(stack.clone());
@@ -310,12 +310,8 @@ fn restore_main(slots: &[StoredSlot], inventory: &mut PlayerInventory, items: &I
     for stack in spilled {
         let max = items.max_stack_size(stack.id);
         if !inventory.main_mut().add(stack.clone(), max) {
-            let free = inventory.craft().slots().iter().position(|slot| slot.is_empty());
-            let target = match free {
-                Some(index) => (inventory.craft_mut(), index),
-                None => (inventory.cursor_mut(), 0),
-            };
-            target.0.set(target.1, stack);
+            let free = inventory.ui().slots()[UI_CRAFTING].iter().position(ItemStack::is_empty).map(|index| UI_CRAFTING.start + index);
+            inventory.ui_mut().set(free.unwrap_or(UI_CURSOR), stack);
         }
     }
 }
@@ -459,6 +455,7 @@ pub fn save_quitting_players(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::{UI_LARGE_GRID, UI_SMALL_GRID};
     use crate::level::dimension_type::DimensionType;
     use crate::level::player_data::StoredEffect;
     use crate::player::Player;
@@ -514,9 +511,9 @@ mod tests {
         };
         let mut inventory = PlayerInventory::new();
         inventory.main_mut().set(0, stack("minecraft:apple", 60));
-        inventory.craft_mut().set(1, stack("minecraft:apple", 10));
-        inventory.craft_mut().set(4, stack("minecraft:stick", 3));
-        inventory.cursor_mut().set(0, stack("minecraft:coal", 5));
+        inventory.ui_mut().set(UI_SMALL_GRID.start + 1, stack("minecraft:apple", 10));
+        inventory.ui_mut().set(UI_LARGE_GRID.start + 4, stack("minecraft:stick", 3));
+        inventory.ui_mut().set(UI_CURSOR, stack("minecraft:coal", 5));
 
         let (main, overflow) = main_with_pending(&inventory, items);
         assert!(overflow.is_empty());
@@ -807,21 +804,14 @@ mod tests {
         for slot in 0..MAIN_SIZE {
             inventory.main_mut().set(slot, stack("minecraft:diamond", 64));
         }
-        inventory.cursor_mut().set(0, stack("minecraft:coal", 5));
+        inventory.ui_mut().set(UI_CURSOR, stack("minecraft:coal", 5));
 
         let stored = stored_main(&inventory, items, blocks);
         let mut restored = PlayerInventory::new();
         restore_main(&stored, &mut restored, items, &level);
 
         let coal = items.get("minecraft:coal").unwrap();
-        let held: u16 = restored
-            .craft()
-            .slots()
-            .iter()
-            .chain(restored.cursor().slots())
-            .filter(|slot| slot.id == coal && !slot.is_empty())
-            .map(|slot| slot.count)
-            .sum();
+        let held: u16 = restored.ui().slots().iter().filter(|slot| slot.id == coal && !slot.is_empty()).map(|slot| slot.count).sum();
         assert_eq!(held, 5);
     }
 

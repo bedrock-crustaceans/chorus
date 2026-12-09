@@ -43,8 +43,8 @@ use bevy_ecs::prelude::{Entity, Query, World};
 use bevy_ecs::system::RunSystemOnce;
 use chorus_game::inventory::PlayerInventory;
 use chorus_game::inventory::container::BlockEntityChanged;
-use chorus_game::inventory::container::ContainerChanged;
-use chorus_game::inventory::window::OpenWindowRequest;
+use chorus_game::inventory::container::BlockContainerChanged;
+use chorus_game::inventory::block_window::BlockWindowRequest;
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 
@@ -82,11 +82,10 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<BlockPlaced>>();
     world.init_resource::<Messages<BlockDestroyed>>();
     world.init_resource::<Messages<BlockEditRejected>>();
-    world.init_resource::<Messages<crate::world::workbench::OpenWorkbenchRequest>>();
-    world.init_resource::<Messages<OpenWindowRequest>>();
+    world.init_resource::<Messages<BlockWindowRequest>>();
     world.init_resource::<Messages<SleepRequest>>();
     world.init_resource::<Messages<BlockUsed>>();
-    world.init_resource::<Messages<ContainerChanged>>();
+    world.init_resource::<Messages<BlockContainerChanged>>();
     world.init_resource::<Messages<BlockEntityChanged>>();
     world.init_resource::<Messages<crate::engine::Ejection>>();
     world.init_resource::<Messages<crate::engine::Collection>>();
@@ -103,7 +102,8 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<chorus_game::inventory::InventoryActivity>>();
     world.init_resource::<Messages<chorus_game::inventory::InventoryRequested>>();
     world.init_resource::<Messages<chorus_game::inventory::InventoryResolved>>();
-    world.init_resource::<Messages<chorus_game::inventory::window::WindowCloseRequested>>();
+    world.init_resource::<Messages<chorus_game::inventory::window::WindowCloseRequest>>();
+    world.init_resource::<Messages<chorus_game::inventory::window::WindowRefreshRequest>>();
     world.init_resource::<chorus_game::inventory::window::WindowBehaviors>();
     world.init_resource::<chorus_game::inventory::net::InventoryReplies>();
 

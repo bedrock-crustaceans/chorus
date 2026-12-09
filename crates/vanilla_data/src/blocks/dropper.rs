@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::window_kind;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -7,7 +8,7 @@ use chorus_block::component::inventory_component::{DISPENSER_SLOTS, InventoryCom
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::window_component::{WindowComponent, WindowKind};
+use chorus_block::component::window_component::WindowComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{FACING_DIRECTION, TRIGGERED_BIT};
 
@@ -19,7 +20,7 @@ pub static DROPPER: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Dropper"),
         InventoryComponent::storage(DISPENSER_SLOTS, InventorySharing::Own),
         signal::DROPPER,
-        WindowComponent { window: WindowKind::Dropper, opening: None },
+        WindowComponent { window: window_kind::DROPPER, opening: None },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),
         SupportComponent::ALL,

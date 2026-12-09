@@ -4,7 +4,7 @@ use crate::block_edit::block_use::BlockUsed;
 use crate::block_edit::consume_held_item;
 use crate::inventory::PlayerInventory;
 use crate::inventory::container::BlockEntityChanged;
-use crate::inventory::container::ContainerChanged;
+use crate::inventory::container::BlockContainerChanged;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::item_stack::ItemStack;
@@ -66,7 +66,7 @@ pub fn use_jukebox(
     mut players: Query<(&mut PlayerInventory, &Gamemode)>,
     mut server_state: ResMut<ServerState>,
     mut sounds: MessageWriter<LevelSoundRequest>,
-    mut changed: MessageWriter<ContainerChanged>,
+    mut changed: MessageWriter<BlockContainerChanged>,
     mut entity_changed: MessageWriter<BlockEntityChanged>,
     mut commands: Commands,
 ) {
@@ -109,7 +109,7 @@ pub fn use_jukebox(
         } else {
             continue;
         }
-        changed.write(ContainerChanged { dimension_id: dimension, position });
+        changed.write(BlockContainerChanged { dimension_id: dimension, position });
         entity_changed.write(BlockEntityChanged { dimension_id: dimension, position });
     }
 }

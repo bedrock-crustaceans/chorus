@@ -1,6 +1,7 @@
+use chorus_vanilla_data::window_kind;
 use crate::block::BlockId;
-use crate::block::component::window_component::WindowKind;
-use crate::inventory::window::OpenWindow;
+use crate::inventory::block_window::BlockWindow;
+use crate::inventory::window::OpenWindows;
 use crate::inventory::InventoryActivity;
 use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelEventRequest};
@@ -57,7 +58,8 @@ pub fn wear(blocks: &BlockRegistry, block: BlockId, roll: f32, creative: bool) -
 
 pub fn wear_anvils(
     mut activity: MessageReader<InventoryActivity>,
-    players: Query<(&OpenWindow, &Gamemode)>,
+    players: Query<(&OpenWindows, &Gamemode)>,
+    windows: Query<&BlockWindow>,
     mut level: ResMut<Level>,
     blocks: Res<BlockRegistry>,
     mut updated: MessageWriter<BlockUpdated>,
@@ -66,13 +68,13 @@ pub fn wear_anvils(
     for message in activity.read() {
         let InventoryActivity::OfferCrafted {
             entity,
-            window: WindowKind::Anvil,
+            window: window_kind::ANVIL,
         } = message
         else {
             continue;
         };
-        let Ok((window, gamemode)) = players.get(*entity) else { continue };
-        let anchor = window.key();
+        let Ok((open, gamemode)) = players.get(*entity) else { continue };
+        let Some(BlockWindow(anchor)) = open.current().and_then(|window| windows.get(window).ok()) else { continue };
         let Some(block) = level.get_block(anchor.dimension, anchor.position.into(), 0) else { continue };
         let Some(wear) = wear(&blocks, block, rand::random(), *gamemode == Gamemode::Creative) else { continue };
         match wear {

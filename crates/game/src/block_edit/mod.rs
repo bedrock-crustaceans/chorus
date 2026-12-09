@@ -9,7 +9,7 @@ use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::interaction::BlockReach;
 use crate::inventory::PlayerInventory;
-use crate::inventory::window::{OpenWindowRequest, has_window};
+use crate::inventory::block_window::{BlockWindowRequest, has_window};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
@@ -30,7 +30,6 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
-use crate::world::workbench::{OpenWorkbenchRequest, is_workbench};
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, Event, FromWorld, Has, Local, Mut, Or, Query, Resource, With, World};
@@ -606,14 +605,8 @@ pub fn handle_block_actions(params: BlockActionParams) {
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
             let held = items.identifier(inventory.held_item().id);
             let interaction = clicked.filter(|_| !places_instead).and_then(|block| {
-                let interaction = if is_workbench(&registry, block) {
-                    Interaction::Workbench(OpenWorkbenchRequest {
-                        entity: action.entity,
-                        dimension,
-                        position: action.position,
-                    })
-                } else if has_window(&registry, block) {
-                    Interaction::Window(OpenWindowRequest {
+                let interaction = if has_window(&registry, block) {
+                    Interaction::Window(BlockWindowRequest {
                         entity: action.entity,
                         dimension,
                         position: action.position,

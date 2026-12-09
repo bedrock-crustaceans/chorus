@@ -1,17 +1,7 @@
 use crate::component::block_component::BlockComponent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WindowKind {
-    Chest,
-    Hopper,
-    Dropper,
-    Dispenser,
-    Furnace,
-    BlastFurnace,
-    Smoker,
-    Enchanting,
-    Anvil,
-}
+pub struct WindowKind(pub &'static str);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpeningSounds {

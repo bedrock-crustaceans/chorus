@@ -420,6 +420,7 @@ mod startup_tests {
             inventory::container::ContainerPlugin,
             bed::BedPlugin,
             bucket::BucketPlugin,
+            containers::ContainerWindowsPlugin,
             fluid::FluidPlugin,
             workbench::WorkbenchPlugin,
             inventory::window::WindowPlugin,

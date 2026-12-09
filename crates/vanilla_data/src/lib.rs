@@ -13,6 +13,7 @@ pub mod permutation_tables;
 pub mod placement;
 pub mod signal;
 pub mod tick;
+pub mod window_kind;
 
 pub use blocks::DEFINITIONS;
 

@@ -1,9 +1,9 @@
 use crate::entity::components::actor_id::ActorId;
 use crate::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
-use crate::inventory::window::{OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequested, window_inventory};
+use crate::inventory::window::{OpenWindows, Window as OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowRefreshRequest, large_grid_of};
 use crate::inventory::{
-    ARMOR_SIZE, CURSOR_SIZE, CraftOffers, EnderChest, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryChanged, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved,
-    MAIN_SIZE, OFFHAND_SIZE, PlayerInventory, RequestTag, WindowScratch,
+    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryChanged, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE,
+    OFFHAND_SIZE, PlayerInventory, RequestTag, SlotSnapshot, UI_CURSOR,
 };
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
@@ -16,9 +16,7 @@ use crate::protocol::{BedrockProtocol, PacketReceived, in_arrival_order};
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::server::ServerState;
-use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::chunks::net::ClientWorldState;
-use crate::world::workbench::OpenWorkbench;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::BlockPickRequestPacket;
 use bedrock::protocol::v662::packets::ContainerOpenPacket;
@@ -62,10 +60,7 @@ type InventoryActor = (
     &'static mut PlayerInventory,
     &'static ActorId,
     Has<Dead>,
-    Option<&'static OpenWorkbench>,
-    Option<&'static OpenWindow>,
-    Option<&'static EnderChest>,
-    Option<&'static WindowScratch>,
+    Option<&'static OpenWindows>,
     Option<&'static CraftOffers>,
 );
 
@@ -146,12 +141,12 @@ pub struct InventoryPacketsParams<'w, 's> {
     stack_requests: MessageReader<'w, 's, PacketReceived<ItemStackRequestPacket<BedrockProtocol>>>,
     items: Res<'w, ItemRegistry>,
     recipes: Res<'w, RecipeRegistry>,
-    block_entities: Res<'w, ActiveBlockEntities>,
     windows: Res<'w, WindowBehaviors>,
+    open: Query<'w, 's, &'static OpenWindow>,
     replies: ResMut<'w, InventoryReplies>,
     query: Query<'w, 's, InventoryActor>,
     messages: MessageWriter<'w, InventoryActivity>,
-    close_requests: MessageWriter<'w, WindowCloseRequested>,
+    close_requests: MessageWriter<'w, WindowCloseRequest>,
     requests: MessageWriter<'w, InventoryRequested>,
 }
 
@@ -174,8 +169,8 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
         mut stack_requests,
         items,
         recipes,
-        block_entities,
         windows,
+        open,
         mut replies,
         mut query,
         mut messages,
@@ -197,7 +192,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
         .chain(stack_requests.read().map(|ev| (ev.sequence, (ev.entity, InventoryPacket::Stack(&ev.packet)))))
         .collect();
     for (entity, packet) in in_arrival_order(received) {
-        let Ok((mut session, inventory, actor, dead, workbench, window, ender, scratch, offers)) = query.get_mut(entity) else {
+        let Ok((mut session, inventory, actor, dead, windows_of, offers)) = query.get_mut(entity) else {
             continue;
         };
         if dead || session.get_state() != SessionState::Play {
@@ -229,7 +224,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                 });
             }
             InventoryPacket::Close(packet) => {
-                close_requests.write(WindowCloseRequested {
+                close_requests.write(WindowCloseRequest {
                     entity,
                     window: packet.container_id.0 as u32,
                 });
@@ -287,10 +282,8 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                 });
             }
             InventoryPacket::Stack(packet) => {
-                let behavior = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
-                let open_inventory =
-                    window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
-                let open_layout = open_inventory.as_ref().and(behavior);
+                let window = windows_of.and_then(OpenWindows::current).and_then(|window| open.get(window).ok());
+                let open_layout = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
                 let mut rejected = Vec::new();
 
                 if packet.requests.len() > MAX_STACK_REQUESTS_PER_PACKET {
@@ -306,15 +299,14 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                         rejected.push(error_response(request.client_request_id));
                         continue;
                     }
-                    let Some((actions, layout)) = convert_request(&items, &recipes, request, open_layout, offers, workbench.is_some()) else {
+                    let Some((actions, layout)) = convert_request(&items, &recipes, request, open_layout, offers) else {
                         debug!(
-                            "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={} workbench={}",
+                            "item stack request {} dropped: player={:?} not convertible, {} actions [{}] window={}",
                             request.client_request_id,
                             entity,
                             request.actions.len(),
                             action_names(request),
-                            window.map_or("none".to_string(), |window| format!("{:?}", window.kind)),
-                            workbench.is_some()
+                            window.map_or("none".to_string(), |window| format!("{:?}", window.kind))
                         );
                         rejected.push(error_response(request.client_request_id));
                         continue;
@@ -339,7 +331,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
                 if !rejected.is_empty() {
                     session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses: rejected }.into()));
                     resync(&mut session, &inventory);
-                    send_grid(&mut session, &inventory, workbench.is_some());
+                    send_grid(&mut session, &inventory, open_layout.is_some_and(WindowBehavior::large_grid));
                     send_held_item(&mut session, &inventory);
                 }
             }
@@ -347,28 +339,22 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
     }
 }
 
-type ResultActor = (
-    &'static mut Session,
-    &'static PlayerInventory,
-    Option<&'static OpenWorkbench>,
-    Option<&'static OpenWindow>,
-    Option<&'static EnderChest>,
-    Option<&'static WindowScratch>,
-);
+type ResultActor = (&'static mut Session, &'static PlayerInventory, Option<&'static OpenWindows>);
 
 pub fn send_inventory_results(
     mut reader: MessageReader<InventoryResolved>,
     mut replies: ResMut<InventoryReplies>,
-    windows: Res<WindowBehaviors>,
-    block_entities: Res<ActiveBlockEntities>,
     mut players: Query<ResultActor>,
+    windows: Res<WindowBehaviors>,
+    open: Query<&OpenWindow>,
+    mut refreshes: MessageWriter<WindowRefreshRequest>,
 ) {
     let mut batches: Vec<(Entity, Vec<ItemStackResponseInfo<BedrockProtocol>>, bool)> = Vec::new();
     for result in reader.read() {
         let Some((_, reply)) = replies.pending.remove(&result.tag) else {
             continue;
         };
-        let Ok((mut session, inventory, _workbench, window, ender, scratch)) = players.get_mut(result.entity) else {
+        let Ok((mut session, inventory, _window)) = players.get_mut(result.entity) else {
             continue;
         };
         match (reply, &result.outcome) {
@@ -390,10 +376,7 @@ pub fn send_inventory_results(
             (PendingReply::PickBlock, InventoryOutcome::Rejected) => debug!("pick block rejected: player={:?}", result.entity),
             (PendingReply::Stack { client_request_id, layout }, outcome) => {
                 let (response, rejected) = match outcome {
-                    InventoryOutcome::Applied(applied) => {
-                        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
-                        (success_response(inventory, open.as_ref(), client_request_id, applied, &layout), false)
-                    }
+                    InventoryOutcome::Applied(applied) => (success_response(client_request_id, applied, &result.slots, &layout), false),
                     InventoryOutcome::Rejected => (error_response(client_request_id), true),
                 };
                 match batches.iter_mut().find(|(entity, ..)| *entity == result.entity) {
@@ -408,7 +391,7 @@ pub fn send_inventory_results(
     }
 
     for (entity, responses, rejected) in batches {
-        let Ok((mut session, inventory, workbench, window, ender, scratch)) = players.get_mut(entity) else {
+        let Ok((mut session, inventory, window)) = players.get_mut(entity) else {
             continue;
         };
         session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
@@ -421,14 +404,15 @@ pub fn send_inventory_results(
             entity
         );
         resync(&mut session, inventory);
-        send_grid(&mut session, inventory, workbench.is_some());
+        send_grid(&mut session, inventory, large_grid_of(&windows, &open, window));
         send_held_item(&mut session, inventory);
-        let behavior = window.and_then(|window| windows.get(window.kind));
-        let open = window.and_then(|window| window_inventory(&window.source, &block_entities, window.source.personal(ender.map(|chest| &chest.0), scratch.map(|scratch| &scratch.0))));
-        if let (Some(window), Some(behavior), Some(contents)) = (window, behavior, open.as_ref()) {
-            for packet in behavior.slot_packets(window.window, contents) {
-                session.send(packet);
-            }
+        if let Some(window) = window.and_then(OpenWindows::current) {
+            refreshes.write(WindowRefreshRequest {
+                viewer: entity,
+                window,
+                slots: true,
+                progress: false,
+            });
         }
     }
     if !replies.pending.is_empty() {
@@ -443,7 +427,12 @@ struct Window<'a> {
     open: Option<&'a dyn WindowBehavior>,
     offers: Option<&'a CraftOffers>,
     filtered: &'a [String],
-    workbench: bool,
+}
+
+impl Window<'_> {
+    fn large_grid(&self) -> bool {
+        self.open.is_some_and(WindowBehavior::large_grid)
+    }
 }
 
 fn action_names(request: &RequestsEntry<BedrockProtocol>) -> String {
@@ -464,13 +453,11 @@ fn convert_request(
     request: &RequestsEntry<BedrockProtocol>,
     open: Option<&dyn WindowBehavior>,
     offers: Option<&CraftOffers>,
-    workbench: bool,
 ) -> Option<(Vec<StackAction>, SlotLayout)> {
     let window = Window {
         open,
         offers: open.and(offers),
         filtered: &request.strings_to_filter,
-        workbench,
     };
     let mut layout = SlotLayout::new();
     let mut actions = Vec::with_capacity(request.actions.len());
@@ -562,13 +549,51 @@ fn slot_address(container: &FullContainerName<BedrockProtocol>, slot: i8, window
         ContainerEnumName::CombinedHotbarAndInventoryContainer => (Container::Main, 0..MAIN_SIZE),
         ContainerEnumName::ArmorContainer => (Container::Armor, 0..ARMOR_SIZE),
         ContainerEnumName::OffhandContainer => (Container::Offhand, 0..OFFHAND_SIZE),
-        ContainerEnumName::CursorContainer => (Container::Cursor, 0..CURSOR_SIZE),
-        ContainerEnumName::CraftingInputContainer if !has_open => return recipe::grid_slot(slot, window.workbench).map(|slot| SlotAddress::new(Container::Crafting, slot)),
+        ContainerEnumName::CraftingInputContainer if !has_open || window.large_grid() => return recipe::grid_slot(slot, window.large_grid()).map(|_| SlotAddress::new(Container::Ui, slot)),
         ContainerEnumName::CreatedOutputContainer => return Some(SlotAddress::new(Container::CreatedOutput, 0)),
-        _ => return None,
+        _ => return ui_address(&container.container, slot, window),
     };
 
     range.contains(&slot).then_some(SlotAddress::new(container, slot))
+}
+
+fn ui_address(container: &ContainerEnumName, slot: usize, window: Window) -> Option<SlotAddress> {
+    let offset = ui_offset(container)?;
+    let owned = offset == UI_CURSOR || window.open.is_some_and(|behavior| behavior.ui_slots().iter().any(|range| range.contains(&offset)));
+    (owned && (slot == 0 || slot == offset)).then_some(SlotAddress::new(Container::Ui, offset))
+}
+
+fn ui_offset(container: &ContainerEnumName) -> Option<usize> {
+    Some(match container {
+        ContainerEnumName::CursorContainer => UI_CURSOR,
+        ContainerEnumName::AnvilInputContainer => 1,
+        ContainerEnumName::AnvilMaterialContainer => 2,
+        ContainerEnumName::StonecutterInputContainer => 3,
+        ContainerEnumName::Trade2Ingredient1Container => 4,
+        ContainerEnumName::Trade2Ingredient2Container => 5,
+        ContainerEnumName::TradeIngredient1Container => 6,
+        ContainerEnumName::TradeIngredient2Container => 7,
+        ContainerEnumName::MaterialReducerInput => 8,
+        ContainerEnumName::LoomInputContainer => 9,
+        ContainerEnumName::LoomDyeContainer => 10,
+        ContainerEnumName::LoomMaterialContainer => 11,
+        ContainerEnumName::CartographyInputContainer => 12,
+        ContainerEnumName::CartographyAdditionalContainer => 13,
+        ContainerEnumName::EnchantingInputContainer => 14,
+        ContainerEnumName::EnchantingMaterialContainer => 15,
+        ContainerEnumName::GrindstoneInputContainer => 16,
+        ContainerEnumName::GrindstoneAdditionalContainer => 17,
+        ContainerEnumName::CompoundCreatorInput => 18,
+        ContainerEnumName::BeaconPaymentContainer => 27,
+        ContainerEnumName::MaterialReducerOutput => 41,
+        ContainerEnumName::SmithingTableInputContainer => 51,
+        ContainerEnumName::SmithingTableMaterialContainer => 52,
+        ContainerEnumName::SmithingTableTemplateContainer => 53,
+        ContainerEnumName::DiscPressBlock => 54,
+        ContainerEnumName::DiscPressDye => 55,
+        ContainerEnumName::DiscPressDisc => 56,
+        _ => return None,
+    })
 }
 
 fn error_response(client_request_id: i32) -> ItemStackResponseInfo<BedrockProtocol> {
@@ -580,19 +605,22 @@ fn error_response(client_request_id: i32) -> ItemStackResponseInfo<BedrockProtoc
 }
 
 /// Tells the client what every touched slot holds now, with the stack ids it must expect next.
-fn success_response(inventory: &PlayerInventory, open: Option<&Inventory>, client_request_id: i32, applied: &Applied, layout: &SlotLayout) -> ItemStackResponseInfo<BedrockProtocol> {
+fn success_response(client_request_id: i32, applied: &Applied, slots: &[SlotSnapshot], layout: &SlotLayout) -> ItemStackResponseInfo<BedrockProtocol> {
     let mut containers: Vec<ItemStackResponseContainerInfo<BedrockProtocol>> = Vec::new();
 
     for address in &applied.touched {
         let Some((_, name, requested)) = layout.iter().find(|(known, _, _)| known == address) else {
             continue;
         };
-        let (stack, stack_id) = stack_at(inventory, open, *address);
+        let Some(snapshot) = slots.iter().find(|snapshot| snapshot.address == *address) else {
+            continue;
+        };
+        let stack = &snapshot.stack;
         let info = ItemStackResponseSlotInfo {
             requested_slot: *requested,
             slot: *requested,
             amount: stack.count.min(i8::MAX as u16) as i8,
-            item_stack_net_id: (!stack.is_empty()).then_some(stack_id),
+            item_stack_net_id: (!stack.is_empty()).then_some(snapshot.stack_id),
             custom_name: RedactableString {
                 unredacted: String::new(),
                 redacted: None,
@@ -619,60 +647,43 @@ fn success_response(inventory: &PlayerInventory, open: Option<&Inventory>, clien
     }
 }
 
-fn stack_at(inventory: &PlayerInventory, open: Option<&Inventory>, address: SlotAddress) -> (ItemStack, i32) {
-    let container = match address.container {
-        Container::Main => inventory.main(),
-        Container::Armor => inventory.armor(),
-        Container::Offhand => inventory.offhand(),
-        Container::Open => open.unwrap_or(inventory.cursor()),
-        Container::Crafting => inventory.craft(),
-        Container::Cursor | Container::CreatedOutput => inventory.cursor(),
-    };
-
-    (container.get(address.slot).cloned().unwrap_or_else(ItemStack::air), container.stack_id(address.slot))
-}
-
 pub fn resync(session: &mut Session, inventory: &PlayerInventory) {
     for container in [ContainerID::INVENTORY, ContainerID::OFFHAND, ContainerID::ARMOR] {
         send_content(session, inventory, container);
     }
 
-    let cursor = inventory.cursor();
-    let item = cursor.get(0).cloned().unwrap_or_else(ItemStack::air);
+    let ui = inventory.ui();
+    let item = ui.get(UI_CURSOR).cloned().unwrap_or_else(ItemStack::air);
     session.send(BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: ContainerID::PLAYER_ONLY_UI.0 as u32,
-            slot: 0,
+            slot: UI_CURSOR as u32,
             container_name_data: Some(FullContainerName {
                 container: ContainerEnumName::CursorContainer,
                 dynamic_id: None,
             }),
             storage_item: Some(ItemStack::air().to_descriptor(None)),
-            item: item.to_descriptor((!item.is_empty()).then(|| cursor.stack_id(0))),
+            item: item.to_descriptor((!item.is_empty()).then(|| ui.stack_id(UI_CURSOR))),
         }
         .into(),
     ));
 }
 
 /// Tells the client what the crafting grid holds. The grid is part of the cursor's UI container.
-pub fn send_grid(session: &mut Session, inventory: &PlayerInventory, workbench: bool) {
-    for slot in 0..GRID_SIZE {
-        let in_small_grid = slot % recipe::GRID_WIDTH < recipe::SMALL_GRID_WIDTH && slot / recipe::GRID_WIDTH < recipe::SMALL_GRID_WIDTH;
-        if !workbench && !in_small_grid {
-            continue;
-        }
-
-        let item = inventory.craft().get(slot).cloned().unwrap_or_else(ItemStack::air);
+pub fn send_grid(session: &mut Session, inventory: &PlayerInventory, large: bool) {
+    for cell in (0..GRID_SIZE).filter(|cell| recipe::in_grid(*cell, large)) {
+        let slot = recipe::client_slot(cell, large);
+        let item = inventory.ui().get(slot).cloned().unwrap_or_else(ItemStack::air);
         session.send(BedrockProtocol::InventorySlotPacket(
             InventorySlotPacket {
                 container_id: ContainerID::PLAYER_ONLY_UI.0 as u32,
-                slot: recipe::client_slot(slot, workbench) as u32,
+                slot: slot as u32,
                 container_name_data: Some(FullContainerName {
                     container: ContainerEnumName::CraftingInputContainer,
                     dynamic_id: None,
                 }),
                 storage_item: Some(ItemStack::air().to_descriptor(None)),
-                item: item.to_descriptor((!item.is_empty()).then(|| inventory.craft().stack_id(slot))),
+                item: item.to_descriptor((!item.is_empty()).then(|| inventory.ui().stack_id(slot))),
             }
             .into(),
         ));
@@ -827,7 +838,8 @@ fn container_name(container: &ContainerID) -> ContainerEnumName {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::CraftOffer;
+    use crate::inventory::window::test_support::LargeGridWindow;
+    use crate::inventory::{CraftOffer, UI_SIZE};
 
     fn offers_of(levels: i32) -> (CraftOffers, CraftOffer) {
         let offer = CraftOffer {
@@ -915,7 +927,6 @@ mod tests {
             open: None,
             offers: Some(&offers),
             filtered: &[],
-            workbench: false,
         };
         let action = convert_action(&items, &recipes, &craft(offers.first_id()), window, &mut SlotLayout::new());
         assert_eq!(action, Some(StackAction::CraftOffer { offer }));
@@ -932,19 +943,158 @@ mod tests {
             open: None,
             offers: Some(&offers),
             filtered: &[],
-            workbench: false,
         };
         let action = convert_action(&items, &recipes, &craft(recipe), window, &mut SlotLayout::new());
         assert!(matches!(action, Some(StackAction::CraftRecipe { .. })));
     }
 
+    #[test]
+    fn every_ui_container_resolves_to_its_protocol_offset() {
+        use ContainerEnumName::*;
+        let table = [
+            (CursorContainer, 0),
+            (AnvilInputContainer, 1),
+            (AnvilMaterialContainer, 2),
+            (StonecutterInputContainer, 3),
+            (Trade2Ingredient1Container, 4),
+            (Trade2Ingredient2Container, 5),
+            (TradeIngredient1Container, 6),
+            (TradeIngredient2Container, 7),
+            (MaterialReducerInput, 8),
+            (LoomInputContainer, 9),
+            (LoomDyeContainer, 10),
+            (LoomMaterialContainer, 11),
+            (CartographyInputContainer, 12),
+            (CartographyAdditionalContainer, 13),
+            (EnchantingInputContainer, 14),
+            (EnchantingMaterialContainer, 15),
+            (GrindstoneInputContainer, 16),
+            (GrindstoneAdditionalContainer, 17),
+            (CompoundCreatorInput, 18),
+            (BeaconPaymentContainer, 27),
+            (MaterialReducerOutput, 41),
+            (SmithingTableInputContainer, 51),
+            (SmithingTableMaterialContainer, 52),
+            (SmithingTableTemplateContainer, 53),
+            (DiscPressBlock, 54),
+            (DiscPressDye, 55),
+            (DiscPressDisc, 56),
+        ];
+        for (container, offset) in &table {
+            assert_eq!(ui_offset(container), Some(*offset), "{container:?}");
+            assert!(*offset < UI_SIZE);
+        }
+        let outside = [
+            FurnaceFuelContainer,
+            FurnaceIngredientContainer,
+            FurnaceResultContainer,
+            BrewingStandInputContainer,
+            BrewingStandResultContainer,
+            BrewingStandFuelContainer,
+            LevelEntityContainer,
+            BarrelContainer,
+            VirtualContainer,
+            CraftingInputContainer,
+            CreatedOutputContainer,
+            HotbarContainer,
+            InventoryContainer,
+        ];
+        for container in &outside {
+            assert_eq!(ui_offset(container), None, "{container:?}");
+        }
+    }
+
+    struct Inputs;
+
+    impl WindowBehavior for Inputs {
+        fn container_type(&self) -> ContainerType {
+            ContainerType::Anvil
+        }
+
+        fn slot_of(&self, _container: &ContainerEnumName, _slot: usize) -> Option<usize> {
+            None
+        }
+
+        fn ui_slots(&self) -> &'static [std::ops::Range<usize>] {
+            const RANGE: std::ops::Range<usize> = 14..16;
+            std::slice::from_ref(&RANGE)
+        }
+
+        fn accepts(&self, _items: &ItemRegistry, _recipes: &RecipeRegistry, _slot: usize, _stack: &ItemStack) -> bool {
+            true
+        }
+
+        fn slot_packets(&self, _window: ContainerID, _inventory: &Inventory) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+
+        fn open(&self, _world: &mut bevy_ecs::prelude::World, _window: Entity) -> bool {
+            true
+        }
+
+        fn is_valid(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> bool {
+            true
+        }
+
+        fn inventory(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Option<Inventory> {
+            None
+        }
+
+        fn commit(&self, _world: &mut bevy_ecs::prelude::World, _window: Entity, _edited: Inventory) {}
+
+        fn open_packets(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+
+        fn close_packets(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+    }
+
+    fn address(container: ContainerEnumName, slot: i8, open: Option<&dyn WindowBehavior>) -> Option<SlotAddress> {
+        let window = Window {
+            open,
+            offers: None,
+            filtered: &[],
+        };
+        slot_address(&FullContainerName { container, dynamic_id: None }, slot, window)
+    }
+
+    #[test]
+    fn the_cursor_is_always_addressable_but_window_inputs_only_in_their_window() {
+        let ui = |address: Option<SlotAddress>| address.map(|address| (address.container, address.slot));
+        assert_eq!(ui(address(ContainerEnumName::CursorContainer, 0, None)), Some((Container::Ui, 0)));
+        assert_eq!(ui(address(ContainerEnumName::CursorContainer, 1, None)), None);
+        assert_eq!(ui(address(ContainerEnumName::EnchantingInputContainer, 14, None)), None);
+        assert_eq!(ui(address(ContainerEnumName::EnchantingInputContainer, 14, Some(&Plain))), None);
+        assert_eq!(ui(address(ContainerEnumName::EnchantingInputContainer, 14, Some(&Inputs))), Some((Container::Ui, 14)));
+        assert_eq!(ui(address(ContainerEnumName::EnchantingMaterialContainer, 0, Some(&Inputs))), Some((Container::Ui, 15)));
+        assert_eq!(ui(address(ContainerEnumName::AnvilInputContainer, 1, Some(&Inputs))), None);
+    }
+
+    #[test]
+    fn the_crafting_grid_resolves_to_its_ui_slots_without_a_window() {
+        let grid = |slot: i8, open: Option<&dyn WindowBehavior>| address(ContainerEnumName::CraftingInputContainer, slot, open).map(|address| (address.container, address.slot));
+        assert_eq!(grid(28, None), Some((Container::Ui, 28)));
+        assert_eq!(grid(31, None), Some((Container::Ui, 31)));
+        assert_eq!(grid(32, None), None);
+        assert_eq!(grid(28, Some(&Plain)), None);
+    }
+
+    #[test]
+    fn the_large_grid_resolves_only_while_a_window_declares_it() {
+        let grid = |slot: i8, open: Option<&dyn WindowBehavior>| address(ContainerEnumName::CraftingInputContainer, slot, open).map(|address| (address.container, address.slot));
+        assert_eq!(grid(32, Some(&LargeGridWindow)), Some((Container::Ui, 32)));
+        assert_eq!(grid(40, Some(&LargeGridWindow)), Some((Container::Ui, 40)));
+        assert_eq!(grid(41, Some(&LargeGridWindow)), None);
+        assert_eq!(grid(32, Some(&Plain)), None);
+        assert!(LargeGridWindow.large_grid());
+        assert!(!Inputs.large_grid() && !Plain.large_grid());
+    }
+
     struct Plain;
 
     impl WindowBehavior for Plain {
-        fn window_id(&self) -> ContainerID {
-            ContainerID(9)
-        }
-
         fn container_type(&self) -> ContainerType {
             ContainerType::Anvil
         }
@@ -958,6 +1108,28 @@ mod tests {
         }
 
         fn slot_packets(&self, _window: ContainerID, _inventory: &Inventory) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+
+        fn open(&self, _world: &mut bevy_ecs::prelude::World, _window: Entity) -> bool {
+            true
+        }
+
+        fn is_valid(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> bool {
+            true
+        }
+
+        fn inventory(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Option<Inventory> {
+            None
+        }
+
+        fn commit(&self, _world: &mut bevy_ecs::prelude::World, _window: Entity, _edited: Inventory) {}
+
+        fn open_packets(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Vec<BedrockProtocol> {
+            Vec::new()
+        }
+
+        fn close_packets(&self, _world: &bevy_ecs::prelude::World, _window: Entity) -> Vec<BedrockProtocol> {
             Vec::new()
         }
     }
@@ -976,7 +1148,6 @@ mod tests {
             open,
             offers: None,
             filtered,
-            workbench: false,
         };
         convert_action(&items, &recipes, &optional_craft(index), window, &mut SlotLayout::new())
     }

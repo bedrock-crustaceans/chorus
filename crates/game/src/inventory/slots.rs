@@ -1,14 +1,19 @@
 use crate::item::item_stack::ItemStack;
 use crate::inventory::stack_request::SlotAddress;
-use crate::item::recipe::GRID_SIZE;
+use crate::item::recipe::{self, GRID_SIZE};
 use bevy_ecs::prelude::Component;
+use std::ops::Range;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 pub const MAIN_SIZE: usize = 36;
 pub const HOTBAR_SIZE: usize = 9;
 pub const OFFHAND_SIZE: usize = 1;
 pub const ARMOR_SIZE: usize = 4;
-pub const CURSOR_SIZE: usize = 1;
+pub const UI_SIZE: usize = 57;
+pub const UI_CURSOR: usize = 0;
+pub const UI_SMALL_GRID: Range<usize> = 28..32;
+pub const UI_LARGE_GRID: Range<usize> = 32..41;
+pub const UI_CRAFTING: Range<usize> = 28..41;
 pub const MAX_STACK_SIZE: u16 = 64;
 const REMEMBERED_REQUEST_SLOTS: usize = 64;
 
@@ -148,6 +153,18 @@ impl Inventory {
         taken
     }
 
+    pub fn take_range(&mut self, range: Range<usize>) -> Vec<ItemStack> {
+        let end = range.end.min(self.slots.len());
+        let mut removed = Vec::new();
+        for slot in range.start.min(end)..end {
+            if !self.slots[slot].is_empty() {
+                removed.push(std::mem::replace(&mut self.slots[slot], ItemStack::air()));
+            }
+            self.stack_ids[slot] = 0;
+        }
+        removed
+    }
+
     pub fn take_where(&mut self, mut taken: impl FnMut(&ItemStack) -> bool) -> Vec<ItemStack> {
         let mut removed = Vec::new();
         for slot in 0..self.slots.len() {
@@ -171,17 +188,7 @@ impl Inventory {
     }
 }
 
-pub const SCRATCH_SIZE: usize = 2;
 pub const ENDER_CHEST_SIZE: usize = 27;
-
-#[derive(Component, Clone)]
-pub struct WindowScratch(pub Inventory);
-
-impl Default for WindowScratch {
-    fn default() -> Self {
-        Self(Inventory::new(SCRATCH_SIZE))
-    }
-}
 
 #[derive(Component, Clone)]
 pub struct EnderChest(pub Inventory);
@@ -203,8 +210,7 @@ pub struct PlayerInventory {
     main: Inventory,
     offhand: Inventory,
     armor: Inventory,
-    cursor: Inventory,
-    craft: Inventory,
+    ui: Inventory,
 
     held_slot: u8,
     requested: Vec<RequestedSlot>,
@@ -229,8 +235,7 @@ impl PlayerInventory {
             main: Inventory::new(MAIN_SIZE),
             offhand: Inventory::new(OFFHAND_SIZE),
             armor: Inventory::new(ARMOR_SIZE),
-            cursor: Inventory::new(CURSOR_SIZE),
-            craft: Inventory::new(GRID_SIZE),
+            ui: Inventory::new(UI_SIZE),
 
             held_slot: 0,
             requested: Vec::new(),
@@ -277,32 +282,30 @@ impl PlayerInventory {
         &mut self.armor
     }
 
-    pub fn cursor(&self) -> &Inventory {
-        &self.cursor
+    pub fn ui(&self) -> &Inventory {
+        &self.ui
     }
 
-    pub fn cursor_mut(&mut self) -> &mut Inventory {
-        &mut self.cursor
+    pub fn ui_mut(&mut self) -> &mut Inventory {
+        &mut self.ui
     }
 
-    pub fn craft(&self) -> &Inventory {
-        &self.craft
-    }
-
-    pub fn craft_mut(&mut self) -> &mut Inventory {
-        &mut self.craft
+    pub fn crafting_grid(&self, large: bool) -> [ItemStack; GRID_SIZE] {
+        std::array::from_fn(|cell| {
+            if !recipe::in_grid(cell, large) {
+                return ItemStack::air();
+            }
+            self.ui.get(recipe::client_slot(cell, large)).cloned().unwrap_or_else(ItemStack::air)
+        })
     }
 
     pub fn take_all(&mut self) -> Vec<ItemStack> {
-        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.cursor, &mut self.craft]
-            .into_iter()
-            .flat_map(Inventory::take_all)
-            .collect()
+        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.ui].into_iter().flat_map(Inventory::take_all).collect()
     }
 
     pub fn take_death_drops(&mut self) -> Vec<ItemStack> {
         let dropped = |stack: &ItemStack| !stack.data.as_ref().is_some_and(|data| data.keep_on_death);
-        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.cursor, &mut self.craft]
+        [&mut self.main, &mut self.armor, &mut self.offhand, &mut self.ui]
             .into_iter()
             .flat_map(|inventory| inventory.take_where(dropped))
             .collect()
@@ -381,18 +384,47 @@ mod tests {
         inventory.main_mut().set(20, stack(2, 64));
         inventory.armor_mut().set(1, stack(3, 1));
         inventory.offhand_mut().set(0, stack(4, 1));
-        inventory.cursor_mut().set(0, stack(5, 2));
-        inventory.craft_mut().set(4, stack(6, 3));
+        inventory.ui_mut().set(UI_CURSOR, stack(5, 2));
+        inventory.ui_mut().set(UI_SMALL_GRID.start + 3, stack(6, 3));
 
         let mut taken = inventory.take_all();
         taken.sort_by_key(|stack| stack.id);
         assert_eq!(taken, vec![stack(1, 5), stack(2, 64), stack(3, 1), stack(4, 1), stack(5, 2), stack(6, 3)]);
 
-        for container in [inventory.main(), inventory.armor(), inventory.offhand(), inventory.cursor(), inventory.craft()] {
+        for container in [inventory.main(), inventory.armor(), inventory.offhand(), inventory.ui()] {
             assert!(container.slots().iter().all(ItemStack::is_empty));
             assert!((0..container.size()).all(|slot| container.stack_id(slot) == 0));
         }
         assert!(inventory.take_all().is_empty());
+    }
+
+    #[test]
+    fn death_drops_include_the_ui_slots() {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(UI_CURSOR, stack(1, 2));
+        inventory.ui_mut().set(UI_LARGE_GRID.start, stack(2, 3));
+        let mut dropped = inventory.take_death_drops();
+        dropped.sort_by_key(|stack| stack.id);
+        assert_eq!(dropped, vec![stack(1, 2), stack(2, 3)]);
+    }
+
+    #[test]
+    fn the_crafting_grid_adapters_follow_the_client_slot_mapping() {
+        assert_eq!(recipe::client_slot(0, false), UI_SMALL_GRID.start);
+        assert_eq!(recipe::client_slot(0, true), UI_LARGE_GRID.start);
+        assert_eq!(UI_CRAFTING, UI_SMALL_GRID.start..UI_LARGE_GRID.end);
+        const { assert!(UI_LARGE_GRID.end <= UI_SIZE) };
+
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(UI_SMALL_GRID.start + 1, stack(1, 1));
+        inventory.ui_mut().set(UI_SMALL_GRID.start + 2, stack(2, 1));
+        let small = inventory.crafting_grid(false);
+        assert_eq!((small[1].id, small[3].id), (1, 2));
+        assert_eq!(small.iter().filter(|stack| !stack.is_empty()).count(), 2);
+        assert!(inventory.crafting_grid(true).iter().all(ItemStack::is_empty));
+
+        inventory.ui_mut().set(UI_LARGE_GRID.start + 8, stack(3, 1));
+        assert_eq!(inventory.crafting_grid(true)[8].id, 3);
     }
 
     #[test]

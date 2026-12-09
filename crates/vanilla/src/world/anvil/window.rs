@@ -1,31 +1,27 @@
+use chorus_vanilla_data::window_kind;
 use super::rules::{AnvilContext, AnvilInputs, anvil_result};
-use crate::block::component::window_component::WindowKind;
-use crate::inventory::window::{WindowBehavior, WindowBehaviors, WindowSource};
+use crate::inventory::stack_request::{Container, SlotAddress};
+use crate::inventory::block_window;
+use crate::inventory::window::{WindowBehavior, WindowBehaviors};
 use crate::inventory::{CraftOffer, Inventory, OfferCost};
 use crate::item::item_stack::ItemStack;
-use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::loot::LootTables;
 use crate::protocol::BedrockProtocol;
-use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::BlockEntityKey;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v729::types::FullContainerName;
 use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
-use bevy_ecs::prelude::Entity;
-use glam::IVec3;
+use bevy_ecs::prelude::{Entity, World};
+use std::ops::Range;
 use std::sync::Arc;
 
-pub const ANVIL_WINDOW: ContainerID = ContainerID(6);
-pub const BASE_SLOT: usize = 0;
-pub const MATERIAL_SLOT: usize = 1;
+pub const BASE_SLOT: usize = 1;
+pub const MATERIAL_SLOT: usize = 2;
 
-const BASE_OFFSET: usize = 1;
-const MATERIAL_OFFSET: usize = 2;
+const INPUT_SLOTS: Range<usize> = BASE_SLOT..MATERIAL_SLOT + 1;
 
 fn slot_container(slot: usize) -> Option<ContainerEnumName> {
     match slot {
@@ -61,34 +57,33 @@ impl AnvilWindow {
 }
 
 impl WindowBehavior for AnvilWindow {
-    fn window_id(&self) -> ContainerID {
-        ANVIL_WINDOW
-    }
-
     fn container_type(&self) -> ContainerType {
         ContainerType::Anvil
     }
 
-    fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
-        let (index, offset) = match container {
-            ContainerEnumName::AnvilInputContainer => (BASE_SLOT, BASE_OFFSET),
-            ContainerEnumName::AnvilMaterialContainer => (MATERIAL_SLOT, MATERIAL_OFFSET),
-            _ => return None,
-        };
-        (slot == 0 || slot == offset).then_some(index)
+    fn slot_of(&self, _container: &ContainerEnumName, _slot: usize) -> Option<usize> {
+        None
+    }
+
+    fn ui_slots(&self) -> &'static [Range<usize>] {
+        std::slice::from_ref(&INPUT_SLOTS)
     }
 
     fn accepts(&self, _items: &ItemRegistry, _recipes: &RecipeRegistry, slot: usize, _stack: &ItemStack) -> bool {
         slot == BASE_SLOT || slot == MATERIAL_SLOT
     }
 
-    fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
-        (BASE_SLOT..=MATERIAL_SLOT).filter_map(|slot| slot_packet(window, inventory, slot)).collect()
+    fn slot_packets(&self, _window: ContainerID, _inventory: &Inventory) -> Vec<BedrockProtocol> {
+        Vec::new()
     }
 
-    fn offer(&self, items: &ItemRegistry, open: &Inventory, rename: Option<&str>, creative: bool, levels: i32) -> Option<CraftOffer> {
-        let base = open.get(BASE_SLOT).filter(|stack| !stack.is_empty())?;
-        let material = open.get(MATERIAL_SLOT).filter(|stack| !stack.is_empty());
+    fn ui_packets(&self, window: ContainerID, ui: &Inventory) -> Vec<BedrockProtocol> {
+        (BASE_SLOT..=MATERIAL_SLOT).filter_map(|slot| slot_packet(window, ui, slot)).collect()
+    }
+
+    fn offer(&self, items: &ItemRegistry, ui: &Inventory, rename: Option<&str>, creative: bool, levels: i32) -> Option<CraftOffer> {
+        let base = ui.get(BASE_SLOT).filter(|stack| !stack.is_empty())?;
+        let material = ui.get(MATERIAL_SLOT).filter(|stack| !stack.is_empty());
         let context = AnvilContext {
             items,
             tables: &self.tables,
@@ -98,12 +93,15 @@ impl WindowBehavior for AnvilWindow {
         let outcome = anvil_result(AnvilInputs { base, material, rename }, &context)?;
 
         let mut consumed = vec![OfferCost {
-            slot: BASE_SLOT,
-            stack: ItemStack { count: outcome.base_consume, ..base.clone() },
+            address: SlotAddress::new(Container::Ui, BASE_SLOT),
+            stack: ItemStack {
+                count: outcome.base_consume,
+                ..base.clone()
+            },
         }];
         if let Some(material) = material.filter(|_| outcome.material_consume > 0) {
             consumed.push(OfferCost {
-                slot: MATERIAL_SLOT,
+                address: SlotAddress::new(Container::Ui, MATERIAL_SLOT),
                 stack: ItemStack {
                     count: outcome.material_consume,
                     ..material.clone()
@@ -119,18 +117,37 @@ impl WindowBehavior for AnvilWindow {
         })
     }
 
-    fn resolve(&self, _level: &Level, _blocks: &BlockRegistry, dimension: DimensionId, position: IVec3, _viewer: Entity) -> Option<WindowSource> {
-        Some(WindowSource::Scratch(BlockEntityKey::new(dimension, position)))
+    fn open(&self, _world: &mut World, _window: Entity) -> bool {
+        true
+    }
+
+    fn is_valid(&self, world: &World, window: Entity) -> bool {
+        block_window::is_valid(world, window)
+    }
+
+    fn inventory(&self, _world: &World, _window: Entity) -> Option<Inventory> {
+        Some(Inventory::new(0))
+    }
+
+    fn commit(&self, _world: &mut World, _window: Entity, _edited: Inventory) {}
+
+    fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::open_packets(self.container_type(), world, window)
+    }
+
+    fn close_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::close_packets(self.container_type(), world, window)
     }
 }
 
 pub fn register(windows: &mut WindowBehaviors, tables: LootTables) {
-    windows.register(WindowKind::Anvil, Arc::new(AnvilWindow::new(tables)));
+    windows.register(window_kind::ANVIL, Arc::new(AnvilWindow::new(tables)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::UI_SIZE;
     use crate::loot::vanilla::vanilla_loot_tables;
 
     fn window() -> AnvilWindow {
@@ -146,25 +163,20 @@ mod tests {
     }
 
     fn open(base: ItemStack, material: ItemStack) -> Inventory {
-        let mut open = Inventory::new(2);
+        let mut open = Inventory::new(UI_SIZE);
         open.set(BASE_SLOT, base);
         open.set(MATERIAL_SLOT, material);
         open
     }
 
     #[test]
-    fn each_container_resolves_to_its_slot_by_offset_or_index() {
+    fn the_inputs_live_in_the_ui_inventory_and_no_container_is_open() {
         let window = window();
-        let base = ContainerEnumName::AnvilInputContainer;
-        let material = ContainerEnumName::AnvilMaterialContainer;
-        assert_eq!(window.slot_of(&base, 1), Some(BASE_SLOT));
-        assert_eq!(window.slot_of(&base, 0), Some(BASE_SLOT));
-        assert_eq!(window.slot_of(&material, 2), Some(MATERIAL_SLOT));
-        assert_eq!(window.slot_of(&material, 0), Some(MATERIAL_SLOT));
-        assert_eq!(window.slot_of(&base, 2), None);
-        assert_eq!(window.slot_of(&material, 1), None);
-        assert_eq!(window.slot_of(&ContainerEnumName::AnvilResultPreviewContainer, 0), None);
-        assert_eq!(window.slot_of(&ContainerEnumName::FurnaceFuelContainer, 0), None);
+        let owned = |slot: usize| window.ui_slots().iter().any(|range| range.contains(&slot));
+        assert!(owned(1) && owned(2));
+        assert!(!owned(0) && !owned(3));
+        assert_eq!(window.slot_of(&ContainerEnumName::AnvilInputContainer, 1), None);
+        assert_eq!(window.slot_of(&ContainerEnumName::AnvilMaterialContainer, 2), None);
     }
 
     #[test]
@@ -175,12 +187,12 @@ mod tests {
         for slot in [BASE_SLOT, MATERIAL_SLOT] {
             assert!(window.accepts(&items, &recipes, slot, &stack(&items, "minecraft:stick", 64)));
         }
-        assert!(!window.accepts(&items, &recipes, 2, &stack(&items, "minecraft:stick", 1)));
+        assert!(!window.accepts(&items, &recipes, 3, &stack(&items, "minecraft:stick", 1)));
     }
 
     #[test]
     fn opening_sends_both_slots_under_their_container_names() {
-        let packets = window().slot_packets(ANVIL_WINDOW, &Inventory::new(2));
+        let packets = window().ui_packets(ContainerID(6), &Inventory::new(UI_SIZE));
         let names: Vec<_> = packets
             .iter()
             .filter_map(|packet| match packet {
@@ -200,7 +212,10 @@ mod tests {
         let ingots = stack(&items, "minecraft:iron_ingot", 3);
         let offer = window().offer(&items, &open(sword.clone(), ingots.clone()), None, false, 10).unwrap();
         assert_eq!(offer.output.damage(), 0);
-        assert_eq!(offer.consumed.iter().map(|cost| (cost.slot, cost.stack.count)).collect::<Vec<_>>(), vec![(BASE_SLOT, 1), (MATERIAL_SLOT, 2)]);
+        assert_eq!(
+            offer.consumed.iter().map(|cost| (cost.address.slot, cost.stack.count)).collect::<Vec<_>>(),
+            vec![(BASE_SLOT, 1), (MATERIAL_SLOT, 2)]
+        );
         assert!(offer.consumed[0].stack.is_same(&sword) && offer.consumed[1].stack.is_same(&ingots));
         assert_eq!((offer.levels_required, offer.levels_spent), (2, 2));
         assert!(offer.charged.is_empty());
@@ -211,7 +226,7 @@ mod tests {
         let items = ItemRegistry::vanilla();
         let apples = stack(&items, "minecraft:apple", 5);
         let offer = window().offer(&items, &open(apples, ItemStack::air()), Some("Snack"), false, 10).unwrap();
-        assert_eq!(offer.consumed.iter().map(|cost| (cost.slot, cost.stack.count)).collect::<Vec<_>>(), vec![(BASE_SLOT, 5)]);
+        assert_eq!(offer.consumed.iter().map(|cost| (cost.address.slot, cost.stack.count)).collect::<Vec<_>>(), vec![(BASE_SLOT, 5)]);
         assert_eq!((offer.output.count, offer.levels_spent), (5, 1));
     }
 

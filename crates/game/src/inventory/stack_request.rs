@@ -2,16 +2,15 @@ use super::offers::{CraftOffer, OfferCost};
 use super::slots::{Inventory, PlayerInventory};
 use crate::item::item_data::ItemLock;
 use crate::item::item_stack::ItemStack;
-use crate::item::recipe::{GRID_SIZE, MAX_CRAFTS, Recipe};
+use crate::item::recipe::{self, MAX_CRAFTS, Recipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Container {
     Main,
     Armor,
     Offhand,
-    Cursor,
+    Ui,
     Open,
-    Crafting,
     CreatedOutput,
 }
 
@@ -48,6 +47,16 @@ pub enum StackAction {
     Consume { amount: u16, source: SlotRef },
 }
 
+impl StackAction {
+    pub fn slots(&self) -> Vec<SlotAddress> {
+        match self {
+            Self::Take { source, destination, .. } | Self::Place { source, destination, .. } | Self::Swap { source, destination } => vec![source.address, destination.address],
+            Self::Drop { source, .. } | Self::Destroy { source, .. } | Self::Consume { source, .. } => vec![source.address],
+            Self::CraftCreative { .. } | Self::CraftRecipe { .. } | Self::CraftOffer { .. } | Self::CraftAnvil { .. } => Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StackError {
     InvalidSlot,
@@ -64,15 +73,18 @@ pub enum StackError {
 
 pub type OpenAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 pub type ArmorAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
+pub type UiAccepts<'a> = &'a dyn Fn(usize, &ItemStack) -> bool;
 pub type OfferEvaluator<'a> = &'a dyn Fn(&Inventory, Option<&str>, bool, i32) -> Option<CraftOffer>;
 
 pub struct RequestRules<'a> {
     pub creative: bool,
     pub can_drop: bool,
     pub levels: i32,
+    pub large_grid: bool,
     pub max_stack: &'a dyn Fn(&ItemStack) -> u16,
     pub open_accepts: Option<OpenAccepts<'a>>,
     pub armor_accepts: Option<ArmorAccepts<'a>>,
+    pub ui_accepts: Option<UiAccepts<'a>>,
     pub craft_offer: Option<OfferEvaluator<'a>>,
 }
 
@@ -147,20 +159,21 @@ impl RequestContext<'_> {
             return Err(StackError::InvalidAmount);
         }
 
-        let grid = self.scratch.craft().slots();
-        if !recipe.matches(grid) {
+        let large = self.rules.large_grid;
+        let grid = self.scratch.crafting_grid(large);
+        if !recipe.matches(&grid) {
             return Err(StackError::RecipeMismatch);
         }
 
         let mut owed = Vec::new();
-        for (slot, stack) in grid.iter().enumerate().take(GRID_SIZE) {
+        for (cell, stack) in grid.iter().enumerate() {
             if stack.is_empty() {
                 continue;
             }
             if stack.count < times {
                 return Err(StackError::RecipeMismatch);
             }
-            owed.push((SlotAddress::new(Container::Crafting, slot), times));
+            owed.push((SlotAddress::new(Container::Ui, recipe::client_slot(cell, large)), times));
         }
 
         self.created = recipe.output_times(times);
@@ -170,8 +183,7 @@ impl RequestContext<'_> {
 
     fn craft_anvil(&mut self, rename: Option<&str>) -> Result<(), StackError> {
         let evaluate = self.rules.craft_offer.ok_or(StackError::NotAllowed)?;
-        let open = self.inventory(Container::Open).ok_or(StackError::InvalidSlot)?;
-        let offer = evaluate(open, rename, self.rules.creative, self.rules.levels).ok_or(StackError::RecipeMismatch)?;
+        let offer = evaluate(self.scratch.ui(), rename, self.rules.creative, self.rules.levels).ok_or(StackError::RecipeMismatch)?;
         self.craft_offer(&offer)
     }
 
@@ -184,11 +196,14 @@ impl RequestContext<'_> {
         let charged: &[OfferCost] = if creative { &[] } else { &offer.charged };
         let mut owed = Vec::new();
         for cost in offer.consumed.iter().chain(charged) {
-            let held = self.inventory(Container::Open).and_then(|open| open.get(cost.slot)).ok_or(StackError::InvalidSlot)?;
+            let held = self
+                .inventory(cost.address.container)
+                .and_then(|inventory| inventory.get(cost.address.slot))
+                .ok_or(StackError::InvalidSlot)?;
             if !held.is_same(&cost.stack) || held.count < cost.stack.count {
                 return Err(StackError::MissingMaterials);
             }
-            owed.push((SlotAddress::new(Container::Open, cost.slot), cost.stack.count));
+            owed.push((cost.address, cost.stack.count));
         }
         if !creative && self.rules.levels < offer.levels_required {
             return Err(StackError::InsufficientLevels);
@@ -335,6 +350,7 @@ impl RequestContext<'_> {
         let accepts = match address.container {
             Container::Open => self.rules.open_accepts,
             Container::Armor => self.rules.armor_accepts,
+            Container::Ui => self.rules.ui_accepts,
             _ => None,
         };
         let accepted = stack.is_empty() || accepts.is_none_or(|accepts| accepts(address.slot, stack));
@@ -363,8 +379,7 @@ impl RequestContext<'_> {
             Container::Main => Some(self.scratch.main()),
             Container::Armor => Some(self.scratch.armor()),
             Container::Offhand => Some(self.scratch.offhand()),
-            Container::Cursor => Some(self.scratch.cursor()),
-            Container::Crafting => Some(self.scratch.craft()),
+            Container::Ui => Some(self.scratch.ui()),
             Container::Open => self.open.as_ref(),
             Container::CreatedOutput => None,
         }
@@ -375,8 +390,7 @@ impl RequestContext<'_> {
             Container::Main => Some(self.scratch.main_mut()),
             Container::Armor => Some(self.scratch.armor_mut()),
             Container::Offhand => Some(self.scratch.offhand_mut()),
-            Container::Cursor => Some(self.scratch.cursor_mut()),
-            Container::Crafting => Some(self.scratch.craft_mut()),
+            Container::Ui => Some(self.scratch.ui_mut()),
             Container::Open => self.open.as_mut(),
             Container::CreatedOutput => None,
         }
@@ -429,14 +443,18 @@ fn remaining(stack: ItemStack, taken: u16) -> ItemStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::slots::{UI_CURSOR, UI_LARGE_GRID, UI_SMALL_GRID};
+    use crate::item::recipe::{Ingredient, RecipeShape};
 
     const ALL: RequestRules = RequestRules {
         creative: true,
         can_drop: true,
         levels: 0,
+        large_grid: false,
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
+        ui_accepts: None,
         craft_offer: None,
     };
 
@@ -444,9 +462,11 @@ mod tests {
         creative: false,
         can_drop: true,
         levels: 0,
+        large_grid: false,
         max_stack: &|_| 64,
         open_accepts: None,
         armor_accepts: None,
+        ui_accepts: None,
         craft_offer: None,
     };
 
@@ -463,8 +483,8 @@ mod tests {
 
     fn cursor(inventory: &PlayerInventory) -> SlotRef {
         SlotRef {
-            address: SlotAddress::new(Container::Cursor, 0),
-            stack_id: inventory.cursor().stack_id(0),
+            address: SlotAddress::new(Container::Ui, UI_CURSOR),
+            stack_id: inventory.ui().stack_id(UI_CURSOR),
         }
     }
 
@@ -486,7 +506,7 @@ mod tests {
         apply(&mut inventory, &[action], &SURVIVAL).unwrap();
 
         assert_eq!(inventory.main().get(0), Some(&stack(1, 6)));
-        assert_eq!(inventory.cursor().get(0), Some(&stack(1, 4)));
+        assert_eq!(inventory.ui().get(UI_CURSOR), Some(&stack(1, 4)));
     }
 
     #[test]
@@ -502,13 +522,13 @@ mod tests {
 
         assert!(inventory.main().get(0).unwrap().is_empty());
         assert_eq!(inventory.main().stack_id(0), 0);
-        assert_eq!(inventory.cursor().get(0), Some(&stack(1, 10)));
+        assert_eq!(inventory.ui().get(UI_CURSOR), Some(&stack(1, 10)));
     }
 
     #[test]
     fn place_merges_up_to_the_max_stack() {
         let mut inventory = with_slot(3, stack(1, 60));
-        inventory.cursor_mut().set(0, stack(1, 10));
+        inventory.ui_mut().set(UI_CURSOR, stack(1, 10));
 
         let overflow = StackAction::Place {
             amount: 5,
@@ -525,13 +545,13 @@ mod tests {
         apply(&mut inventory, &[fits], &SURVIVAL).unwrap();
 
         assert_eq!(inventory.main().get(3), Some(&stack(1, 64)));
-        assert_eq!(inventory.cursor().get(0), Some(&stack(1, 6)));
+        assert_eq!(inventory.ui().get(UI_CURSOR), Some(&stack(1, 6)));
     }
 
     #[test]
     fn place_rejects_a_different_item() {
         let mut inventory = with_slot(3, stack(2, 1));
-        inventory.cursor_mut().set(0, stack(1, 10));
+        inventory.ui_mut().set(UI_CURSOR, stack(1, 10));
         let action = StackAction::Place {
             amount: 1,
             source: cursor(&inventory),
@@ -544,7 +564,7 @@ mod tests {
     #[test]
     fn swap_exchanges_both_slots() {
         let mut inventory = with_slot(0, stack(1, 10));
-        inventory.cursor_mut().set(0, stack(2, 3));
+        inventory.ui_mut().set(UI_CURSOR, stack(2, 3));
         let action = StackAction::Swap {
             source: cursor(&inventory),
             destination: main(0, &inventory),
@@ -553,7 +573,7 @@ mod tests {
         apply(&mut inventory, &[action], &SURVIVAL).unwrap();
 
         assert_eq!(inventory.main().get(0), Some(&stack(2, 3)));
-        assert_eq!(inventory.cursor().get(0), Some(&stack(1, 10)));
+        assert_eq!(inventory.ui().get(UI_CURSOR), Some(&stack(1, 10)));
     }
 
     #[test]
@@ -570,7 +590,7 @@ mod tests {
 
         assert_ne!(before, 0);
         assert_ne!(inventory.main().stack_id(0), before);
-        assert_ne!(inventory.cursor().stack_id(0), 0);
+        assert_ne!(inventory.ui().stack_id(UI_CURSOR), 0);
     }
 
     #[test]
@@ -621,7 +641,7 @@ mod tests {
 
         assert_eq!(inventory.main().get(0), Some(&stack(1, 10)));
         assert_eq!(inventory.main().stack_id(0), id);
-        assert!(inventory.cursor().get(0).unwrap().is_empty());
+        assert!(inventory.ui().get(UI_CURSOR).unwrap().is_empty());
     }
 
     #[test]
@@ -717,6 +737,94 @@ mod tests {
         let rules = RequestRules { can_drop: false, ..SURVIVAL };
 
         assert_eq!(apply(&mut inventory, &[action], &rules), Err(StackError::NotAllowed));
+    }
+
+    fn ui(slot: usize, inventory: &PlayerInventory) -> SlotRef {
+        SlotRef {
+            address: SlotAddress::new(Container::Ui, slot),
+            stack_id: inventory.ui().stack_id(slot),
+        }
+    }
+
+    fn grid_recipe(input: i16) -> Recipe {
+        Recipe {
+            network_id: 1,
+            shape: RecipeShape::Shapeless {
+                ingredients: vec![Ingredient::Item { id: input, aux: None }],
+            },
+            output: stack(5, 4),
+            priority: 0,
+        }
+    }
+
+    fn grid_craft(inventory: &PlayerInventory, slot: usize) -> Vec<StackAction> {
+        vec![
+            StackAction::CraftRecipe { recipe: grid_recipe(1), times: 1 },
+            StackAction::Consume {
+                amount: 1,
+                source: ui(slot, inventory),
+            },
+            StackAction::Take {
+                amount: 4,
+                source: SlotRef {
+                    address: SlotAddress::new(Container::CreatedOutput, 0),
+                    stack_id: 0,
+                },
+                destination: main(0, inventory),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_recipe_craft_consumes_from_the_small_grid_slots() {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(UI_SMALL_GRID.start + 3, stack(1, 2));
+
+        let actions = grid_craft(&inventory, UI_SMALL_GRID.start + 3);
+
+        let applied = apply(&mut inventory, &actions, &SURVIVAL).unwrap();
+
+        assert_eq!(inventory.ui().get(UI_SMALL_GRID.start + 3), Some(&stack(1, 1)));
+        assert_eq!(inventory.main().get(0), Some(&stack(5, 4)));
+        assert!(applied.touched.contains(&SlotAddress::new(Container::Ui, UI_SMALL_GRID.start + 3)));
+    }
+
+    #[test]
+    fn a_recipe_craft_reads_the_large_grid_only_when_the_rules_say_so() {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(UI_LARGE_GRID.start + 8, stack(1, 1));
+        let actions = grid_craft(&inventory, UI_LARGE_GRID.start + 8);
+
+        let mut small = inventory.clone();
+        assert_eq!(apply(&mut small, &actions, &SURVIVAL), Err(StackError::RecipeMismatch));
+
+        let large = RequestRules { large_grid: true, ..SURVIVAL };
+        apply(&mut inventory, &actions, &large).unwrap();
+        assert!(inventory.ui().get(UI_LARGE_GRID.start + 8).unwrap().is_empty());
+        assert_eq!(inventory.main().get(0), Some(&stack(5, 4)));
+    }
+
+    #[test]
+    fn items_move_between_the_main_inventory_and_any_ui_slot() {
+        let mut inventory = with_slot(0, stack(1, 3));
+        let place = StackAction::Place {
+            amount: 3,
+            source: main(0, &inventory),
+            destination: ui(14, &inventory),
+        };
+
+        apply(&mut inventory, &[place], &SURVIVAL).unwrap();
+
+        assert_eq!(inventory.ui().get(14), Some(&stack(1, 3)));
+        assert!(inventory.main().get(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_created_output_stays_out_of_the_ui_inventory() {
+        let mut inventory = PlayerInventory::new();
+        let craft = StackAction::CraftCreative { item: stack(5, 1) };
+        apply(&mut inventory, &[craft], &ALL).unwrap();
+        assert!(inventory.ui().slots().iter().all(ItemStack::is_empty));
     }
 
     #[test]
@@ -851,7 +959,7 @@ mod tests {
     #[test]
     fn items_move_from_the_cursor_into_a_chest() {
         let mut inventory = PlayerInventory::new();
-        inventory.cursor_mut().set(0, stack(2, 5));
+        inventory.ui_mut().set(UI_CURSOR, stack(2, 5));
         let mut chest = Inventory::new(27);
         let action = StackAction::Place {
             amount: 3,
@@ -863,7 +971,7 @@ mod tests {
 
         assert_eq!(chest.get(26), Some(&stack(2, 3)));
         assert_ne!(chest.stack_id(26), 0);
-        assert_eq!(inventory.cursor().get(0), Some(&stack(2, 2)));
+        assert_eq!(inventory.ui().get(UI_CURSOR), Some(&stack(2, 2)));
     }
 
     #[test]
@@ -938,7 +1046,7 @@ mod tests {
 
         assert_eq!(chest.get(0), Some(&stack(1, 5)));
         assert_eq!(chest.stack_id(0), chest_id);
-        assert!(inventory.cursor().get(0).unwrap().is_empty());
+        assert!(inventory.ui().get(UI_CURSOR).unwrap().is_empty());
     }
 
     #[test]
@@ -1040,8 +1148,14 @@ mod tests {
     fn offer() -> CraftOffer {
         CraftOffer {
             output: stack(OUTPUT, 1),
-            consumed: vec![OfferCost { slot: 0, stack: stack(INPUT, 1) }],
-            charged: vec![OfferCost { slot: 1, stack: stack(MATERIAL, 2) }],
+            consumed: vec![OfferCost {
+                address: SlotAddress::new(Container::Open, 0),
+                stack: stack(INPUT, 1),
+            }],
+            charged: vec![OfferCost {
+                address: SlotAddress::new(Container::Open, 1),
+                stack: stack(MATERIAL, 2),
+            }],
             levels_required: 5,
             levels_spent: 2,
         }
@@ -1162,16 +1276,22 @@ mod tests {
         assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::InvalidAmount));
     }
 
-    fn anvil_offer(open: &Inventory, rename: Option<&str>, creative: bool, _levels: i32) -> Option<CraftOffer> {
-        let base = open.get(0).filter(|stack| !stack.is_empty())?;
-        let material = open.get(1).filter(|stack| !stack.is_empty())?;
+    const ANVIL_BASE: usize = 1;
+    const ANVIL_MATERIAL: usize = 2;
+
+    fn anvil_offer(ui: &Inventory, rename: Option<&str>, creative: bool, _levels: i32) -> Option<CraftOffer> {
+        let base = ui.get(ANVIL_BASE).filter(|stack| !stack.is_empty())?;
+        let material = ui.get(ANVIL_MATERIAL).filter(|stack| !stack.is_empty())?;
         let cost = if creative { 0 } else { rename.map_or(3, |name| name.len() as i32) };
         Some(CraftOffer {
             output: stack(OUTPUT, 1),
             consumed: vec![
-                OfferCost { slot: 0, stack: base.clone() },
                 OfferCost {
-                    slot: 1,
+                    address: SlotAddress::new(Container::Ui, ANVIL_BASE),
+                    stack: base.clone(),
+                },
+                OfferCost {
+                    address: SlotAddress::new(Container::Ui, ANVIL_MATERIAL),
                     stack: ItemStack { count: 1, ..material.clone() },
                 },
             ],
@@ -1181,19 +1301,32 @@ mod tests {
         })
     }
 
-    fn anvil_request(table: &Inventory, rename: Option<&str>) -> Vec<StackAction> {
+    fn anvil_inventory(material: u16) -> PlayerInventory {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(ANVIL_BASE, stack(INPUT, 1));
+        inventory.ui_mut().set(ANVIL_MATERIAL, stack(MATERIAL, material));
+        inventory
+    }
+
+    fn anvil_request(inventory: &PlayerInventory, rename: Option<&str>) -> Vec<StackAction> {
         let created = SlotRef {
             address: SlotAddress::new(Container::CreatedOutput, 0),
             stack_id: 0,
         };
         vec![
             StackAction::CraftAnvil { rename: rename.map(str::to_owned) },
-            StackAction::Consume { amount: 1, source: open(0, table) },
-            StackAction::Consume { amount: 1, source: open(1, table) },
+            StackAction::Consume {
+                amount: 1,
+                source: ui(ANVIL_BASE, inventory),
+            },
+            StackAction::Consume {
+                amount: 1,
+                source: ui(ANVIL_MATERIAL, inventory),
+            },
             StackAction::Take {
                 amount: 1,
                 source: created,
-                destination: open(0, table),
+                destination: main(0, inventory),
             },
         ]
     }
@@ -1207,60 +1340,114 @@ mod tests {
         }
     }
 
+    fn ui_offer() -> CraftOffer {
+        CraftOffer {
+            output: stack(OUTPUT, 1),
+            consumed: vec![OfferCost {
+                address: SlotAddress::new(Container::Ui, 14),
+                stack: stack(INPUT, 1),
+            }],
+            charged: vec![OfferCost {
+                address: SlotAddress::new(Container::Ui, 15),
+                stack: stack(MATERIAL, 2),
+            }],
+            levels_required: 5,
+            levels_spent: 2,
+        }
+    }
+
+    #[test]
+    fn an_offer_can_take_its_materials_from_ui_slots() {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(14, stack(INPUT, 1));
+        inventory.ui_mut().set(15, stack(MATERIAL, 5));
+        let created = SlotRef {
+            address: SlotAddress::new(Container::CreatedOutput, 0),
+            stack_id: 0,
+        };
+        let actions = [
+            StackAction::CraftOffer { offer: ui_offer() },
+            StackAction::Consume {
+                amount: 1,
+                source: ui(14, &inventory),
+            },
+            StackAction::Consume {
+                amount: 2,
+                source: ui(15, &inventory),
+            },
+            StackAction::Take {
+                amount: 1,
+                source: created,
+                destination: main(0, &inventory),
+            },
+        ];
+
+        let applied = apply(&mut inventory, &actions, &paying(5)).unwrap();
+
+        assert_eq!(inventory.main().get(0), Some(&stack(OUTPUT, 1)));
+        assert!(inventory.ui().get(14).unwrap().is_empty());
+        assert_eq!(inventory.ui().get(15), Some(&stack(MATERIAL, 3)));
+        assert_eq!((applied.levels_spent, applied.offers_crafted), (2, 1));
+        assert!(applied.touched.contains(&SlotAddress::new(Container::Ui, 14)));
+    }
+
+    #[test]
+    fn a_ui_offer_needs_its_materials_in_the_ui_slots() {
+        let mut inventory = PlayerInventory::new();
+        inventory.ui_mut().set(14, stack(INPUT, 1));
+        let actions = [StackAction::CraftOffer { offer: ui_offer() }];
+        assert_eq!(apply(&mut inventory, &actions, &paying(30)), Err(StackError::MissingMaterials));
+    }
+
     #[test]
     fn an_anvil_craft_consumes_both_inputs_and_charges_the_evaluated_cost() {
-        let mut inventory = PlayerInventory::new();
-        let mut table = table(4);
-        let actions = anvil_request(&table, Some("four"));
-        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(10, false)).unwrap();
-        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
-        assert_eq!(table.get(1), Some(&stack(MATERIAL, 3)));
+        let mut inventory = anvil_inventory(4);
+        let actions = anvil_request(&inventory, Some("four"));
+        let applied = apply(&mut inventory, &actions, &anvil_rules(10, false)).unwrap();
+        assert_eq!(inventory.main().get(0), Some(&stack(OUTPUT, 1)));
+        assert!(inventory.ui().get(ANVIL_BASE).unwrap().is_empty());
+        assert_eq!(inventory.ui().get(ANVIL_MATERIAL), Some(&stack(MATERIAL, 3)));
         assert_eq!((applied.levels_spent, applied.offers_crafted), (4, 1));
     }
 
     #[test]
     fn an_anvil_craft_without_a_rename_is_evaluated_without_one() {
-        let mut inventory = PlayerInventory::new();
-        let mut table = table(1);
-        let actions = anvil_request(&table, None);
-        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(10, false)).unwrap();
+        let mut inventory = anvil_inventory(1);
+        let actions = anvil_request(&inventory, None);
+        let applied = apply(&mut inventory, &actions, &anvil_rules(10, false)).unwrap();
         assert_eq!(applied.levels_spent, 3);
     }
 
     #[test]
     fn an_anvil_craft_the_evaluator_rejects_changes_nothing() {
-        let mut inventory = PlayerInventory::new();
-        let mut empty = table(0);
-        let actions = anvil_request(&empty, None);
-        assert_eq!(apply_with_open(&mut inventory, Some(&mut empty), &actions, &anvil_rules(10, false)), Err(StackError::RecipeMismatch));
-        assert_eq!(empty.slots(), table(0).slots());
+        let mut inventory = anvil_inventory(0);
+        let actions = anvil_request(&inventory, None);
+        assert_eq!(apply(&mut inventory, &actions, &anvil_rules(10, false)), Err(StackError::RecipeMismatch));
+        assert_eq!(inventory.ui().get(ANVIL_BASE), Some(&stack(INPUT, 1)));
+        assert!(inventory.main().get(0).unwrap().is_empty());
     }
 
     #[test]
     fn an_anvil_craft_needs_the_levels_the_evaluator_asks_for() {
-        let mut inventory = PlayerInventory::new();
-        let mut table = table(4);
-        let actions = anvil_request(&table, Some("four"));
-        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(3, false)), Err(StackError::InsufficientLevels));
+        let mut inventory = anvil_inventory(4);
+        let actions = anvil_request(&inventory, Some("four"));
+        assert_eq!(apply(&mut inventory, &actions, &anvil_rules(3, false)), Err(StackError::InsufficientLevels));
     }
 
     #[test]
     fn creative_anvil_crafts_still_consume_both_inputs_but_charge_nothing() {
-        let mut inventory = PlayerInventory::new();
-        let mut table = table(4);
-        let actions = anvil_request(&table, Some("four"));
-        let applied = apply_with_open(&mut inventory, Some(&mut table), &actions, &anvil_rules(0, true)).unwrap();
-        assert_eq!(table.get(0), Some(&stack(OUTPUT, 1)));
-        assert_eq!(table.get(1), Some(&stack(MATERIAL, 3)));
+        let mut inventory = anvil_inventory(4);
+        let actions = anvil_request(&inventory, Some("four"));
+        let applied = apply(&mut inventory, &actions, &anvil_rules(0, true)).unwrap();
+        assert_eq!(inventory.main().get(0), Some(&stack(OUTPUT, 1)));
+        assert_eq!(inventory.ui().get(ANVIL_MATERIAL), Some(&stack(MATERIAL, 3)));
         assert_eq!((applied.levels_spent, applied.offers_crafted), (0, 1));
     }
 
     #[test]
-    fn an_anvil_craft_needs_an_evaluator_and_an_open_container() {
-        let mut inventory = PlayerInventory::new();
-        let mut table = table(4);
-        let actions = anvil_request(&table, None);
-        assert_eq!(apply_with_open(&mut inventory, Some(&mut table), &actions, &paying(30)), Err(StackError::NotAllowed));
-        assert_eq!(apply(&mut inventory, &actions, &anvil_rules(30, false)), Err(StackError::InvalidSlot));
+    fn an_anvil_craft_needs_an_evaluator() {
+        let mut inventory = anvil_inventory(4);
+        let actions = anvil_request(&inventory, None);
+        assert_eq!(apply(&mut inventory, &actions, &paying(30)), Err(StackError::NotAllowed));
     }
 }

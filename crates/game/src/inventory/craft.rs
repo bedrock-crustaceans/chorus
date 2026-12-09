@@ -3,7 +3,8 @@ use super::stack_request::StackAction;
 use crate::chat::PlayerTextRequest;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::world::workbench::OpenWorkbench;
+use crate::inventory::block_window::BlockWindow;
+use crate::inventory::window::{current_window, window_behavior};
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, EntityEvent, Local, World};
 use glam::IVec3;
@@ -52,15 +53,23 @@ fn recipe_crafts(request: &InventoryRequest) -> impl Iterator<Item = (u32, u16, 
     })
 }
 
+fn crafting_station(world: &World, viewer: Entity) -> CraftStation {
+    let table = current_window(world, viewer).filter(|window| window_behavior(world, *window).is_some_and(|behavior| behavior.large_grid()));
+    match table.and_then(|window| world.get::<BlockWindow>(window)) {
+        Some(BlockWindow(key)) => CraftStation::CraftingTable {
+            dimension: key.dimension,
+            position: key.position,
+        },
+        None => CraftStation::InventoryGrid,
+    }
+}
+
 pub fn review_crafts(world: &mut World, mut cursor: Local<MessageCursor<InventoryRequested>>) {
     let pending: Vec<InventoryRequested> = cursor.read(world.resource::<Messages<InventoryRequested>>()).cloned().collect();
     let mut kept = Vec::with_capacity(pending.len());
     let mut vetoed = Vec::new();
     for request in pending {
-        let station = world.get::<OpenWorkbench>(request.entity).map_or(CraftStation::InventoryGrid, |workbench| CraftStation::CraftingTable {
-            dimension: workbench.dimension,
-            position: workbench.position,
-        });
+        let station = crafting_station(world, request.entity);
         let mut refusal = None;
         for (recipe_network_id, times, output) in recipe_crafts(&request.request) {
             let mut attempt = CraftAttempt::new(request.entity, recipe_network_id, times, output, station);
@@ -91,6 +100,7 @@ pub fn review_crafts(world: &mut World, mut cursor: Local<MessageCursor<Inventor
             entity: request.entity,
             tag: request.tag,
             outcome: InventoryOutcome::Rejected,
+            slots: Vec::new(),
         });
         if let Some(text) = reason {
             world.write_message(PlayerTextRequest { entity: request.entity, text });
@@ -108,7 +118,7 @@ mod tests {
     use crate::inventory::window::WindowBehaviors;
     use crate::inventory::{InventoryActivity, RequestTag};
     use crate::item::item_registry::ItemRegistry;
-    use crate::item::recipe::{Ingredient, Recipe, RecipeShape};
+    use crate::item::recipe::{self, Ingredient, Recipe, RecipeShape};
     use crate::level::level::Level;
     use crate::player::chunk_view::ChunkView;
     use crate::player::gamemode::Gamemode;
@@ -116,11 +126,15 @@ mod tests {
     use crate::registry::block_registry::BlockRegistry;
     use crate::registry::recipe_registry::RecipeRegistry;
     use crate::world::block_entity::ActiveBlockEntities;
-    use crate::world::workbench::WORKBENCH_WINDOW;
+    use crate::inventory::window::test_support::LargeGridWindow;
+    use crate::inventory::window::{Window, WindowOf};
+    use crate::world::block_entity::BlockEntityKey;
+    use bedrock::protocol::v662::enums::ContainerID;
+    use std::sync::Arc;
     use bevy_ecs::observer::On;
     use bevy_ecs::prelude::{ResMut, Resource};
     use bevy_ecs::system::RunSystemOnce;
-    use chorus_vanilla_data::VanillaBlocks;
+    use chorus_vanilla_data::{VanillaBlocks, window_kind};
     use glam::Vec3;
 
     const RECIPE: u32 = 77;
@@ -163,11 +177,15 @@ mod tests {
 
     impl Harness {
         fn at_table(&mut self) {
-            self.world.entity_mut(self.player).insert(OpenWorkbench {
-                window: WORKBENCH_WINDOW,
-                dimension: DimensionId(0),
-                position: TABLE,
-            });
+            self.world.resource_mut::<WindowBehaviors>().register(window_kind::CRAFTING_TABLE, Arc::new(LargeGridWindow));
+            self.world.spawn((
+                Window {
+                    kind: window_kind::CRAFTING_TABLE,
+                    id: ContainerID(1),
+                },
+                WindowOf(self.player),
+                BlockWindow(BlockEntityKey::new(DimensionId(0), TABLE)),
+            ));
         }
 
         fn craft(&mut self) -> InventoryOutcome {
@@ -183,10 +201,11 @@ mod tests {
                 },
                 priority: 0,
             };
+            let slot = self.grid_slot();
             let (grid, main) = {
                 let mut inventory = self.world.get_mut::<PlayerInventory>(self.player).unwrap();
-                inventory.craft_mut().set(
-                    0,
+                inventory.ui_mut().set(
+                    slot,
                     ItemStack {
                         id: self.input,
                         count: 1,
@@ -194,8 +213,8 @@ mod tests {
                     },
                 );
                 let grid = SlotRef {
-                    address: SlotAddress::new(Container::Crafting, 0),
-                    stack_id: inventory.craft().stack_id(0),
+                    address: SlotAddress::new(Container::Ui, slot),
+                    stack_id: inventory.ui().stack_id(slot),
                 };
                 let main = SlotRef {
                     address: SlotAddress::new(Container::Main, 0),
@@ -234,7 +253,11 @@ mod tests {
 
         fn stacks(&self) -> (ItemStack, ItemStack) {
             let inventory = self.world.get::<PlayerInventory>(self.player).unwrap();
-            (inventory.craft().get(0).cloned().unwrap_or_default(), inventory.main().get(0).cloned().unwrap_or_default())
+            (inventory.ui().get(self.grid_slot()).cloned().unwrap_or_default(), inventory.main().get(0).cloned().unwrap_or_default())
+        }
+
+        fn grid_slot(&self) -> usize {
+            recipe::client_slot(0, current_window(&self.world, self.player).is_some())
         }
 
         fn seen(&self) -> Vec<(u32, u16, CraftStation)> {

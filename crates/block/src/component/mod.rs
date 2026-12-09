@@ -10,7 +10,6 @@ pub mod bucket_component;
 pub mod climbable_component;
 pub mod collision_box_component;
 pub mod collision_boxes_component;
-pub mod crafting_table_component;
 pub mod experience_drop_component;
 pub mod explosion_resistance_component;
 pub mod explosive_component;

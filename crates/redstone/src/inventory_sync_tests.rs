@@ -92,7 +92,7 @@ impl Harness {
     }
 
     fn cursor_identifier(&self) -> Option<String> {
-        self.name_of(self.inventory().cursor().get(0).unwrap())
+        self.name_of(self.inventory().ui().get(chorus_game::inventory::UI_CURSOR).unwrap())
     }
 
     fn deliver(&mut self, packet: BedrockProtocol) -> Vec<BedrockProtocol> {

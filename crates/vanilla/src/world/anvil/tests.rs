@@ -1,11 +1,12 @@
-use super::window::{ANVIL_WINDOW, BASE_SLOT, MATERIAL_SLOT, register};
-use crate::block::component::window_component::WindowKind;
+use chorus_vanilla_data::window_kind;
+use super::window::{BASE_SLOT, MATERIAL_SLOT, register};
 use crate::core::config::NetworkLimitsConfig;
 use crate::entity::components::transform::Transform;
 use crate::inventory::stack_request::{Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::systems::handle_inventory_requests;
-use crate::inventory::window::{OpenWindow, WindowBehaviors, WindowSource};
-use crate::inventory::{CraftOffers, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, PlayerInventory, WindowScratch};
+use crate::inventory::block_window::BlockWindow;
+use crate::inventory::window::{Window, WindowBehaviors, WindowOf};
+use crate::inventory::{CraftOffers, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, PlayerInventory};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::level::Level;
@@ -22,6 +23,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use bedrock::network::login::{LoginOptions, NetworkSettings};
+use bedrock::protocol::v662::enums::ContainerID;
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Entity, World};
 use bevy_ecs::system::RunSystemOnce;
@@ -63,11 +65,6 @@ fn anvil(levels: i32, gamemode: Gamemode, base: (&str, u16, i32), material: Opti
         },
         &NetworkLimitsConfig::default(),
     );
-    let open = OpenWindow {
-        source: WindowSource::Scratch(BlockEntityKey::new(DimensionId(0), IVec3::new(0, 64, 0))),
-        window: ANVIL_WINDOW,
-        kind: WindowKind::Anvil,
-    };
     let mut experience = Experience::default();
     experience.set_level(levels);
     let items = world.resource::<ItemRegistry>();
@@ -76,35 +73,41 @@ fn anvil(levels: i32, gamemode: Gamemode, base: (&str, u16, i32), material: Opti
         count,
         ..ItemStack::default()
     };
-    let mut scratch = WindowScratch::default();
+    let mut inventory = PlayerInventory::default();
     let mut base_stack = stack(base.0, base.1);
     base_stack.edit_data(|data| data.damage = base.2);
-    scratch.0.set(BASE_SLOT, base_stack);
+    inventory.ui_mut().set(BASE_SLOT, base_stack);
     if let Some((name, count)) = material {
-        scratch.0.set(MATERIAL_SLOT, stack(name, count));
+        inventory.ui_mut().set(MATERIAL_SLOT, stack(name, count));
     }
     let player = world
         .spawn((
             session,
-            open,
-            scratch,
             experience,
             gamemode,
-            PlayerInventory::default(),
+            inventory,
             ChunkView::default(),
             CraftOffers::default(),
             Transform::at(Vec3::new(0.5, 64.6, 0.5)),
         ))
         .id();
+    world.spawn((
+        Window {
+            kind: window_kind::ANVIL,
+            id: ContainerID(6),
+        },
+        WindowOf(player),
+        BlockWindow(BlockEntityKey::new(DimensionId(0), IVec3::new(0, 64, 0))),
+    ));
     Anvil { world, player }
 }
 
 impl Anvil {
     fn craft(&mut self, rename: Option<&str>, base_consumed: u16, material_consumed: u16) -> InventoryOutcome {
-        let scratch = self.world.get::<WindowScratch>(self.player).unwrap();
+        let inventory = self.world.get::<PlayerInventory>(self.player).unwrap();
         let open = |slot: usize| SlotRef {
-            address: SlotAddress::new(Container::Open, slot),
-            stack_id: scratch.0.stack_id(slot),
+            address: SlotAddress::new(Container::Ui, slot),
+            stack_id: inventory.ui().stack_id(slot),
         };
         let mut actions = vec![
             StackAction::CraftAnvil { rename: rename.map(str::to_owned) },
@@ -137,7 +140,7 @@ impl Anvil {
     }
 
     fn slot(&self, slot: usize) -> ItemStack {
-        self.world.get::<WindowScratch>(self.player).unwrap().0.get(slot).cloned().unwrap()
+        self.world.get::<PlayerInventory>(self.player).unwrap().ui().get(slot).cloned().unwrap()
     }
 
     fn level(&self) -> i32 {
@@ -148,7 +151,7 @@ impl Anvil {
         self.world
             .resource::<Messages<InventoryActivity>>()
             .iter_current_update_messages()
-            .filter(|message| matches!(message, InventoryActivity::OfferCrafted { window: WindowKind::Anvil, .. }))
+            .filter(|message| matches!(message, InventoryActivity::OfferCrafted { window: window_kind::ANVIL, .. }))
             .count()
     }
 }

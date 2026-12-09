@@ -1,30 +1,25 @@
-use crate::block::component::window_component::WindowKind;
+use chorus_vanilla_data::window_kind;
 use crate::inventory::Inventory;
-use crate::inventory::window::{WindowBehavior, WindowBehaviors, WindowSource};
+use crate::inventory::block_window;
+use crate::inventory::window::{WindowBehavior, WindowBehaviors};
 use crate::item::item_stack::ItemStack;
-use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::protocol::BedrockProtocol;
-use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::BlockEntityKey;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v729::types::FullContainerName;
 use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
-use bevy_ecs::prelude::Entity;
-use glam::IVec3;
+use bevy_ecs::prelude::{Entity, World};
+use std::ops::Range;
 use std::sync::Arc;
 
-pub const ENCHANTING_WINDOW: ContainerID = ContainerID(5);
-pub const INPUT_SLOT: usize = 0;
-pub const MATERIAL_SLOT: usize = 1;
+pub const INPUT_SLOT: usize = 14;
+pub const MATERIAL_SLOT: usize = 15;
 pub const MATERIAL: &str = "minecraft:lapis_lazuli";
 
-const INPUT_OFFSET: usize = 14;
-const MATERIAL_OFFSET: usize = 15;
+const INPUT_SLOTS: Range<usize> = INPUT_SLOT..MATERIAL_SLOT + 1;
 
 fn slot_container(slot: usize) -> Option<ContainerEnumName> {
     match slot {
@@ -52,21 +47,16 @@ fn slot_packet(window: ContainerID, inventory: &Inventory, slot: usize) -> Optio
 pub struct EnchantingWindow;
 
 impl WindowBehavior for EnchantingWindow {
-    fn window_id(&self) -> ContainerID {
-        ENCHANTING_WINDOW
-    }
-
     fn container_type(&self) -> ContainerType {
         ContainerType::Enchantment
     }
 
-    fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
-        let (index, offset) = match container {
-            ContainerEnumName::EnchantingInputContainer => (INPUT_SLOT, INPUT_OFFSET),
-            ContainerEnumName::EnchantingMaterialContainer => (MATERIAL_SLOT, MATERIAL_OFFSET),
-            _ => return None,
-        };
-        (slot == 0 || slot == offset).then_some(index)
+    fn slot_of(&self, _container: &ContainerEnumName, _slot: usize) -> Option<usize> {
+        None
+    }
+
+    fn ui_slots(&self) -> &'static [Range<usize>] {
+        std::slice::from_ref(&INPUT_SLOTS)
     }
 
     fn accepts(&self, items: &ItemRegistry, _recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool {
@@ -77,22 +67,45 @@ impl WindowBehavior for EnchantingWindow {
         }
     }
 
-    fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
-        (INPUT_SLOT..=MATERIAL_SLOT).filter_map(|slot| slot_packet(window, inventory, slot)).collect()
+    fn slot_packets(&self, _window: ContainerID, _inventory: &Inventory) -> Vec<BedrockProtocol> {
+        Vec::new()
     }
 
-    fn resolve(&self, _level: &Level, _blocks: &BlockRegistry, dimension: DimensionId, position: IVec3, _viewer: Entity) -> Option<WindowSource> {
-        Some(WindowSource::Scratch(BlockEntityKey::new(dimension, position)))
+    fn ui_packets(&self, window: ContainerID, ui: &Inventory) -> Vec<BedrockProtocol> {
+        (INPUT_SLOT..=MATERIAL_SLOT).filter_map(|slot| slot_packet(window, ui, slot)).collect()
+    }
+
+    fn open(&self, _world: &mut World, _window: Entity) -> bool {
+        true
+    }
+
+    fn is_valid(&self, world: &World, window: Entity) -> bool {
+        block_window::is_valid(world, window)
+    }
+
+    fn inventory(&self, _world: &World, _window: Entity) -> Option<Inventory> {
+        Some(Inventory::new(0))
+    }
+
+    fn commit(&self, _world: &mut World, _window: Entity, _edited: Inventory) {}
+
+    fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::open_packets(self.container_type(), world, window)
+    }
+
+    fn close_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
+        block_window::close_packets(self.container_type(), world, window)
     }
 }
 
 pub fn register(windows: &mut WindowBehaviors) {
-    windows.register(WindowKind::Enchanting, Arc::new(EnchantingWindow));
+    windows.register(window_kind::ENCHANTING_TABLE, Arc::new(EnchantingWindow));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::UI_SIZE;
 
     fn stack(items: &ItemRegistry, identifier: &str, count: u16) -> ItemStack {
         ItemStack {
@@ -103,17 +116,12 @@ mod tests {
     }
 
     #[test]
-    fn each_container_resolves_to_its_slot_by_offset_or_index() {
-        let window = EnchantingWindow;
-        let input = ContainerEnumName::EnchantingInputContainer;
-        let material = ContainerEnumName::EnchantingMaterialContainer;
-        assert_eq!(window.slot_of(&input, 14), Some(INPUT_SLOT));
-        assert_eq!(window.slot_of(&input, 0), Some(INPUT_SLOT));
-        assert_eq!(window.slot_of(&material, 15), Some(MATERIAL_SLOT));
-        assert_eq!(window.slot_of(&material, 0), Some(MATERIAL_SLOT));
-        assert_eq!(window.slot_of(&input, 15), None);
-        assert_eq!(window.slot_of(&material, 14), None);
-        assert_eq!(window.slot_of(&ContainerEnumName::FurnaceFuelContainer, 0), None);
+    fn the_inputs_live_in_the_ui_inventory_and_no_container_is_open() {
+        let owned = |slot: usize| EnchantingWindow.ui_slots().iter().any(|range| range.contains(&slot));
+        assert!(owned(14) && owned(15));
+        assert!(!owned(0) && !owned(13) && !owned(16));
+        assert_eq!(EnchantingWindow.slot_of(&ContainerEnumName::EnchantingInputContainer, 14), None);
+        assert_eq!(EnchantingWindow.slot_of(&ContainerEnumName::EnchantingMaterialContainer, 15), None);
     }
 
     #[test]
@@ -129,7 +137,7 @@ mod tests {
 
     #[test]
     fn opening_sends_both_slots_under_their_container_names() {
-        let packets = EnchantingWindow.slot_packets(ENCHANTING_WINDOW, &Inventory::new(2));
+        let packets = EnchantingWindow.ui_packets(ContainerID(5), &Inventory::new(UI_SIZE));
         let names: Vec<_> = packets
             .iter()
             .filter_map(|packet| match packet {

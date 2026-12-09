@@ -1,11 +1,10 @@
 use crate::block::BlockId;
 use crate::block_edit::{BlockActionKind, BlockEditRejected, RejectReason};
 use crate::chat::PlayerTextRequest;
-use crate::inventory::window::OpenWindowRequest;
+use crate::inventory::block_window::BlockWindowRequest;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::world::bed::SleepRequest;
-use crate::world::workbench::OpenWorkbenchRequest;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Entity, EntityEvent, World};
 use bevy_ecs::system::Command;
@@ -49,8 +48,7 @@ impl BlockInteractAttempt {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Interaction {
-    Workbench(OpenWorkbenchRequest),
-    Window(OpenWindowRequest),
+    Window(BlockWindowRequest),
     Sleep(SleepRequest),
     Use(BlockUsed),
 }
@@ -60,9 +58,6 @@ pub(crate) fn interact_command(mut attempt: BlockInteractAttempt, interaction: I
         world.trigger_ref(&mut attempt);
         let Some(reason) = attempt.cancelled else {
             match interaction {
-                Interaction::Workbench(request) => {
-                    world.write_message(request);
-                }
                 Interaction::Window(request) => {
                     world.write_message(request);
                 }

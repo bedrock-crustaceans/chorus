@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::window_kind;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -9,7 +10,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::pick_item_component::PickItemComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::window_component::{WindowComponent, WindowKind};
+use chorus_block::component::window_component::WindowComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
 
@@ -21,7 +22,7 @@ pub static LIT_SMOKER: BlockDefinition = const_block! {
         PickItemComponent { item: block_id::SMOKER },
         BlockEntityComponent::movable("Smoker"),
         InventoryComponent::furnace(),
-        WindowComponent { window: WindowKind::Smoker, opening: None },
+        WindowComponent { window: window_kind::SMOKER, opening: None },
         FurnaceComponent {
             kind: FurnaceType::Smoker,
             lit: true,
