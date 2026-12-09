@@ -12,8 +12,3 @@ pub enum InventoryActivity {
     ExperienceEarned { entity: Entity, amount: i32 },
     OfferCrafted { entity: Entity, window: WindowKind },
 }
-
-#[derive(Message, Clone, Copy, Debug)]
-pub struct InventoryChanged {
-    pub entity: Entity,
-}

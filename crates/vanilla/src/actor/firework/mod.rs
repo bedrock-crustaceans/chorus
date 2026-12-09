@@ -8,7 +8,7 @@ use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, Level, LevelSoundRequest};
 use crate::player::gamemode::Gamemode;
@@ -324,7 +324,6 @@ pub fn use_rockets(
     mut users: Query<User, With<Player>>,
     mut rng: ResMut<AiRng>,
     mut server_state: ResMut<ServerState>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut commands: Commands,
 ) {
     for message in uses.read() {
@@ -366,7 +365,6 @@ pub fn use_rockets(
         }
         if *gamemode != Gamemode::Creative {
             consume_one(&mut inventory, slot);
-            changed.write(InventoryChanged { entity: message.entity });
         }
     }
     for message in on_blocks.read() {
@@ -402,7 +400,6 @@ pub fn use_rockets(
         );
         if *gamemode != Gamemode::Creative {
             consume_one(&mut inventory, slot);
-            changed.write(InventoryChanged { entity: message.entity });
         }
     }
 }
@@ -534,7 +531,6 @@ mod tests {
             world.insert_resource(ServerState::new());
             world.init_resource::<Messages<ItemUsed>>();
             world.init_resource::<Messages<ItemUsedOnBlock>>();
-            world.init_resource::<Messages<InventoryChanged>>();
             world.init_resource::<Messages<RocketExploded>>();
             world.init_resource::<Messages<DamageRequest>>();
             world.init_resource::<Messages<LevelSoundRequest>>();

@@ -18,12 +18,6 @@ pub struct ItemWearRequest {
     pub amount: i32,
 }
 
-#[derive(Message, Clone, Copy, Debug)]
-pub struct ItemWorn {
-    pub entity: Entity,
-    pub target: WearTarget,
-}
-
 pub fn block_break_wear(kind: ToolKind) -> i32 {
     if kind == ToolKind::Sword { 2 } else { 1 }
 }

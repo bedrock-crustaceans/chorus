@@ -6,7 +6,7 @@ use crate::block_edit::is_replaceable;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, BlockEditStage, BlockPlaced, placement_free, resync_block, reviewed_edit_command};
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::level::Level;
@@ -285,7 +285,6 @@ pub struct ApplyBucketRequestsParams<'w, 's> {
     block_writer: MessageWriter<'w, BlockUpdated>,
     sound_writer: MessageWriter<'w, LevelSoundRequest>,
     place_writer: MessageWriter<'w, BlockPlaced>,
-    changed: MessageWriter<'w, InventoryChanged>,
     updates: ResMut<'w, BlockUpdates>,
 }
 
@@ -300,7 +299,6 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
         mut block_writer,
         mut sound_writer,
         mut place_writer,
-        mut changed,
         mut updates,
     } = params;
     for request in requests.read() {
@@ -328,9 +326,6 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     resync_block(&level, dimension, position, &mut block_writer);
                     continue;
                 }
-                if survival {
-                    changed.write(InventoryChanged { entity: request.entity });
-                }
                 if level.set_block(dimension, position.into(), 0, air, &mut block_writer) {
                     updates.notify(dimension, position);
                 }
@@ -350,9 +345,6 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                 if current == Some(block) || !can_hold(&level, &registry, dimension, position, kind) || (survival && !exchange_held(&mut inventory, stack_of(fluid.empty_item), &items)) {
                     resync_block(&level, dimension, position, &mut block_writer);
                     continue;
-                }
-                if survival {
-                    changed.write(InventoryChanged { entity: request.entity });
                 }
                 if fluid.rules.evaporates && level.dimension(dimension).is_some_and(|dimension| dimension.definition().ultrawarm) {
                     resync_block(&level, dimension, position, &mut block_writer);
@@ -489,7 +481,6 @@ mod tests {
             world.init_resource::<Messages<BlockUpdated>>();
             world.init_resource::<Messages<LevelSoundRequest>>();
             world.init_resource::<Messages<BlockPlaced>>();
-            world.init_resource::<Messages<InventoryChanged>>();
             world.init_resource::<Messages<BlockEditRejected>>();
             let player = world
                 .spawn((Transform::at(Vec3::new(1.5, 11.6, 0.5)), PlayerInventory::default(), ChunkView::default(), Gamemode::Survival))

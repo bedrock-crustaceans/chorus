@@ -558,7 +558,6 @@ fn closing_a_crafting_table_returns_the_grid_and_reports_the_change() {
     assert!(grid_returned(&harness, viewer));
     let grid = harness.world.resource::<Messages<CraftingGridChanged>>();
     assert!(grid.iter_current_update_messages().all(|message| message.entity == viewer) && grid.len() == 1);
-    assert_eq!(harness.world.resource::<Messages<InventoryChanged>>().len(), 1);
 }
 
 #[test]
@@ -645,7 +644,6 @@ fn ui_world(full: bool, grid_item: bool) -> (World, Entity) {
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.init_resource::<Messages<WindowClosed>>();
     world.init_resource::<Messages<InventoryActivity>>();
-    world.init_resource::<Messages<InventoryChanged>>();
     world.init_resource::<Messages<CraftingGridChanged>>();
     let mut windows = WindowBehaviors::default();
     windows.register(window_kind::ENCHANTING_TABLE, Arc::new(UiWindow));
@@ -675,7 +673,6 @@ fn closing_a_window_returns_its_ui_slots_to_the_inventory() {
     let (world, player) = ui_world(false, false);
     assert!(world.get::<PlayerInventory>(player).unwrap().ui().slots().iter().all(ItemStack::is_empty));
     assert_eq!(main_counts(&world, player), vec![2]);
-    assert_eq!(world.resource::<Messages<InventoryChanged>>().len(), 1);
     assert!(world.resource::<Messages<CraftingGridChanged>>().is_empty());
     assert!(world.resource::<Messages<InventoryActivity>>().is_empty());
 }
@@ -687,7 +684,6 @@ fn closing_a_window_returns_the_crafting_grid_with_its_ui_slots() {
     let mut returned = main_counts(&world, player);
     returned.sort();
     assert_eq!(returned, vec![5]);
-    assert_eq!(world.resource::<Messages<InventoryChanged>>().len(), 1);
     assert_eq!(world.resource::<Messages<CraftingGridChanged>>().len(), 1);
 }
 

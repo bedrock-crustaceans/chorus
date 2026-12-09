@@ -2,7 +2,7 @@ pub mod sync;
 
 use crate::actor::projectile::{Launcher, Launching, look_direction, rotated_offset};
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::Player;
@@ -181,7 +181,6 @@ pub fn finish_charge(
     rules: Res<CrossbowRules>,
     mut players: Query<(&mut PlayerInventory, &Gamemode), With<Player>>,
     mut finished: MessageWriter<ChargeFinished>,
-    mut changed: MessageWriter<InventoryChanged>,
 ) {
     for message in stages.read() {
         if message.stage != UseStage::Complete {
@@ -216,7 +215,6 @@ pub fn finish_charge(
             consume_one(&mut inventory, ammunition_slot);
         }
         finished.write(ChargeFinished { entity: message.entity });
-        changed.write(InventoryChanged { entity: message.entity });
     }
 }
 
@@ -231,7 +229,6 @@ pub fn fire_charged(
     mut launching: Launching,
     mut sounds: MessageWriter<LevelSoundRequest>,
     mut wear: MessageWriter<ItemWearRequest>,
-    mut changed: MessageWriter<InventoryChanged>,
 ) {
     for message in uses.read() {
         if message.kind != ItemUseKind::Start {
@@ -281,7 +278,6 @@ pub fn fire_charged(
             target: WearTarget::Main(slot),
             amount: rules.wear(loaded.count),
         });
-        changed.write(InventoryChanged { entity: message.entity });
     }
 }
 

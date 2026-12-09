@@ -5,7 +5,7 @@ use crate::inventory::window::{
     BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowClosed, WindowCloseRequest, WindowOpened, close_invalid_windows, close_leaving_windows, despawn_closed_windows,
     handle_window_close_requests, settle_closed_ui, settle_closed_windows,
 };
-use crate::inventory::{EnderChest, Inventory, InventoryActivity, InventoryChanged, PlayerInventory, UI_LARGE_GRID};
+use crate::inventory::{EnderChest, Inventory, InventoryActivity, PlayerInventory, UI_LARGE_GRID};
 use crate::protocol::BedrockProtocol;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType};
@@ -126,7 +126,6 @@ impl Harness {
         init::<WindowClosed>(&mut world);
         init::<WindowCloseRequest>(&mut world);
         init::<InventoryActivity>(&mut world);
-        init::<InventoryChanged>(&mut world);
         init::<CraftingGridChanged>(&mut world);
         init::<PlayerTextRequest>(&mut world);
         init::<BlockEventRequest>(&mut world);

@@ -9,7 +9,7 @@ use crate::block::BlockId;
 use crate::block::component::window_component::WindowKind;
 use crate::chat::PlayerTextRequest;
 use crate::inventory::block_window;
-use crate::inventory::{CraftOffer, Inventory, InventoryActivity, InventoryChanged, InventoryStage, PlayerInventory, UI_CRAFTING, UI_LARGE_GRID};
+use crate::inventory::{CraftOffer, Inventory, InventoryActivity, InventoryStage, PlayerInventory, UI_CRAFTING, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
@@ -432,7 +432,6 @@ pub fn settle_ui(
     ui_slots: &[Range<usize>],
     items: &ItemRegistry,
     dropped: &mut MessageWriter<InventoryActivity>,
-    changed: &mut MessageWriter<InventoryChanged>,
     grid: &mut MessageWriter<CraftingGridChanged>,
 ) {
     let returned = return_ui(inventory, ui_slots, items);
@@ -442,7 +441,6 @@ pub fn settle_ui(
     for stack in returned.dropped {
         dropped.write(InventoryActivity::Dropped { entity, stack, randomly: false });
     }
-    changed.write(InventoryChanged { entity });
     if returned.grid_held {
         grid.write(CraftingGridChanged { entity });
     }
@@ -454,7 +452,6 @@ pub fn settle_closed_ui(
     windows: bevy_ecs::prelude::Res<WindowBehaviors>,
     mut players: Query<&mut PlayerInventory>,
     mut dropped: MessageWriter<InventoryActivity>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut grid: MessageWriter<CraftingGridChanged>,
 ) {
     for message in reader.read() {
@@ -462,7 +459,7 @@ pub fn settle_closed_ui(
             continue;
         };
         let ui_slots = windows.get(message.kind).map_or(&[][..], |behavior| behavior.ui_slots());
-        settle_ui(message.viewer, &mut inventory, ui_slots, &items, &mut dropped, &mut changed, &mut grid);
+        settle_ui(message.viewer, &mut inventory, ui_slots, &items, &mut dropped, &mut grid);
     }
 }
 
@@ -505,7 +502,6 @@ fn settle_unowned_ui(world: &mut World, viewer: Entity) {
             randomly: false,
         });
     }
-    world.write_message(InventoryChanged { entity: viewer });
     if returned.grid_held {
         world.write_message(CraftingGridChanged { entity: viewer });
     }

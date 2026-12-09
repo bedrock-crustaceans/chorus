@@ -29,7 +29,6 @@ impl Plugin for ArmorPlugin {
         app.register_required_components::<crate::player::Player, GlideTime>();
         app.insert_resource(crate::player::combat::vanilla::vanilla_fire_rules());
         app.add_message::<ItemWearRequest>()
-            .add_message::<ItemWorn>()
             .add_systems(crate::schedule::Receive, (grant_glide, grant_powder_snow_walking).in_set(MovementAbilitySystems))
             .add_systems(crate::schedule::Players, (grant_glide, grant_powder_snow_walking).in_set(MovementAbilitySystems))
             .add_systems(
@@ -108,7 +107,6 @@ pub fn apply_item_wear(
     mut players: Query<(&mut PlayerInventory, &Transform, &DimensionId)>,
     items: Res<ItemRegistry>,
     mut sounds: MessageWriter<LevelSoundRequest>,
-    mut worn: MessageWriter<ItemWorn>,
 ) {
     for message in messages.read() {
         let Ok((mut inventory, transform, dimension)) = players.get_mut(message.entity) else {
@@ -142,11 +140,6 @@ pub fn apply_item_wear(
                 });
             }
         }
-
-        worn.write(ItemWorn {
-            entity: message.entity,
-            target: message.target,
-        });
     }
 }
 

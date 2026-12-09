@@ -1,12 +1,14 @@
 pub mod sync;
 
+use crate::actor::item::spawn_item;
 use crate::actor::projectile::{ProjectileHit, ProjectileTarget};
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
+use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
 use crate::player::Player;
@@ -259,7 +261,6 @@ pub fn start_drinking(mut uses: MessageReader<ItemUsed>, potions: Res<Potions>, 
 }
 
 type Sipping = (
-    Entity,
     &'static mut Drinker,
     &'static mut PlayerInventory,
     &'static mut Effects,
@@ -273,10 +274,11 @@ pub fn tick_drinking(
     mut players: Query<Sipping, With<Player>>,
     potions: Res<Potions>,
     items: Res<ItemRegistry>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut sounds: MessageWriter<LevelSoundRequest>,
+    mut commands: Commands,
+    mut server_state: ResMut<ServerState>,
 ) {
-    for (entity, mut drinker, mut inventory, mut effects, gamemode, transform, dimension, dead) in &mut players {
+    for (mut drinker, mut inventory, mut effects, gamemode, transform, dimension, dead) in &mut players {
         let Some(mut drinking) = drinker.0 else { continue };
         let held = inventory.held_item().clone();
         if dead || inventory.held_slot() != drinking.slot || held.id != drinking.item {
@@ -310,13 +312,13 @@ pub fn tick_drinking(
             }
             container => {
                 inventory.main_mut().set(slot, if remaining.is_empty() { ItemStack::air() } else { remaining });
-                if let Some(container) = container {
-                    let max = items.max_stack_size(container.id);
-                    inventory.main_mut().add(container, max);
+                if let Some(container) = container
+                    && !inventory.main_mut().add(container.clone(), items.max_stack_size(container.id))
+                {
+                    spawn_item(&mut commands, &mut server_state, ItemEntity::new(container), transform.position + Vec3::new(0.0, 0.3, 0.0), *dimension);
                 }
             }
         }
-        changed.write(InventoryChanged { entity });
     }
 }
 
@@ -464,6 +466,7 @@ impl Plugin for PotionPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_ecs::prelude::World;
 
     fn potions() -> Potions {
         Potions {
@@ -583,16 +586,15 @@ mod tests {
         assert_eq!(shattering.inflate(100), 0.3);
     }
 
-    #[test]
-    fn a_finished_drink_plays_the_bottle_sound_and_creative_players_still_get_the_bottle() {
+    fn finished_drink(gamemode: Gamemode, full: bool) -> (World, Entity, i16, i16) {
         use bevy_ecs::message::Messages;
-        use bevy_ecs::prelude::{Schedule, World};
+        use bevy_ecs::prelude::Schedule;
         use bevy_ecs::system::RunSystemOnce;
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).expect("item registry loads");
-        let (potion, bottle) = {
+        let (potion, bottle, stone) = {
             let items = world.resource::<ItemRegistry>();
-            (items.get("minecraft:potion").unwrap(), items.get("minecraft:glass_bottle").unwrap())
+            (items.get("minecraft:potion").unwrap(), items.get("minecraft:glass_bottle").unwrap(), items.get("minecraft:stone").unwrap())
         };
         let mut definitions = potions();
         definitions.drink_sound = "bottle.empty";
@@ -604,9 +606,14 @@ mod tests {
             },
         );
         world.insert_resource(definitions);
-        world.init_resource::<Messages<InventoryChanged>>();
+        world.insert_resource(ServerState::new());
         world.init_resource::<Messages<LevelSoundRequest>>();
         let mut inventory = PlayerInventory::new();
+        if full {
+            for slot in 0..inventory.main().size() {
+                inventory.main_mut().set(slot, ItemStack { id: stone, count: 64, ..ItemStack::default() });
+            }
+        }
         inventory.main_mut().set(
             0,
             ItemStack {
@@ -621,7 +628,7 @@ mod tests {
                 Drinker(Some(Drinking { slot: 0, item: potion, remaining: 1 })),
                 inventory,
                 Effects::default(),
-                Gamemode::Creative,
+                gamemode,
                 Transform::default(),
                 DimensionId(0),
             ))
@@ -629,10 +636,35 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems(tick_drinking);
         schedule.run(&mut world);
+        (world, player, potion, bottle)
+    }
+
+    fn dropped_bottles(world: &mut World, bottle: i16) -> usize {
+        world.query::<&ItemEntity>().iter(world).filter(|item| item.stack().id == bottle).count()
+    }
+
+    #[test]
+    fn a_finished_drink_plays_the_bottle_sound_and_creative_players_still_get_the_bottle() {
+        use bevy_ecs::message::Messages;
+        let (mut world, player, potion, bottle) = finished_drink(Gamemode::Creative, false);
         let inventory = world.get::<PlayerInventory>(player).unwrap();
         assert_eq!(inventory.main().get(0).unwrap().id, potion);
         assert!(inventory.main().slots().iter().any(|stack| stack.id == bottle));
         let sounds: Vec<_> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name).collect();
         assert_eq!(sounds, vec!["bottle.empty"]);
+    }
+
+    #[test]
+    fn drinking_a_potion_swaps_it_for_a_bottle_in_its_slot() {
+        let (mut world, player, _, bottle) = finished_drink(Gamemode::Survival, false);
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(0).unwrap().id, bottle);
+        assert_eq!(dropped_bottles(&mut world, bottle), 0);
+    }
+
+    #[test]
+    fn a_creative_drinker_with_a_full_inventory_drops_the_bottle() {
+        let (mut world, player, potion, bottle) = finished_drink(Gamemode::Creative, true);
+        assert_eq!(world.get::<PlayerInventory>(player).unwrap().main().get(0).unwrap().id, potion);
+        assert_eq!(dropped_bottles(&mut world, bottle), 1);
     }
 }

@@ -4,10 +4,8 @@ use crate::item::item_stack::ItemStack;
 use crate::player::PlayerFlags;
 use crate::player::movement::MovementAbilities;
 use crate::player::movement::locomotion::CHEST_ARMOR_SLOT;
-use crate::player::wear::{ItemWorn, WearTarget};
 use crate::registry::item_registry::ItemRegistry;
-use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Changed, Component, Entity, Or, Query, Res};
+use bevy_ecs::prelude::{Added, Changed, Component, Or, Query, Res};
 
 const ELYTRA: &str = "minecraft:elytra";
 const WEAR_INTERVAL: u32 = 20;
@@ -48,8 +46,8 @@ pub fn glide_wear(stack: &ItemStack, max_durability: i32, roll: &mut dyn FnMut(u
     }
 }
 
-pub fn wear_elytra(items: Res<ItemRegistry>, mut players: Query<(Entity, &PlayerFlags, &mut GlideTime, &mut PlayerInventory)>, mut worn: MessageWriter<ItemWorn>) {
-    for (entity, flags, mut time, mut inventory) in &mut players {
+pub fn wear_elytra(items: Res<ItemRegistry>, mut players: Query<(&PlayerFlags, &mut GlideTime, &mut PlayerInventory)>) {
+    for (flags, mut time, mut inventory) in &mut players {
         if !flags.gliding {
             if time.0 != 0 {
                 time.0 = 0;
@@ -71,10 +69,6 @@ pub fn wear_elytra(items: Res<ItemRegistry>, mut players: Query<(Entity, &Player
             continue;
         };
         inventory.armor_mut().set(CHEST_ARMOR_SLOT, stack);
-        worn.write(ItemWorn {
-            entity,
-            target: WearTarget::Armor(CHEST_ARMOR_SLOT),
-        });
     }
 }
 

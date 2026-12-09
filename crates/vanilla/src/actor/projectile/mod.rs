@@ -15,7 +15,7 @@ use crate::block::BlockId;
 use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
@@ -890,7 +890,6 @@ pub fn launch_projectiles(
     mut shooters: Query<Shooter, With<Player>>,
     items: Res<ItemRegistry>,
     shield_rules: Res<ShieldRules>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut sounds: MessageWriter<LevelSoundRequest>,
     mut swings: MessageWriter<ActorSwung>,
     mut launching: Launching,
@@ -940,9 +939,6 @@ pub fn launch_projectiles(
         }
         if consumes && launcher.durability > 0 {
             wear_thrown(&mut item, &items, launcher.durability, &mut launching.rng);
-        }
-        if consumes && !spared {
-            changed.write(InventoryChanged { entity: message.entity });
         }
         cooldowns.start(&category, launcher.cooldown, now);
 

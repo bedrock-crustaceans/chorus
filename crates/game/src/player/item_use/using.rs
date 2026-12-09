@@ -1,6 +1,6 @@
 use crate::actor::wetness::Wetness;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::component::ItemComponent;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundRequest};
@@ -279,7 +279,6 @@ pub fn apply_use_actions(
     mut players: Query<Acting>,
     mut sounds: MessageWriter<LevelSoundRequest>,
     mut cooldowns: MessageWriter<ItemCooldownStarted>,
-    mut changed: MessageWriter<InventoryChanged>,
 ) {
     for message in stages.read() {
         let Some(rule) = items.component::<UseComponent>(message.item) else { continue };
@@ -348,7 +347,6 @@ pub fn apply_use_actions(
                         let max = items.max_stack_size(replacement.id);
                         inventory.main_mut().add(replacement, max);
                     }
-                    changed.write(InventoryChanged { entity: message.entity });
                 }
             }
         }
@@ -560,7 +558,6 @@ mod tests {
         world.init_resource::<bevy_ecs::message::Messages<ItemUseStageChanged>>();
         world.init_resource::<bevy_ecs::message::Messages<LevelSoundRequest>>();
         world.init_resource::<bevy_ecs::message::Messages<ItemCooldownStarted>>();
-        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
         let mut inventory = PlayerInventory::new();
         inventory.main_mut().set(
             0,
@@ -605,7 +602,6 @@ mod tests {
         world.init_resource::<bevy_ecs::message::Messages<ItemUseStageChanged>>();
         world.init_resource::<bevy_ecs::message::Messages<LevelSoundRequest>>();
         world.init_resource::<bevy_ecs::message::Messages<ItemCooldownStarted>>();
-        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
         let mut inventory = PlayerInventory::new();
         inventory.main_mut().set(
             0,

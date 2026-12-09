@@ -5,7 +5,7 @@ use crate::actor::query::ActorView;
 use crate::actor::viewers::Despawn;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::ItemTaken;
 use crate::item::item_entity::ItemEntity;
 use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
@@ -112,7 +112,6 @@ pub fn pick_up_retrievables(
     mut rng: ResMut<AiRng>,
     mut taken: MessageWriter<ItemTaken>,
     mut events: MessageWriter<LevelEventRequest>,
-    mut changed: MessageWriter<InventoryChanged>,
     actors: Query<&ActorId>,
     mut commands: Commands,
 ) {
@@ -156,7 +155,6 @@ pub fn pick_up_retrievables(
                 if !stored {
                     continue;
                 }
-                changed.write(InventoryChanged { entity: player });
             }
             if let Ok(actor) = actors.get(entity) {
                 taken.write(ItemTaken {

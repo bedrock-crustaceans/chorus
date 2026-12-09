@@ -6,6 +6,7 @@ pub mod net;
 pub mod offers;
 pub mod pick;
 pub mod requests;
+pub mod shown;
 pub mod slots;
 pub mod stack_request;
 pub mod systems;
@@ -13,10 +14,11 @@ pub mod virtual_container;
 pub mod window;
 
 pub use craft::{CraftAttempt, CraftStation};
-pub use messages::{InventoryActivity, InventoryChanged};
+pub use messages::InventoryActivity;
 pub use offers::{CraftOffer, CraftOffers, OfferCost};
 pub use pick::picked_item;
 pub use requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, RequestTag, SlotSnapshot};
+pub use shown::ShownInventory;
 pub use slots::{ARMOR_SIZE, EnderChest, HOTBAR_SIZE, Inventory, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory, UI_CRAFTING, UI_CURSOR, UI_LARGE_GRID, UI_SIZE, UI_SMALL_GRID};
 pub use systems::InventoryStage;
 
@@ -33,11 +35,11 @@ pub struct InventoryPlugin;
 impl bevy_app::Plugin for InventoryPlugin {
     fn build(&self, app: &mut bevy_app::App) {
         app.register_required_components::<crate::player::Player, PlayerInventory>()
-            .register_required_components::<crate::player::Player, CraftOffers>();
+            .register_required_components::<crate::player::Player, CraftOffers>()
+            .register_required_components::<crate::player::Player, ShownInventory>();
         use bevy_ecs::schedule::IntoScheduleConfigs;
         app.add_message::<InventoryRequested>()
             .add_message::<InventoryActivity>()
-            .add_message::<InventoryChanged>()
             .add_message::<InventoryResolved>()
             .configure_sets(
                 crate::schedule::Players,
@@ -54,10 +56,9 @@ impl bevy_app::Plugin for InventoryPlugin {
             .route_packet::<BlockPickRequestPacket<BedrockProtocol>>()
             .route_packet::<ItemStackRequestPacket<BedrockProtocol>>()
             .init_resource::<net::InventoryReplies>()
-            .add_message::<crate::player::wear::ItemWorn>()
             .add_systems(crate::schedule::Receive, net::decode_inventory_requests.in_set(crate::schedule::ReceiveStage::Decode))
             .add_systems(crate::schedule::Players, net::send_inventory_results.in_set(InventoryStage::Encode))
-            .add_systems(crate::schedule::Actors, (net::send_changed_inventories, net::send_worn_slots).in_set(crate::schedule::SyncStage::State));
+            .add_systems(crate::schedule::Actors, net::sync_player_inventories.in_set(crate::schedule::SyncStage::State));
     }
 }
 
@@ -74,7 +75,6 @@ fn change_inventory(entity: bevy_ecs::prelude::EntityWorldMut, change: impl FnOn
     world.resource_scope(|world, items: bevy_ecs::prelude::Mut<crate::item::item_registry::ItemRegistry>| {
         if let Some(mut inventory) = world.get_mut::<PlayerInventory>(id) {
             change(&mut inventory, &items);
-            world.write_message(InventoryChanged { entity: id });
         }
     });
 }

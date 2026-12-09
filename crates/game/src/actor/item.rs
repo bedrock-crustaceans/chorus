@@ -9,7 +9,7 @@ use crate::block::component::loot_component::LootComponent;
 use crate::block_edit::{BlockBroken, BlockDestroyed, held_tool};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryActivity, InventoryChanged, PlayerInventory, picked_item};
+use crate::inventory::{InventoryActivity, PlayerInventory, picked_item};
 use crate::item::ItemTaken;
 use crate::item::item_data::ItemData;
 use crate::item::item_entity::{DESPAWN_TICKS, ItemEntity, within_pickup_reach};
@@ -279,7 +279,6 @@ pub fn drop_inventory_on_death(
     world_state: Res<WorldState>,
     mut players: Query<Dying>,
     mut server_state: ResMut<ServerState>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut commands: Commands,
 ) {
     for death in deaths.read() {
@@ -295,7 +294,6 @@ pub fn drop_inventory_on_death(
             spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack), position, scatter_velocity(), view.dimension);
         }
 
-        changed.write(InventoryChanged { entity: death.entity });
     }
 }
 
@@ -414,7 +412,6 @@ pub fn handle_item_pickup(
     registry: Res<ItemRegistry>,
     sessions: Query<&Session>,
     mut writer: MessageWriter<ItemTaken>,
-    mut inventory_changed: MessageWriter<InventoryChanged>,
     mut commands: Commands,
 ) {
     if items.is_empty() {
@@ -453,7 +450,6 @@ pub fn handle_item_pickup(
         }
 
         if changed {
-            inventory_changed.write(InventoryChanged { entity: player });
         }
     }
 }
@@ -628,7 +624,6 @@ mod tests {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
         world.init_resource::<bevy_ecs::message::Messages<ItemTaken>>();
-        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
         let stick = world.resource::<ItemRegistry>().get("minecraft:stick").unwrap();
         let item = world
             .spawn((

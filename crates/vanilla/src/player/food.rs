@@ -1,6 +1,6 @@
 use crate::actor::item::spawn_item;
 use crate::entity::components::transform::Transform;
-use crate::inventory::{InventoryChanged, PlayerInventory};
+use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::{FoodEffect, ItemFood};
 use crate::item::item_stack::ItemStack;
@@ -14,7 +14,7 @@ use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::{MessageReader, MessageWriter};
+use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, With};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
@@ -87,7 +87,6 @@ type Chewing = (
 pub fn tick_eating(
     items: Res<ItemRegistry>,
     mut players: Query<(Entity, Chewing), With<Player>>,
-    mut changed: MessageWriter<InventoryChanged>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
 ) {
@@ -128,7 +127,6 @@ pub fn tick_eating(
                 }
             }
         }
-        changed.write(InventoryChanged { entity });
     }
 }
 
@@ -231,7 +229,6 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(items);
         world.insert_resource(ServerState::new());
-        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
         if cancel {
             world.add_observer(|mut attempt: On<crate::player::hunger::HungerChangeAttempt>| attempt.cancel());
         }

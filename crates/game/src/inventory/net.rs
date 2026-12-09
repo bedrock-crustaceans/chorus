@@ -2,15 +2,14 @@ use crate::entity::components::actor_id::ActorId;
 use crate::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::window::{OpenWindows, Window as OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowRefreshRequest, large_grid_of};
 use crate::inventory::{
-    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryChanged, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE,
-    OFFHAND_SIZE, PlayerInventory, RequestTag, SlotSnapshot, UI_CURSOR,
+    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE,
+    OFFHAND_SIZE, PlayerInventory, RequestTag, ShownInventory, SlotSnapshot, UI_CURSOR,
 };
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::health::Dead;
-use crate::player::wear::{ItemWorn, WearTarget};
 use crate::protocol::ProtoVersionTypes;
 use crate::protocol::{BedrockProtocol, PacketReceived, in_arrival_order};
 use crate::registry::item_registry::ItemRegistry;
@@ -45,7 +44,7 @@ use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bedrock::protocol::v2259::enums::ItemStackRequestActionType;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Entity, Has, Local, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::system::SystemParam;
 use glam::IVec3;
 use std::collections::HashMap;
@@ -64,49 +63,65 @@ type InventoryActor = (
     Option<&'static CraftOffers>,
 );
 
-pub fn send_changed_inventories(
-    mut reader: MessageReader<InventoryChanged>,
-    server: Res<ServerState>,
-    mut players: Query<(&mut Session, &PlayerInventory, Option<&ClientWorldState>)>,
-    mut deferred: Local<Vec<Entity>>,
-) {
+pub fn sync_player_inventories(server: Res<ServerState>, mut players: Query<(&mut Session, &PlayerInventory, &mut ShownInventory, Option<&ClientWorldState>)>) {
     let tick = server.tick();
-    let mut due: Vec<(Entity, bool)> = std::mem::take(&mut *deferred).into_iter().map(|entity| (entity, true)).collect();
-    for message in reader.read() {
-        if !due.iter().any(|(entity, _)| *entity == message.entity) {
-            due.push((message.entity, false));
-        }
-    }
-    for (entity, was_deferred) in due {
-        let Ok((mut session, inventory, world_state)) = players.get_mut(entity) else {
+    for (mut session, inventory, mut shown, world_state) in &mut players {
+        if session.get_state() != SessionState::Play {
             continue;
-        };
+        }
+        let diff = shown.diff(inventory);
         if world_state.is_some_and(|state| state.is_loading(tick)) {
-            deferred.push(entity);
+            if !diff.is_empty() {
+                shown.defer();
+            }
             continue;
         }
-        resync(&mut session, inventory);
-        if was_deferred {
+        if shown.is_deferred() {
+            resync(&mut session, inventory);
             send_held_item(&mut session, inventory);
+        } else {
+            send_changes(&mut session, inventory, ContainerID::INVENTORY, &diff.main);
+            send_changes(&mut session, inventory, ContainerID::OFFHAND, &diff.offhand);
+            send_changes(&mut session, inventory, ContainerID::ARMOR, &diff.armor);
+            if diff.cursor {
+                send_cursor(&mut session, inventory);
+            }
+            if diff.held_slot {
+                send_hotbar(&mut session, inventory.held_slot());
+            }
+        }
+        if !diff.is_empty() || shown.is_deferred() {
+            shown.mark_all(inventory);
         }
     }
 }
 
-pub fn send_initial_inventory(mut sessions: Query<(&mut Session, &mut PlayerInventory)>, mut state_reader: MessageReader<SessionStateChanged>) {
+fn send_changes(session: &mut Session, inventory: &PlayerInventory, container: ContainerID, changed: &[usize]) {
+    if changed.len() > container_of(inventory, &container).size() / 2 {
+        send_content(session, inventory, container);
+        return;
+    }
+    for slot in changed {
+        send_slot(session, inventory, container, *slot);
+    }
+}
+
+pub fn send_initial_inventory(mut sessions: Query<(&mut Session, &PlayerInventory, &mut ShownInventory)>, mut state_reader: MessageReader<SessionStateChanged>) {
     for ev in state_reader.read() {
         if ev.to != SessionState::Play {
             continue;
         }
 
-        let Ok((mut session, inventory)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, inventory, mut shown)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
         for container in [ContainerID::INVENTORY, ContainerID::OFFHAND, ContainerID::ARMOR] {
-            send_content(&mut session, &inventory, container);
+            send_content(&mut session, inventory, container);
         }
 
-        send_held_item(&mut session, &inventory);
+        send_held_item(&mut session, inventory);
+        shown.mark_all(inventory);
     }
 }
 
@@ -339,7 +354,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
     }
 }
 
-type ResultActor = (&'static mut Session, &'static PlayerInventory, Option<&'static OpenWindows>);
+type ResultActor = (&'static mut Session, &'static PlayerInventory, &'static mut ShownInventory, Option<&'static OpenWindows>);
 
 pub fn send_inventory_results(
     mut reader: MessageReader<InventoryResolved>,
@@ -354,29 +369,31 @@ pub fn send_inventory_results(
         let Some((_, reply)) = replies.pending.remove(&result.tag) else {
             continue;
         };
-        let Ok((mut session, inventory, _window)) = players.get_mut(result.entity) else {
+        let Ok((mut session, inventory, mut shown, _window)) = players.get_mut(result.entity) else {
             continue;
         };
         match (reply, &result.outcome) {
-            (PendingReply::SelectSlot, InventoryOutcome::Applied(_)) => {}
+            (PendingReply::SelectSlot, InventoryOutcome::Applied(_)) => shown.mark_held_slot(inventory.held_slot()),
             (PendingReply::SelectSlot, InventoryOutcome::Rejected) => {
                 debug!("hotbar selection rejected, held item resent: player={:?}", result.entity);
                 send_held_item(&mut session, inventory)
             }
-            (PendingReply::Drop { slot }, InventoryOutcome::Applied(_)) => send_slot(&mut session, inventory, ContainerID::INVENTORY, slot),
+            (PendingReply::Drop { .. }, InventoryOutcome::Applied(_)) => {}
             (PendingReply::Drop { slot }, InventoryOutcome::Rejected) => {
                 debug!("hotbar drop rejected: player={:?} slot={}", result.entity, slot);
                 resync(&mut session, inventory);
                 send_slot(&mut session, inventory, ContainerID::INVENTORY, slot);
             }
-            (PendingReply::PickBlock, InventoryOutcome::Applied(_)) => {
-                send_content(&mut session, inventory, ContainerID::INVENTORY);
-                send_held_item(&mut session, inventory);
-            }
+            (PendingReply::PickBlock, InventoryOutcome::Applied(_)) => {}
             (PendingReply::PickBlock, InventoryOutcome::Rejected) => debug!("pick block rejected: player={:?}", result.entity),
             (PendingReply::Stack { client_request_id, layout }, outcome) => {
                 let (response, rejected) = match outcome {
-                    InventoryOutcome::Applied(applied) => (success_response(client_request_id, applied, &result.slots, &layout), false),
+                    InventoryOutcome::Applied(applied) => {
+                        for snapshot in result.slots.iter().filter(|snapshot| layout.iter().any(|(address, ..)| *address == snapshot.address)) {
+                            shown.mark_slot(snapshot.address, snapshot.stack_id);
+                        }
+                        (success_response(client_request_id, applied, &result.slots, &layout), false)
+                    }
                     InventoryOutcome::Rejected => (error_response(client_request_id), true),
                 };
                 match batches.iter_mut().find(|(entity, ..)| *entity == result.entity) {
@@ -391,7 +408,7 @@ pub fn send_inventory_results(
     }
 
     for (entity, responses, rejected) in batches {
-        let Ok((mut session, inventory, window)) = players.get_mut(entity) else {
+        let Ok((mut session, inventory, _, window)) = players.get_mut(entity) else {
             continue;
         };
         session.send(BedrockProtocol::ItemStackResponsePacket(ItemStackResponsePacket { responses }.into()));
@@ -651,7 +668,10 @@ pub fn resync(session: &mut Session, inventory: &PlayerInventory) {
     for container in [ContainerID::INVENTORY, ContainerID::OFFHAND, ContainerID::ARMOR] {
         send_content(session, inventory, container);
     }
+    send_cursor(session, inventory);
+}
 
+fn send_cursor(session: &mut Session, inventory: &PlayerInventory) {
     let ui = inventory.ui();
     let item = ui.get(UI_CURSOR).cloned().unwrap_or_else(ItemStack::air);
     session.send(BedrockProtocol::InventorySlotPacket(
@@ -687,32 +707,6 @@ pub fn send_grid(session: &mut Session, inventory: &PlayerInventory, large: bool
             }
             .into(),
         ));
-    }
-}
-
-pub fn send_worn_slots(
-    mut reader: MessageReader<ItemWorn>,
-    server: Res<ServerState>,
-    mut players: Query<(&mut Session, &PlayerInventory, Option<&ClientWorldState>)>,
-    mut changed: MessageWriter<InventoryChanged>,
-) {
-    for message in reader.read() {
-        let Ok((mut session, inventory, world_state)) = players.get_mut(message.entity) else {
-            continue;
-        };
-        if session.get_state() != SessionState::Play {
-            continue;
-        }
-        if world_state.is_some_and(|state| state.is_loading(server.tick())) {
-            changed.write(InventoryChanged { entity: message.entity });
-            continue;
-        }
-        let (container, slot) = match message.target {
-            WearTarget::Main(slot) => (ContainerID::INVENTORY, slot),
-            WearTarget::Offhand(slot) => (ContainerID::OFFHAND, slot),
-            WearTarget::Armor(slot) => (ContainerID::ARMOR, slot),
-        };
-        send_slot(&mut session, inventory, container, slot);
     }
 }
 
@@ -764,6 +758,10 @@ pub fn inventory_content_packet(inventory: &Inventory, container: ContainerID, n
 pub fn send_held_item(session: &mut Session, inventory: &PlayerInventory) {
     let held_slot = inventory.held_slot();
     send_slot(session, inventory, ContainerID::INVENTORY, usize::from(held_slot));
+    send_hotbar(session, held_slot);
+}
+
+fn send_hotbar(session: &mut Session, held_slot: u8) {
     session.send(BedrockProtocol::PlayerHotbarPacket(
         PlayerHotbarPacket {
             selected_slot: u32::from(held_slot),
@@ -1170,5 +1168,199 @@ mod tests {
     #[test]
     fn an_optional_craft_without_an_open_window_is_unsupported() {
         assert_eq!(converted_rename(None, &["Excalibur".to_string()], 0), None);
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Sent {
+        Slot { container: u32, slot: u32 },
+        Content { container: u32 },
+        Hotbar(u32),
+        Response,
+    }
+
+    struct SyncFixture {
+        harness: crate::inventory::window::test_support::Harness,
+        viewer: Entity,
+        sync: bevy_ecs::schedule::Schedule,
+        results: bevy_ecs::schedule::Schedule,
+    }
+
+    fn sync_fixture() -> SyncFixture {
+        use crate::inventory::window::test_support::{Harness, SPOT};
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::schedule::Schedule;
+        let mut harness = Harness::new(crate::block_edit::tests::flat_level, Default::default(), Default::default());
+        harness.world.insert_resource(ServerState::new());
+        harness.world.init_resource::<InventoryReplies>();
+        harness.world.init_resource::<Messages<InventoryResolved>>();
+        harness.world.init_resource::<Messages<WindowRefreshRequest>>();
+        let viewer = harness.viewer_near(SPOT);
+        harness.world.entity_mut(viewer).insert(ShownInventory::default());
+        let mut sync = Schedule::default();
+        sync.add_systems(sync_player_inventories);
+        let mut results = Schedule::default();
+        results.add_systems(send_inventory_results);
+        let mut fixture = SyncFixture { harness, viewer, sync, results };
+        fixture.sent();
+        fixture
+    }
+
+    impl SyncFixture {
+        fn inventory(&mut self) -> bevy_ecs::prelude::Mut<'_, PlayerInventory> {
+            self.harness.world.get_mut::<PlayerInventory>(self.viewer).unwrap()
+        }
+
+        fn sync(&mut self) -> Vec<Sent> {
+            self.sync.run(&mut self.harness.world);
+            self.sent()
+        }
+
+        fn sent(&mut self) -> Vec<Sent> {
+            let mut session = self.harness.world.get_mut::<Session>(self.viewer).unwrap();
+            let sent = session
+                .queued()
+                .iter()
+                .filter_map(|packet| match packet {
+                    BedrockProtocol::InventorySlotPacket(packet) => Some(Sent::Slot { container: packet.container_id, slot: packet.slot }),
+                    BedrockProtocol::InventoryContentPacket(packet) => Some(Sent::Content { container: packet.inventory_id }),
+                    BedrockProtocol::PlayerHotbarPacket(packet) => Some(Sent::Hotbar(packet.selected_slot)),
+                    BedrockProtocol::ItemStackResponsePacket(_) => Some(Sent::Response),
+                    _ => None,
+                })
+                .collect();
+            session.take_outgoing();
+            sent
+        }
+    }
+
+    const MAIN: u32 = 0;
+
+    #[test]
+    fn a_direct_edit_of_the_inventory_reaches_its_owner() {
+        let mut fixture = sync_fixture();
+        let stick = stack(5, 3);
+        fixture.inventory().main_mut().set(4, stick.clone());
+        fixture.inventory().armor_mut().set(1, stick.clone());
+        fixture.inventory().ui_mut().set(UI_CURSOR, stick);
+        let sent = fixture.sync();
+        assert_eq!(
+            sent,
+            vec![
+                Sent::Slot { container: MAIN, slot: 4 },
+                Sent::Slot { container: ContainerID::ARMOR.0 as u32, slot: 1 },
+                Sent::Slot { container: ContainerID::PLAYER_ONLY_UI.0 as u32, slot: UI_CURSOR as u32 },
+            ]
+        );
+        assert!(fixture.sync().is_empty());
+    }
+
+    #[test]
+    fn most_slots_changing_sends_the_whole_container() {
+        let mut fixture = sync_fixture();
+        for slot in 0..MAIN_SIZE {
+            fixture.inventory().main_mut().set(slot, stack(5, 1));
+        }
+        assert_eq!(fixture.sync(), vec![Sent::Content { container: MAIN }]);
+    }
+
+    #[test]
+    fn an_unchanged_inventory_sends_nothing() {
+        let mut fixture = sync_fixture();
+        assert!(fixture.sync().is_empty());
+        let _ = fixture.inventory();
+        assert!(fixture.sync().is_empty());
+        fixture.inventory().main_mut().set(2, ItemStack::air());
+        assert!(fixture.sync().is_empty());
+    }
+
+    #[test]
+    fn give_and_set_slot_send_exactly_once() {
+        use crate::inventory::InventoryCommandsExt;
+        use bevy_ecs::prelude::Commands;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut fixture = sync_fixture();
+        let viewer = fixture.viewer;
+        fixture
+            .harness
+            .world
+            .run_system_once(move |mut commands: Commands| {
+                commands.entity(viewer).give(stack(5, 2)).set_slot(7, stack(6, 1));
+            })
+            .unwrap();
+        let mut sent = fixture.sync();
+        sent.sort_by_key(|packet| match packet {
+            Sent::Slot { slot, .. } => *slot,
+            _ => u32::MAX,
+        });
+        assert_eq!(sent, vec![Sent::Slot { container: MAIN, slot: 0 }, Sent::Slot { container: MAIN, slot: 7 }]);
+        assert!(fixture.sync().is_empty());
+    }
+
+    #[test]
+    fn a_server_side_hotbar_change_selects_the_slot() {
+        let mut fixture = sync_fixture();
+        fixture.inventory().set_held_slot(3);
+        assert_eq!(fixture.sync(), vec![Sent::Hotbar(3)]);
+    }
+
+    #[test]
+    fn an_accepted_stack_request_is_not_echoed_back() {
+        use crate::inventory::stack_request::Applied;
+        use bevy_ecs::message::Messages;
+        let mut fixture = sync_fixture();
+        let (first, second) = (SlotAddress::new(Container::Main, 0), SlotAddress::new(Container::Main, 1));
+        fixture.inventory().main_mut().set(0, stack(5, 4));
+        fixture.sync();
+
+        let (moved, remaining) = (stack(5, 3), stack(5, 1));
+        {
+            let mut inventory = fixture.inventory();
+            inventory.main_mut().set(0, remaining.clone());
+            inventory.main_mut().set(1, moved.clone());
+        }
+        let name = FullContainerName {
+            container: ContainerEnumName::HotbarContainer,
+            dynamic_id: None,
+        };
+        let tag = {
+            let mut replies = fixture.harness.world.resource_mut::<InventoryReplies>();
+            replies.register(
+                fixture.viewer,
+                PendingReply::Stack {
+                    client_request_id: -1,
+                    layout: vec![(first, name.clone(), 0), (second, name, 1)],
+                },
+            )
+        };
+        let (inventory, viewer) = (fixture.harness.world.get::<PlayerInventory>(fixture.viewer).unwrap(), fixture.viewer);
+        let slots = vec![
+            SlotSnapshot { address: first, stack: remaining, stack_id: inventory.main().stack_id(0) },
+            SlotSnapshot { address: second, stack: moved, stack_id: inventory.main().stack_id(1) },
+        ];
+        fixture.harness.world.resource_mut::<Messages<InventoryResolved>>().write(InventoryResolved {
+            entity: viewer,
+            tag,
+            outcome: InventoryOutcome::Applied(Applied { touched: vec![first, second], ..Applied::default() }),
+            slots,
+        });
+        fixture.inventory().main_mut().set(9, stack(6, 1));
+
+        fixture.results.run(&mut fixture.harness.world);
+        assert_eq!(fixture.sent(), vec![Sent::Response]);
+        assert_eq!(fixture.sync(), vec![Sent::Slot { container: MAIN, slot: 9 }]);
+    }
+
+    #[test]
+    fn changes_wait_out_a_loading_screen_then_resend_everything() {
+        let mut fixture = sync_fixture();
+        let viewer = fixture.viewer;
+        fixture.harness.world.entity_mut(viewer).insert(ClientWorldState::loading_since(0));
+        fixture.inventory().main_mut().set(4, stack(5, 3));
+        assert!(fixture.sync().is_empty());
+        fixture.harness.world.entity_mut(viewer).remove::<ClientWorldState>();
+        let sent = fixture.sync();
+        assert_eq!(&sent[..3], &[Sent::Content { container: MAIN }, Sent::Content { container: ContainerID::OFFHAND.0 as u32 }, Sent::Content { container: ContainerID::ARMOR.0 as u32 }]);
+        assert!(sent.contains(&Sent::Hotbar(0)));
+        assert!(fixture.sync().is_empty());
     }
 }
