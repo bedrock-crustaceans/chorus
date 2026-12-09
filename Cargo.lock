@@ -286,7 +286,7 @@ name = "bedrock_form"
 version = "0.1.0"
 source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?rev=47f81c66f81f451f7a7a0a65a7b7d8b8e70b178f#47f81c66f81f451f7a7a0a65a7b7d8b8e70b178f"
 dependencies = [
- "facet 0.50.0-rc.7",
+ "facet",
  "facet-format",
  "facet-json",
  "thiserror 2.0.21",
@@ -301,7 +301,7 @@ dependencies = [
  "bstr",
  "bytemuck",
  "byteorder",
- "facet 0.50.0-rc.7",
+ "facet",
  "indexmap",
  "leveldb",
  "miniz_oxide",
@@ -1103,7 +1103,7 @@ dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
  "byteorder",
- "facet 0.50.0-rc.7",
+ "facet",
  "tracing",
 ]
 
@@ -1140,17 +1140,6 @@ dependencies = [
  "rand",
  "socket2",
  "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
-name = "bevy-raknet"
-version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/raknet?branch=main#9bd968ed3b72092f0817c29c6d065e026d9b2f1b"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "raknet",
  "tracing",
 ]
 
@@ -1675,7 +1664,7 @@ dependencies = [
  "chorus_vanilla_data",
  "chorus_worldgen",
  "crossbeam-channel",
- "facet 0.50.0-rc.7",
+ "facet",
  "facet-json",
  "glam 0.34.3",
  "indexmap",
@@ -1797,21 +1786,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chorus_raknet"
-version = "0.0.1"
-dependencies = [
- "bedrock",
- "bevy-raknet",
- "bevy_app",
- "bevy_ecs",
- "chorus_core",
- "chorus_network",
- "rand",
- "serde",
- "tracing",
-]
-
-[[package]]
 name = "chorus_redstone"
 version = "0.0.1"
 dependencies = [
@@ -1842,7 +1816,7 @@ dependencies = [
  "chrono",
  "crossbeam-channel",
  "crossterm",
- "facet 0.50.0-rc.7",
+ "facet",
  "facet-json",
  "indicatif",
  "libc",
@@ -2467,36 +2441,13 @@ dependencies = [
 
 [[package]]
 name = "facet"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df488bcda61dde160301ee6bce43d42397db599ffc689381a1873b5f035135f9"
-dependencies = [
- "autocfg",
- "facet-core 0.46.5",
- "facet-macros 0.46.5",
-]
-
-[[package]]
-name = "facet"
 version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db275d3c6e1957f362cd2a965caa699fe3134a1c78b1b696a8da8cfa60e101c5"
 dependencies = [
  "autocfg",
- "facet-core 0.50.0-rc.7",
- "facet-macros 0.50.0-rc.7",
-]
-
-[[package]]
-name = "facet-core"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c33cf9d80307e9a29f93e5a65ddb65b227b5fa082d649c65d4083345f5d398d0"
-dependencies = [
- "autocfg",
- "const-fnv1a-hash",
- "iddqd",
- "impls",
+ "facet-core",
+ "facet-macros",
 ]
 
 [[package]]
@@ -2521,7 +2472,7 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ccdcd3b144d86fa7fc1780d344bb3581e9d050bf731cd4fbbfa155349993488"
 dependencies = [
- "facet-core 0.50.0-rc.7",
+ "facet-core",
  "facet-reflect",
 ]
 
@@ -2531,7 +2482,7 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c75a4fe14aef3c11614dc018e0c33ed3ac93bc7a8e6c006e0ffa0f7eb715685"
 dependencies = [
- "facet-core 0.50.0-rc.7",
+ "facet-core",
  "facet-dessert",
  "facet-path",
  "facet-reflect",
@@ -2544,8 +2495,8 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "91b8be2433eba7a2df5cb744714cb62d9ecee4db09722436d6acf68a921723cf"
 dependencies = [
- "facet 0.50.0-rc.7",
- "facet-core 0.50.0-rc.7",
+ "facet",
+ "facet-core",
  "facet-format",
  "facet-reflect",
  "itoa",
@@ -2556,35 +2507,13 @@ dependencies = [
 
 [[package]]
 name = "facet-macro-parse"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5ab349bd1823fbfa129e595a826ef7fb4d1b9c7215428b28de18044d009dbc1"
-dependencies = [
- "facet-macro-types 0.46.5",
- "proc-macro2",
- "quote",
-]
-
-[[package]]
-name = "facet-macro-parse"
 version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9bc6dce04d6069e36e8dcdf1699f2650b566eb6dbdfc479342be8ccf2758a4c3"
 dependencies = [
- "facet-macro-types 0.50.0-rc.7",
+ "facet-macro-types",
  "proc-macro2",
  "quote",
-]
-
-[[package]]
-name = "facet-macro-types"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79622a74665b47d1744998dd0d15b73eb0eecdfeb16630b436c5f03365b02e55"
-dependencies = [
- "proc-macro2",
- "quote",
- "unsynn",
 ]
 
 [[package]]
@@ -2600,34 +2529,11 @@ dependencies = [
 
 [[package]]
 name = "facet-macros"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6656fc7457975f5e1c86791b7a810c40ba53993823ae655f7c331e808c4b5ff"
-dependencies = [
- "facet-macros-impl 0.46.5",
-]
-
-[[package]]
-name = "facet-macros"
 version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "269a10f70d4ce2a6c26c54238627f1878e78668d695198dc3206279271d68595"
 dependencies = [
- "facet-macros-impl 0.50.0-rc.7",
-]
-
-[[package]]
-name = "facet-macros-impl"
-version = "0.46.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f462bad2b5a574b2c94e9ad54162704ceacf3200741b4f0fb88020936b9003ec"
-dependencies = [
- "facet-macro-parse 0.46.5",
- "facet-macro-types 0.46.5",
- "proc-macro2",
- "quote",
- "strsim",
- "unsynn",
+ "facet-macros-impl",
 ]
 
 [[package]]
@@ -2636,8 +2542,8 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48789395fedf755c16222693bf6b77870e36b71625f38793c8a06bb3f86845ef"
 dependencies = [
- "facet-macro-parse 0.50.0-rc.7",
- "facet-macro-types 0.50.0-rc.7",
+ "facet-macro-parse",
+ "facet-macro-types",
  "proc-macro2",
  "quote",
  "strsim",
@@ -2650,7 +2556,7 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6f9587a5b882492c2c250c1f0020fc2f238d26e33bc8a90f953537c4a6eb95d"
 dependencies = [
- "facet-core 0.50.0-rc.7",
+ "facet-core",
 ]
 
 [[package]]
@@ -2659,7 +2565,7 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a94d748ff98faa8b281580dd759af7b10cc5914603af776fcb58bca9f6d72d7"
 dependencies = [
- "facet-core 0.50.0-rc.7",
+ "facet-core",
  "facet-path",
  "hashbrown 0.17.2",
  "smallvec 2.0.0-rc.1",
@@ -2671,7 +2577,7 @@ version = "0.50.0-rc.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dbf7661c49144bf0b2f87a9a2088dce873838034734fa749da41d461ce9bad9b"
 dependencies = [
- "facet-core 0.50.0-rc.7",
+ "facet-core",
  "facet-reflect",
  "strsim",
 ]
@@ -3437,8 +3343,8 @@ source = "git+https://github.com/bedrock-crustaceans/nbtx#9bcb986cc7f17d9904c760
 dependencies = [
  "bstr",
  "byteorder",
- "facet 0.50.0-rc.7",
- "facet-core 0.50.0-rc.7",
+ "facet",
+ "facet-core",
  "facet-reflect",
  "indexmap",
  "integer-encoding",
@@ -3859,18 +3765,6 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
-
-[[package]]
-name = "raknet"
-version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/raknet?branch=main#9bd968ed3b72092f0817c29c6d065e026d9b2f1b"
-dependencies = [
- "byteorder",
- "facet 0.46.5",
- "rand",
- "thiserror 2.0.21",
- "tracing",
-]
 
 [[package]]
 name = "rancor"

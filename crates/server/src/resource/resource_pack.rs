@@ -7,8 +7,6 @@ use facet::Facet;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// Size of each pack chunk sent to the client, the same as gophertunnel's default. RakNet refuses
-/// messages over 512 fragments (about 186 KB at the smallest MTU), and pack archives barely compress.
 pub const CHUNK_SIZE: u64 = 128 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
