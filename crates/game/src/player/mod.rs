@@ -260,6 +260,10 @@ impl PendingTeleport {
         self.announce(transform.position, transform.rotation);
     }
 
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     pub fn drain_outgoing(&mut self) -> impl Iterator<Item = OutgoingTeleport> + '_ {
         self.outgoing.drain(..)
     }

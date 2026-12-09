@@ -6,7 +6,7 @@ use crate::level::generator::dimension::Dimension;
 use crate::level::heightmap::{self, Heights, SubChunkHeights};
 use crate::level::level::Level;
 use crate::network::session::{NetworkLoad, Session};
-use crate::player::PLAYER_EYE_HEIGHT;
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport};
 use crate::player::chunk_view::ChunkView;
 use crate::player::movement::AuthoritativeMovement;
 use crate::protocol::{BedrockProtocol, PacketReceived};
@@ -257,16 +257,19 @@ pub fn send_dimension_switches(
     server: Res<ServerState>,
     level: Res<Level>,
     mut reader: MessageReader<DimensionSwitched>,
-    mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState)>,
+    mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState, Option<&mut PendingTeleport>)>,
 ) {
     let tick = server.tick();
     for message in reader.read() {
-        let Ok((mut session, transform, movement, actor, mut state)) = players.get_mut(message.entity) else {
+        let Ok((mut session, transform, movement, actor, mut state, pending)) = players.get_mut(message.entity) else {
             continue;
         };
         let Some(network_id) = entry_network_id(&level, message.world, state.network_dimension) else {
             continue;
         };
+        if let Some(mut pending) = pending {
+            pending.clear();
+        }
         enter_dimension(&mut session, feet(transform, movement), &mut state, actor, network_id, tick);
     }
 }
@@ -785,6 +788,32 @@ mod tests {
         assert_eq!((state.network_dimension, state.loading_screens), (1000, 1));
         assert!(state.is_loading(0));
         assert!(!app.world().get::<Session>(player).unwrap().queued().is_empty());
+    }
+
+    fn pending_teleport(app: &mut bevy_app::App, player: Entity) {
+        let mut pending = PendingTeleport::default();
+        pending.announce(Vec3::new(8.0, 65.62, 8.0), glam::Vec2::ZERO);
+        app.world_mut().entity_mut(player).insert(pending);
+    }
+
+    #[test]
+    fn a_switch_to_another_network_id_supersedes_a_pending_teleport() {
+        let (mut app, player) = playing_app();
+        pending_teleport(&mut app, player);
+        switch(&mut app, player, ALTERNATING);
+        let mut pending = app.world_mut().get_mut::<PendingTeleport>(player).unwrap();
+        assert!(!pending.is_pending());
+        assert_eq!(pending.drain_outgoing().count(), 0);
+        assert!(pending.admits(false));
+        assert!(!pending.take_resend());
+    }
+
+    #[test]
+    fn a_switch_that_sends_no_dimension_change_keeps_a_pending_teleport() {
+        let (mut app, player) = playing_app();
+        pending_teleport(&mut app, player);
+        switch(&mut app, player, DimensionId(0));
+        assert!(app.world().get::<PendingTeleport>(player).unwrap().is_pending());
     }
 
     #[test]
