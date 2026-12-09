@@ -1,4 +1,5 @@
 pub mod armor;
+pub mod brewing;
 pub mod component;
 pub mod durability;
 pub mod item_data;

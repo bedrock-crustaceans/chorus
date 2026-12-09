@@ -46,6 +46,7 @@ pub mod world {
 
     pub mod anvil;
     pub mod bed;
+    pub mod brewing;
     pub mod bucket;
     pub mod containers;
     pub mod enchanting;

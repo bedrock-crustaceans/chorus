@@ -1,6 +1,8 @@
 use crate::block_id;
+use crate::window_kind;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -8,6 +10,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::window_component::WindowComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{BREWING_STAND_SLOT_A_BIT, BREWING_STAND_SLOT_B_BIT, BREWING_STAND_SLOT_C_BIT};
 use glam::Vec3;
@@ -17,6 +20,8 @@ pub static BREWING_STAND: BlockDefinition = const_block! {
     states: [BREWING_STAND_SLOT_A_BIT, BREWING_STAND_SLOT_B_BIT, BREWING_STAND_SLOT_C_BIT],
     components: [
         ExplosionResistanceComponent { resistance: 0.5 },
+        BlockEntityComponent::movable("BrewingStand"),
+        WindowComponent { window: window_kind::BREWING_STAND, opening: None },
         TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 1 },

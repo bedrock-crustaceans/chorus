@@ -425,6 +425,7 @@ mod startup_tests {
             workbench::WorkbenchPlugin,
             inventory::window::WindowPlugin,
             furnace::FurnacePlugin,
+            brewing::BrewingPlugin,
             enchanting::EnchantingPlugin,
             anvil::AnvilPlugin,
             tnt::TntPlugin,

@@ -11,3 +11,4 @@ pub const SMOKER: WindowKind = WindowKind("minecraft:smoker");
 pub const ENCHANTING_TABLE: WindowKind = WindowKind("minecraft:enchanting_table");
 pub const ANVIL: WindowKind = WindowKind("minecraft:anvil");
 pub const CRAFTING_TABLE: WindowKind = WindowKind("minecraft:crafting_table");
+pub const BREWING_STAND: WindowKind = WindowKind("minecraft:brewing_stand");

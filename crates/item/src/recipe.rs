@@ -1,3 +1,4 @@
+use crate::brewing::BrewingTable;
 use crate::item_stack::ItemStack;
 use bedrock::protocol::V2259 as BedrockProtocol;
 use bedrock::protocol::v2168::types::{CraftingItemDescriptor, CraftingRecipeIngredient, NetworkItemInstanceDescriptor, RecipeUnlockingRequirement, ShapedRecipe, ShapelessRecipe, UnlockingContext};
@@ -265,7 +266,7 @@ fn shapeless(ingredients: &[IngredientEntry], context: &RecipeContext) -> Option
     Some(RecipeShape::Shapeless { ingredients })
 }
 
-pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Option<String>) -> bedrock::protocol::v2168::packets::CraftingDataPacket<BedrockProtocol> {
+pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Option<String>, brewing: &BrewingTable) -> bedrock::protocol::v2168::packets::CraftingDataPacket<BedrockProtocol> {
     let mut shaped_recipes = Vec::new();
     let mut shapeless_recipes = Vec::new();
 
@@ -333,8 +334,8 @@ pub(crate) fn crafting_packet(recipes: &[Recipe], name_of: &dyn Fn(i16) -> Optio
         shaped_chemistry_recipes: vec![],
         smithing_transform_recipes: vec![],
         smithing_trim_recipes: vec![],
-        potion_mixes: vec![],
-        container_mixes: vec![],
+        potion_mixes: brewing.packet_potion_mixes(),
+        container_mixes: brewing.packet_container_mixes(),
         material_reducers: vec![],
         clear_recipes: true,
     }

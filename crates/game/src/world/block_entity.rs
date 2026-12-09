@@ -864,7 +864,7 @@ mod tests {
         let position = IVec3::new(4, 10, 4);
         fixture.place(position, 0);
         fixture.track();
-        let mut tick = |fixture: &mut Fixture| tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, &mut |_, _, _| {});
+        let tick = |fixture: &mut Fixture| tick_entries(&mut fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, &mut |_, _, _| {});
 
         assert!(tick(&mut fixture).is_empty());
         let updates = tick(&mut fixture);

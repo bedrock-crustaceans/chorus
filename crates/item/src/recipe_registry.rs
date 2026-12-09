@@ -1,3 +1,4 @@
+use crate::brewing::BrewingTable;
 use crate::item_registry::ItemRegistry;
 use crate::item_stack::ItemStack;
 use crate::recipe::{self, Recipe};
@@ -9,11 +10,13 @@ use tracing::{info, warn};
 
 const RECIPES: &str = include_str!("../resources/recipes.json");
 const SMELTING: &str = include_str!("../resources/smelting.json");
+const BREWING: &str = include_str!("../resources/brewing.json");
 
 #[derive(Resource, Default)]
 pub struct RecipeRegistry {
     recipes: Vec<Recipe>,
     smelting: SmeltingTable,
+    brewing: BrewingTable,
 }
 
 impl RecipeRegistry {
@@ -58,6 +61,18 @@ impl RecipeRegistry {
         }
     }
 
+    pub fn load_brewing(&mut self, items: &ItemRegistry, potion: &dyn Fn(&str) -> Option<u32>) {
+        match BrewingTable::parse(BREWING, &|name| items.get(name), potion) {
+            Ok((table, skipped)) => {
+                if skipped > 0 {
+                    warn!("skipped {} brewing entries that use unknown items", skipped);
+                }
+                self.brewing = table;
+            }
+            Err(err) => warn!("failed to read the brewing table: {}", err),
+        }
+    }
+
     fn load_recipes(&mut self, items: &ItemRegistry) {
         let item = |name: &str| items.get(name);
         let tag = |name: &str| items.tag_items(name).map(Box::from);
@@ -89,6 +104,10 @@ impl RecipeRegistry {
         &self.smelting
     }
 
+    pub fn brewing(&self) -> &BrewingTable {
+        &self.brewing
+    }
+
     pub fn recipes(&self) -> &[Recipe] {
         &self.recipes
     }
@@ -114,7 +133,7 @@ impl RecipeRegistry {
     }
 
     pub fn to_crafting_packet(&self, items: &ItemRegistry) -> <BedrockProtocol as ProtoVersionPackets>::CraftingDataPacket {
-        recipe::crafting_packet(&self.recipes, &|id| items.identifier(id).map(str::to_string))
+        recipe::crafting_packet(&self.recipes, &|id| items.identifier(id).map(str::to_string), &self.brewing)
     }
 }
 
