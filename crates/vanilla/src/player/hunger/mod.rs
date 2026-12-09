@@ -86,10 +86,14 @@ pub fn tick_hunger(
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut healed: MessageWriter<HealthChanged>,
+    mut commands: Commands,
 ) {
     let rules = HungerRules::of(&world);
     for (entity, mut hunger, mut health, gamemode) in &mut players {
-        match hunger.tick(health.current(), health.max(), *gamemode, rules) {
+        let before = hunger.levels();
+        let effect = hunger.tick(health.current(), health.max(), *gamemode, rules);
+        hunger.review_change(entity, before, &mut commands);
+        match effect {
             HungerEffect::Nothing => {}
             HungerEffect::Heal => {
                 if health.heal(HEAL_AMOUNT) {

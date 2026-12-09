@@ -9,7 +9,7 @@ use crate::player::hunger::Hunger;
 use crate::actor::ticking::Ticking;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Component, Entity, Has, Query, ResMut, With, Without};
+use bevy_ecs::prelude::{Added, Commands, Component, Entity, Has, Query, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -680,6 +680,7 @@ pub fn tick_effects(
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut healed: MessageWriter<HealthChanged>,
+    mut commands: Commands,
 ) {
     for (entity, mut effects, mut health, gamemode, mut hunger) in &mut targets {
         if effects.is_empty() {
@@ -704,7 +705,9 @@ pub fn tick_effects(
                 }
                 EffectTick::Feed(amount) => {
                     if let Some(hunger) = hunger.as_mut() {
+                        let before = hunger.levels();
                         hunger.eat(amount, amount);
+                        hunger.review_change(entity, before, &mut commands);
                     }
                 }
             }

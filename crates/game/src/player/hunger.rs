@@ -1,7 +1,8 @@
 use crate::level::world_state::{Difficulty, WorldState};
 use crate::player::gamemode::Gamemode;
 use crate::player::persistence::JoinData;
-use bevy_ecs::prelude::Component;
+use bevy_ecs::prelude::{Commands, Component, Entity, EntityEvent, World};
+use bevy_ecs::system::Command;
 
 pub const MAX_FOOD: f32 = 20.0;
 
@@ -102,6 +103,17 @@ impl Hunger {
         self.dirty |= (self.food, self.saturation) != before;
     }
 
+    pub fn levels(&self) -> (f32, f32) {
+        (self.food, self.saturation)
+    }
+
+    pub fn review_change(&self, entity: Entity, before: (f32, f32), commands: &mut Commands) {
+        let after = self.levels();
+        if after != before {
+            commands.queue(review_command(entity, before, after));
+        }
+    }
+
     pub fn is_sprinting(&self) -> bool {
         self.sprinting
     }
@@ -174,6 +186,46 @@ impl Hunger {
     }
 }
 
+#[derive(EntityEvent, Clone, Debug)]
+pub struct HungerChangeAttempt {
+    #[event_target]
+    pub entity: Entity,
+    pub old_food: f32,
+    pub old_saturation: f32,
+    pub new_food: f32,
+    pub new_saturation: f32,
+    cancelled: Option<Option<String>>,
+}
+
+crate::request::attempt!(HungerChangeAttempt);
+
+impl HungerChangeAttempt {
+    pub fn new(entity: Entity, before: (f32, f32), after: (f32, f32)) -> Self {
+        Self {
+            entity,
+            old_food: before.0,
+            old_saturation: before.1,
+            new_food: after.0,
+            new_saturation: after.1,
+            cancelled: None,
+        }
+    }
+}
+
+fn review_command(entity: Entity, before: (f32, f32), after: (f32, f32)) -> impl Command {
+    move |world: &mut World| {
+        let mut attempt = HungerChangeAttempt::new(entity, before, after);
+        world.trigger_ref(&mut attempt);
+        if attempt.is_cancelled()
+            && let Some(mut hunger) = world.get_mut::<Hunger>(entity)
+        {
+            hunger.food = before.0;
+            hunger.saturation = before.1;
+            hunger.dirty = true;
+        }
+    }
+}
+
 pub const EXHAUSTION_THRESHOLD: f32 = 4.0;
 
 pub const HEAL_MIN_FOOD: f32 = 18.0;
@@ -200,4 +252,57 @@ pub const BREAK_EXHAUSTION: f32 = 0.005;
 
 pub fn drains_hunger(gamemode: Gamemode) -> bool {
     matches!(gamemode, Gamemode::Survival | Gamemode::Adventure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_ecs::prelude::{On, Query};
+    use bevy_ecs::system::RunSystemOnce;
+
+    fn drained(world: &mut World, entity: Entity) {
+        world
+            .run_system_once(move |mut players: Query<&mut Hunger>, mut commands: Commands| {
+                let mut hunger = players.get_mut(entity).unwrap();
+                let before = hunger.levels();
+                hunger.exert(4.0, Gamemode::Survival);
+                hunger.tick(20.0, 20.0, Gamemode::Survival, HungerRules::default());
+                hunger.review_change(entity, before, &mut commands);
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn hunger_drain_is_unchanged_without_observers() {
+        let mut world = World::new();
+        let entity = world.spawn(Hunger::default()).id();
+        drained(&mut world, entity);
+        assert_eq!(world.get::<Hunger>(entity).unwrap().levels(), (20.0, 4.0));
+    }
+
+    #[test]
+    fn cancelling_a_hunger_change_keeps_the_old_levels_and_spends_the_exhaustion() {
+        let mut world = World::new();
+        world.add_observer(|mut attempt: On<HungerChangeAttempt>| attempt.cancel());
+        let entity = world.spawn(Hunger::default()).id();
+        drained(&mut world, entity);
+        let hunger = world.get::<Hunger>(entity).unwrap();
+        assert_eq!(hunger.levels(), (20.0, 5.0));
+        assert_eq!(hunger.exhaustion, 0.0);
+    }
+
+    #[test]
+    fn hunger_attempts_carry_the_old_and_new_levels() {
+        let mut world = World::new();
+        world.insert_resource(Seen::default());
+        world.add_observer(|attempt: On<HungerChangeAttempt>, mut seen: bevy_ecs::prelude::ResMut<Seen>| {
+            seen.0 = Some((attempt.old_food, attempt.old_saturation, attempt.new_food, attempt.new_saturation));
+        });
+        let entity = world.spawn(Hunger::default()).id();
+        drained(&mut world, entity);
+        assert_eq!(world.resource::<Seen>().0, Some((20.0, 5.0, 20.0, 4.0)));
+    }
+
+    #[derive(bevy_ecs::prelude::Resource, Default)]
+    struct Seen(Option<(f32, f32, f32, f32)>);
 }

@@ -9,7 +9,7 @@ use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectKind, Effects, seconds_to_ticks};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageStage, Dead};
-use crate::player::hunger::{Hunger, MAX_FOOD, drains_hunger};
+use crate::player::hunger::{Hunger, HungerSystems, MAX_FOOD, drains_hunger};
 use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
@@ -45,7 +45,10 @@ pub struct FoodPlugin;
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<Player, Eater>();
-        app.add_systems(crate::schedule::Actors, (start_eating, tick_eating).chain().in_set(DamageStage::Request));
+        app.add_systems(
+            crate::schedule::Actors,
+            (start_eating, tick_eating.after(HungerSystems)).chain().in_set(DamageStage::Request),
+        );
     }
 }
 
@@ -105,7 +108,9 @@ pub fn tick_eating(
         }
         eater.0 = None;
 
+        let before = hunger.levels();
         hunger.eat(food.nutrition, food.saturation);
+        hunger.review_change(entity, before, &mut commands);
         apply_food_effects(&mut effects, &food, &mut rand::random::<f32>);
 
         let remaining = ItemStack { count: held.count - 1, ..held };
@@ -215,5 +220,54 @@ mod tests {
         assert!(effects.get(EffectKind::Hunger).is_none());
         apply_food_effects(&mut effects, &rotten_flesh, &mut || 0.1);
         assert!(effects.get(EffectKind::Hunger).is_some());
+    }
+
+    fn eat_once(cancel: bool) -> Hunger {
+        use crate::player::health::Health;
+        use bevy_ecs::prelude::On;
+
+        let items = registry();
+        let bread = items.get("minecraft:bread").unwrap();
+        let mut world = World::new();
+        world.insert_resource(items);
+        world.insert_resource(ServerState::new());
+        world.init_resource::<bevy_ecs::message::Messages<InventoryChanged>>();
+        if cancel {
+            world.add_observer(|mut attempt: On<crate::player::hunger::HungerChangeAttempt>| attempt.cancel());
+        }
+        let mut inventory = PlayerInventory::default();
+        inventory.main_mut().set(0, ItemStack { id: bread, count: 1, ..ItemStack::default() });
+        let mut hunger = Hunger::restored(Some(10.0), Some(0.0), None);
+        hunger.take_dirty();
+        let mut eating = Eating::start(0, bread);
+        for _ in 1..EAT_TICKS {
+            eating.tick();
+        }
+        let player = world
+            .spawn((
+                Player,
+                Eater(Some(eating)),
+                inventory,
+                hunger,
+                Effects::default(),
+                Gamemode::Survival,
+                Transform::default(),
+                DimensionId::default(),
+                Health::default(),
+            ))
+            .id();
+        world.run_system_once(tick_eating).unwrap();
+        *world.get::<Hunger>(player).unwrap()
+    }
+
+    #[test]
+    fn eating_adds_food_when_nothing_objects() {
+        assert!(eat_once(false).food > 10.0);
+    }
+
+    #[test]
+    fn cancelling_the_hunger_change_stops_the_food_gain() {
+        let hunger = eat_once(true);
+        assert_eq!((hunger.food, hunger.saturation), (10.0, 0.0));
     }
 }
