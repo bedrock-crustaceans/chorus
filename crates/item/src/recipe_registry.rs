@@ -124,6 +124,8 @@ mod tests {
     use bedrock::protocol::v2168::types::UnlockingContext;
     use std::collections::HashSet;
 
+    const VANILLA_FURNACE_INPUTS: usize = 163;
+
     fn registries() -> (ItemRegistry, RecipeRegistry) {
         let items = ItemRegistry::vanilla();
         let recipes = RecipeRegistry::vanilla(&items);
@@ -210,6 +212,7 @@ mod tests {
         let fuels = SMELTING.lines().filter(|line| line.contains("\"ticks\"")).count();
         assert_eq!(registry.smelting().recipe_count(), recipes);
         assert_eq!(registry.smelting().fuel_count(), fuels);
+        assert_eq!(recipes, VANILLA_FURNACE_INPUTS);
 
         let id = |name: &str| items.get(name).unwrap();
         let glass = registry.smelting().recipe(id("minecraft:sand")).unwrap();
