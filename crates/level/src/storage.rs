@@ -25,6 +25,7 @@ const CHUNK_VERSION: u8 = 40;
 const SUB_CHUNK_VERSION: u8 = 9;
 const STORAGE_VERSION: i32 = 10;
 const CHORUS_KEY: &str = "chorus";
+const VOID_FLAT_WORLD_LAYERS: &str = r#"{"biome_id":1,"block_layers":[{"block_name":"minecraft:air","count":1}],"encoding_version":6,"preset_id":"TheVoid","world_version":"version.post_1_18"}"#;
 pub const UNSET_SPAWN_Y: i32 = i16::MAX as i32;
 const FINALIZED: i32 = 2;
 const PLAINS: i32 = 1;
@@ -80,12 +81,19 @@ fn database_error(error: impl Display) -> StorageError {
 
 pub type StorageResult<T> = Result<T, StorageError>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldGenerator {
+    Infinite,
+    Void,
+}
+
 #[derive(Clone, Debug)]
 pub struct LevelData {
     pub name: String,
     pub seed: i64,
     pub spawn: IVec3,
     pub start_count: i64,
+    pub generator: Option<WorldGenerator>,
     pub chorus: nbtx::Compound,
     pub state: WorldState,
 }
@@ -152,6 +160,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
         seed,
         spawn,
         start_count: long("worldStartCount").unwrap_or(0),
+        generator: None,
         chorus,
         state,
     })
@@ -176,7 +185,19 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("SpawnY".into(), nbtx::Value::Int(data.spawn.y));
     tag.insert("SpawnZ".into(), nbtx::Value::Int(data.spawn.z));
     tag.insert("StorageVersion".into(), nbtx::Value::Int(STORAGE_VERSION));
-    tag.insert("Generator".into(), nbtx::Value::Int(1));
+    match data.generator {
+        Some(WorldGenerator::Infinite) => {
+            tag.insert("Generator".into(), nbtx::Value::Int(1));
+            tag.shift_remove("FlatWorldLayers".as_bytes());
+        }
+        Some(WorldGenerator::Void) => {
+            tag.insert("Generator".into(), nbtx::Value::Int(2));
+            tag.insert("FlatWorldLayers".into(), nbtx::Value::String(VOID_FLAT_WORLD_LAYERS.into()));
+        }
+        None => {
+            tag.entry("Generator".into()).or_insert(nbtx::Value::Int(1));
+        }
+    }
     tag.insert("LastPlayed".into(), nbtx::Value::Long(last_played));
     tag.insert("worldStartCount".into(), nbtx::Value::Long(data.start_count));
     if data.chorus.is_empty() {
@@ -1278,6 +1299,7 @@ mod tests {
             seed: 42,
             spawn: IVec3::new(1, 2, 3),
             start_count: 1,
+            generator: None,
             chorus: nbtx::Compound::from_iter([
                 (
                     "generator".into(),
@@ -1304,6 +1326,7 @@ mod tests {
             seed: 1,
             spawn: IVec3::ZERO,
             start_count: 0,
+            generator: None,
             chorus: nbtx::Compound::new(),
             state: WorldState::default(),
         }
@@ -1670,6 +1693,7 @@ mod tests {
             seed: 42,
             spawn: IVec3::new(1, 70, -3),
             start_count: 1,
+            generator: None,
             chorus: nbtx::Compound::new(),
             state: WorldState::default(),
         };

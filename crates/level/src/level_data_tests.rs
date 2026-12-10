@@ -6,6 +6,7 @@ fn sample() -> LevelData {
         seed: 42,
         spawn: IVec3::new(1, 70, -3),
         start_count: 3,
+        generator: None,
         chorus: nbtx::Compound::new(),
         state: WorldState {
             time: 13000,
@@ -111,4 +112,21 @@ fn unknown_fields_survive_a_save() {
     assert!(matches!(preserved.get("NetworkVersion"), Some(nbtx::Value::Int(924))));
     assert!(matches!(preserved.get("hasBeenLoadedInCreative"), Some(nbtx::Value::Byte(1))));
     assert!(matches!(preserved.get("RandomSeed"), Some(nbtx::Value::Long(42))));
+}
+
+#[test]
+fn a_void_world_keeps_the_vanilla_void_preset_across_saves() {
+    let created = encode_level_data(None, &LevelData { generator: Some(WorldGenerator::Void), ..sample() }).unwrap();
+    let saved = encode_level_data(Some(&created), &sample()).unwrap();
+    let mut body = &saved[8..];
+    let nbtx::Value::Compound(tag) = nbtx::from_le_bytes::<nbtx::Value>(&mut body).unwrap() else { panic!("level.dat is a compound") };
+    assert!(matches!(tag.get("Generator".as_bytes()), Some(nbtx::Value::Int(2))));
+    assert!(matches!(tag.get("FlatWorldLayers".as_bytes()), Some(nbtx::Value::String(layers)) if layers.to_string().contains("\"preset_id\":\"TheVoid\"")));
+}
+
+#[test]
+fn a_new_world_without_a_generator_is_infinite() {
+    let mut body = &encode_level_data(None, &sample()).unwrap()[8..];
+    let nbtx::Value::Compound(tag) = nbtx::from_le_bytes::<nbtx::Value>(&mut body).unwrap() else { panic!("level.dat is a compound") };
+    assert!(matches!(tag.get("Generator".as_bytes()), Some(nbtx::Value::Int(1))));
 }

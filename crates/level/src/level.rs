@@ -212,6 +212,7 @@ impl Level {
                 seed: self.seed,
                 spawn: self.spawn,
                 start_count: 0,
+                generator: None,
                 chorus: nbtx::Compound::new(),
                 state: WorldState::default(),
             })?;
@@ -321,6 +322,7 @@ impl Level {
             seed: self.seed,
             spawn: self.spawn,
             start_count: self.start_count,
+            generator: None,
             chorus: self.chorus.clone(),
             state: self.world_state,
         };
