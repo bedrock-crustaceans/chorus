@@ -48,11 +48,11 @@ bevy_app = "0.20.1"
 bevy_ecs = { version = "0.20.1", features = ["debug", "multi_threaded"] }
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
 
-bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", rev = "47f81c66f81f451f7a7a0a65a7b7d8b8e70b178f", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259", "auth-ureq"] }
-bevy-nethernet = { git = "https://github.com/bedrock-crustaceans/nethernet", branch = "main" }
+bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259", "auth-ureq"] }
+bevy-nethernet = "0.1"
 # TODO: use crates.io after 4.0.0 release
 nbtx = { git = "https://github.com/bedrock-crustaceans/nbtx" }
-molangx = { git = "https://github.com/bedrock-crustaceans/molangx", rev = "19ae70c1f8a1e277b11644e42341e8895b44f3a2", features = ["vm"] }
+molang = { version = "1.0.0", features = ["vm"] }
 
 atomicow = "1.2.0"
 crossbeam-channel = "0.5.17"
@@ -65,7 +65,7 @@ facet-json = "0.50.0-rc.7"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 toml = { version = "1.2.1", features = ["preserve_order"] }
-walkdir = "2.5.0"
+walkdir = "3.1.0"
 
 base64 = "0.23.1"
 
@@ -91,7 +91,7 @@ sysinfo = { version = "0.40.1", default-features = false, features = ["system"] 
 uuid = { version = "1.29.2", features = ["v4", "v5"] }
 xxhash-rust = { version = "0.8.19", features = ["xxh64"] }
 zip = "9.5.1"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO"] }
 libc = "0.2.191"
 
 [package]

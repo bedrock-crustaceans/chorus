@@ -1,12 +1,12 @@
 use crate::bedrock::overworld::surface::info_noise;
 use crate::shared::rng::mersenne::MersenneTwister;
-use molangx::catalog::{Arity, MathCatalog, MathDecl, QueryAdmission, QueryCatalog, QuerySetMask, Side};
-use molangx::compile::{CompileFailure, CompileOptions, CompileOutcome, Expr, compile};
-use molangx::diag::{DiagCode, Severity};
-use molangx::rng::rand_core::{Infallible, TryRng, utils};
-use molangx::stdlib::{self, query};
-use molangx::version::MolangVersion;
-use molangx::vm::{EvalCx, EvalLimits, Host as MolangHost, HostAccess, NoContext, NullSink, QueryCx, QueryResult, QueryTable, Subjects, Temps, Value, VariableName, VariableStore};
+use molang::catalog::{QueryAdmission, QuerySetMask, Side};
+use molang::compile::{CompileFailure, CompileOptions, CompileOutcome, Expr, compile};
+use molang::diag::DiagCode;
+use molang::rng::unit_32;
+use molang::stdlib::{self, query};
+use molang::version::MolangVersion;
+use molang::vm::{EvalCx, Host as MolangHost, HostAccess, NoArrays, NoContext, NullSink, QueryCx, QueryResult, QueryTable, Subjects, Value, VariableMap, VariableName};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -36,21 +36,8 @@ impl HostAccess<ScatterHost> for dyn Host + '_ {
     }
 }
 
-static CATALOG: LazyLock<QueryCatalog> = LazyLock::new(|| stdlib::queries(Side::Server).clone());
-
-static MATH: LazyLock<MathCatalog> = LazyLock::new(|| {
-    MathCatalog::new([MathDecl::volatile("math.random", Arity::exactly(2), |random, arguments| {
-        let low = arguments[0];
-        let high = arguments[1];
-        let sample = MersenneTwister::float_from_word(random.next_u32());
-        low + (high - low) * sample
-    })
-    .expect("math.random takes two arguments")])
-    .expect("the host math catalogue is valid")
-});
-
 static QUERIES: LazyLock<QueryTable<ScatterHost>> = LazyLock::new(|| {
-    let mut table = QueryTable::new(&CATALOG);
+    let mut table = QueryTable::new(stdlib::queries(Side::Server));
     table
         .set(query::HEIGHTMAP, |cx: &mut QueryCx<'_, '_, ScatterHost>| -> QueryResult<ScatterHost> {
             let x = cx.arg_f32(0).unwrap_or(0.0).round() as i32;
@@ -75,13 +62,10 @@ static QUERIES: LazyLock<QueryTable<ScatterHost>> = LazyLock::new(|| {
     table
 });
 
-fn options() -> CompileOptions {
-    CompileOptions {
-        admission: QueryAdmission::Sets(QuerySetMask::DEFAULT | QuerySetMask::WORLD_GEN),
-        math: Some(MATH.clone()),
-        ..CompileOptions::new(CATALOG.clone(), MolangVersion::LATEST)
-    }
-}
+static OPTIONS: LazyLock<CompileOptions> = LazyLock::new(|| {
+    CompileOptions::server(MolangVersion::LATEST)
+        .with_admission(QueryAdmission::Sets(QuerySetMask::DEFAULT | QuerySetMask::WORLD_GEN))
+});
 
 #[derive(Debug)]
 pub enum Expression {
@@ -98,10 +82,10 @@ pub struct CompiledExpression {
 
 impl Expression {
     pub fn parse(text: &str) -> Self {
-        let compiled = compile(text, &options());
+        let compiled = compile(text, &OPTIONS);
         let mut unsupported = match compiled.outcome() {
             CompileOutcome::Success(_) => None,
-            CompileOutcome::Rejected(_) => compiled.diagnostics().iter().find(|diagnostic| diagnostic.severity() == Severity::Error).map(|diagnostic| {
+            CompileOutcome::Rejected(_) => compiled.errors().next().map(|diagnostic| {
                 if diagnostic.code() == DiagCode::UnknownQuery {
                     let span = diagnostic.span();
                     text.get(span.start as usize..span.end as usize).unwrap_or(text).to_owned()
@@ -153,87 +137,32 @@ impl Expression {
     }
 }
 
+const WORLDX: VariableName = VariableName::new("worldx");
+const WORLDY: VariableName = VariableName::new("worldy");
+const WORLDZ: VariableName = VariableName::new("worldz");
+const ORIGINX: VariableName = VariableName::new("originx");
+const ORIGINY: VariableName = VariableName::new("originy");
+const ORIGINZ: VariableName = VariableName::new("originz");
+const IS_LEGACY: VariableName = VariableName::new("is_legacy");
+
 impl CompiledExpression {
     fn evaluate(&self, variables: &Variables, host: &mut dyn Host, random: &mut MersenneTwister) -> f32 {
         let Some(expr) = &self.expr else { return 0.0 };
-        let mut bindings = Bindings::new(variables);
-        let mut random = ChunkRandom(random);
+        let mut bindings = VariableMap::<ScatterHost>::new();
+        bindings.set(WORLDX, Value::Float(variables.world[0]));
+        bindings.set(WORLDY, Value::Float(variables.world[1]));
+        bindings.set(WORLDZ, Value::Float(variables.world[2]));
+        bindings.set(ORIGINX, Value::Float(variables.origin[0]));
+        bindings.set(ORIGINY, Value::Float(variables.origin[1]));
+        bindings.set(ORIGINZ, Value::Float(variables.origin[2]));
+        bindings.set(IS_LEGACY, Value::Float(0.0));
+        let mut rng = || unit_32(random.next_u32());
         let mut sink = NullSink;
-        let mut cx = EvalCx {
-            subjects: Subjects::none(),
-            host,
-            variables: &mut bindings,
-            context: &NoContext,
-            queries: Some(&QUERIES),
-            rng: &mut random,
-            sink: &mut sink,
-            limits: EvalLimits::DEFAULT,
-            temps: Temps::PerEvaluation,
-        };
+        let context = NoContext;
+        let arrays = NoArrays;
+        let mut cx = EvalCx::new(host, &mut bindings, &context, &arrays, &mut rng, &mut sink).with_queries(&QUERIES);
         expr.eval_f32(&mut cx)
     }
 }
 
-struct Bindings {
-    values: [Value<ScatterHost>; 7],
-}
 
-const NAMES: [VariableName; 7] = [
-    VariableName::new("worldx"),
-    VariableName::new("worldy"),
-    VariableName::new("worldz"),
-    VariableName::new("originx"),
-    VariableName::new("originy"),
-    VariableName::new("originz"),
-    VariableName::new("is_legacy"),
-];
-
-impl Bindings {
-    fn new(variables: &Variables) -> Self {
-        Self {
-            values: [
-                Value::Float(variables.world[0]),
-                Value::Float(variables.world[1]),
-                Value::Float(variables.world[2]),
-                Value::Float(variables.origin[0]),
-                Value::Float(variables.origin[1]),
-                Value::Float(variables.origin[2]),
-                Value::Float(0.0),
-            ],
-        }
-    }
-}
-
-impl VariableStore<ScatterHost> for Bindings {
-    fn get(&self, _actor: (), _name: VariableName) -> Option<&Value<ScatterHost>> {
-        None
-    }
-
-    fn set(&mut self, _actor: (), _name: VariableName, _value: Value<ScatterHost>) {}
-
-    fn get_public(&self, _actor: (), _name: VariableName) -> Option<&Value<ScatterHost>> {
-        None
-    }
-
-    fn get_local(&self, name: VariableName) -> Option<&Value<ScatterHost>> {
-        NAMES.iter().position(|known| *known == name).map(|index| &self.values[index])
-    }
-}
-
-struct ChunkRandom<'a>(&'a mut MersenneTwister);
-
-impl TryRng for ChunkRandom<'_> {
-    type Error = Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
-        Ok(self.0.next_u32())
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
-        utils::next_u64_via_u32(self)
-    }
-
-    fn try_fill_bytes(&mut self, destination: &mut [u8]) -> Result<(), Infallible> {
-        utils::fill_bytes_via_next_word(destination, || self.try_next_u32())
-    }
-}
