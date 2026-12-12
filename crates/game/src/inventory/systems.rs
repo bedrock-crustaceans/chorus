@@ -3,8 +3,9 @@ use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, SlotSnapshot};
 use super::slots::PlayerInventory;
 use super::stack_request::{Applied, Container, OfferEvaluator, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
-use crate::inventory::Inventory;
 use crate::chat::PlayerTextRequest;
+use crate::entity::components::transform::Transform;
+use crate::inventory::Inventory;
 use crate::inventory::window::{ContainerChanged, Window, WindowBehavior, current_window, window_behavior};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
@@ -19,7 +20,6 @@ use crate::player::interaction::InteractionRules;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::entity::components::transform::Transform;
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, Local, SystemSet, World};
 use glam::Vec3;
@@ -201,8 +201,7 @@ fn apply_stack(world: &mut World, entity: Entity, actor: &mut Actor, request_id:
         let window_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| behavior.accepts(items, recipes, slot, stack));
         let armor_accepts = |slot: usize, stack: &ItemStack| stack.count == 1 && armor_slot(items, stack) == Some(slot);
         let evaluate_offer = behavior.map(|behavior| move |ui: &Inventory, rename: Option<&str>, creative: bool, levels: i32| behavior.offer(items, ui, rename, creative, levels));
-        let ui_accepts =
-            behavior.map(|behavior| move |slot: usize, stack: &ItemStack| !behavior.ui_slots().iter().any(|range| range.contains(&slot)) || behavior.accepts(items, recipes, slot, stack));
+        let ui_accepts = behavior.map(|behavior| move |slot: usize, stack: &ItemStack| !behavior.ui_slots().iter().any(|range| range.contains(&slot)) || behavior.accepts(items, recipes, slot, stack));
         let rules = RequestRules {
             creative: actor.gamemode == Gamemode::Creative,
             can_drop: actor.gamemode.allows_interaction(),

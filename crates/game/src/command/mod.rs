@@ -52,7 +52,9 @@ impl Plugin for CommandPlugin {
                     (dispatch_commands.run_if(has_pending_commands), deliver_locates.run_if(has_pending_locates))
                         .chain()
                         .in_set(CommandStage::Apply),
-                    (r#impl::give::sync_item_enum, sync::broadcast_command_updates, CommandRegistry::emit_soft_enum_updates).chain().in_set(CommandStage::Done),
+                    (r#impl::give::sync_item_enum, sync::broadcast_command_updates, CommandRegistry::emit_soft_enum_updates)
+                        .chain()
+                        .in_set(CommandStage::Done),
                 ),
             )
             .add_systems(Players, sync::send_soft_enum_updates.after(CommandStage::Done).in_set(PlayerStage::Request));

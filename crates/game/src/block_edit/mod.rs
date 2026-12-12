@@ -227,7 +227,15 @@ fn reject_action(action: &BlockActionRequest, gamemode: Gamemode, writer: &mut M
             }
         }
         BlockAction::FinishBreak => {
-            reject(writer, action.entity, action.position, action.position, BlockActionKind::Break, RejectReason::NotAllowed, action.predicted);
+            reject(
+                writer,
+                action.entity,
+                action.position,
+                action.position,
+                BlockActionKind::Break,
+                RejectReason::NotAllowed,
+                action.predicted,
+            );
         }
         _ => {}
     }
@@ -599,7 +607,15 @@ pub fn handle_block_actions(params: BlockActionParams) {
         }
         if matches!(action.action, BlockAction::Place) && !in_reach(transform, action.position, &reach) {
             debug!("block Place out of reach: player={:?} target={} face={}", action.entity, action.position, action.face);
-            reject(&mut rejected, action.entity, action.position, action.position, BlockActionKind::Place, RejectReason::OutOfReach, action.predicted);
+            reject(
+                &mut rejected,
+                action.entity,
+                action.position,
+                action.position,
+                BlockActionKind::Place,
+                RejectReason::OutOfReach,
+                action.predicted,
+            );
             continue;
         }
         if matches!(action.action, BlockAction::Place) && gamemode.allows_interaction() {

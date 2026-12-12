@@ -6,10 +6,10 @@ use crate::network::session::state::SessionState;
 use crate::player::Player;
 use crate::player::experience::{EXPERIENCE_ATTRIBUTE, Experience, LEVEL_ATTRIBUTE, MAX_LEVEL};
 use crate::protocol::BedrockProtocol;
+use crate::server::ServerState;
 use bedrock::protocol::v662::types::ActorRuntimeID;
 use bedrock::protocol::v729::packets::AttributeData;
 use bedrock::protocol::v729::packets::UpdateAttributesPacket;
-use crate::server::ServerState;
 use bevy_ecs::message::MessageWriter;
 use bevy_ecs::prelude::{Query, Res, With};
 

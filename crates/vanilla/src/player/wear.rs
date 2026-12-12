@@ -3,9 +3,9 @@ use crate::inventory::PlayerInventory;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelSoundRequest};
+use crate::player::ArmorChanged;
 use crate::player::combat::armor_stats;
 use crate::player::elytra::{GlideTime, grant_glide, is_elytra, wear_elytra};
-use crate::player::ArmorChanged;
 use crate::player::health::{DamageDealt, DamageSource, DamageStage};
 use crate::player::movement::MovementAbilitySystems;
 use crate::player::powder_snow::{grant_mob_powder_snow_walking, grant_powder_snow_walking};
@@ -43,14 +43,14 @@ impl Plugin for ArmorPlugin {
     }
 }
 
-pub fn play_equip_sounds(
-    mut changes: MessageReader<ArmorChanged>,
-    items: Res<ItemRegistry>,
-    wearers: Query<(&Transform, &DimensionId)>,
-    mut sounds: MessageWriter<LevelSoundRequest>,
-) {
+pub fn play_equip_sounds(mut changes: MessageReader<ArmorChanged>, items: Res<ItemRegistry>, wearers: Query<(&Transform, &DimensionId)>, mut sounds: MessageWriter<LevelSoundRequest>) {
     for change in changes.read() {
-        let Some(name) = items.armor(change.stack.id).and_then(|armor| armor.equip_sound).map(|sound| sound.0).filter(|_| !change.stack.is_empty()) else {
+        let Some(name) = items
+            .armor(change.stack.id)
+            .and_then(|armor| armor.equip_sound)
+            .map(|sound| sound.0)
+            .filter(|_| !change.stack.is_empty())
+        else {
             continue;
         };
         let Ok((transform, dimension)) = wearers.get(change.entity) else { continue };
@@ -202,11 +202,7 @@ mod tests {
 
     fn wear_all_targets(world: &mut World, player: Entity) {
         for target in [WearTarget::Main(0), WearTarget::Offhand(0), WearTarget::Armor(0)] {
-            world.write_message(ItemWearRequest {
-                entity: player,
-                target,
-                amount: 1,
-            });
+            world.write_message(ItemWearRequest { entity: player, target, amount: 1 });
         }
         world.run_system_once(apply_item_wear).unwrap();
     }

@@ -594,7 +594,11 @@ mod tests {
         world.run_system_once(ItemRegistry::init).expect("item registry loads");
         let (potion, bottle, stone) = {
             let items = world.resource::<ItemRegistry>();
-            (items.get("minecraft:potion").unwrap(), items.get("minecraft:glass_bottle").unwrap(), items.get("minecraft:stone").unwrap())
+            (
+                items.get("minecraft:potion").unwrap(),
+                items.get("minecraft:glass_bottle").unwrap(),
+                items.get("minecraft:stone").unwrap(),
+            )
         };
         let mut definitions = potions();
         definitions.drink_sound = "bottle.empty";
@@ -611,7 +615,14 @@ mod tests {
         let mut inventory = PlayerInventory::new();
         if full {
             for slot in 0..inventory.main().size() {
-                inventory.main_mut().set(slot, ItemStack { id: stone, count: 64, ..ItemStack::default() });
+                inventory.main_mut().set(
+                    slot,
+                    ItemStack {
+                        id: stone,
+                        count: 64,
+                        ..ItemStack::default()
+                    },
+                );
             }
         }
         inventory.main_mut().set(

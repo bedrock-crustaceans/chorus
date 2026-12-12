@@ -256,10 +256,7 @@ mod tests {
             aabb: Aabb::new(Vec3::ZERO, Vec3::ONE),
             block: Some(glam::IVec3::ZERO),
         };
-        let shapes = Shapes {
-            shapes: vec![block],
-            unloaded: false,
-        };
+        let shapes = Shapes { shapes: vec![block], unloaded: false };
         let accepted = landing(&shapes, 1.06, 0.0);
         assert!(accepted.requested.y < accepted.moved.y);
     }

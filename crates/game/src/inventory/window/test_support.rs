@@ -1,14 +1,12 @@
+use crate::chat::PlayerTextRequest;
 use crate::core::config::NetworkLimitsConfig;
 use crate::entity::components::transform::Transform;
 use crate::inventory::block_window::{self, BlockWindowRequest, open_block_windows};
 use crate::inventory::window::{
-    BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowClosed, WindowCloseRequest, WindowOpened, close_invalid_windows, close_leaving_windows, despawn_closed_windows,
-    handle_window_close_requests, settle_closed_ui, settle_closed_windows,
+    BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowClosed, WindowOpened, close_invalid_windows, close_leaving_windows,
+    despawn_closed_windows, handle_window_close_requests, settle_closed_ui, settle_closed_windows,
 };
 use crate::inventory::{EnderChest, Inventory, InventoryActivity, PlayerInventory, UI_LARGE_GRID};
-use crate::protocol::BedrockProtocol;
-use bedrock::protocol::v662::enums::ContainerID;
-use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType};
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
@@ -19,12 +17,14 @@ use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::network::transport::SessionId;
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
+use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors};
-use crate::chat::PlayerTextRequest;
 use bedrock::network::login::{LoginOptions, NetworkSettings};
+use bedrock::protocol::v662::enums::ContainerID;
+use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType};
 use bevy_ecs::message::{Message, MessageWriter, Messages};
 use bevy_ecs::prelude::{Entity, IntoScheduleConfigs, Query, Schedule, World};
 use bevy_ecs::system::RunSystemOnce;
@@ -145,7 +145,15 @@ impl Harness {
     pub fn viewer_at(&mut self, at: Vec3) -> Entity {
         let viewer = self
             .world
-            .spawn((session(), Transform::at(at), ChunkView::default(), PlayerInventory::default(), Gamemode::Survival, EnderChest::default(), DimensionId(0)))
+            .spawn((
+                session(),
+                Transform::at(at),
+                ChunkView::default(),
+                PlayerInventory::default(),
+                Gamemode::Survival,
+                EnderChest::default(),
+                DimensionId(0),
+            ))
             .id();
         self.world
             .run_system_once(|mut sessions: Query<&mut Session>, mut writer: MessageWriter<SessionStateChanged>| {
@@ -208,7 +216,11 @@ impl Harness {
     }
 
     pub fn events(&self) -> Vec<(IVec3, i32)> {
-        self.world.resource::<Messages<BlockEventRequest>>().iter_current_update_messages().map(|event| (event.position, event.value)).collect()
+        self.world
+            .resource::<Messages<BlockEventRequest>>()
+            .iter_current_update_messages()
+            .map(|event| (event.position, event.value))
+            .collect()
     }
 
     pub fn stack(&self, name: &str, count: u16) -> ItemStack {

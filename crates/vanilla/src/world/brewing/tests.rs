@@ -29,7 +29,11 @@ fn every_mix_in_the_file_loads_and_every_ingredient_is_accepted() {
     assert_eq!(table.container_mixes().len(), 2);
     assert_eq!(table.potion_containers().len(), 3);
     for mix in table.potion_mixes() {
-        assert!(table.is_ingredient(&ItemStack { id: mix.ingredient, count: 1, ..ItemStack::default() }));
+        assert!(table.is_ingredient(&ItemStack {
+            id: mix.ingredient,
+            count: 1,
+            ..ItemStack::default()
+        }));
     }
 }
 
@@ -260,7 +264,10 @@ mod stand {
         }
 
         fn blaze(&self, count: u16) -> ItemStack {
-            ItemStack { count, ..self.item("minecraft:blaze_powder", 0) }
+            ItemStack {
+                count,
+                ..self.item("minecraft:blaze_powder", 0)
+            }
         }
     }
 
@@ -298,7 +305,13 @@ mod stand {
         let fixture = Fixture::new();
         let water = fixture.potion("water");
         let mut state = fixture.stocked("minecraft:nether_wart", [water.clone(), water.clone(), ItemStack::air()], fixture.blaze(1));
-        state.slots.set(INGREDIENT_SLOT, ItemStack { count: 2, ..fixture.item("minecraft:nether_wart", 0) });
+        state.slots.set(
+            INGREDIENT_SLOT,
+            ItemStack {
+                count: 2,
+                ..fixture.item("minecraft:nether_wart", 0)
+            },
+        );
 
         fixture.run(&mut state, 1);
         assert_eq!(state.brew_time, BREW_TICKS);
@@ -322,7 +335,13 @@ mod stand {
     fn a_stack_of_ingredients_keeps_brewing_with_the_remaining_fuel() {
         let fixture = Fixture::new();
         let mut state = fixture.stocked("minecraft:nether_wart", [fixture.potion("water"), ItemStack::air(), ItemStack::air()], fixture.blaze(1));
-        state.slots.set(INGREDIENT_SLOT, ItemStack { count: 2, ..fixture.item("minecraft:nether_wart", 0) });
+        state.slots.set(
+            INGREDIENT_SLOT,
+            ItemStack {
+                count: 2,
+                ..fixture.item("minecraft:nether_wart", 0)
+            },
+        );
 
         fixture.run(&mut state, 401);
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT), fixture.potion("awkward"));
@@ -355,7 +374,11 @@ mod stand {
     #[test]
     fn a_bottle_that_does_not_mix_stays_while_the_others_change() {
         let fixture = Fixture::new();
-        let mut state = fixture.stocked("minecraft:nether_wart", [fixture.potion("water"), fixture.potion("strength"), fixture.item("minecraft:glass_bottle", 0)], fixture.blaze(1));
+        let mut state = fixture.stocked(
+            "minecraft:nether_wart",
+            [fixture.potion("water"), fixture.potion("strength"), fixture.item("minecraft:glass_bottle", 0)],
+            fixture.blaze(1),
+        );
 
         fixture.run(&mut state, 402);
 
@@ -426,7 +449,16 @@ mod stand {
         world.init_resource::<ActiveBlockEntities>();
         let viewer = world.spawn_empty().id();
         let key = BlockEntityKey::new(DimensionId(0), at);
-        let window = world.spawn((Window { kind: window_kind::BREWING_STAND, id: ContainerID(3) }, WindowOf(viewer), BlockWindow(key))).id();
+        let window = world
+            .spawn((
+                Window {
+                    kind: window_kind::BREWING_STAND,
+                    id: ContainerID(3),
+                },
+                WindowOf(viewer),
+                BlockWindow(key),
+            ))
+            .id();
         let behavior = BrewingWindow;
         assert!(behavior.open(&mut world, window));
         {
@@ -501,7 +533,13 @@ mod stand {
         assert!(accepts(FIRST_BOTTLE_SLOT, &fixture.item("minecraft:glass_bottle", 0)));
         assert!(accepts(FIRST_BOTTLE_SLOT + 2, &fixture.potion("water")));
         assert!(accepts(FIRST_BOTTLE_SLOT, &fixture.item("minecraft:lingering_potion", 0)));
-        assert!(!accepts(FIRST_BOTTLE_SLOT, &ItemStack { count: 2, ..fixture.item("minecraft:glass_bottle", 0) }));
+        assert!(!accepts(
+            FIRST_BOTTLE_SLOT,
+            &ItemStack {
+                count: 2,
+                ..fixture.item("minecraft:glass_bottle", 0)
+            }
+        ));
         assert!(!accepts(FIRST_BOTTLE_SLOT, &fixture.item("minecraft:nether_wart", 0)));
         assert!(accepts(FUEL_SLOT, &fixture.blaze(5)));
         assert!(!accepts(FUEL_SLOT, &fixture.item("minecraft:coal", 0)));

@@ -1,4 +1,3 @@
-use chorus_vanilla_data::window_kind;
 use crate::inventory::Inventory;
 use crate::inventory::block_window;
 use crate::inventory::window::{WindowBehavior, WindowBehaviors};
@@ -12,6 +11,7 @@ use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_ecs::prelude::{Entity, World};
+use chorus_vanilla_data::window_kind;
 use std::ops::Range;
 use std::sync::Arc;
 

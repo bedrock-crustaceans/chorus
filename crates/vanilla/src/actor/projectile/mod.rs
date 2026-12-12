@@ -640,7 +640,9 @@ fn take_ammunition(inventory: &mut PlayerInventory, id: i16, preferred: usize) -
 
 fn wear_thrown(holder: Entity, projectile: Entity, amount: i32) -> impl Command {
     move |world: &mut World| {
-        let Some(item) = world.get::<Projectile>(projectile).map(|projectile| projectile.item.clone()) else { return };
+        let Some(item) = world.get::<Projectile>(projectile).map(|projectile| projectile.item.clone()) else {
+            return;
+        };
         let Some(max) = world.resource::<ItemRegistry>().max_durability(item.id) else { return };
         let Some(amount) = review_wear(world, holder, None, item.clone(), amount) else { return };
         let mut worn = item;

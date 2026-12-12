@@ -2,8 +2,8 @@ use crate::entity::components::actor_id::ActorId;
 use crate::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::window::{OpenWindows, Window as OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowRefreshRequest, large_grid_of};
 use crate::inventory::{
-    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE,
-    OFFHAND_SIZE, PlayerInventory, RequestTag, SlotSnapshot, UI_CURSOR,
+    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory,
+    RequestTag, SlotSnapshot, UI_CURSOR,
 };
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
@@ -1041,11 +1041,7 @@ mod tests {
     }
 
     fn address(container: ContainerEnumName, slot: i8, open: Option<&dyn WindowBehavior>) -> Option<SlotAddress> {
-        let window = Window {
-            open,
-            offers: None,
-            filtered: &[],
-        };
+        let window = Window { open, offers: None, filtered: &[] };
         slot_address(&FullContainerName { container, dynamic_id: None }, slot, window)
     }
 
@@ -1133,11 +1129,7 @@ mod tests {
     fn converted_rename(open: Option<&dyn WindowBehavior>, filtered: &[String], index: i32) -> Option<StackAction> {
         let items = ItemRegistry::vanilla();
         let recipes = RecipeRegistry::vanilla(&items);
-        let window = Window {
-            open,
-            offers: None,
-            filtered,
-        };
+        let window = Window { open, offers: None, filtered };
         convert_action(&items, &recipes, &optional_craft(index), window, &mut SlotLayout::new())
     }
 
@@ -1211,7 +1203,10 @@ mod tests {
                 .queued()
                 .iter()
                 .filter_map(|packet| match packet {
-                    BedrockProtocol::InventorySlotPacket(packet) => Some(Sent::Slot { container: packet.container_id, slot: packet.slot }),
+                    BedrockProtocol::InventorySlotPacket(packet) => Some(Sent::Slot {
+                        container: packet.container_id,
+                        slot: packet.slot,
+                    }),
                     BedrockProtocol::InventoryContentPacket(packet) => Some(Sent::Content { container: packet.inventory_id }),
                     BedrockProtocol::PlayerHotbarPacket(packet) => Some(Sent::Hotbar(packet.selected_slot)),
                     BedrockProtocol::ItemStackResponsePacket(_) => Some(Sent::Response),
@@ -1237,8 +1232,14 @@ mod tests {
             sent,
             vec![
                 Sent::Slot { container: MAIN, slot: 4 },
-                Sent::Slot { container: ContainerID::ARMOR.0 as u32, slot: 1 },
-                Sent::Slot { container: ContainerID::PLAYER_ONLY_UI.0 as u32, slot: UI_CURSOR as u32 },
+                Sent::Slot {
+                    container: ContainerID::ARMOR.0 as u32,
+                    slot: 1
+                },
+                Sent::Slot {
+                    container: ContainerID::PLAYER_ONLY_UI.0 as u32,
+                    slot: UI_CURSOR as u32
+                },
             ]
         );
         assert!(fixture.sync().is_empty());
@@ -1324,13 +1325,24 @@ mod tests {
         };
         let (inventory, viewer) = (fixture.harness.world.get::<PlayerInventory>(fixture.viewer).unwrap(), fixture.viewer);
         let slots = vec![
-            SlotSnapshot { address: first, stack: remaining, stack_id: inventory.main().stack_id(0) },
-            SlotSnapshot { address: second, stack: moved, stack_id: inventory.main().stack_id(1) },
+            SlotSnapshot {
+                address: first,
+                stack: remaining,
+                stack_id: inventory.main().stack_id(0),
+            },
+            SlotSnapshot {
+                address: second,
+                stack: moved,
+                stack_id: inventory.main().stack_id(1),
+            },
         ];
         fixture.harness.world.resource_mut::<Messages<InventoryResolved>>().write(InventoryResolved {
             entity: viewer,
             tag,
-            outcome: InventoryOutcome::Applied(Applied { touched: vec![first, second], ..Applied::default() }),
+            outcome: InventoryOutcome::Applied(Applied {
+                touched: vec![first, second],
+                ..Applied::default()
+            }),
             slots,
         });
         fixture.inventory().main_mut().set(9, stack(6, 1));
@@ -1367,9 +1379,7 @@ mod tests {
     #[test]
     fn syncing_a_player_without_changes_leaves_the_inventory_untouched() {
         let mut fixture = sync_fixture();
-        let changed_tick = |fixture: &SyncFixture| {
-            fixture.harness.world.entity(fixture.viewer).get_change_ticks::<PlayerInventory>().unwrap().changed.get()
-        };
+        let changed_tick = |fixture: &SyncFixture| fixture.harness.world.entity(fixture.viewer).get_change_ticks::<PlayerInventory>().unwrap().changed.get();
         fixture.inventory().main_mut().set(4, stack(5, 3));
         let marked = changed_tick(&fixture);
         fixture.harness.world.increment_change_tick();

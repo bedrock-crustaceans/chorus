@@ -1,10 +1,9 @@
 use crate::block::component::window_component::WindowKind;
 use crate::inventory::Inventory;
-use crate::inventory::window::{
-    Closing, Window, WindowBehavior, WindowBehaviors, WindowOf, WindowStage, close_by_viewer, close_invalid_windows, current_window, open_window, read_messages,
-    settle_closed_windows,
-};
 use crate::inventory::window::sync::{self, send_packets};
+use crate::inventory::window::{
+    Closing, Window, WindowBehavior, WindowBehaviors, WindowOf, WindowStage, close_by_viewer, close_invalid_windows, current_window, open_window, read_messages, settle_closed_windows,
+};
 use crate::item::item_stack::ItemStack;
 use crate::network::session::Session;
 use crate::protocol::{BedrockProtocol, PacketReceived, PacketRoutingAppExt};
@@ -157,7 +156,11 @@ impl WindowBehavior for VirtualContainerWindow {
         let Some(container) = world.get::<VirtualWindow>(window).map(|state| state.container) else {
             return false;
         };
-        let Some((title, shown)) = world.get::<VirtualContainer>(container).filter(|content| content.fits()).map(|content| (content.title.clone(), content.inventory.clone())) else {
+        let Some((title, shown)) = world
+            .get::<VirtualContainer>(container)
+            .filter(|content| content.fits())
+            .map(|content| (content.title.clone(), content.inventory.clone()))
+        else {
             return false;
         };
         let session = next_session(world, viewer);
@@ -200,7 +203,11 @@ impl WindowBehavior for VirtualContainerWindow {
         let Some(mut windows) = world.try_query::<(Entity, &VirtualWindow)>() else {
             return Vec::new();
         };
-        windows.iter(world).filter(|(other, state)| *other != window && state.container == container).map(|(other, _)| other).collect()
+        windows
+            .iter(world)
+            .filter(|(other, state)| *other != window && state.container == container)
+            .map(|(other, _)| other)
+            .collect()
     }
 
     fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
@@ -303,7 +310,9 @@ fn sync_virtual_windows(
             state.refusals = 0;
             continue;
         }
-        let changed: Vec<usize> = (0..content.inventory.size()).filter(|index| content.inventory.stack_id(*index) != state.shown.stack_id(*index)).collect();
+        let changed: Vec<usize> = (0..content.inventory.size())
+            .filter(|index| content.inventory.stack_id(*index) != state.shown.stack_id(*index))
+            .collect();
         for index in &changed {
             session.send(slot_packet(open.id, &content.inventory, *index));
         }
@@ -336,20 +345,18 @@ impl Plugin for VirtualContainerPlugin {
 mod tests {
     use super::*;
     use crate::block_edit::tests::flat_level;
+    use crate::inventory::PlayerInventory;
     use crate::inventory::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved};
     use crate::inventory::stack_request::{Container, SlotAddress, SlotRef, StackAction};
     use crate::inventory::systems::handle_inventory_requests;
     use crate::inventory::window::test_support::{Harness, LargeGridWindow, SPOT};
-    use crate::inventory::window::{
-        ContainerChanged, OpenWindows, WindowCloseCause, WindowClosed, close_leaving_windows, despawn_closed_windows, settle_closed_ui,
-    };
-    use crate::inventory::PlayerInventory;
+    use crate::inventory::window::{ContainerChanged, OpenWindows, WindowCloseCause, WindowClosed, close_leaving_windows, despawn_closed_windows, settle_closed_ui};
     use crate::level::DimensionId;
     use crate::world::block_entity::BlockEntityBehaviors;
     use bedrock::protocol::v662::enums::ContainerID;
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
-    use bevy_ecs::prelude::{Resource, ResMut, Schedule};
+    use bevy_ecs::prelude::{ResMut, Resource, Schedule};
     use chorus_vanilla_data::window_kind;
     use glam::Vec3;
 
@@ -393,7 +400,17 @@ mod tests {
         let mut requests = Schedule::default();
         requests.add_systems(handle_inventory_requests);
         let mut update = Schedule::default();
-        update.add_systems((close_leaving_windows, close_invalid_windows, handle_virtual_closes, open_virtual_windows, settle_closed_windows, settle_closed_ui).chain());
+        update.add_systems(
+            (
+                close_leaving_windows,
+                close_invalid_windows,
+                handle_virtual_closes,
+                open_virtual_windows,
+                settle_closed_windows,
+                settle_closed_ui,
+            )
+                .chain(),
+        );
         let mut notify = Schedule::default();
         notify.add_systems((sync::send_window_opened, sync_virtual_windows, sync::send_forced_closes).chain());
         let mut cleanup = Schedule::default();
@@ -634,7 +651,13 @@ mod tests {
         fixture.give(viewer, 0, "minecraft:stone", 1);
         let actions = fixture.place(1, fixture.main_slot(viewer, 0), fixture.container_slot(container, 6));
         fixture.request(viewer, actions);
-        let changes: Vec<_> = fixture.harness.world.resource::<Messages<ContainerChanged>>().iter_current_update_messages().map(|change| (change.viewer, change.window, change.slots.clone())).collect();
+        let changes: Vec<_> = fixture
+            .harness
+            .world
+            .resource::<Messages<ContainerChanged>>()
+            .iter_current_update_messages()
+            .map(|change| (change.viewer, change.window, change.slots.clone()))
+            .collect();
         assert_eq!(changes, vec![(viewer, window, vec![6])]);
     }
 
@@ -825,10 +848,10 @@ mod tests {
         let viewer = fixture.viewer();
         let container = fixture.container("Shop", 27);
         let window = fixture.open(viewer, container).unwrap();
-        fixture.harness.world.write_message(crate::network::handler::play::PlayerConnectionChanged::Quit {
-            entity: viewer,
-            name: String::new(),
-        });
+        fixture
+            .harness
+            .world
+            .write_message(crate::network::handler::play::PlayerConnectionChanged::Quit { entity: viewer, name: String::new() });
         fixture.tick();
         assert!(fixture.harness.world.get_entity(window).is_err());
         assert!(fixture.closed().iter().any(|closed| closed.cause == WindowCloseCause::Disconnected));

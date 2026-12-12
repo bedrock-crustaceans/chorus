@@ -62,10 +62,7 @@ static QUERIES: LazyLock<QueryTable<ScatterHost>> = LazyLock::new(|| {
     table
 });
 
-static OPTIONS: LazyLock<CompileOptions> = LazyLock::new(|| {
-    CompileOptions::server(MolangVersion::LATEST)
-        .with_admission(QueryAdmission::Sets(QuerySetMask::DEFAULT | QuerySetMask::WORLD_GEN))
-});
+static OPTIONS: LazyLock<CompileOptions> = LazyLock::new(|| CompileOptions::server(MolangVersion::LATEST).with_admission(QueryAdmission::Sets(QuerySetMask::DEFAULT | QuerySetMask::WORLD_GEN)));
 
 #[derive(Debug)]
 pub enum Expression {
@@ -164,5 +161,3 @@ impl CompiledExpression {
         expr.eval_f32(&mut cx)
     }
 }
-
-

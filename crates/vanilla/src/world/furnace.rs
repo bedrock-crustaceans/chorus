@@ -1,12 +1,11 @@
-use chorus_vanilla_data::window_kind;
 use crate::block::BlockId;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::furnace_component::{FurnaceComponent, FurnaceType};
 use crate::block::state::block_state::BlockState;
 use crate::inventory::Inventory;
+use crate::inventory::InventoryActivity;
 use crate::inventory::block_window::{self, BlockWindow};
 use crate::inventory::window::{Window, WindowBehavior, WindowBehaviors, WindowOf};
-use crate::inventory::InventoryActivity;
 use crate::item::item_stack::ItemStack;
 use crate::item::smelting::{SmeltGroup, SmeltingTable};
 use crate::level::level::Level;
@@ -25,6 +24,7 @@ use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::{Entity, Mut, World};
+use chorus_vanilla_data::window_kind;
 use std::any::Any;
 use std::sync::Arc;
 

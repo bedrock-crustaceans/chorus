@@ -388,7 +388,12 @@ mod tests {
         }
         app.update();
 
-        let predicted: Vec<bool> = app.world().resource::<Messages<BlockActionRequest>>().iter_current_update_messages().map(|message| message.predicted).collect();
+        let predicted: Vec<bool> = app
+            .world()
+            .resource::<Messages<BlockActionRequest>>()
+            .iter_current_update_messages()
+            .map(|message| message.predicted)
+            .collect();
         assert_eq!(predicted, vec![false, true]);
     }
 
@@ -404,22 +409,21 @@ mod tests {
             kind: BlockActionKind::Break,
             ..rejection(IVec3::new(8, 4, 8), IVec3::new(8, 3, 8))
         });
-        assert_eq!(
-            cells,
-            [
-                IVec3::new(8, 3, 8),
-                IVec3::new(8, 4, 8),
-                IVec3::new(8, 2, 8),
-                IVec3::new(8, 5, 8),
-            ]
-        );
+        assert_eq!(cells, [IVec3::new(8, 3, 8), IVec3::new(8, 4, 8), IVec3::new(8, 2, 8), IVec3::new(8, 5, 8),]);
     }
 
     #[test]
     fn a_rejected_place_also_resyncs_every_side_the_client_could_have_placed_against() {
         let cells = resync_cells(&rejection(IVec3::new(8, 4, 8), IVec3::new(8, 4, 8)));
         assert_eq!(cells.len(), 7);
-        for side in [IVec3::new(9, 4, 8), IVec3::new(7, 4, 8), IVec3::new(8, 4, 9), IVec3::new(8, 4, 7), IVec3::new(8, 5, 8), IVec3::new(8, 3, 8)] {
+        for side in [
+            IVec3::new(9, 4, 8),
+            IVec3::new(7, 4, 8),
+            IVec3::new(8, 4, 9),
+            IVec3::new(8, 4, 7),
+            IVec3::new(8, 5, 8),
+            IVec3::new(8, 3, 8),
+        ] {
             assert!(cells.contains(&side), "{side}");
         }
     }

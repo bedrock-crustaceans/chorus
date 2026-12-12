@@ -274,13 +274,7 @@ pub fn drops_on_death(gamemode: Gamemode, keep_inventory: bool) -> bool {
 
 type Dying<'a> = (&'a Transform, &'a ChunkView, &'a Gamemode, &'a mut PlayerInventory);
 
-pub fn drop_inventory_on_death(
-    mut deaths: MessageReader<PlayerDied>,
-    world_state: Res<WorldState>,
-    mut players: Query<Dying>,
-    mut server_state: ResMut<ServerState>,
-    mut commands: Commands,
-) {
+pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDied>, world_state: Res<WorldState>, mut players: Query<Dying>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for death in deaths.read() {
         let Ok((transform, view, gamemode, mut inventory)) = players.get_mut(death.entity) else {
             continue;
@@ -293,7 +287,6 @@ pub fn drop_inventory_on_death(
         for stack in inventory.take_death_drops() {
             spawn_item_at(&mut commands, &mut server_state, ItemEntity::thrown(stack), position, scatter_velocity(), view.dimension);
         }
-
     }
 }
 
@@ -449,8 +442,7 @@ pub fn handle_item_pickup(
             });
         }
 
-        if changed {
-        }
+        if changed {}
     }
 }
 
@@ -481,7 +473,10 @@ mod tests {
                 world.resource_mut::<ServerState>().advance_tick();
             }
             world.run_system_once(renew_client_item_lifespans).unwrap();
-            (world.resource_mut::<Messages<ActorHidden>>().drain().count(), world.resource_mut::<Messages<ActorShown>>().drain().count())
+            (
+                world.resource_mut::<Messages<ActorHidden>>().drain().count(),
+                world.resource_mut::<Messages<ActorShown>>().drain().count(),
+            )
         };
         assert_eq!(run(&mut world, 0), (0, 0));
         assert_eq!(run(&mut world, i64::from(DESPAWN_TICKS) - CLIENT_LIFESPAN_MARGIN_TICKS - 1), (0, 0));

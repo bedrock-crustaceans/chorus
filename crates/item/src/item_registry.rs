@@ -1,8 +1,8 @@
 use crate::armor::{Armor, parse_armor};
 use crate::component::{ItemComponent, ItemComponents};
 use crate::durability::parse_durability;
-use crate::repair::parse_repair;
 use crate::item_stack::ItemStack;
+use crate::repair::parse_repair;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::protocol::ProtoVersionPackets;
@@ -953,7 +953,11 @@ mod tests {
         let planks = registry.tag_items("minecraft:planks").unwrap();
         assert_eq!(registry.repair_materials(registry.get("minecraft:wooden_sword").unwrap()), planks);
         assert_eq!(registry.repair_materials(registry.get("minecraft:shield").unwrap()), planks);
-        assert!(!registry.repair_materials(registry.get("minecraft:stone_sword").unwrap()).contains(&registry.get("minecraft:stone").unwrap()));
+        assert!(
+            !registry
+                .repair_materials(registry.get("minecraft:stone_sword").unwrap())
+                .contains(&registry.get("minecraft:stone").unwrap())
+        );
     }
 
     #[test]

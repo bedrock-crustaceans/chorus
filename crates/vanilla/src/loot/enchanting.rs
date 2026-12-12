@@ -214,9 +214,10 @@ impl Enchantments {
                 applied = true;
                 continue;
             }
-            let conflicts = merged.iter().filter_map(|(existing, _)| self.get(*existing)).any(|existing| {
-                existing.activation == enchantment.activation && !existing.is_compatible_with(enchantment)
-            });
+            let conflicts = merged
+                .iter()
+                .filter_map(|(existing, _)| self.get(*existing))
+                .any(|existing| existing.activation == enchantment.activation && !existing.is_compatible_with(enchantment));
             if !conflicts {
                 merged.push((id, level));
                 applied = true;
@@ -226,10 +227,7 @@ impl Enchantments {
     }
 
     pub fn total_value(&self, enchantments: &[(u16, u16)], book: bool) -> i32 {
-        enchantments
-            .iter()
-            .filter_map(|&(id, level)| Some(self.get(id)?.cost_multiplier(book) * i32::from(level)))
-            .sum()
+        enchantments.iter().filter_map(|&(id, level)| Some(self.get(id)?.cost_multiplier(book) * i32::from(level))).sum()
     }
 
     pub fn randomly_enchant(&self, item: &str, levels: i32, treasure: bool, random: &mut impl EnchantRandom) -> Option<Enchanted> {

@@ -219,7 +219,12 @@ fn a_vetoed_break_resends_the_block_entity_of_the_block() {
     for (key, value) in [("x", TARGET.x), ("y", TARGET.y), ("z", TARGET.z)] {
         tag.insert(key.into(), nbtx::Value::Int(value));
     }
-    harness.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block_entity(TARGET.into(), nbtx::Value::Compound(tag));
+    harness
+        .world
+        .resource_mut::<Level>()
+        .dimension_mut(DimensionId(0))
+        .unwrap()
+        .set_block_entity(TARGET.into(), nbtx::Value::Compound(tag));
     harness.world.add_observer(cancel_edits);
     harness.act(BlockAction::FinishBreak, TARGET);
 

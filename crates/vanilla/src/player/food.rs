@@ -45,10 +45,7 @@ pub struct FoodPlugin;
 impl Plugin for FoodPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<Player, Eater>();
-        app.add_systems(
-            crate::schedule::Actors,
-            (start_eating, tick_eating.after(HungerSystems)).chain().in_set(DamageStage::Request),
-        );
+        app.add_systems(crate::schedule::Actors, (start_eating, tick_eating.after(HungerSystems)).chain().in_set(DamageStage::Request));
     }
 }
 
@@ -84,12 +81,7 @@ type Chewing = (
     Has<Dead>,
 );
 
-pub fn tick_eating(
-    items: Res<ItemRegistry>,
-    mut players: Query<(Entity, Chewing), With<Player>>,
-    mut server_state: ResMut<ServerState>,
-    mut commands: Commands,
-) {
+pub fn tick_eating(items: Res<ItemRegistry>, mut players: Query<(Entity, Chewing), With<Player>>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for (entity, (mut eater, mut inventory, mut hunger, mut effects, gamemode, transform, dimension, dead)) in &mut players {
         let Some(mut eating) = eater.0 else { continue };
 
@@ -233,7 +225,14 @@ mod tests {
             world.add_observer(|mut attempt: On<crate::player::hunger::HungerChangeAttempt>| attempt.cancel());
         }
         let mut inventory = PlayerInventory::default();
-        inventory.main_mut().set(0, ItemStack { id: bread, count: 1, ..ItemStack::default() });
+        inventory.main_mut().set(
+            0,
+            ItemStack {
+                id: bread,
+                count: 1,
+                ..ItemStack::default()
+            },
+        );
         let mut hunger = Hunger::restored(Some(10.0), Some(0.0), None);
         hunger.take_dirty();
         let mut eating = Eating::start(0, bread);

@@ -1,4 +1,4 @@
-use super::state::{BREWING_SLOTS, BOTTLE_SLOTS, BrewingStandState, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT};
+use super::state::{BOTTLE_SLOTS, BREWING_SLOTS, BrewingStandState, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT};
 use crate::inventory::Inventory;
 use crate::inventory::block_window::{self, BlockWindow};
 use crate::inventory::window::{Window, WindowBehavior};

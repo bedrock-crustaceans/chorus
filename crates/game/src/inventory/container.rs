@@ -7,10 +7,10 @@ use crate::block::component::window_component::{OpeningFeedback, WindowComponent
 use crate::block::state::block_state::BlockState;
 use crate::block_edit::{BlockBroken, BlockEditStage, BlockPlaced};
 use crate::entity::components::transform::Transform;
-use crate::inventory::{EnderChest, Inventory};
-use crate::inventory::net::inventory_content_packet;
 use crate::inventory::block_window::{self, BlockWindow, PairedWith};
+use crate::inventory::net::inventory_content_packet;
 use crate::inventory::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowOf};
+use crate::inventory::{EnderChest, Inventory};
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
@@ -182,7 +182,11 @@ fn resolve_keys(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, p
     let Some(own) = valid_pair(level, blocks, dimension, kind, position) else {
         return Some((key(position), None));
     };
-    Some(if own.lead { (key(position), Some(key(own.partner))) } else { (key(own.partner), Some(key(position))) })
+    Some(if own.lead {
+        (key(position), Some(key(own.partner)))
+    } else {
+        (key(own.partner), Some(key(position)))
+    })
 }
 
 pub fn chest_facing(yaw: f32) -> &'static str {
@@ -723,8 +727,8 @@ mod tests {
     use crate::block::component::window_component::WindowComponent;
     use crate::inventory::window::test_support::Harness;
     use bevy_ecs::prelude::World;
-    use chorus_vanilla_data::window_kind;
     use bevy_ecs::system::RunSystemOnce;
+    use chorus_vanilla_data::window_kind;
 
     fn base_tag(blocks: &BlockRegistry, name: &str, position: IVec3) -> nbtx::Compound {
         let block = blocks.get_block_id(name).unwrap();
@@ -1045,7 +1049,10 @@ mod tests {
         let mut harness = chest_harness(|_, _| {});
         let (first, second) = (harness.viewer_near(LEAD), harness.viewer_near(FOLLOWER));
         let key = |position| BlockEntityKey::new(DimensionId(0), position);
-        let opened: Vec<Entity> = [(first, LEAD), (second, FOLLOWER)].into_iter().map(|(viewer, clicked)| harness.open(viewer, clicked).expect("opens")).collect();
+        let opened: Vec<Entity> = [(first, LEAD), (second, FOLLOWER)]
+            .into_iter()
+            .map(|(viewer, clicked)| harness.open(viewer, clicked).expect("opens"))
+            .collect();
         for window in &opened {
             assert_eq!(harness.world.get::<BlockWindow>(*window), Some(&BlockWindow(key(LEAD))));
             assert_eq!(harness.world.get::<PairedWith>(*window), Some(&PairedWith(key(FOLLOWER))));
@@ -1174,7 +1181,12 @@ mod tests {
         close_window_of(&mut harness, viewer);
         harness.tick();
         assert_eq!(harness.world.resource::<Level>().get_block(DimensionId(0), SPOT.into(), 0).unwrap(), closed);
-        let sounds: Vec<&str> = harness.world.resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>().iter_current_update_messages().map(|sound| sound.name).collect();
+        let sounds: Vec<&str> = harness
+            .world
+            .resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>()
+            .iter_current_update_messages()
+            .map(|sound| sound.name)
+            .collect();
         assert_eq!(sounds, vec!["block.barrel.open", "block.barrel.close"]);
     }
 
@@ -1185,7 +1197,12 @@ mod tests {
         harness.open(viewer, FOLLOWER).expect("opens");
         close_window_of(&mut harness, viewer);
         harness.tick();
-        let sounds: Vec<&str> = harness.world.resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>().iter_current_update_messages().map(|sound| sound.name).collect();
+        let sounds: Vec<&str> = harness
+            .world
+            .resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>()
+            .iter_current_update_messages()
+            .map(|sound| sound.name)
+            .collect();
         assert_eq!(sounds, vec!["chest.open", "chest.closed"]);
     }
 

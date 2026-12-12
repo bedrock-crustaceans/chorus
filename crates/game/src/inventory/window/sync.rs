@@ -1,3 +1,4 @@
+use crate::inventory::PlayerInventory;
 use crate::inventory::block_window::block_position;
 use crate::inventory::container::BlockEntityChanged;
 use crate::inventory::net::send_grid;
@@ -5,7 +6,6 @@ use crate::inventory::window::{
     BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseCause, WindowClosed, WindowOpened, WindowRefreshRequest, behavior_of, large_grid_of,
     read_messages, window_behavior,
 };
-use crate::inventory::PlayerInventory;
 use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -42,7 +42,12 @@ pub fn send_window_opened(world: &mut World, mut cursor: Local<MessageCursor<Win
         let Some(content) = content_packets(world, &*behavior, message.viewer, message.window, message.id) else {
             continue;
         };
-        let packets = behavior.open_packets(world, message.window).into_iter().chain(content).chain(behavior.data_packets(world, message.window)).collect();
+        let packets = behavior
+            .open_packets(world, message.window)
+            .into_iter()
+            .chain(content)
+            .chain(behavior.data_packets(world, message.window))
+            .collect();
         send_packets(world, message.viewer, packets);
     }
 }

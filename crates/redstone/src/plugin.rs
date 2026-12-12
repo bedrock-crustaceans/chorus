@@ -37,8 +37,8 @@ use bevy_ecs::observer::On;
 use bevy_ecs::prelude::{Commands, DetectChanges, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut};
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
-use chorus_game::inventory::container::BlockEntityChanged;
 use chorus_game::inventory::container::BlockContainerChanged;
+use chorus_game::inventory::container::BlockEntityChanged;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 

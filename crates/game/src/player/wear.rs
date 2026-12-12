@@ -1,7 +1,7 @@
 use crate::inventory::PlayerInventory;
+use crate::item::item_stack::ItemStack;
 use crate::player::tool::{Tool, ToolKind};
 use crate::registry::item_registry::ItemRegistry;
-use crate::item::item_stack::ItemStack;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Entity, EntityEvent, World};
 
@@ -89,7 +89,14 @@ mod tests {
 
     fn player(world: &mut World) -> Entity {
         let mut inventory = PlayerInventory::default();
-        inventory.main_mut().set(2, ItemStack { id: 7, count: 1, ..ItemStack::default() });
+        inventory.main_mut().set(
+            2,
+            ItemStack {
+                id: 7,
+                count: 1,
+                ..ItemStack::default()
+            },
+        );
         inventory.clean();
         world.spawn(inventory).id()
     }
@@ -132,7 +139,11 @@ mod tests {
             assert_eq!(attempt.amount, 4);
         });
         let entity = player(&mut world);
-        let item = ItemStack { id: 7, count: 1, ..ItemStack::default() };
+        let item = ItemStack {
+            id: 7,
+            count: 1,
+            ..ItemStack::default()
+        };
         assert_eq!(review_wear(&mut world, entity, Some(WearTarget::Armor(1)), item, 4), Some(4));
     }
 }

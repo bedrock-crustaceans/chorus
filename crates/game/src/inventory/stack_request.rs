@@ -1018,7 +1018,10 @@ mod tests {
             destination: main(1, &inventory),
         };
 
-        assert_eq!(apply_with_open(&mut inventory.clone(), Some(&mut chest.clone()), &[by_request(-5)], &SURVIVAL), Err(StackError::StackIdMismatch));
+        assert_eq!(
+            apply_with_open(&mut inventory.clone(), Some(&mut chest.clone()), &[by_request(-5)], &SURVIVAL),
+            Err(StackError::StackIdMismatch)
+        );
         assert!(apply_with_open(&mut inventory.clone(), Some(&mut chest), &[by_request(-3)], &SURVIVAL).is_ok());
     }
 

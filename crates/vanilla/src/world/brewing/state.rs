@@ -197,7 +197,14 @@ impl BlockEntityState for BrewingStandState {
             dirty: step.changes.items,
             replace_block: block_variant(ctx.blocks, ctx.block_id, self.bottles_present()),
             changed: step.changes,
-            sounds: if step.brewed { vec![BlockEntitySound { name: BREWED_SOUND, data: NO_SOUND_DATA }] } else { Vec::new() },
+            sounds: if step.brewed {
+                vec![BlockEntitySound {
+                    name: BREWED_SOUND,
+                    data: NO_SOUND_DATA,
+                }]
+            } else {
+                Vec::new()
+            },
         }
     }
 

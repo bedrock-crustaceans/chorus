@@ -1,10 +1,9 @@
-use chorus_vanilla_data::window_kind;
 use super::window::{BASE_SLOT, MATERIAL_SLOT, register};
 use crate::core::config::NetworkLimitsConfig;
 use crate::entity::components::transform::Transform;
+use crate::inventory::block_window::BlockWindow;
 use crate::inventory::stack_request::{Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::systems::handle_inventory_requests;
-use crate::inventory::block_window::BlockWindow;
 use crate::inventory::window::{Window, WindowBehaviors, WindowOf};
 use crate::inventory::{CraftOffers, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, PlayerInventory};
 use crate::item::item_stack::ItemStack;
@@ -27,6 +26,7 @@ use bedrock::protocol::v662::enums::ContainerID;
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Entity, World};
 use bevy_ecs::system::RunSystemOnce;
+use chorus_vanilla_data::window_kind;
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 

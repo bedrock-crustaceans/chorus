@@ -1,8 +1,7 @@
-use chorus_vanilla_data::window_kind;
 use crate::block::BlockId;
+use crate::inventory::InventoryActivity;
 use crate::inventory::block_window::BlockWindow;
 use crate::inventory::window::OpenWindows;
-use crate::inventory::InventoryActivity;
 use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelEventRequest};
 use crate::player::gamemode::Gamemode;
@@ -10,6 +9,7 @@ use crate::registry::block_registry::BlockRegistry;
 use bedrock::protocol::v766::enums::LevelEvent;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Query, Res, ResMut};
+use chorus_vanilla_data::window_kind;
 
 const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const DAMAGE_CHANCE: f32 = 0.12;
@@ -66,17 +66,17 @@ pub fn wear_anvils(
     mut events: MessageWriter<LevelEventRequest>,
 ) {
     for message in activity.read() {
-        let InventoryActivity::OfferCrafted {
-            entity,
-            window: window_kind::ANVIL,
-        } = message
-        else {
+        let InventoryActivity::OfferCrafted { entity, window: window_kind::ANVIL } = message else {
             continue;
         };
         let Ok((open, gamemode)) = players.get(*entity) else { continue };
-        let Some(BlockWindow(anchor)) = open.current().and_then(|window| windows.get(window).ok()) else { continue };
+        let Some(BlockWindow(anchor)) = open.current().and_then(|window| windows.get(window).ok()) else {
+            continue;
+        };
         let Some(block) = level.get_block(anchor.dimension, anchor.position.into(), 0) else { continue };
-        let Some(wear) = wear(&blocks, block, rand::random(), *gamemode == Gamemode::Creative) else { continue };
+        let Some(wear) = wear(&blocks, block, rand::random(), *gamemode == Gamemode::Creative) else {
+            continue;
+        };
         match wear {
             Wear::Worn(next) => {
                 level.set_block(anchor.dimension, anchor.position.into(), 0, next, &mut updated);

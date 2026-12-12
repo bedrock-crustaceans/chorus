@@ -6,11 +6,11 @@ use crate::block_edit::BlockBroken;
 use crate::inventory::Inventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
-use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::level::Level;
+use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
@@ -639,7 +639,11 @@ mod tests {
                 dirty: true,
                 replace_block: self.replacement.take(),
                 changed: BlockEntityChanges::default(),
-                sounds: if self.ticks == self.lifetime { vec![BlockEntitySound { name: "test.done", data: -1 }] } else { Vec::new() },
+                sounds: if self.ticks == self.lifetime {
+                    vec![BlockEntitySound { name: "test.done", data: -1 }]
+                } else {
+                    Vec::new()
+                },
             }
         }
 

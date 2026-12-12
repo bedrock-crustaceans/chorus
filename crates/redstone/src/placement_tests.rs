@@ -42,9 +42,9 @@ use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Entity, Query, World};
 use bevy_ecs::system::RunSystemOnce;
 use chorus_game::inventory::PlayerInventory;
-use chorus_game::inventory::container::BlockEntityChanged;
-use chorus_game::inventory::container::BlockContainerChanged;
 use chorus_game::inventory::block_window::BlockWindowRequest;
+use chorus_game::inventory::container::BlockContainerChanged;
+use chorus_game::inventory::container::BlockEntityChanged;
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 

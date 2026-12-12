@@ -1,9 +1,8 @@
-use chorus_vanilla_data::window_kind;
 use super::options::{EnchantOption, enchant_options};
 use super::shelves::{LevelRunes, shelf_count};
 use super::window::{INPUT_SLOT, MATERIAL, MATERIAL_SLOT};
-use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::inventory::block_window::BlockWindow;
+use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::inventory::window::{OpenWindows, Window};
 use crate::inventory::{CraftOffer, CraftOffers, InventoryActivity, OfferCost, PlayerInventory};
 use crate::item::item_stack::ItemStack;
@@ -20,6 +19,7 @@ use bedrock::protocol::v662::types::{ItemEnchant, ItemEnchants};
 use bedrock::protocol::v898::enums::EnchantType;
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::{Component, Query, Res};
+use chorus_vanilla_data::window_kind;
 
 const WIRE_TYPES: [EnchantType; 42] = [
     EnchantType::ArmorAll,
@@ -183,7 +183,10 @@ pub fn refresh_enchant_options(
     mut players: Query<Enchanter>,
 ) {
     for (mut session, open, inventory, seed, mut offers, mut shown) in &mut players {
-        let table = open.and_then(OpenWindows::current).and_then(|window| windows.get(window).ok()).filter(|(window, _)| window.kind == window_kind::ENCHANTING_TABLE);
+        let table = open
+            .and_then(OpenWindows::current)
+            .and_then(|window| windows.get(window).ok())
+            .filter(|(window, _)| window.kind == window_kind::ENCHANTING_TABLE);
         let Some((_, BlockWindow(anchor))) = table else {
             if !shown.0.is_empty() {
                 shown.0.clear();
@@ -382,9 +385,7 @@ mod tests {
             },
             &NetworkLimitsConfig::default(),
         );
-        let player = world
-            .spawn((session, PlayerInventory::default(), EnchantSeed(5), CraftOffers::default(), ShownOptions::default()))
-            .id();
+        let player = world.spawn((session, PlayerInventory::default(), EnchantSeed(5), CraftOffers::default(), ShownOptions::default())).id();
         world.spawn((
             Window {
                 kind: window_kind::ENCHANTING_TABLE,

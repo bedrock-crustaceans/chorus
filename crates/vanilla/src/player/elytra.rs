@@ -132,7 +132,10 @@ mod tests {
     #[test]
     fn a_worn_out_elytra_stops_one_point_short_instead_of_breaking() {
         let (mut world, player) = gliding_world(false);
-        let max = world.resource::<ItemRegistry>().max_durability(world.get::<PlayerInventory>(player).unwrap().armor().get(CHEST_ARMOR_SLOT).unwrap().id).unwrap();
+        let max = world
+            .resource::<ItemRegistry>()
+            .max_durability(world.get::<PlayerInventory>(player).unwrap().armor().get(CHEST_ARMOR_SLOT).unwrap().id)
+            .unwrap();
         let mut stack = world.get::<PlayerInventory>(player).unwrap().armor().get(CHEST_ARMOR_SLOT).unwrap().clone();
         stack.edit_data(|data| data.damage = max - 2);
         world.get_mut::<PlayerInventory>(player).unwrap().armor_mut().set(CHEST_ARMOR_SLOT, stack);

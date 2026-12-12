@@ -1,7 +1,6 @@
-use chorus_vanilla_data::window_kind;
 use super::rules::{AnvilContext, AnvilInputs, anvil_result};
-use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::inventory::block_window;
+use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::inventory::window::{WindowBehavior, WindowBehaviors};
 use crate::inventory::{CraftOffer, Inventory, OfferCost};
 use crate::item::item_stack::ItemStack;
@@ -15,6 +14,7 @@ use bedrock::protocol::v975::packets::InventorySlotPacket;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_ecs::prelude::{Entity, World};
+use chorus_vanilla_data::window_kind;
 use std::ops::Range;
 use std::sync::Arc;
 

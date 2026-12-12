@@ -1107,7 +1107,14 @@ mod tests {
         let pausing: Vec<_> = EffectKind::ALL.into_iter().filter(|kind| kind.pauses_movement_corrections()).collect();
         assert_eq!(
             pausing,
-            [EffectKind::Speed, EffectKind::Slowness, EffectKind::JumpBoost, EffectKind::Levitation, EffectKind::SlowFalling, EffectKind::Weaving]
+            [
+                EffectKind::Speed,
+                EffectKind::Slowness,
+                EffectKind::JumpBoost,
+                EffectKind::Levitation,
+                EffectKind::SlowFalling,
+                EffectKind::Weaving
+            ]
         );
     }
 

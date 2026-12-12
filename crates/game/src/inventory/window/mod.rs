@@ -23,7 +23,7 @@ use crate::protocol::BedrockProtocol;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks, Finish, FinishStage, PlayerStage, Players};
-use crate::world::block_entity::{BlockEntitySystems, BlockEntityKey};
+use crate::world::block_entity::{BlockEntityKey, BlockEntitySystems};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
@@ -247,13 +247,19 @@ pub(crate) fn read_messages<T: Message + Clone>(world: &World, cursor: &mut Mess
 }
 
 fn allocate_id(world: &mut World, viewer: Entity) -> ContainerID {
-    let next = world.get::<WindowCounter>(viewer).map_or(FIRST_WINDOW_ID, |last| if last.0 + 1 > LAST_WINDOW_ID { FIRST_WINDOW_ID } else { last.0 + 1 });
+    let next = world
+        .get::<WindowCounter>(viewer)
+        .map_or(FIRST_WINDOW_ID, |last| if last.0 + 1 > LAST_WINDOW_ID { FIRST_WINDOW_ID } else { last.0 + 1 });
     world.entity_mut(viewer).insert(WindowCounter(next));
     ContainerID(next)
 }
 
 fn live_co_viewers(world: &World, behavior: &dyn WindowBehavior, window: Entity) -> Vec<Entity> {
-    behavior.co_viewers(world, window).into_iter().filter(|other| !world.entity(*other).contains::<WindowSettled>()).collect()
+    behavior
+        .co_viewers(world, window)
+        .into_iter()
+        .filter(|other| !world.entity(*other).contains::<WindowSettled>())
+        .collect()
 }
 
 fn apply_effects(
@@ -300,9 +306,7 @@ fn run_effects(world: &mut World, effects: Vec<WindowEffect>) {
 
 pub fn open_window(world: &mut World, viewer: Entity, kind: WindowKind, init: impl FnOnce(&mut bevy_ecs::world::EntityWorldMut)) -> Option<Entity> {
     let entity = world.get_entity(viewer).ok()?;
-    let ready = !entity.contains::<Dead>()
-        && !entity.contains::<OpenWindows>()
-        && entity.get::<Session>().is_some_and(|session| session.get_state() == SessionState::Play);
+    let ready = !entity.contains::<Dead>() && !entity.contains::<OpenWindows>() && entity.get::<Session>().is_some_and(|session| session.get_state() == SessionState::Play);
     let dimension = entity.get::<ChunkView>()?.dimension();
     if !ready {
         return None;
@@ -379,7 +383,11 @@ pub fn close_leaving_windows(world: &mut World, mut cursor: Local<MessageCursor<
 }
 
 pub fn close_invalid_windows(world: &mut World) {
-    let open: Vec<(Entity, Entity)> = world.query_filtered::<(Entity, &WindowOf), Without<Closing>>().iter(world).map(|(window, viewer)| (window, viewer.0)).collect();
+    let open: Vec<(Entity, Entity)> = world
+        .query_filtered::<(Entity, &WindowOf), Without<Closing>>()
+        .iter(world)
+        .map(|(window, viewer)| (window, viewer.0))
+        .collect();
     for (window, viewer) in open {
         let Some(cause) = close_cause(world, window, viewer) else { continue };
         if begin_close(world, window, cause) {
@@ -423,7 +431,11 @@ pub fn return_ui(inventory: &mut PlayerInventory, ui_slots: &[Range<usize>], ite
     let returned: Vec<ItemStack> = ui_slots.iter().cloned().chain([UI_CRAFTING]).flat_map(|range| inventory.ui_mut().take_range(range)).collect();
     let changed = !returned.is_empty();
     let dropped = returned.into_iter().filter(|stack| !inventory.main_mut().add(stack.clone(), items.max_stack_size(stack.id))).collect();
-    UiReturn { dropped, changed, grid_held: grid_held && changed }
+    UiReturn {
+        dropped,
+        changed,
+        grid_held: grid_held && changed,
+    }
 }
 
 pub fn settle_ui(
@@ -539,12 +551,7 @@ impl Plugin for WindowPlugin {
             .add_systems(Players, handle_window_close_requests.before(InventoryStage::Handle).in_set(PlayerStage::Request))
             .add_systems(
                 Players,
-                (
-                    sync::send_window_refreshes,
-                    sync::send_forced_closes,
-                    sync::send_window_opened,
-                    sync::send_grid_changes,
-                )
+                (sync::send_window_refreshes, sync::send_forced_closes, sync::send_window_opened, sync::send_grid_changes)
                     .chain()
                     .in_set(WindowStage::Notify),
             )

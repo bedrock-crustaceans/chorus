@@ -1,5 +1,5 @@
-use crate::item::item_stack::ItemStack;
 use crate::inventory::stack_request::{Container, SlotAddress};
+use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
 use bevy_ecs::prelude::Component;
 use std::collections::BTreeSet;

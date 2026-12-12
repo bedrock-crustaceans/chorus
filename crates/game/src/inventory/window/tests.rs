@@ -3,10 +3,10 @@ use super::*;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block_edit::tests::flat_level;
 use crate::entity::components::transform::Transform;
-use crate::registry::block_registry::BlockRegistry;
-use crate::world::block_entity::ActiveBlockEntities;
 use crate::inventory::block_window::{BlockWindow, WatchedWindow, pin_open_windows, relay_refreshes};
 use crate::inventory::{UI_CRAFTING, UI_LARGE_GRID};
+use crate::registry::block_registry::BlockRegistry;
+use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState, BlockEntityUpdated};
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
 use bevy_ecs::system::RunSystemOnce;
@@ -171,7 +171,13 @@ fn opening_resolves_the_block_entity_and_pins_it() {
     let viewer = harness.viewer_near(SPOT);
     let window = harness.open(viewer, SPOT).expect("opens");
 
-    assert_eq!(harness.world.get::<Window>(window), Some(&Window { kind: window_kind::FURNACE, id: ContainerID(1) }));
+    assert_eq!(
+        harness.world.get::<Window>(window),
+        Some(&Window {
+            kind: window_kind::FURNACE,
+            id: ContainerID(1)
+        })
+    );
     assert_eq!(harness.world.get::<WindowOf>(window), Some(&WindowOf(viewer)));
     assert_eq!(harness.world.get::<BlockWindow>(window), Some(&BlockWindow(spot_key())));
     let store = harness.world.resource::<ActiveBlockEntities>();
@@ -207,7 +213,12 @@ fn a_vetoed_window_is_not_opened_and_the_reason_is_sent() {
     let viewer = harness.viewer_near(SPOT);
     assert!(harness.open(viewer, SPOT).is_none());
     assert!(harness.world.resource::<Messages<WindowOpened>>().is_empty());
-    let texts: Vec<_> = harness.world.resource::<Messages<PlayerTextRequest>>().iter_current_update_messages().map(|message| message.text.clone()).collect();
+    let texts: Vec<_> = harness
+        .world
+        .resource::<Messages<PlayerTextRequest>>()
+        .iter_current_update_messages()
+        .map(|message| message.text.clone())
+        .collect();
     assert_eq!(texts, vec!["closed".to_string()]);
     assert!(harness.world.get::<OpenWindows>(viewer).is_none());
 }
@@ -215,7 +226,9 @@ fn a_vetoed_window_is_not_opened_and_the_reason_is_sent() {
 #[test]
 fn the_attempt_names_the_viewer_the_kind_and_the_window() {
     let mut harness = dummy(true);
-    harness.world.add_observer(|attempt: bevy_ecs::observer::On<WindowOpenAttempt>, mut seen: ResMut<Seen>| seen.0.push((attempt.viewer, attempt.kind, attempt.window)));
+    harness
+        .world
+        .add_observer(|attempt: bevy_ecs::observer::On<WindowOpenAttempt>, mut seen: ResMut<Seen>| seen.0.push((attempt.viewer, attempt.kind, attempt.window)));
     harness.world.init_resource::<Seen>();
     let viewer = harness.viewer_near(SPOT);
     let window = harness.open(viewer, SPOT).unwrap();
@@ -434,11 +447,17 @@ fn opening_and_closing_run_the_effects_once_per_settled_window() {
     assert_eq!(harness.events(), vec![(SPOT, 1)]);
 
     let id = |harness: &Harness, viewer| harness.open_window(viewer).unwrap().id.0 as u32;
-    harness.world.write_message(WindowCloseRequest { entity: first, window: id(&harness, first) });
+    harness.world.write_message(WindowCloseRequest {
+        entity: first,
+        window: id(&harness, first),
+    });
     harness.tick();
     assert_eq!(harness.events(), vec![(SPOT, 1)]);
 
-    harness.world.write_message(WindowCloseRequest { entity: second, window: id(&harness, second) });
+    harness.world.write_message(WindowCloseRequest {
+        entity: second,
+        window: id(&harness, second),
+    });
     harness.tick();
     assert_eq!(harness.events(), vec![(SPOT, 1), (SPOT, 0)]);
 }
@@ -649,7 +668,11 @@ fn ui_world(full: bool, grid_item: bool) -> (World, Entity) {
     windows.register(window_kind::ENCHANTING_TABLE, Arc::new(UiWindow));
     world.insert_resource(windows);
     let stone = world.resource::<ItemRegistry>().get("minecraft:stone").expect("stone exists");
-    let stack = |count| ItemStack { id: stone, count, ..ItemStack::default() };
+    let stack = |count| ItemStack {
+        id: stone,
+        count,
+        ..ItemStack::default()
+    };
     let mut inventory = PlayerInventory::default();
     inventory.ui_mut().set(14, stack(2));
     if grid_item {
@@ -665,7 +688,15 @@ fn ui_world(full: bool, grid_item: bool) -> (World, Entity) {
 }
 
 fn main_counts(world: &World, player: Entity) -> Vec<u16> {
-    world.get::<PlayerInventory>(player).unwrap().main().slots().iter().filter(|stack| !stack.is_empty()).map(|stack| stack.count).collect()
+    world
+        .get::<PlayerInventory>(player)
+        .unwrap()
+        .main()
+        .slots()
+        .iter()
+        .filter(|stack| !stack.is_empty())
+        .map(|stack| stack.count)
+        .collect()
 }
 
 #[test]
@@ -704,7 +735,14 @@ fn the_cursor_stays_where_it_is_when_a_window_closes() {
     use crate::inventory::UI_CURSOR;
     let (mut world, player) = ui_world(false, false);
     let stone = world.resource::<ItemRegistry>().get("minecraft:stone").expect("stone exists");
-    world.get_mut::<PlayerInventory>(player).unwrap().ui_mut().set(UI_CURSOR, ItemStack { id: stone, count: 1, ..ItemStack::default() });
+    world.get_mut::<PlayerInventory>(player).unwrap().ui_mut().set(
+        UI_CURSOR,
+        ItemStack {
+            id: stone,
+            count: 1,
+            ..ItemStack::default()
+        },
+    );
     world.write_message(close_message(player));
     world.run_system_once(settle_closed_ui).expect("system runs");
     assert_eq!(world.get::<PlayerInventory>(player).unwrap().ui().get(UI_CURSOR).map(|stack| stack.count), Some(1));

@@ -1,10 +1,10 @@
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved};
 use super::stack_request::StackAction;
 use crate::chat::PlayerTextRequest;
-use crate::item::item_stack::ItemStack;
-use crate::level::DimensionId;
 use crate::inventory::block_window::BlockWindow;
 use crate::inventory::window::{current_window, window_behavior};
+use crate::item::item_stack::ItemStack;
+use crate::level::DimensionId;
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, EntityEvent, Local, World};
 use glam::IVec3;
@@ -116,6 +116,8 @@ mod tests {
     use crate::inventory::stack_request::{Container, SlotAddress, SlotRef};
     use crate::inventory::systems::handle_inventory_requests;
     use crate::inventory::window::WindowBehaviors;
+    use crate::inventory::window::test_support::LargeGridWindow;
+    use crate::inventory::window::{Window, WindowOf};
     use crate::inventory::{InventoryActivity, RequestTag};
     use crate::item::item_registry::ItemRegistry;
     use crate::item::recipe::{self, Ingredient, Recipe, RecipeShape};
@@ -126,16 +128,14 @@ mod tests {
     use crate::registry::block_registry::BlockRegistry;
     use crate::registry::recipe_registry::RecipeRegistry;
     use crate::world::block_entity::ActiveBlockEntities;
-    use crate::inventory::window::test_support::LargeGridWindow;
-    use crate::inventory::window::{Window, WindowOf};
     use crate::world::block_entity::BlockEntityKey;
     use bedrock::protocol::v662::enums::ContainerID;
-    use std::sync::Arc;
     use bevy_ecs::observer::On;
     use bevy_ecs::prelude::{ResMut, Resource};
     use bevy_ecs::system::RunSystemOnce;
     use chorus_vanilla_data::{VanillaBlocks, window_kind};
     use glam::Vec3;
+    use std::sync::Arc;
 
     const RECIPE: u32 = 77;
     const TABLE: IVec3 = IVec3::new(2, 64, 2);
