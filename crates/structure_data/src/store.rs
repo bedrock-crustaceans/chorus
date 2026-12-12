@@ -89,10 +89,17 @@ impl TemplateStore {
         let mut names = Vec::with_capacity(entries.len());
         let parsed = parse_all(packs, &entries);
         for ((name, _), parsed) in entries.into_iter().zip(parsed) {
-            let parsed = parsed?;
+            let parsed = match parsed {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    tracing::warn!("structure template {name} is skipped: {error}");
+                    continue;
+                }
+            };
             let [size_x, size_y, size_z] = parsed.size;
             if size_x.max(size_z) >= MAX_HORIZONTAL_SIZE {
-                return Err(TemplateTooLarge { name, size: parsed.size }.into());
+                tracing::warn!("structure template is skipped: {}", TemplateTooLarge { name, size: parsed.size });
+                continue;
             }
             let global: Vec<u16> = parsed
                 .palette

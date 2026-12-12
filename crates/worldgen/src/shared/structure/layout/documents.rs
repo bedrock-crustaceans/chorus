@@ -26,11 +26,14 @@ pub struct PoolDocuments {
 }
 
 fn read_families(source: &dyn PackSource) -> Result<Vec<Family>, Box<dyn Error>> {
-    list(source, FAMILIES_DIRECTORY, ".json", true)
-        .iter()
-        .filter(|name| !name.ends_with(STRUCTURE_DOCUMENT_SUFFIX))
-        .map(|name| Family::parse(&read_text(source, name)?).map_err(|error| format!("{name}: {error}").into()))
-        .collect()
+    let mut families = Vec::new();
+    for name in list(source, FAMILIES_DIRECTORY, ".json", true).iter().filter(|name| !name.ends_with(STRUCTURE_DOCUMENT_SUFFIX)) {
+        match Family::parse(&read_text(source, name)?) {
+            Ok(family) => families.push(family),
+            Err(error) => tracing::warn!("jigsaw document {name} is skipped: {error}"),
+        }
+    }
+    Ok(families)
 }
 
 pub fn identifier(document: &Value) -> &str {

@@ -10,14 +10,12 @@ pub type Point = [i64; DIMENSIONS];
 #[derive(Debug)]
 pub enum BiomeTreeError {
     Malformed(String),
-    UnknownBiome(String),
 }
 
 impl std::fmt::Display for BiomeTreeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Malformed(reason) => write!(formatter, "malformed biome climate: {reason}"),
-            Self::UnknownBiome(name) => write!(formatter, "the biome climate names an unknown biome: {name}"),
         }
     }
 }
@@ -67,11 +65,14 @@ fn distance(low: &Point, high: &Point, target: &Point) -> i64 {
     sum
 }
 
-fn parse_entries(climate: &BiomeClimate) -> Result<Vec<Entry>, BiomeTreeError> {
+fn parse_entries(climate: &BiomeClimate) -> Vec<Entry> {
     let quantised = |value: f64| (value * 10000.0).round() as i64;
     let mut entries = Vec::new();
     for (name, points) in &climate.0 {
-        let biome = Biome::from_name(name).ok_or_else(|| BiomeTreeError::UnknownBiome(name.clone()))?;
+        let Some(biome) = Biome::from_name(name) else {
+            tracing::warn!("the biome climate names an unknown biome, its climate points are skipped: {name}");
+            continue;
+        };
         let id = biome.bedrock_id();
         entries.extend(points.iter().map(|point| Entry {
             biome: biome.clone(),
@@ -80,7 +81,7 @@ fn parse_entries(climate: &BiomeClimate) -> Result<Vec<Entry>, BiomeTreeError> {
             high: std::array::from_fn(|dimension| quantised(point[dimension].1)),
         }));
     }
-    Ok(entries)
+    entries
 }
 
 const BRANCHING: usize = 6;
@@ -206,7 +207,7 @@ fn built_listing(entries: &[Entry]) -> Vec<(usize, i64)> {
 impl BiomeTree {
     pub fn parse() -> Result<Self, BiomeTreeError> {
         let climate = BiomeClimate::parse(&crate::shared::resources::text(CLIMATE_KEY)).map_err(|error| BiomeTreeError::Malformed(error.to_string()))?;
-        let entries = parse_entries(&climate)?;
+        let entries = parse_entries(&climate);
         let listing = built_listing(&entries);
         Ok(Self::from_listing(entries, &listing))
     }

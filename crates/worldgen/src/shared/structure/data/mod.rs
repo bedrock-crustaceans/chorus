@@ -70,8 +70,14 @@ impl StructureData {
         let library = TemplateLibrary::new(store, Arc::new(pool.freeze()?));
         let catalogues = CATALOGUES
             .into_iter()
-            .map(|name| Ok((name, PoolCatalogue::build(&documents, name, &library)?)))
-            .collect::<Result<_, Box<dyn Error>>>()?;
+            .map(|name| {
+                let catalogue = PoolCatalogue::build(&documents, name, &library);
+                for error in &catalogue.skipped {
+                    tracing::warn!("structure data is skipped: {error}");
+                }
+                (name, catalogue)
+            })
+            .collect();
         Ok(Self {
             library: Some(library),
             documents,

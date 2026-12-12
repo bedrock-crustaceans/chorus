@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 bedrock_vanilla.workspace = true
 nbtx.workspace = true
+tracing.workspace = true

@@ -221,7 +221,7 @@ fn embedded_data_keeps_its_pinned_dump() {
     dump_documents(&mut out, &documents);
     dump_registry(&mut out, &registry);
     for tag in ["v2", "village", "bastion"] {
-        dump_catalogue(&mut out, tag, &PoolCatalogue::build(&documents, tag, &library).expect("pool catalogue"), &library);
+        dump_catalogue(&mut out, tag, &PoolCatalogue::build(&documents, tag, &library), &library);
     }
     if let Some(path) = std::env::var_os("CHORUS_GATE_OUT") {
         std::fs::write(path, &out).unwrap();

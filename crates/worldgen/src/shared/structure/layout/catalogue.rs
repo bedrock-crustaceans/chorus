@@ -47,6 +47,7 @@ pub struct PoolCatalogue {
     pub pools: HashMap<String, Pool>,
     pub variants: HashMap<String, Vec<VariantSet>>,
     pub default_states: Vec<bool>,
+    pub skipped: Vec<PoolError>,
 }
 
 impl PoolCatalogue {
@@ -54,7 +55,7 @@ impl PoolCatalogue {
         self.pools.get(name.strip_prefix(NAMESPACE).unwrap_or(name))
     }
 
-    pub fn build(documents: &PoolDocuments, catalogue: &str, library: &TemplateLibrary) -> Result<Self, PoolError> {
+    pub fn build(documents: &PoolDocuments, catalogue: &str, library: &TemplateLibrary) -> Self {
         let default_states = library.entries().iter().map(|entry| is_default_state(&entry.states)).collect();
         let in_catalogue = |document: &&Value| catalogue_of(identifier(document)) == catalogue;
         let resolver = BlockResolver::new(library.pool());
@@ -62,15 +63,30 @@ impl PoolCatalogue {
         let mut rule_cache: HashMap<String, Arc<RuleSet>> = HashMap::new();
         let mut entries = Vec::new();
         let mut staged: Vec<StagedPool> = Vec::new();
+        let mut skipped = Vec::new();
         for document in documents.pools.iter().filter(in_catalogue) {
             let name = identifier(document);
             let in_pool = |fault: Fault| fault.in_document(name);
             let mut list = Vec::new();
-            for item in items(document, "elements").map_err(in_pool)? {
-                let weight = unsigned(item, "weight").map_err(in_pool)? as usize;
+            let elements = items(document, "elements").map_err(in_pool).unwrap_or_else(|error| {
+                skipped.push(error);
+                &[]
+            });
+            for item in elements {
+                let parsed = unsigned(item, "weight").map_err(in_pool).and_then(|weight| {
+                    let element = member(item, "element").map_err(in_pool)?;
+                    Ok((weight as usize, json_entry(element, name, documents, library, &resolver, &mut cache)?))
+                });
+                let (weight, entry) = parsed.unwrap_or_else(|error| {
+                    skipped.push(error);
+                    (1, PoolEntry { kind: EntryKind::Missing })
+                });
                 list.push((entries.len(), weight));
-                let element = member(item, "element").map_err(in_pool)?;
-                entries.push(json_entry(element, name, documents, library, &resolver, &mut cache)?);
+                entries.push(entry);
+            }
+            if list.is_empty() {
+                list.push((entries.len(), 1));
+                entries.push(PoolEntry { kind: EntryKind::Missing });
             }
             let fallback = bare(document["fallback"].as_str().unwrap_or(EMPTY_POOL));
             staged.push((name, (fallback != EMPTY_POOL).then(|| fallback.to_string()), list));
@@ -83,7 +99,10 @@ impl PoolCatalogue {
                 let mut list = Vec::new();
                 for element in &pool.elements {
                     list.push((entries.len(), element.weight() as usize));
-                    entries.push(family_entry(element, name, pool, &family.rule_sets, library, &resolver, &mut rule_cache)?);
+                    entries.push(family_entry(element, name, pool, &family.rule_sets, library, &resolver, &mut rule_cache).unwrap_or_else(|error| {
+                        skipped.push(error);
+                        PoolEntry { kind: EntryKind::Missing }
+                    }));
                 }
                 let fallback = pool.fallback.as_deref().map(|name| bare(name).to_string());
                 staged.push((name, fallback, list));
@@ -109,11 +128,13 @@ impl PoolCatalogue {
         for document in documents.structures.iter().filter(|_| catalogue == PACK_CATALOGUE) {
             if let Some(aliases) = document["pool_aliases"].as_array() {
                 let name = identifier(document);
-                let groups = aliases.iter().map(alias_groups).collect::<Result<Vec<_>, _>>().map_err(|fault| fault.in_document(name))?;
-                bindings.entry(bare(name).to_string()).or_default().extend(groups);
+                match aliases.iter().map(alias_groups).collect::<Result<Vec<_>, _>>() {
+                    Ok(groups) => bindings.entry(bare(name).to_string()).or_default().extend(groups),
+                    Err(fault) => skipped.push(fault.in_document(name)),
+                }
             }
         }
-        for (set, order, variant) in set_variants(documents)? {
+        for (set, order, variant) in set_variants(documents, &mut skipped) {
             ordered.entry(set).or_default().push((order, variant));
         }
         let variants = ordered
@@ -123,13 +144,14 @@ impl PoolCatalogue {
                 (set, list.into_iter().map(|(_, variant)| variant).collect())
             })
             .collect();
-        Ok(Self {
+        Self {
             entries,
             bindings,
             pools,
             variants,
             default_states,
-        })
+            skipped,
+        }
     }
 }
 
@@ -158,29 +180,40 @@ fn filter_tags(structure: &Value) -> Result<Vec<&str>, Fault> {
         .collect()
 }
 
-fn set_variants(documents: &PoolDocuments) -> Result<Vec<(String, i64, VariantSet)>, PoolError> {
+fn set_variants(documents: &PoolDocuments, skipped: &mut Vec<PoolError>) -> Vec<(String, i64, VariantSet)> {
     let mut found = Vec::new();
     for set in &documents.structure_sets {
         let set_name = identifier(set);
         let in_set = |fault: Fault| fault.in_document(set_name);
-        for (order, member_document) in items(set, "structures").map_err(in_set)?.iter().enumerate() {
-            let wanted = bare(text(member_document, "structure").map_err(in_set)?);
-            let Some(structure) = documents.structures.iter().find(|document| bare(identifier(document)) == wanted) else {
-                continue;
-            };
-            let in_structure = |fault: Fault| fault.in_document(identifier(structure));
-            let variant = VariantSet {
-                pool: bare(text(structure, "start_pool").map_err(in_structure)?).to_string(),
-                weight: signed(member_document, "weight").map_err(in_set)? as i32,
-                max_depth: signed(structure, "max_depth").map_err(in_structure)? as i32,
-                horizontal: horizontal_reach(&structure["max_distance_from_center"]).map_err(in_structure)?,
-                padding: structure["dimension_padding"].as_i64().unwrap_or(0) as i32,
-                biomes: documents.biomes.ids_with_all(&filter_tags(structure).map_err(in_structure)?),
-            };
-            found.push((bare(set_name).to_string(), order as i64, variant));
+        let members = items(set, "structures").map_err(in_set).unwrap_or_else(|error| {
+            skipped.push(error);
+            &[]
+        });
+        for (order, member_document) in members.iter().enumerate() {
+            match set_variant(documents, member_document, in_set) {
+                Ok(Some(variant)) => found.push((bare(set_name).to_string(), order as i64, variant)),
+                Ok(None) => {}
+                Err(error) => skipped.push(error),
+            }
         }
     }
-    Ok(found)
+    found
+}
+
+fn set_variant(documents: &PoolDocuments, member_document: &Value, in_set: impl Fn(Fault) -> PoolError) -> Result<Option<VariantSet>, PoolError> {
+    let wanted = bare(text(member_document, "structure").map_err(&in_set)?);
+    let Some(structure) = documents.structures.iter().find(|document| bare(identifier(document)) == wanted) else {
+        return Ok(None);
+    };
+    let in_structure = |fault: Fault| fault.in_document(identifier(structure));
+    Ok(Some(VariantSet {
+        pool: bare(text(structure, "start_pool").map_err(in_structure)?).to_string(),
+        weight: signed(member_document, "weight").map_err(&in_set)? as i32,
+        max_depth: signed(structure, "max_depth").map_err(in_structure)? as i32,
+        horizontal: horizontal_reach(&structure["max_distance_from_center"]).map_err(in_structure)?,
+        padding: structure["dimension_padding"].as_i64().unwrap_or(0) as i32,
+        biomes: documents.biomes.ids_with_all(&filter_tags(structure).map_err(in_structure)?),
+    }))
 }
 
 fn catalogue_of(pool_name: &str) -> &'static str {
@@ -409,7 +442,7 @@ mod malformed {
     use crate::shared::structure::data::StructureData;
     use serde_json::json;
 
-    fn build(pools: Vec<Value>, processors: Vec<(&str, Value)>) -> Result<PoolCatalogue, PoolError> {
+    fn build(pools: Vec<Value>, processors: Vec<(&str, Value)>) -> PoolCatalogue {
         let data = StructureData::shared().expect("the vanilla structure data loads");
         let library = data.library.as_ref().expect("the vanilla library exists");
         let documents = PoolDocuments {
@@ -436,15 +469,14 @@ mod malformed {
         pool(json!([{"weight": 1, "element": element}]))
     }
 
-    fn error_of(result: Result<PoolCatalogue, PoolError>) -> PoolError {
-        match result {
-            Ok(_) => panic!("the documents were accepted"),
-            Err(error) => error,
-        }
+    fn error_of(catalogue: PoolCatalogue) -> PoolError {
+        let entry = catalogue.pool("test:pool").and_then(|pool| pool.list.first().copied()).expect("the pool keeps an entry");
+        assert!(matches!(catalogue.entries[entry].kind, EntryKind::Missing));
+        catalogue.skipped.into_iter().next().expect("the documents were skipped")
     }
 
     #[test]
-    fn malformed_pools_are_errors_naming_the_field() {
+    fn malformed_pools_are_skipped_naming_the_field() {
         let cases = [
             (vec![json!({"description": {"identifier": "test:pool"}})], "elements", "test:pool"),
             (vec![pool(json!([{"weight": "heavy", "element": {}}]))], "weight", "test:pool"),
@@ -459,7 +491,7 @@ mod malformed {
     }
 
     #[test]
-    fn malformed_processors_are_errors_naming_the_field_and_document() {
+    fn malformed_processors_are_skipped_naming_the_field_and_document() {
         let rule = |input: &str, output: &str| json!({"input_predicate": {"predicate_type": input}, "output_state": {"name": output}});
         let list = |processor: Value| json!({"processors": [processor]});
         let rules = |rule: Value| list(json!({"processor_type": "minecraft:rule", "rules": [rule]}));
@@ -478,6 +510,6 @@ mod malformed {
 
     #[test]
     fn well_formed_documents_build() {
-        assert!(build(vec![element(json!({"element_type": "minecraft:empty_pool_element"}))], Vec::new()).is_ok());
+        assert!(build(vec![element(json!({"element_type": "minecraft:empty_pool_element"}))], Vec::new()).skipped.is_empty());
     }
 }
