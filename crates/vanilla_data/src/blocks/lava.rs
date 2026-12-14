@@ -36,7 +36,7 @@ pub static LAVA: BlockDefinition = const_block! {
         TickComponent::new(30, &LAVA_FLOW),
         neighbor::FLUID,
         FluidComponent { liquid_type: liquid::LAVA },
-        BucketComponent::new("minecraft:bucket", "minecraft:lava_bucket", "bucket.fill_lava", "bucket.empty_lava", false),
+        BucketComponent::new("minecraft:bucket", "minecraft:lava_bucket", "bucket.fill_lava", "bucket.empty_lava", false, false),
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.3 },
         LightEmissionComponent { emission: 15 },

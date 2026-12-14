@@ -11,6 +11,7 @@ pub mod collision_box_component;
 pub mod collision_boxes_component;
 pub mod connection_component;
 pub mod connection_rule_component;
+pub mod door_component;
 pub mod experience_drop_component;
 pub mod explosion_resistance_component;
 pub mod explosive_component;

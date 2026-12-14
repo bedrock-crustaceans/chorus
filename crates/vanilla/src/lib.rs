@@ -49,6 +49,7 @@ pub mod world {
     pub mod brewing;
     pub mod bucket;
     pub mod containers;
+    pub mod door;
     pub mod enchanting;
     pub mod fluid;
     pub mod furnace;

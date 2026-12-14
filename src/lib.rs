@@ -419,6 +419,7 @@ mod startup_tests {
             block_entity::BlockEntityPlugin,
             inventory::container::ContainerPlugin,
             bed::BedPlugin,
+            door::DoorPlugin,
             bucket::BucketPlugin,
             containers::ContainerWindowsPlugin,
             fluid::FluidPlugin,

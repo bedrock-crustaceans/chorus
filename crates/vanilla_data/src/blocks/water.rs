@@ -38,7 +38,7 @@ pub static WATER: BlockDefinition = const_block! {
         TickComponent::new(5, &WATER_FLOW),
         neighbor::FLUID,
         FluidComponent { liquid_type: liquid::WATER },
-        BucketComponent::new("minecraft:bucket", "minecraft:water_bucket", "bucket.fill_water", "bucket.empty_water", true),
+        BucketComponent::new("minecraft:bucket", "minecraft:water_bucket", "bucket.fill_water", "bucket.empty_water", true, true),
         InternalFrictionComponent { internal_friction: 0.5 },
         LightDampeningComponent { dampening: 2 },
         ReplaceableComponent { replaceable: true },

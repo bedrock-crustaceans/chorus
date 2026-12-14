@@ -1,6 +1,6 @@
 use crate::block::BlockId;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest};
-use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest};
+use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest, LAYERS};
 use crate::inventory::PlayerInventory;
 use crate::inventory::net::send_held_item;
 use crate::inventory::window::sync::block_actor_data_packet;
@@ -193,13 +193,15 @@ pub fn resync_cells(rejection: &BlockEditRejected) -> Vec<IVec3> {
 pub fn authoritative_blocks(level: &Level, dimension: DimensionId, cells: &[IVec3]) -> Vec<BlockUpdated> {
     cells
         .iter()
-        .filter_map(|cell| {
-            let block_id = level.get_block(dimension, (*cell).into(), 0)?;
-            Some(BlockUpdated {
-                dimension,
-                pos: (*cell).into(),
-                layer: 0,
-                block: block_id,
+        .flat_map(|cell| {
+            (0..LAYERS).filter_map(move |layer| {
+                let block_id = level.get_block(dimension, (*cell).into(), layer)?;
+                Some(BlockUpdated {
+                    dimension,
+                    pos: (*cell).into(),
+                    layer,
+                    block: block_id,
+                })
             })
         })
         .collect()
@@ -242,7 +244,9 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
         );
         for block in &blocks {
             session.send(update_block_packet(block, RESYNC_FLAGS));
-            if let Some(packet) = block_actor_data_packet(&level, view.dimension, block.pos.into()) {
+            if block.layer == 0
+                && let Some(packet) = block_actor_data_packet(&level, view.dimension, block.pos.into())
+            {
                 session.send(packet);
             }
         }
@@ -440,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn the_authoritative_blocks_cover_only_layer_zero_of_every_loaded_cell() {
+    fn the_authoritative_blocks_cover_both_layers_of_every_loaded_cell() {
         let registry = registry();
         let level = crate::block_edit::tests::flat_level(&registry);
         let cells = resync_cells(&rejection(IVec3::new(9, 4, 8), IVec3::new(8, 3, 8)));
@@ -450,8 +454,8 @@ mod tests {
         let at = |position: IVec3| blocks.iter().find(|block| IVec3::from(block.pos) == position).map(|block| block.block);
         assert_eq!(at(IVec3::new(9, 4, 8)), Some(air));
         assert_eq!(at(IVec3::new(8, 3, 8)), Some(stone));
-        assert_eq!(blocks.len(), cells.len());
-        assert!(blocks.iter().all(|block| block.layer == 0));
+        assert_eq!(blocks.len(), cells.len() * LAYERS);
+        assert!(blocks.iter().filter(|block| block.layer == 1).all(|block| block.block == air));
     }
 
     #[test]

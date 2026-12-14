@@ -69,6 +69,7 @@ const DRY_VEGETATION_GROUND: &[CowArc<'static, str>] = &[
     CowArc::Static(block_id::WHITE_TERRACOTTA),
     CowArc::Static(block_id::YELLOW_TERRACOTTA),
 ];
+const DOOR_PATH_GROUND: &[CowArc<'static, str>] = &[CowArc::Static(block_id::FARMLAND), CowArc::Static(block_id::GRASS_PATH)];
 const BAMBOO_GROUND: &[CowArc<'static, str>] = &[
     CowArc::Static(block_id::BAMBOO),
     CowArc::Static(block_id::BAMBOO_SAPLING),
@@ -194,6 +195,7 @@ pub const DOUBLE_VEGETATION: Rule = Rule::Any(CowArc::Static(&[
     Rule::All(CowArc::Static(&[UPPER, STACKED])),
     Rule::All(CowArc::Static(&[Rule::Not(CowArc::Static(&UPPER)), VEGETATION])),
 ]));
+pub const DOOR: Rule = Rule::Any(CowArc::Static(&[UPPER, Rule::needs(BELOW, SupportFace::Outer), Rule::on(DOOR_PATH_GROUND)]));
 pub const SMALL_DRIPLEAF: Rule = Rule::Any(CowArc::Static(&[
     Rule::All(CowArc::Static(&[UPPER, STACKED])),
     Rule::All(CowArc::Static(&[Rule::Not(CowArc::Static(&UPPER)), Rule::on(SMALL_DRIPLEAF_GROUND)])),

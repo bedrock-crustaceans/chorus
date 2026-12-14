@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::bucket_component::BucketComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -35,6 +36,7 @@ pub static POWDER_SNOW: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 1 },
         MineableComponent::hardness(0.25),
         liquid::BROKEN_BY_WATER_AND_LAVA,
+        BucketComponent::new("minecraft:bucket", "minecraft:powder_snow_bucket", "bucket.fill_powder_snow", "bucket.empty_powder_snow", false, false),
         CollisionBoxComponent::Disabled,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),

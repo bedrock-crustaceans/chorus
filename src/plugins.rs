@@ -57,6 +57,7 @@ use crate::world::block_entity::BlockEntityPlugin;
 use crate::world::brewing::BrewingPlugin;
 use crate::world::bucket::BucketPlugin;
 use crate::world::containers::ContainerWindowsPlugin;
+use crate::world::door::DoorPlugin;
 use crate::world::enchanting::EnchantingPlugin;
 use crate::world::fluid::FluidPlugin;
 use crate::world::furnace::FurnacePlugin;
@@ -154,6 +155,7 @@ impl PluginGroup for VanillaGameplayPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
             .add(BedPlugin)
+            .add(DoorPlugin)
             .add(BucketPlugin)
             .add(ContainerWindowsPlugin)
             .add(FluidPlugin)

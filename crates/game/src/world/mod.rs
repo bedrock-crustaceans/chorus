@@ -16,6 +16,7 @@ pub mod block_entity;
 pub mod blocks;
 pub mod chunks;
 pub mod dimensions;
+pub mod door;
 pub mod explosion;
 pub mod instances;
 pub mod jukebox;

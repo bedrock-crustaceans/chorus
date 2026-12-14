@@ -31,6 +31,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
+use crate::world::door::{door_placeable, is_door};
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, Event, FromWorld, Has, Local, Mut, Or, Query, Resource, With, World};
@@ -265,14 +266,18 @@ pub fn placement_free(level: &Level, registry: &BlockRegistry, dimension: Dimens
         .is_some_and(|existing| existing == air_id || is_replaceable(registry, existing))
 }
 
+pub const LAYERS: usize = 2;
+
 pub fn resync_block(level: &Level, dimension: DimensionId, position: IVec3, writer: &mut MessageWriter<BlockUpdated>) {
-    if let Some(block_id) = level.get_block(dimension, position.into(), 0) {
-        writer.write(BlockUpdated {
-            dimension,
-            pos: position.into(),
-            layer: 0,
-            block: block_id,
-        });
+    for layer in 0..LAYERS {
+        if let Some(block_id) = level.get_block(dimension, position.into(), layer) {
+            writer.write(BlockUpdated {
+                dimension,
+                pos: position.into(),
+                layer,
+                block: block_id,
+            });
+        }
     }
 }
 
@@ -836,6 +841,17 @@ fn place_block(
     if is_bed(registry, block_id) && !bed_placeable(level, registry, dimension, position, transform.rotation.y) {
         trace.reject(rejected, RejectReason::Obstructed);
         return;
+    }
+
+    if is_door(registry, block_id) {
+        if position != action.position && face != BlockFace::Up {
+            trace.reject(rejected, RejectReason::Unsupported);
+            return;
+        }
+        if !door_placeable(level, registry, dimension, position) {
+            trace.reject(rejected, RejectReason::Obstructed);
+            return;
+        }
     }
 
     if let Some(obstacle) = obstructing_entity(registry, block_id, Some(air_id), dimension, position, obstacles) {
