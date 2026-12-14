@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -24,6 +25,7 @@ pub static CHALKBOARD: BlockDefinition = const_block! {
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

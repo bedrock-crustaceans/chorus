@@ -2,6 +2,7 @@ use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -35,6 +36,7 @@ pub static CAULDRON: BlockDefinition = const_block! {
         ]),
         TagsComponent::new(&[CowArc::Static("metal"), CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE.with(BlockFace::Up, SupportFace::Outer),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [
         const_permutation! {

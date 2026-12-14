@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
@@ -21,6 +22,7 @@ pub static ICICLE: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::None, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::dripstone_spike::PERMUTATIONS,
 };

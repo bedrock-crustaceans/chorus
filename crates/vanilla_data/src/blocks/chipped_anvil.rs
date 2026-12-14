@@ -4,6 +4,7 @@ use crate::permutation_tables;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -35,6 +36,7 @@ pub static CHIPPED_ANVIL: BlockDefinition = const_block! {
         WindowComponent { window: window_kind::ANVIL, opening: None },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::anvil::PERMUTATIONS,
 };

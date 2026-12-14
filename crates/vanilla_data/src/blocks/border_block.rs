@@ -2,6 +2,8 @@ use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_component::{ConnectionComponent, ConnectionId};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -29,6 +31,8 @@ pub static BORDER_BLOCK: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.0, 4.9E-324, 0.0), Vec3::new(1.0, f32::MAX, 1.0)),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::POST,
+        ConnectionComponent::WALL,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

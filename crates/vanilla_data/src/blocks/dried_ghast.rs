@@ -1,6 +1,7 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -22,6 +23,7 @@ pub static DRIED_GHAST: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.625, 0.625, 0.625)),
         LightDampeningComponent { dampening: 0 },
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

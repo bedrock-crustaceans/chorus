@@ -1,9 +1,11 @@
 use crate::block_id;
+use crate::connection;
 use crate::permutation_tables;
 use crate::shape;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -14,6 +16,7 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CORNER, UPSIDE_DOWN_BIT, WEIRDO_DIRECTION};
+use chorus_core::math::enums::block_face::BlockFace;
 
 pub static PRISMARINE_BRICKS_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::PRISMARINE_BRICKS_STAIRS,
@@ -29,6 +32,7 @@ pub static PRISMARINE_BRICKS_STAIRS: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:cornerable_stairs"), CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::East)),
     ],
     permutations: permutation_tables::stairs::PERMUTATIONS,
 };

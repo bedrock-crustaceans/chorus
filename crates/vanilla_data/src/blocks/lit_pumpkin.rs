@@ -1,7 +1,7 @@
 use crate::block_id;
-use crate::shape;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,7 +16,6 @@ pub static LIT_PUMPKIN: BlockDefinition = const_block! {
     identifier: block_id::LIT_PUMPKIN,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        shape::NEVER_JOINED,
         ExplosionResistanceComponent { resistance: 1.0 },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         LightEmissionComponent { emission: 15 },
@@ -24,6 +23,7 @@ pub static LIT_PUMPKIN: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("pumpkin")]),
         SupportComponent::ALL,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

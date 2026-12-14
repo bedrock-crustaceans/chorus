@@ -1,9 +1,11 @@
 use crate::block_id;
+use crate::connection;
 use crate::permutation_tables;
 use crate::signal;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,6 +18,7 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::FACING_DIRECTION;
+use chorus_core::math::enums::block_face::BlockFace;
 
 pub static PISTON_ARM_COLLISION: BlockDefinition = const_block! {
     identifier: block_id::PISTON_ARM_COLLISION,
@@ -31,6 +34,7 @@ pub static PISTON_ARM_COLLISION: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::None, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::new(SupportFaces::BOTTOM, support_kind::REFUSES_CLING),
+        ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::Down)),
     ],
     permutations: permutation_tables::piston_arm::PERMUTATIONS,
 };

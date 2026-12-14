@@ -4,6 +4,7 @@ use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -38,6 +39,7 @@ pub static PALE_MOSS_CARPET: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
         SurvivalComponent::new(survival::ANY_FLOOR),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [
         const_permutation! {

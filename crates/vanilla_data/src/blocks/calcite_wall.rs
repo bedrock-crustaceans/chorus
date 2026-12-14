@@ -4,6 +4,8 @@ use crate::support_kind;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_component::{ConnectionComponent, ConnectionId};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -27,6 +29,8 @@ pub static CALCITE_WALL: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
+        ConnectionComponent::WALL,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

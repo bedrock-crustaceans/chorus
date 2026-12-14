@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -28,6 +29,7 @@ pub static PALE_OAK_HANGING_SIGN: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("text_sign"), CowArc::Static("wood")]),
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::hanging_sign::PERMUTATIONS,
 };

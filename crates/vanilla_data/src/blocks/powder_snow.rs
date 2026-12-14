@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
@@ -35,6 +36,7 @@ pub static POWDER_SNOW: BlockDefinition = const_block! {
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::enabled(false),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

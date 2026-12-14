@@ -130,15 +130,11 @@ impl Seagrass {
 
     pub fn place<D: Draw>(&self, region: &mut Region, random: &mut D, origin: IVec3) -> bool {
         let cold = temperature_at(&biome_at(region, origin), origin.x, origin.y, origin.z, region.sea_level()).is_some_and(|temperature| temperature < COLD_TEMPERATURE);
-        let blocking = |region: &Region, pos: IVec3| {
-            let block = read(region, pos);
-            is_solid_blocking(region, pos) && !region.blocks.entry(block).transparent
-        };
         let mut floor = origin;
-        while !blocking(region, floor) && floor.y > region.min_y() {
+        while !is_solid_blocking(region, floor) && floor.y > region.min_y() {
             floor.y -= 1;
         }
-        if !blocking(region, floor) {
+        if !is_solid_blocking(region, floor) {
             return false;
         }
         let mut column = floor;

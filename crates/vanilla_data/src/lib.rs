@@ -7,6 +7,7 @@ use chorus_item::recipe_registry::RecipeRegistry;
 
 pub mod block_id;
 pub mod blocks;
+pub mod connection;
 pub mod neighbor;
 pub mod permutation_tables;
 pub mod shape;

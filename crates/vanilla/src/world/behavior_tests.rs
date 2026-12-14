@@ -708,16 +708,34 @@ fn a_fence_joins_a_solid_block_but_not_air() {
 }
 
 #[test]
-fn a_fence_does_not_join_the_other_fence_family_or_see_through_blocks() {
+fn a_fence_does_not_join_the_other_fence_family_or_blocks_that_refuse_connections() {
     let mut fixture = Fixture::new();
     fixture.place(ORIGIN, "minecraft:oak_fence");
     fixture.place(ORIGIN + IVec3::X, "minecraft:nether_brick_fence");
     fixture.place(ORIGIN + IVec3::Z, "minecraft:oak_leaves");
-    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:glass");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:melon_block");
     fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:pumpkin");
     fixture.settle();
     assert_eq!(fixture.joined(ORIGIN), [false; 4]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false; 4]);
+}
+
+#[test]
+fn a_fence_does_not_join_a_barrier() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:barrier");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false; 4]);
+}
+
+#[test]
+fn a_fence_joins_glass() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:oak_fence");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:glass");
+    fixture.settle();
+    assert_eq!(fixture.joined(ORIGIN), [false, true, false, false]);
 }
 
 #[test]
@@ -759,7 +777,7 @@ fn removing_a_neighbour_clears_the_connection() {
 }
 
 #[test]
-fn panes_join_panes_bars_and_solid_blocks_but_not_glass() {
+fn panes_join_panes_bars_glass_and_solid_blocks() {
     let mut fixture = Fixture::new();
     fixture.place(ORIGIN, "minecraft:glass_pane");
     fixture.place(ORIGIN + IVec3::X, "minecraft:iron_bars");
@@ -767,7 +785,7 @@ fn panes_join_panes_bars_and_solid_blocks_but_not_glass() {
     fixture.place(ORIGIN + IVec3::Z, "minecraft:glass");
     fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:stone");
     fixture.settle();
-    assert_eq!(fixture.joined(ORIGIN), [true, true, false, true]);
+    assert_eq!(fixture.joined(ORIGIN), [true, true, true, true]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false, false, false, true]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::NEG_X), [false, true, false, false]);
 }
@@ -780,6 +798,80 @@ fn panes_do_not_join_fences() {
     fixture.settle();
     assert_eq!(fixture.joined(ORIGIN), [false; 4]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false; 4]);
+}
+
+impl Fixture {
+    fn wall_arm(&self, position: IVec3, side: &str) -> String {
+        match self.state_of(position, &format!("wall_connection_type_{side}")) {
+            BlockState::Enum(value) => value.to_string(),
+            other => panic!("unexpected wall state {other:?}"),
+        }
+    }
+
+    fn wall_post(&self, position: IVec3) -> bool {
+        self.state_of(position, "wall_post_bit") == BlockState::Bool(true)
+    }
+}
+
+#[test]
+fn a_wall_joins_walls_panes_and_full_blocks_but_not_fences() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:glass_pane");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:stone");
+    fixture.place(ORIGIN + IVec3::NEG_Z, "minecraft:oak_fence");
+    fixture.settle();
+    assert_eq!(fixture.wall_arm(ORIGIN, "east"), "short");
+    assert_eq!(fixture.wall_arm(ORIGIN, "south"), "short");
+    assert_eq!(fixture.wall_arm(ORIGIN, "west"), "short");
+    assert_eq!(fixture.wall_arm(ORIGIN, "north"), "none");
+}
+
+#[test]
+fn a_wall_arm_is_tall_when_a_block_above_reaches_into_it() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert_eq!(fixture.wall_arm(ORIGIN, "east"), "short");
+
+    fixture.place(ORIGIN + IVec3::Y, "minecraft:stone");
+    fixture.settle();
+    assert_eq!(fixture.wall_arm(ORIGIN, "east"), "tall");
+    assert_eq!(fixture.wall_arm(ORIGIN, "north"), "none");
+}
+
+#[test]
+fn a_wall_has_a_post_unless_it_runs_straight() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert!(fixture.wall_post(ORIGIN), "a lone wall");
+
+    fixture.place(ORIGIN + IVec3::X, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert!(!fixture.wall_post(ORIGIN), "a straight run");
+
+    fixture.place(ORIGIN + IVec3::Z, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert!(fixture.wall_post(ORIGIN), "a junction");
+}
+
+#[test]
+fn a_wall_under_a_wall_post_keeps_its_post() {
+    let mut fixture = Fixture::new();
+    fixture.place(ORIGIN, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::X, "minecraft:cobblestone_wall");
+    fixture.place(ORIGIN + IVec3::NEG_X, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert!(!fixture.wall_post(ORIGIN));
+
+    fixture.place(ORIGIN + IVec3::Y, "minecraft:cobblestone_wall");
+    fixture.settle();
+    assert!(fixture.wall_post(ORIGIN + IVec3::Y));
+    assert!(fixture.wall_post(ORIGIN));
 }
 
 const SOUTH: i32 = 2;

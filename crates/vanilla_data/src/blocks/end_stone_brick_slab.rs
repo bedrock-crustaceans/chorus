@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -25,6 +26,7 @@ pub static END_STONE_BRICK_SLAB: BlockDefinition = const_block! {
         MineableComponent::hardness(3.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::BOTTOM,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
     ],
     permutations: permutation_tables::slab::PERMUTATIONS,
 };

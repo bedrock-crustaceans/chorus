@@ -5,6 +5,7 @@ use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
@@ -37,6 +38,7 @@ pub static CHERRY_BUTTON: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

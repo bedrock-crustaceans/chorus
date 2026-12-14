@@ -4,6 +4,7 @@ use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -37,6 +38,7 @@ pub static WITHER_ROSE: BlockDefinition = const_block! {
         SurvivalComponent::new(survival::VEGETATION),
         CollisionBoxComponent::enabled(false),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

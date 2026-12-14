@@ -3,6 +3,7 @@ use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -27,6 +28,7 @@ pub static FARMLAND: BlockDefinition = const_block! {
         MineableComponent::hardness(0.6),
         TagsComponent::new(&[CowArc::Static("dirt"), CowArc::Static("minecraft:is_shovel_item_destructible")]),
         SupportComponent::new(SupportFaces::BOTTOM, support_kind::HOLDS_CLING),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

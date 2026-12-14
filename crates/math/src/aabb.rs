@@ -66,6 +66,14 @@ impl Aabb {
         (0..3).all(|axis| self.min[axis] < other.max[axis] && other.min[axis] < self.max[axis])
     }
 
+    pub fn overlaps_xz(&self, other: &Self) -> bool {
+        [0, 2].into_iter().all(|axis| self.min[axis] < other.max[axis] && other.min[axis] < self.max[axis])
+    }
+
+    pub fn rests_on(&self, other: &Self) -> bool {
+        self.min.y >= other.max.y - 1e-6 && self.overlaps_xz(other)
+    }
+
     /// Overlap including touching faces.
     pub fn intersects_inclusive(&self, other: &Self) -> bool {
         self.min.cmple(other.max).all() && self.max.cmpge(other.min).all()

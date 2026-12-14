@@ -5,6 +5,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bed_component::BedComponent;
 use chorus_block::component::bounce_component::BounceComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -36,6 +37,7 @@ pub static BED: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5625, 1.0)),
         liquid::CONTAINS_WATER,
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

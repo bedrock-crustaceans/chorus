@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -27,6 +28,7 @@ pub static SMOOTH_STONE_SLAB: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("stone")]),
         SupportComponent::BOTTOM,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
     ],
     permutations: permutation_tables::slab::PERMUTATIONS,
 };

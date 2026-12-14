@@ -270,9 +270,13 @@ fn solid_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell:
 }
 
 fn blocked_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
-    level
-        .get_block(dimension, cell.into(), 0)
-        .is_some_and(|block| block != blocks.air() && blocks.component::<CollisionBoxComponent>(block).is_none_or(|collision| collision.enabled) && liquid_of(blocks, block).is_none())
+    level.get_block(dimension, cell.into(), 0).is_some_and(|block| {
+        block != blocks.air()
+            && blocks
+                .component::<CollisionBoxComponent>(block)
+                .is_none_or(|collision| collision.enabled && collision.applies_to(cell, None))
+            && liquid_of(blocks, block).is_none()
+    })
 }
 
 pub fn step_back(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, velocity: Vec3) -> Vec3 {

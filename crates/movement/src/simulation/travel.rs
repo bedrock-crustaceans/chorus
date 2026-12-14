@@ -110,6 +110,10 @@ pub(super) fn pre_move(parameters: &MovementParameters, state: &mut MovementStat
                     state.velocity.y = 0.0;
                 }
             }
+            if terrain::descends_through_blocks(state, flags, world) {
+                state.fall_distance = 0.0;
+                state.velocity.y = -parameters.climb.scaffolding_descent;
+            }
             if travel == TravelType::Flying && state.on_ground && state.velocity.y == 0.0 {
                 state.velocity.y = f32::from_bits(1);
             }

@@ -14,7 +14,7 @@ mod overworld {
         let elapsed = start.elapsed();
         let total = order.iter().fold(FNV_OFFSET_BASIS, |total, cell| fnv1a_mix(total, hashes[cell]));
         println!("bedrock checksum {total:016x} over {} chunks in {elapsed:?}", order.len());
-        assert_eq!(total, 0x6ecfa8b3b108116a);
+        assert_eq!(total, 0xd2753200a9e2839d);
     }
 }
 

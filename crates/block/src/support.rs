@@ -1,7 +1,5 @@
 use crate::BlockId;
 use crate::block_registry::BlockRegistry;
-use crate::component::collision_box_component::CollisionBoxComponent;
-use crate::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::component::fluid_component::FluidComponent;
 use crate::component::liquid_detection_component::LiquidType;
 use crate::component::obstacle_component::ObstacleComponent;
@@ -9,27 +7,11 @@ use crate::component::solid_component::SolidComponent;
 use crate::component::support_component::{SupportComponent, SupportFace, SupportFaces, SupportKind};
 use crate::component::survival_component::{At, Rule, SurvivalComponent};
 use crate::component::tags_component::TagsComponent;
-use crate::component::transparent_component::TransparentComponent;
 use crate::orientation::Orientation;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use crate::survival::{self, Surroundings, survives};
 use chorus_core::math::enums::block_face::BlockFace;
-use glam::{IVec3, Vec3};
-
-pub fn is_solid_full_cube(registry: &BlockRegistry, block: BlockId) -> bool {
-    let Some(components) = registry.get_components(block) else {
-        return true;
-    };
-    let solid = components.get::<SolidComponent>().is_none_or(|component| component.solid);
-    let opaque = components.get::<TransparentComponent>().is_none_or(|component| !component.transparent);
-    let full_cube = match components.get::<CollisionBoxesComponent>() {
-        Some(boxes) => boxes.volumes.iter().any(|volume| volume.size.cmpge(Vec3::ONE).all()),
-        None => components
-            .get::<CollisionBoxComponent>()
-            .is_none_or(|component| component.enabled && component.size.cmpge(Vec3::ONE).all()),
-    };
-    solid && opaque && full_cube
-}
+use glam::IVec3;
 
 pub fn face_support(registry: &BlockRegistry, block: BlockId, face: BlockFace) -> Option<SupportFace> {
     match registry.component::<SupportComponent>(block) {

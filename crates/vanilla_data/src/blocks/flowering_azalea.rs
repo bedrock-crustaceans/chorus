@@ -5,6 +5,7 @@ use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -30,6 +31,7 @@ pub static FLOWERING_AZALEA: BlockDefinition = const_block! {
         CollisionBoxComponent::default(),
         SurvivalComponent::new(survival::AZALEA),
         SupportComponent::new(SupportFaces::NONE, support_kind::MULTIFACE_ON_TOP),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

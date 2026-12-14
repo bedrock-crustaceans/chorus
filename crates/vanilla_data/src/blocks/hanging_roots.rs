@@ -3,6 +3,7 @@ use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
@@ -39,6 +40,7 @@ pub static HANGING_ROOTS: BlockDefinition = const_block! {
         liquid::BROKEN_BY_LAVA,
         SurvivalComponent::new(survival::STURDY_CEILING),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

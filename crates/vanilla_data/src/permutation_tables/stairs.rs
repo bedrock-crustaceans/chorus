@@ -1,7 +1,9 @@
+use crate::connection;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockPermutationDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::support_component::{SupportComponent, SupportFace, SupportFaces};
 use chorus_block::const_permutation;
 use chorus_core::math::enums::block_face::BlockFace;
@@ -279,5 +281,17 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == true && it["weirdo_direction"] == 3,
         components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::North, SupportFace::All), support_kind::REFUSES_CLING)]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == false && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == true && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 1) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 1),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::West))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == false && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == true && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 2) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 2),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::South))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "inner_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "inner_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == false && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "none" && it["upside_down_bit"] == true && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == false && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "outer_left" && it["upside_down_bit"] == true && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == false && it["weirdo_direction"] == 3) || (it["minecraft:corner"] == "outer_right" && it["upside_down_bit"] == true && it["weirdo_direction"] == 3),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::North))]
     }),
 ];

@@ -660,6 +660,87 @@ fn a_ladder_caps_the_descent_and_climbs_on_a_wall() {
 }
 
 #[test]
+fn descending_through_an_ascendable_block_moves_down_at_a_steady_speed() {
+    let mut world = TestWorld::floor(1);
+    for y in 1..10 {
+        world.set(IVec3::new(0, y, 0), scaffolding_properties());
+    }
+    let descend = with_flags(InputFlags {
+        descend_through_blocks: true,
+        ..InputFlags::default()
+    });
+    let mut state = MovementState {
+        fall_distance: 3.0,
+        ..state_at(Vec3::new(0.5, 5.0, 0.5), false)
+    };
+    simulator().step(&mut state, &descend, &world);
+    assert!(close(state.position.y, 4.85), "{}", state.position);
+    assert!(state.fall_distance < 1.0, "{}", state.fall_distance);
+}
+
+fn scaffolding_properties() -> BlockProperties {
+    BlockProperties {
+        ascendable: true,
+        hoverable: true,
+        is_air: false,
+        ..BlockProperties::AIR
+    }
+}
+
+fn descend_flags() -> MovementInput {
+    with_flags(InputFlags {
+        descend_through_blocks: true,
+        ..InputFlags::default()
+    })
+}
+
+#[test]
+fn descent_needs_a_supported_scaffolding_row_below_the_feet() {
+    let mut on_top = TestWorld::floor(1);
+    on_top.set(IVec3::new(0, 1, 0), scaffolding_properties());
+    let mut state = state_at(Vec3::new(0.5, 2.0, 0.5), true);
+    simulator().step(&mut state, &descend_flags(), &on_top);
+    assert!(state.position.y < 2.0, "{}", state.position);
+
+    let mut unsupported = TestWorld::default();
+    unsupported.set(IVec3::new(0, 1, 0), scaffolding_properties());
+    let mut state = state_at(Vec3::new(0.5, 2.0, 0.5), false);
+    simulator().step(&mut state, &descend_flags(), &unsupported);
+    assert!(close(state.position.y, 2.0), "{}", state.position);
+}
+
+#[test]
+fn merely_standing_inside_scaffolding_does_not_descend() {
+    let mut world = TestWorld::floor(1);
+    world.set(IVec3::new(0, 1, 0), scaffolding_properties());
+    let mut state = state_at(Vec3::new(0.5, 1.0, 0.5), true);
+    let mut ticks_inside = 0;
+    for _ in 0..3 {
+        simulator().step(&mut state, &descend_flags(), &world);
+        if state.position.y >= 1.0 {
+            ticks_inside += 1;
+        }
+    }
+    assert_eq!(ticks_inside, 3, "{}", state.position);
+}
+
+#[test]
+fn jumping_in_unsupported_scaffolding_climbs_even_while_sneaking() {
+    let mut world = TestWorld::default();
+    world.set(IVec3::new(0, 5, 0), scaffolding_properties());
+    let input = with_flags(InputFlags {
+        jumping: true,
+        jump_held: true,
+        sneaking: true,
+        sneak_down: true,
+        ..InputFlags::default()
+    });
+    let mut state = state_at(Vec3::new(0.5, 5.0, 0.5), false);
+    simulator().step(&mut state, &input, &world);
+    assert!(state.position.y > 5.0, "{}", state.position);
+}
+
+#[test]
 fn slime_bounces_and_bed_bounces_less() {
     for (bounciness, expected) in [(1.0f32, 1.0f32), (0.75, 0.75)] {
         let mut world = TestWorld::floor(4);

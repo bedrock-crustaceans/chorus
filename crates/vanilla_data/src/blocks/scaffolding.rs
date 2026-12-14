@@ -1,9 +1,11 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::permutation_tables;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -34,10 +36,11 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 60, destroy_chance: 60 },
         MineableComponent::hardness(0.5),
-        CollisionBoxComponent::new(Vec3::new(0.0, 0.875, 0.0), Vec3::new(1.0, 0.125, 1.0)),
+        CollisionBoxComponent::new(Vec3::ZERO, Vec3::ONE).when(|context| context.entity.is_some_and(|entity| !entity.descending && entity.bounds.rests_on(&context.bounds))),
         neighbor::SCAFFOLDING,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::new(SupportFaces::TOP, support_kind::REFUSES_BUILDABLE),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
-    permutations: [],
+    permutations: permutation_tables::scaffolding::PERMUTATIONS,
 };

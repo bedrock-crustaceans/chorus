@@ -14,6 +14,7 @@ pub mod liquid;
 pub mod pane;
 pub mod piston_arm;
 pub mod rod;
+pub mod scaffolding;
 pub mod shelf;
 pub mod slab;
 pub mod stairs;

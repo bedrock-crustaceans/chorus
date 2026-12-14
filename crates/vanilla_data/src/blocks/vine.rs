@@ -6,6 +6,7 @@ use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::climbable_component::ClimbableComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -38,33 +39,34 @@ pub static VINE: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent { origin: Vec3::new(0.0, 0.9375, 0.0), size: Vec3::new(1.0, 0.0625, 1.0), enabled: false },
+        CollisionBoxComponent::disabled(Vec3::new(0.0, 0.9375, 0.0), Vec3::new(1.0, 0.0625, 1.0)),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
         SurvivalComponent::new(survival::VINE),
         neighbor::TRIMS,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [
         const_permutation! {
             condition: |it| (it["vine_direction_bits"] == 1) || (it["vine_direction_bits"] == 5),
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.9375), size: Vec3::new(1.0, 1.0, 0.0625), enabled: false }]
+            components: [CollisionBoxComponent::disabled(Vec3::new(0.0, 0.0, 0.9375), Vec3::new(1.0, 1.0, 0.0625))]
         },
         const_permutation! {
             condition: |it| (it["vine_direction_bits"] == 2) || (it["vine_direction_bits"] == 6),
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(0.0625, 1.0, 1.0), enabled: false }]
+            components: [CollisionBoxComponent::disabled(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0625, 1.0, 1.0))]
         },
         const_permutation! {
             condition: |it| (it["vine_direction_bits"] == 3) || (it["vine_direction_bits"] == 7) || (it["vine_direction_bits"] == 9) || (it["vine_direction_bits"] == 10) || (it["vine_direction_bits"] == 11) || (it["vine_direction_bits"] == 13) || (it["vine_direction_bits"] == 14) || (it["vine_direction_bits"] == 15),
-            components: [CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 1.0, 1.0), enabled: false }]
+            components: [CollisionBoxComponent::disabled(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0))]
         },
         const_permutation! {
             condition: |it| it["vine_direction_bits"] == 4,
-            components: [CollisionBoxComponent { origin: Vec3::new(1.0, 1.0, 1.0), size: Vec3::new(-1.0, -1.0, -1.0), enabled: false }]
+            components: [CollisionBoxComponent::disabled(Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, -1.0, -1.0))]
         },
         const_permutation! {
             condition: |it| (it["vine_direction_bits"] == 8) || (it["vine_direction_bits"] == 12),
-            components: [CollisionBoxComponent { origin: Vec3::new(0.9375, 0.0, 0.0), size: Vec3::new(0.0625, 1.0, 1.0), enabled: false }]
+            components: [CollisionBoxComponent::disabled(Vec3::new(0.9375, 0.0, 0.0), Vec3::new(0.0625, 1.0, 1.0))]
         },
     ],
 };

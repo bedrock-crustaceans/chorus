@@ -7,6 +7,7 @@ use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::fluid_component::FluidComponent;
@@ -49,9 +50,10 @@ pub static WATER: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(100.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.888_888_9, 1.0), enabled: false },
+        CollisionBoxComponent::disabled(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.888_888_9, 1.0)),
         TagsComponent::new(&[CowArc::Static("water")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

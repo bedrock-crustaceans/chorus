@@ -1,6 +1,6 @@
 use crate::parameters::MovementParameters;
-use crate::state::MovementState;
-use crate::world::{BlockProperties, CollisionWorld};
+use crate::state::{Driver, InputFlags, MovementState};
+use crate::world::{BlockProperties, CollisionWorld, Fluid};
 use glam::{IVec3, Vec3};
 
 fn column(state: &MovementState, y: f32) -> IVec3 {
@@ -38,10 +38,27 @@ pub(super) fn on_hoverable(state: &MovementState, world: &dyn CollisionWorld) ->
     world.properties(feet_block(state)).hoverable
 }
 
+fn ascendable_in_row(state: &MovementState, world: &dyn CollisionWorld, row: i32, supported: bool) -> bool {
+    let (from, to) = state.aabb().block_range();
+    (from.z..=to.z).any(|z| {
+        (from.x..=to.x).any(|x| {
+            let cell = IVec3::new(x, row, z);
+            let below = world.properties(cell - IVec3::Y);
+            world.properties(cell).ascendable && (!supported || !below.is_air && below.fluid() != Some(Fluid::Water))
+        })
+    })
+}
+
 pub(super) fn in_ascendable(state: &MovementState, world: &dyn CollisionWorld) -> bool {
-    let aabb = state.aabb();
-    let (from, to) = aabb.block_range();
-    (from.y..=to.y).any(|y| (from.z..=to.z).any(|z| (from.x..=to.x).any(|x| world.properties(IVec3::new(x, y, z)).ascendable)))
+    ascendable_in_row(state, world, state.position.y.floor() as i32, false)
+}
+
+pub(super) fn over_descendable(state: &MovementState, world: &dyn CollisionWorld) -> bool {
+    state.driver == Driver::Player && ascendable_in_row(state, world, (state.position.y - 1.0).floor() as i32, true)
+}
+
+pub(super) fn descends_through_blocks(state: &MovementState, flags: &InputFlags, world: &dyn CollisionWorld) -> bool {
+    flags.descend_through_blocks && over_descendable(state, world)
 }
 
 pub(super) fn jump_prevented(state: &MovementState, world: &dyn CollisionWorld) -> bool {

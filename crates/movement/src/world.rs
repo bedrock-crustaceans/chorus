@@ -1,3 +1,4 @@
+use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,12 +102,29 @@ impl BlockProperties {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyMotion {
+    pub fall_distance: f32,
+    pub sneaking: bool,
+    pub descending: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyContext {
+    pub aabb: Aabb,
+    pub velocity: Vec3,
+    pub motion: BodyMotion,
+}
+
 pub trait CollisionWorld {
     fn collision_box(&self, block: IVec3) -> Option<(Vec3, Vec3)>;
     fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
         if let Some((min, max)) = self.collision_box(block) {
             visit(min, max);
         }
+    }
+    fn body_collision_boxes(&self, block: IVec3, _body: &BodyContext, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        self.collision_boxes(block, visit);
     }
     fn properties(&self, block: IVec3) -> BlockProperties;
     fn is_loaded(&self, _block: IVec3) -> bool {
@@ -115,7 +133,7 @@ pub trait CollisionWorld {
     fn min_height(&self) -> Option<f32> {
         None
     }
-    fn entity_boxes(&self, _area: &chorus_math::Aabb, _visit: &mut dyn FnMut(Vec3, Vec3)) {}
+    fn entity_boxes(&self, _area: &Aabb, _visit: &mut dyn FnMut(Vec3, Vec3)) {}
 }
 
 #[cfg(test)]

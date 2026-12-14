@@ -13,5 +13,6 @@ pub mod state;
 pub mod support;
 pub mod survival;
 pub mod tick;
+pub mod wall;
 
 pub use block_id::BlockId;

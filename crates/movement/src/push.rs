@@ -1,6 +1,6 @@
 use crate::collision::{Bounds, Collision, MoveRequest, collide, is_free};
 use crate::parameters::CollisionParameters;
-use crate::world::{BlockProperties, CollisionWorld};
+use crate::world::{BlockProperties, BodyContext, BodyMotion, CollisionWorld};
 use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
@@ -56,6 +56,7 @@ pub fn push_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, r
                 on_ground: request.on_ground,
                 flying: false,
                 sneak_edge: false,
+                motion: BodyMotion::default(),
                 step_height: request.step_height,
                 depenetration: Vec3::ZERO,
                 acceptance: None,
@@ -88,6 +89,12 @@ impl CollisionWorld for Ignoring<'_> {
     fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
         if !self.cells.contains(&block) {
             self.world.collision_boxes(block, visit);
+        }
+    }
+
+    fn body_collision_boxes(&self, block: IVec3, body: &BodyContext, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        if !self.cells.contains(&block) {
+            self.world.body_collision_boxes(block, body, visit);
         }
     }
 

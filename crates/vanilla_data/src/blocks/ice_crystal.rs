@@ -2,6 +2,7 @@ use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -25,6 +26,7 @@ pub static ICE_CRYSTAL: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.25, 0.8125, 0.25), Vec3::new(0.5, 0.1875, 0.5)),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [
         const_permutation! {

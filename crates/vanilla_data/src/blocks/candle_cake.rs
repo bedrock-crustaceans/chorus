@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -25,6 +26,7 @@ pub static CANDLE_CAKE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::candle_cake::PERMUTATIONS,
 };

@@ -27,6 +27,7 @@ use bedrock::protocol::v827::packets::CorrectPlayerMovePredictionPacket;
 use bedrock::protocol::v975::packets::MovementPredictionSyncPacket;
 use bedrock::protocol::v2168::enums::ActorFlags;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
+use bedrock::protocol::v2259::enums::InputMode;
 use bedrock::protocol::v2259::enums::PlayerAuthInputData;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
@@ -72,6 +73,15 @@ fn status_from_flags(flags: u128) -> StatusFlags {
     }
 }
 
+fn descend_intent(mode: &InputMode, has: impl Fn(PlayerAuthInputData) -> bool) -> bool {
+    match mode {
+        InputMode::Mouse => has(PlayerAuthInputData::Sneaking),
+        InputMode::Touch => has(PlayerAuthInputData::DescendBlock),
+        InputMode::GamePad | InputMode::Count => has(PlayerAuthInputData::SneakToggleDown) && has(PlayerAuthInputData::SneakDown) && has(PlayerAuthInputData::Sneaking),
+        _ => false,
+    }
+}
+
 pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> MovementInput {
     let flags = &packet.input_data;
     let has = |flag: PlayerAuthInputData| flags.contains(&flag);
@@ -88,6 +98,7 @@ pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Movement
             sneaking: has(PlayerAuthInputData::Sneaking),
             sneak_down: has(PlayerAuthInputData::SneakDown),
             descend_block: has(PlayerAuthInputData::Descend),
+            descend_through_blocks: descend_intent(&packet.input_mode, has),
             up: has(PlayerAuthInputData::Up),
             down: has(PlayerAuthInputData::Down),
             left: has(PlayerAuthInputData::Left),
@@ -392,6 +403,19 @@ mod tests {
         );
         equipment_movement(&inventory, &items, &MovementAbilities::default(), false, &mut effects);
         assert_eq!(effects.item_use_slowdown, None);
+    }
+
+    #[test]
+    fn the_descend_intent_follows_the_input_mode() {
+        let held = |flags: &'static [PlayerAuthInputData]| move |flag: PlayerAuthInputData| flags.contains(&flag);
+        assert!(descend_intent(&InputMode::Mouse, held(&[PlayerAuthInputData::Sneaking])));
+        assert!(!descend_intent(&InputMode::Mouse, held(&[PlayerAuthInputData::DescendBlock])));
+        assert!(descend_intent(&InputMode::Touch, held(&[PlayerAuthInputData::DescendBlock])));
+        assert!(!descend_intent(&InputMode::Touch, held(&[PlayerAuthInputData::Sneaking])));
+        let pad = [PlayerAuthInputData::SneakToggleDown, PlayerAuthInputData::SneakDown, PlayerAuthInputData::Sneaking];
+        assert!(descend_intent(&InputMode::GamePad, |flag| pad.contains(&flag)));
+        assert!(!descend_intent(&InputMode::GamePad, held(&[PlayerAuthInputData::Sneaking])));
+        assert!(!descend_intent(&InputMode::Undefined, |flag| pad.contains(&flag)));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::connection;
 use crate::neighbor;
 use crate::support_kind;
 use crate::survival;
@@ -6,6 +7,7 @@ use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -46,8 +48,13 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         SurvivalComponent::new(survival::SNOW_LAYER),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("snow")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
     ],
     permutations: [
+        const_permutation! {
+        condition: |it| (it["covered_bit"] == false && it["height"] == 7) || (it["covered_bit"] == true && it["height"] == 7),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::ALL)]
+    },
         const_permutation! {
             condition: |it| (it["height"] == 3) || (it["height"] == 4) || (it["height"] == 5) || (it["height"] == 6) || (it["height"] == 7),
             components: [InternalFrictionComponent { internal_friction: 1.0 }]

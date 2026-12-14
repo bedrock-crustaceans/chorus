@@ -15,7 +15,7 @@ use crate::depenetration::move_towards_closest_space;
 use crate::parameters::MovementParameters;
 use crate::simulator::MovementSimulator;
 use crate::state::{InputFlags, Landing, MovementAttributes, MovementInput, MovementOutput, MovementState, StepPhases};
-use crate::world::CollisionWorld;
+use crate::world::{BodyMotion, CollisionWorld};
 use glam::{IVec3, Vec3};
 use post::{BounceCorrection, PostMove};
 
@@ -57,11 +57,12 @@ impl ParametricSimulator {
         let parameters = &self.parameters;
         let after_input = state.velocity;
         state.travel = travel::travel_type(state, sensing);
+        let descending = terrain::descends_through_blocks(state, flags, world);
         let friction = travel::pre_move(parameters, state, flags, local, world);
         let after_pre_move = state.velocity;
         let height_before = state.position.y;
         let position_before = state.position;
-        let (collision, bounce) = self.move_entity(state, flags.sneaking && !state.flying, world);
+        let (collision, bounce) = self.move_entity(state, flags.sneaking && !state.flying, descending, world);
         let after_collision = state.velocity;
         let towards_closest_space = state.depenetration.after_move(&parameters.collision, collision.penetration, parameters.body.push_towards_closest_space);
         let landing = check_fall(state, state.position.y - height_before, collision.standing_on);
@@ -105,7 +106,7 @@ impl ParametricSimulator {
         }
     }
 
-    fn move_entity(&self, state: &mut MovementState, sneak_edge: bool, world: &dyn CollisionWorld) -> (Collision, Option<BounceCorrection>) {
+    fn move_entity(&self, state: &mut MovementState, sneak_edge: bool, descending: bool, world: &dyn CollisionWorld) -> (Collision, Option<BounceCorrection>) {
         let parameters = &self.parameters;
         let report = state.client_move.take();
         let mut delta = state.velocity;
@@ -134,6 +135,11 @@ impl ParametricSimulator {
                 on_ground: state.on_ground,
                 flying: state.flying,
                 sneak_edge,
+                motion: BodyMotion {
+                    fall_distance: state.fall_distance,
+                    sneaking: state.sneaking,
+                    descending,
+                },
                 step_height: parameters.body.step_height,
                 depenetration: state.depenetration.limit(&parameters.collision, parameters.body.depenetration_floor),
                 acceptance: state.acceptance.request(parameters.acceptance, report),

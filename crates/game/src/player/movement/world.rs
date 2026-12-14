@@ -2,7 +2,7 @@ use crate::actor::physics::MovingShapes;
 use crate::block::BlockId;
 use crate::block::component::bounce_component::BounceComponent;
 use crate::block::component::climbable_component::ClimbableComponent;
-use crate::block::component::collision_box_component::CollisionBoxComponent;
+use crate::block::component::collision_box_component::{CollidingEntity, CollisionBoxComponent};
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
 use crate::block::component::liquid_detection_component::LiquidType;
@@ -14,7 +14,7 @@ use crate::block::tick::liquid_of;
 use crate::level::DimensionId;
 use crate::level::Level;
 use crate::math::Aabb;
-use crate::movement::{BlockProperties, BubbleColumn, CollisionWorld, Fluid, Liquid};
+use crate::movement::{BlockProperties, BodyContext, BubbleColumn, CollisionWorld, Fluid, Liquid};
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};
 
@@ -70,7 +70,7 @@ impl CollisionWorld for LevelCollision<'_> {
             return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
         }
         match self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
-            Some(collision) if !collision.enabled => None,
+            Some(collision) if !collision.enabled || !collision.applies_to(block, None) => None,
             Some(collision) => Some((origin + collision.origin, origin + collision.origin + collision.size)),
             None => Some((origin, origin + Vec3::ONE)),
         }
@@ -100,6 +100,33 @@ impl CollisionWorld for LevelCollision<'_> {
                     visit(min, max);
                 }
             }
+        }
+    }
+
+    fn body_collision_boxes(&self, block: IVec3, body: &BodyContext, visit: &mut dyn FnMut(Vec3, Vec3)) {
+        let conditional = self
+            .level
+            .get_block(self.dimension, block.into(), 0)
+            .filter(|_| self.moving.and_then(|moving| moving.get(self.dimension, block)).is_none())
+            .and_then(|id| self.blocks.get_components(id))
+            .filter(|components| !components.contains::<CollisionBoxesComponent>())
+            .and_then(|components| components.get::<CollisionBoxComponent>())
+            .filter(|collision| collision.enabled && collision.condition.is_some());
+        match conditional {
+            Some(collision) => {
+                let entity = CollidingEntity {
+                    bounds: body.aabb,
+                    velocity: body.velocity,
+                    fall_distance: body.motion.fall_distance,
+                    sneaking: body.motion.sneaking,
+                    descending: body.motion.descending,
+                };
+                if collision.applies_to(block, Some(entity)) {
+                    let origin = block.as_vec3() + collision.origin;
+                    visit(origin, origin + collision.size);
+                }
+            }
+            None => self.collision_boxes(block, visit),
         }
     }
 
@@ -166,6 +193,7 @@ impl CollisionWorld for LevelCollision<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::BodyMotion;
 
     #[test]
     fn unloaded_chunks_collide_but_heights_outside_the_world_do_not() {
@@ -212,5 +240,101 @@ mod tests {
         world.collision_boxes(cell, &mut |min, max| shapes.push((min - cell.as_vec3(), max - cell.as_vec3())));
         assert_eq!(shapes, vec![(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), (Vec3::new(0.0, 0.5, 0.5), Vec3::ONE)]);
         assert_eq!(world.collision_box(cell), Some((cell.as_vec3(), cell.as_vec3() + Vec3::ONE)));
+    }
+
+    fn scaffolding_world(stability: i32, bottom: bool) -> (Level, BlockRegistry, IVec3) {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let scaffolding = blocks
+            .get_block_id_with_states(
+                "minecraft:scaffolding",
+                &[("stability", stability.into()), ("bottom", bottom.into()), ("stability_check", false.into())],
+            )
+            .expect("scaffolding");
+        let cell = IVec3::new(4, 4, 4);
+        assert!(level.dimension_mut(DimensionId(0)).expect("dimension").set_block(cell.into(), 0, scaffolding));
+        (level, blocks, cell)
+    }
+
+    fn shapes_for(level: &Level, blocks: &BlockRegistry, cell: IVec3, feet: Vec3, descending: bool) -> Vec<(Vec3, Vec3)> {
+        let world = LevelCollision {
+            level,
+            blocks,
+            dimension: DimensionId(0),
+            air: Some(blocks.air()),
+            moving: None,
+            collidables: &[],
+        };
+        let body = BodyContext {
+            aabb: Aabb::from_feet(feet, 0.3, 1.8),
+            velocity: Vec3::ZERO,
+            motion: BodyMotion { descending, ..BodyMotion::default() },
+        };
+        let mut shapes = Vec::new();
+        world.body_collision_boxes(cell, &body, &mut |min, max| shapes.push((min, max)));
+        shapes
+    }
+
+    fn full_cell(cell: IVec3) -> Vec<(Vec3, Vec3)> {
+        vec![(cell.as_vec3(), cell.as_vec3() + Vec3::ONE)]
+    }
+
+    #[test]
+    fn scaffolding_is_solid_to_a_body_standing_on_top() {
+        let (level, blocks, cell) = scaffolding_world(0, false);
+        assert_eq!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 5.0, 4.5), false), full_cell(cell));
+        assert_eq!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 6.0, 4.5), false), full_cell(cell));
+    }
+
+    #[test]
+    fn a_descending_body_passes_through_the_top_of_scaffolding() {
+        let (level, blocks, cell) = scaffolding_world(0, false);
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 5.0, 4.5), true).is_empty());
+    }
+
+    #[test]
+    fn a_body_inside_or_below_scaffolding_passes_through() {
+        let (level, blocks, cell) = scaffolding_world(0, false);
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 4.0, 4.5), false).is_empty());
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 4.5, 4.5), false).is_empty());
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 3.0, 4.5), false).is_empty());
+    }
+
+    #[test]
+    fn scaffolding_is_not_solid_to_a_body_beside_it() {
+        let (level, blocks, cell) = scaffolding_world(0, false);
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(6.5, 5.0, 4.5), false).is_empty());
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 5.0, 2.5), false).is_empty());
+    }
+
+    #[test]
+    fn collapsing_scaffolding_has_no_collision_and_the_bottom_flag_changes_nothing() {
+        let (level, blocks, cell) = scaffolding_world(7, true);
+        assert!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 5.0, 4.5), false).is_empty());
+        let (level, blocks, cell) = scaffolding_world(3, true);
+        assert_eq!(shapes_for(&level, &blocks, cell, Vec3::new(4.5, 5.0, 4.5), false), full_cell(cell));
+    }
+
+    #[test]
+    fn scaffolding_without_a_body_has_no_collision() {
+        let (level, blocks, cell) = scaffolding_world(0, false);
+        let world = LevelCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: DimensionId(0),
+            air: Some(blocks.air()),
+            moving: None,
+            collidables: &[],
+        };
+        assert_eq!(world.collision_box(cell), None);
+        let scaffolding = blocks
+            .get_components(level.get_block(DimensionId(0), cell.into(), 0).expect("block"))
+            .and_then(|components| components.get::<CollisionBoxComponent>())
+            .expect("box");
+        assert!(scaffolding.condition.is_some() && !scaffolding.applies_to(cell, None));
+        let mut shapes = Vec::new();
+        world.collision_boxes(cell, &mut |min, max| shapes.push((min, max)));
+        assert!(shapes.is_empty());
     }
 }

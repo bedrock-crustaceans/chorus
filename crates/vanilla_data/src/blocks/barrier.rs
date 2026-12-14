@@ -1,7 +1,7 @@
 use crate::block_id;
-use crate::shape;
 use crate::support_kind;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -16,12 +16,12 @@ pub static BARRIER: BlockDefinition = const_block! {
     states: [],
     components: [
         PorousComponent,
-        shape::NEVER_JOINED,
         ExplosionResistanceComponent { resistance: 3600000.8 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_SETTLE),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

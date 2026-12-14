@@ -120,11 +120,14 @@ fn mob_jump(parameters: &MovementParameters, state: &mut MovementState, flags: &
         state.velocity.y = 0.0;
         return;
     }
-    if terrain::in_ascendable(state, world) && !flags.sneak_down {
+    if terrain::in_ascendable(state, world) && !terrain::descends_through_blocks(state, flags, world) {
         state.velocity.y = jump.scaffolding_speed;
         state.jump_delay = jump.delay;
-    } else if state.driver == Driver::Player && terrain::can_auto_climb(state, world) {
+        return;
+    }
+    if state.driver == Driver::Player && terrain::can_auto_climb(state, world) {
         state.velocity.y = jump.ladder_speed;
+        return;
     }
     if state.was_in_water || sensing.in_lava {
         state.velocity.y += jump.liquid_impulse;

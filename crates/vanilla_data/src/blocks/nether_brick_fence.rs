@@ -1,9 +1,10 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::shape;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_component::{ConnectionComponent, ConnectionId};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -21,13 +22,14 @@ pub static NETHER_BRICK_FENCE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        shape::NETHER_FENCE,
         ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
+        ConnectionComponent::NETHER_BRICK_FENCE,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::NETHER_BRICK_FENCE]), ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::fence::PERMUTATIONS,
 };

@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -27,6 +28,7 @@ pub static BLACK_WOOL_SLAB: BlockDefinition = const_block! {
         MineableComponent::hardness(0.8),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shears_item_destructible")]),
         SupportComponent::BOTTOM,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
     ],
     permutations: permutation_tables::slab::PERMUTATIONS,
 };

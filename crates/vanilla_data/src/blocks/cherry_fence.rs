@@ -1,9 +1,10 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::shape;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_component::{ConnectionComponent, ConnectionId};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -22,7 +23,6 @@ pub static CHERRY_FENCE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        shape::WOODEN_FENCE,
         ExplosionResistanceComponent { resistance: 3.0 },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },
         LightDampeningComponent { dampening: 0 },
@@ -30,6 +30,8 @@ pub static CHERRY_FENCE: BlockDefinition = const_block! {
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
+        ConnectionComponent::FENCE,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::FENCE]), ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::fence::PERMUTATIONS,
 };

@@ -5,6 +5,7 @@ use crate::tick::liquid;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -37,6 +38,7 @@ pub static DAMAGED_ANVIL: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::anvil::PERMUTATIONS,
 };

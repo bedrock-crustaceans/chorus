@@ -1,9 +1,10 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::shape;
 use crate::signal;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_component::ConnectionId;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
@@ -16,6 +17,7 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT};
+use chorus_core::math::enums::block_face::BlockFace;
 
 pub static BIRCH_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::BIRCH_FENCE_GATE,
@@ -23,7 +25,6 @@ pub static BIRCH_FENCE_GATE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        shape::FENCE_GATE,
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::FENCE_GATE,
         InteractableComponent::always(),
@@ -33,6 +34,7 @@ pub static BIRCH_FENCE_GATE: BlockDefinition = const_block! {
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("wood")]),
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::FENCE, ConnectionId::NETHER_BRICK_FENCE, ConnectionId::WALL]), ConnectionFaces::NONE.with(BlockFace::West).with(BlockFace::East)),
     ],
     permutations: permutation_tables::fence_gate::PERMUTATIONS,
 };

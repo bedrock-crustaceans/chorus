@@ -106,6 +106,7 @@ pub struct JumpParameters {
 pub struct ClimbParameters {
     pub max_descent: f32,
     pub auto_climb_speed: f32,
+    pub scaffolding_descent: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

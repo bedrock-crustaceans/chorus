@@ -74,6 +74,7 @@ pub mod vanilla {
             climb: ClimbParameters {
                 max_descent: 0.2,
                 auto_climb_speed: 0.2,
+                scaffolding_descent: 0.15,
             },
             fluid: FluidParameters {
                 water_box_inset: Vec3::new(0.001, 0.401, 0.001),

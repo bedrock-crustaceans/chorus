@@ -140,6 +140,7 @@ mod tests {
     #[test]
     fn a_move_pushes_out_of_a_shallow_overlap_only_within_the_limit() {
         use crate::collision::{Bounds, MoveRequest, collide};
+        use crate::world::BodyMotion;
         let parameters = vanilla::parameters().collision;
         let world = Blocks(vec![IVec3::new(0, 0, 0)]);
         let sunk = |depenetration: Vec3| {
@@ -153,6 +154,7 @@ mod tests {
                     on_ground: false,
                     flying: false,
                     sneak_edge: false,
+                    motion: BodyMotion::default(),
                     step_height: 0.0,
                     depenetration,
                     acceptance: None,

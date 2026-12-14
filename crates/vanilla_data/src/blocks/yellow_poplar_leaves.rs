@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -28,6 +29,7 @@ pub static YELLOW_POPLAR_LEAVES: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible"), CowArc::Static("minecraft:leaves")]),
         SupportComponent::new(SupportFaces::NONE, support_kind::LEAVES),
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };

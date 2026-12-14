@@ -25,4 +25,4 @@ pub use simulation::{MobControl, ParametricSimulator};
 pub use simulator::MovementSimulator;
 pub use state::{Driver, InputFlags, Landing, MovementAttributes, MovementEffects, MovementInput, MovementMedium, MovementOutput, MovementState, StepPhases, TravelType};
 pub use sync::{Discrepancy, ReportedState, StatusFlags, compare};
-pub use world::{BlockProperties, BubbleColumn, CollisionWorld, Fluid, Liquid};
+pub use world::{BlockProperties, BodyContext, BodyMotion, BubbleColumn, CollisionWorld, Fluid, Liquid};

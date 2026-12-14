@@ -1,7 +1,8 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::shape;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::connection_component::{ConnectionComponent, ConnectionId};
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -17,11 +18,12 @@ pub static HARD_LIME_STAINED_GLASS_PANE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        shape::PANE,
         ExplosionResistanceComponent { resistance: 10.0 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
         SupportComponent::POST,
+        ConnectionComponent::THIN_FENCE,
+        ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
     ],
     permutations: permutation_tables::pane::PERMUTATIONS,
 };

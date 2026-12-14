@@ -1,6 +1,6 @@
 use crate::acceptance::{AcceptanceRequest, accept};
 use crate::parameters::CollisionParameters;
-use crate::world::CollisionWorld;
+use crate::world::{BodyContext, BodyMotion, CollisionWorld};
 use chorus_math::Aabb;
 use glam::{IVec3, Vec3};
 
@@ -30,6 +30,14 @@ pub struct Shapes {
 
 impl Shapes {
     pub fn gather(world: &dyn CollisionWorld, area: Aabb) -> Self {
+        Self::gather_with(area, |block, visit| world.collision_boxes(block, visit))
+    }
+
+    pub fn gather_for_body(world: &dyn CollisionWorld, area: Aabb, body: &BodyContext) -> Self {
+        Self::gather_with(area, |block, visit| world.body_collision_boxes(block, body, visit))
+    }
+
+    fn gather_with(area: Aabb, boxes: impl Fn(IVec3, &mut dyn FnMut(Vec3, Vec3))) -> Self {
         let from = (area.min - Vec3::ONE).floor().as_ivec3();
         let to = (area.max + Vec3::ONE).floor().as_ivec3();
         let mut shapes = Vec::new();
@@ -37,7 +45,7 @@ impl Shapes {
             for z in from.z..=to.z {
                 for x in from.x..=to.x {
                     let block = IVec3::new(x, y, z);
-                    world.collision_boxes(block, &mut |min, max| {
+                    boxes(block, &mut |min, max| {
                         shapes.push(Shape {
                             aabb: Aabb::new(min, max),
                             block: Some(block),
@@ -49,8 +57,8 @@ impl Shapes {
         Self { shapes, unloaded: false }
     }
 
-    pub fn gather_for_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, fetch: Aabb) -> Self {
-        let mut gathered = Self::gather(world, fetch);
+    pub fn gather_for_move(world: &dyn CollisionWorld, parameters: &CollisionParameters, fetch: Aabb, body: &BodyContext) -> Self {
+        let mut gathered = Self::gather_for_body(world, fetch, body);
         let margin = parameters.unloaded_margin;
         let (low, high) = fetch.block_range();
         let extent = parameters.unloaded_extent;
@@ -224,6 +232,7 @@ pub struct MoveRequest {
     pub on_ground: bool,
     pub flying: bool,
     pub sneak_edge: bool,
+    pub motion: BodyMotion,
     pub step_height: f32,
     pub depenetration: Vec3,
     pub acceptance: Option<AcceptanceRequest>,
@@ -291,7 +300,12 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
     ]
     .iter()
     .fold(before, |area, other| area.union(*other));
-    let shapes = Shapes::gather_for_move(world, parameters, fetch);
+    let body = BodyContext {
+        aabb: before,
+        velocity: delta,
+        motion: request.motion,
+    };
+    let shapes = Shapes::gather_for_move(world, parameters, fetch, &body);
 
     let mut sneak_stopped_x = false;
     let mut sneak_stopped_z = false;
@@ -469,6 +483,7 @@ mod tests {
                 on_ground: false,
                 flying: false,
                 sneak_edge: false,
+                motion: BodyMotion::default(),
                 step_height: parameters.body.step_height,
                 depenetration: Vec3::ZERO,
                 acceptance: Some(request),
@@ -489,7 +504,13 @@ mod tests {
         let mut world = TestWorld::floor(60);
         world.unloaded.push((1, 0));
         let near = Vec3::new(10.0, 60.0, 0.0);
-        let shapes = Shapes::gather_for_move(&world, &vanilla::parameters().collision, PLAYER.at_feet(near));
+        let near_box = PLAYER.at_feet(near);
+        let body = BodyContext {
+            aabb: near_box,
+            velocity: Vec3::ZERO,
+            motion: BodyMotion::default(),
+        };
+        let shapes = Shapes::gather_for_move(&world, &vanilla::parameters().collision, near_box, &body);
         assert!(shapes.has_non_block() && shapes.unloaded);
         assert!((accepted_offset(&world, near) - 0.3).abs() < 1e-5);
         assert_eq!(accepted_offset(&world, Vec3::new(-30.0, 60.0, 0.0)), 0.0);
@@ -529,6 +550,7 @@ mod tests {
                 on_ground,
                 flying,
                 sneak_edge,
+                motion: BodyMotion::default(),
                 step_height: parameters.body.step_height,
                 depenetration: Vec3::ZERO,
                 acceptance: None,

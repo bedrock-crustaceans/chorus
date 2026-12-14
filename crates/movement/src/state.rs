@@ -13,6 +13,7 @@ pub struct InputFlags {
     pub sneaking: bool,
     pub sneak_down: bool,
     pub descend_block: bool,
+    pub descend_through_blocks: bool,
     pub sprinting: bool,
     pub start_sprinting: bool,
     pub stop_sprinting: bool,

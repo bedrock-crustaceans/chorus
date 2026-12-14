@@ -1,7 +1,9 @@
+use crate::connection;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockPermutationDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::const_permutation;
@@ -52,5 +54,21 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
     CowArc::Static(&const_permutation! {
         condition: |it| it["open_bit"] == true && it["direction"] == 3,
         components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::South, SupportFace::All), support_kind::REFUSES_CLING)]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["direction"] == 0 && it["open_bit"] == true && it["upside_down_bit"] == false) || (it["direction"] == 0 && it["open_bit"] == true && it["upside_down_bit"] == true),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::West))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["direction"] == 1 && it["open_bit"] == true && it["upside_down_bit"] == false) || (it["direction"] == 1 && it["open_bit"] == true && it["upside_down_bit"] == true),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::East))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["direction"] == 2 && it["open_bit"] == true && it["upside_down_bit"] == false) || (it["direction"] == 2 && it["open_bit"] == true && it["upside_down_bit"] == true),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::North))]
+    }),
+    CowArc::Static(&const_permutation! {
+        condition: |it| (it["direction"] == 3 && it["open_bit"] == true && it["upside_down_bit"] == false) || (it["direction"] == 3 && it["open_bit"] == true && it["upside_down_bit"] == true),
+        components: [ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::South))]
     }),
 ];

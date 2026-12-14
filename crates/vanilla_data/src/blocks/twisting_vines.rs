@@ -3,6 +3,7 @@ use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::climbable_component::ClimbableComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
+use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -33,9 +34,10 @@ pub static TWISTING_VINES: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent { origin: Vec3::new(0.25, 0.0, 0.25), size: Vec3::new(0.5, 0.9375, 0.5), enabled: false },
+        CollisionBoxComponent::disabled(Vec3::new(0.25, 0.0, 0.25), Vec3::new(0.5, 0.9375, 0.5)),
         liquid::BROKEN_BY_WATER,
         SupportComponent::NONE,
+        ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
     ],
     permutations: [],
 };
