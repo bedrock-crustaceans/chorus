@@ -1,3 +1,5 @@
+use crate::heightmap::{COLUMNS, HeightCache, Heights};
+use crate::light::LightTable;
 use crate::sub_chunk::SubChunk;
 use crate::tick::PendingTick;
 
@@ -11,6 +13,7 @@ pub struct Chunk {
     pending_ticks: Vec<PendingTick>,
     dirty: bool,
     stored: bool,
+    height_cache: HeightCache,
 }
 
 #[derive(Clone)]
@@ -39,6 +42,7 @@ impl Chunk {
             pending_ticks: Vec::new(),
             dirty: false,
             stored: false,
+            height_cache: HeightCache::new(),
         }
     }
 
@@ -52,6 +56,7 @@ impl Chunk {
             pending_ticks: Vec::new(),
             dirty: false,
             stored: false,
+            height_cache: HeightCache::new(),
         }
     }
 
@@ -131,7 +136,10 @@ impl Chunk {
     pub fn get_sub_chunk_mut(&mut self, sub_y: i8) -> Option<&mut SubChunk> {
         let offset = self.sub_chunk_offset(sub_y);
         let sub_chunk = self.sub_chunks.get_mut(offset);
-        self.dirty |= sub_chunk.is_some();
+        if sub_chunk.is_some() {
+            self.dirty = true;
+            self.height_cache.invalidate_all();
+        }
         sub_chunk
     }
 
@@ -150,10 +158,30 @@ impl Chunk {
         };
         let changed = self.sub_chunks.get_mut(index).is_some_and(|sub_chunk| sub_chunk.set(x, (y & 0xF) as u8, z, layer, block_id));
         self.dirty |= changed;
+        if changed {
+            self.height_cache.invalidate(usize::from(z) * 16 + usize::from(x));
+        }
         if changed && layer == 0 {
             self.remove_block_entity(self.x * 16 + i32::from(x), y, self.z * 16 + i32::from(z));
         }
         changed
+    }
+
+    pub fn column_tops(&self, table: &LightTable, x: u8, z: u8) -> (i32, i32) {
+        let (light, render) = self.height_cache.resolve(self, table, usize::from(z) * 16 + usize::from(x));
+        (i32::from(light) + self.min_y(), i32::from(render) + self.min_y())
+    }
+
+    pub fn heights(&self, table: &LightTable) -> (Heights, Heights) {
+        let (mut light, mut render) = ([0; COLUMNS], [0; COLUMNS]);
+        for index in 0..COLUMNS {
+            (light[index], render[index]) = self.height_cache.resolve(self, table, index);
+        }
+        (light, render)
+    }
+
+    pub fn stale_height_columns(&self) -> usize {
+        self.height_cache.stale_columns()
     }
 
     /// The highest non-air sub-chunk index, relative to `min_sub_chunk_y`.

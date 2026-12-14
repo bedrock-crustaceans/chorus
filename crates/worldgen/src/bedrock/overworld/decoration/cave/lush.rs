@@ -190,11 +190,12 @@ impl Roots {
             blocks.is_air(block) || super::support::is_water_source(blocks, block)
         };
         let wet = |y: i32| super::support::is_water_source(blocks, read(region, IVec3::new(pos.x, y, pos.z)));
-        (0..ROOT_TREE_HEIGHT).all(|offset| open(pos.y + offset)) && !(0..ROOT_TREE_HEIGHT).all(|offset| wet(pos.y + offset))
+        let top = pos.y + ROOT_TREE_HEIGHT - 1;
+        (pos.y..=top).all(open) && !(wet(pos.y) && wet(top))
     }
 
     fn place(&self, region: &mut Region, random: &mut MersenneTwister, pos: IVec3) -> Probed<bool> {
-        let top = region.height(Heightmap::MotionBlocking, pos.x, pos.z);
+        let top = region.height(Heightmap::WorldSurface, pos.x, pos.z);
         let mut tree_y = None;
         if let Some(tree) = &self.tree {
             for y in pos.y..pos.y + ROOT_COLUMN_LIMIT {

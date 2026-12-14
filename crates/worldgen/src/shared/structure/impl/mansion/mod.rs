@@ -115,7 +115,7 @@ impl Piece {
 }
 
 impl Mansion {
-    fn generate(templates: &TemplateLibrary, random: &mut MersenneTwister, start: (i32, i32), ground: &dyn Fn(i32, i32) -> Probed<i32>) -> Probed<Self> {
+    fn generate(templates: &TemplateLibrary, random: &mut MersenneTwister, start: (i32, i32), ground: &dyn Fn(i32, i32) -> Probed<i32>, sea_level: i32) -> Probed<Self> {
         let rotation = Rotation::from_index(random.next_int_bounded(ROTATIONS));
         let (far_x, far_z) = match rotation {
             Rotation::None => (SAMPLE_FAR, SAMPLE_FAR),
@@ -129,7 +129,7 @@ impl Mansion {
         for &(x, z) in &samples {
             lowest = lowest.min(ground(min_x + x, min_z + z)?);
         }
-        let origin = (min_x + ORIGIN_IN_CHUNK, lowest + 1, min_z + ORIGIN_IN_CHUNK);
+        let origin = (min_x + ORIGIN_IN_CHUNK, lowest.max(sea_level - 1) + 1, min_z + ORIGIN_IN_CHUNK);
         let plan = FloorPlan::generate(random);
         let specs = Layout::build(&plan, random, origin, rotation);
         let pieces: Vec<Piece> = specs
@@ -163,11 +163,8 @@ impl Structures {
         let Some(templates) = self.data.library.as_ref() else { return Ok(None) };
         let Some(grid) = self.registry().grid(StructureKind::Mansion) else { return Ok(None) };
         let (_, mut random) = grid.candidate_random(self.level_seed, start);
-        let ground = |x: i32, z: i32| -> Probed<i32> {
-            let (solid, top) = self.column_at(probe, x, z)?;
-            Ok(solid.max(top))
-        };
-        let mansion = Mansion::generate(templates, &mut random, start, &ground)?;
+        let ground = |x: i32, z: i32| -> Probed<i32> { Ok(self.column_at(probe, x, z)?.0) };
+        let mansion = Mansion::generate(templates, &mut random, start, &ground, probe.sea_level())?;
         Ok(Some(mansion))
     }
 

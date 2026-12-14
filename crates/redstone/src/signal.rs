@@ -3,6 +3,7 @@ use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::obstacle_component::ObstacleComponent;
 use crate::block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use crate::block::component::signal_component::WireStates;
 use crate::block::component::signal_component::{Active, ContactArea, Output, Placement, Role, SignalComponent, face_bit};
 use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
@@ -230,7 +231,7 @@ fn text<'a>(permutation: &'a BlockPermutation, name: &str) -> Option<&'a str> {
     }
 }
 
-fn decode_wire(permutation: &BlockPermutation, states: &crate::block::component::signal_component::WireStates) -> Option<WireState> {
+fn decode_wire(permutation: &BlockPermutation, states: &WireStates) -> Option<WireState> {
     let mut connections = [Connection::None; 4];
     for (slot, name) in states.connections.iter().enumerate() {
         let value = text(permutation, name)?;

@@ -40,7 +40,6 @@ use chorus_level::chunk::Chunk;
 use glam::Vec3;
 use std::any::Any;
 use std::cmp::Reverse;
-use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use tracing::debug;
 
@@ -447,12 +446,7 @@ fn release_sub_chunks(session: &mut Session, dimension: &Dimension, mut cache: O
 }
 
 fn sub_chunk_entries(request: &SubChunkRequest, dimension: &Dimension, mut cache: Option<&mut ClientBlobCache>) -> Vec<SubChunkDataEntry<BedrockProtocol>> {
-    let mut column_heights = HashMap::new();
-    let entries: Vec<_> = request
-        .offsets
-        .iter()
-        .map(|offset| sub_chunk_entry(request.center, offset, dimension, &mut column_heights, cache.as_deref_mut()))
-        .collect();
+    let entries: Vec<_> = request.offsets.iter().map(|offset| sub_chunk_entry(request.center, offset, dimension, cache.as_deref_mut())).collect();
 
     let refused = entries
         .iter()
@@ -464,14 +458,8 @@ fn sub_chunk_entries(request: &SubChunkRequest, dimension: &Dimension, mut cache
     entries
 }
 
-fn sub_chunk_entry(
-    center: (i32, i32, i32),
-    offset: &SubChunkPosOffset,
-    dimension: &Dimension,
-    column_heights: &mut HashMap<(i32, i32), Option<Heights>>,
-    cache: Option<&mut ClientBlobCache>,
-) -> SubChunkDataEntry<BedrockProtocol> {
-    let (result, data, (height_map_type, height_map)) = look_up_sub_chunk(center, offset, dimension, column_heights);
+fn sub_chunk_entry(center: (i32, i32, i32), offset: &SubChunkPosOffset, dimension: &Dimension, cache: Option<&mut ClientBlobCache>) -> SubChunkDataEntry<BedrockProtocol> {
+    let (result, data, ((height_map_type, height_map), (render_height_map_type, render_height_map))) = look_up_sub_chunk(center, offset, dimension);
     let (blob_id, serialized_sub_chunk) = match (data, cache) {
         (Some(data), Some(cache)) => {
             let id = blob_id(&data);
@@ -485,21 +473,16 @@ fn sub_chunk_entry(
         sub_chunk_pos_offset: offset.clone(),
         sub_chunk_request_result: result,
         serialized_sub_chunk,
-        height_map_data_type: height_map_type.clone(),
-        height_map_data: height_map.clone(),
-        render_height_map_data_type: height_map_type,
-        render_height_map_data: height_map,
+        height_map_data_type: height_map_type,
+        height_map_data: height_map,
+        render_height_map_data_type: render_height_map_type,
+        render_height_map_data: render_height_map,
         blob_id,
     }
 }
 
-fn look_up_sub_chunk(
-    center: (i32, i32, i32),
-    offset: &SubChunkPosOffset,
-    dimension: &Dimension,
-    column_heights: &mut HashMap<(i32, i32), Option<Heights>>,
-) -> (SubChunkRequestResult, Option<Vec<u8>>, HeightMap) {
-    let no_height_map = || (HeightMapDataType::NoData, None);
+fn look_up_sub_chunk(center: (i32, i32, i32), offset: &SubChunkPosOffset, dimension: &Dimension) -> (SubChunkRequestResult, Option<Vec<u8>>, (HeightMap, HeightMap)) {
+    let no_height_map = || ((HeightMapDataType::NoData, None), (HeightMapDataType::NoData, None));
     let Some((x, y, z)) = resolve_sub_chunk_position(center, (offset.offset_x as i32, offset.offset_y as i32, offset.offset_z as i32)) else {
         return (SubChunkRequestResult::IndexOutOfBounds, None, no_height_map());
     };
@@ -510,8 +493,8 @@ fn look_up_sub_chunk(
         return (SubChunkRequestResult::IndexOutOfBounds, None, no_height_map());
     };
 
-    let heights = column_heights.entry((x, z)).or_insert_with(|| dimension.light_table().map(|table| heightmap::compute(chunk, table)));
-    let height_map = sub_chunk_height_map(heights.as_ref(), chunk.min_y(), y);
+    let heights = dimension.light_table().map(|table| chunk.heights(table));
+    let height_map = sub_chunk_height_maps(heights.as_ref(), chunk.min_y(), y);
     if sub_chunk.is_all_air() {
         return (SubChunkRequestResult::SuccessAllAir, None, height_map);
     }
@@ -526,6 +509,22 @@ fn resolve_sub_chunk_position(center: (i32, i32, i32), offset: (i32, i32, i32)) 
     let y = i8::try_from(center.1.checked_add(offset.1)?).ok()?;
     let z = center.2.checked_add(offset.2)?;
     Some((x, y, z))
+}
+
+fn sub_chunk_height_maps(heights: Option<&(Heights, Heights)>, min_y: i32, sub_y: i8) -> (HeightMap, HeightMap) {
+    let Some((light, render)) = heights else {
+        return ((HeightMapDataType::NoData, None), (HeightMapDataType::NoData, None));
+    };
+    let height_map = sub_chunk_height_map(Some(light), min_y, sub_y);
+    let render_height_map = sub_chunk_height_map(Some(render), min_y, sub_y);
+    let copied = match (&height_map.1, &render_height_map.1) {
+        (Some(light), Some(render)) => light.runs == render.runs,
+        _ => false,
+    };
+    if height_map.0 == HeightMapDataType::HasData && render_height_map.0 == HeightMapDataType::HasData && copied {
+        return (height_map, (HeightMapDataType::Copied, None));
+    }
+    (height_map, render_height_map)
 }
 
 fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> HeightMap {
@@ -611,7 +610,7 @@ mod tests {
         let column = Column::with_ground(4);
         let (kind, data) = column.sub_chunk(0);
         assert_eq!(kind, HeightMapDataType::HasData);
-        assert!(data.unwrap().runs.iter().flatten().all(|value| *value == 3));
+        assert!(data.unwrap().runs.iter().flatten().all(|value| *value == 4));
 
         let (above, data) = column.sub_chunk(1);
         assert_eq!(above, HeightMapDataType::AllTooLow);
@@ -633,14 +632,14 @@ mod tests {
         let (kind, data) = column.sub_chunk(1);
         assert_eq!(kind, HeightMapDataType::HasData);
         let runs = data.unwrap().runs;
-        assert_eq!(runs[5][3], 4);
+        assert_eq!(runs[5][3], 5);
         assert_eq!(runs[5][4], -1);
-        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 15);
+        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 16);
 
         column.set(3, 20, 5, "minecraft:air");
         column.set(3, 3, 5, "minecraft:air");
         assert_eq!(column.sub_chunk(1).0, HeightMapDataType::AllTooLow);
-        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 2);
+        assert_eq!(column.sub_chunk(0).1.unwrap().runs[5][3], 3);
     }
 
     fn sub_chunk_request(dimension: i32, x: i32, z: i32) -> SubChunkRequest {

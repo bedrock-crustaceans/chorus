@@ -725,7 +725,7 @@ impl LevelStorage {
         }
 
         let mut data_3d = Vec::with_capacity(512 + chunk.sub_chunk_count() * 8);
-        for height in crate::heightmap::compute(chunk, &self.light_table) {
+        for height in chunk.heights(&self.light_table).0 {
             data_3d.extend(height.to_le_bytes());
         }
         for sub_chunk in chunk.sub_chunks() {

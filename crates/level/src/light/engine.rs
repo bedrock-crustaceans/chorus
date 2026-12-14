@@ -402,7 +402,7 @@ impl LightEngine {
     }
 
     fn column_sky_height(&self, chunk: &Chunk, x: u8, z: u8) -> i32 {
-        crate::heightmap::column_top(chunk, &self.table, x, z)
+        chunk.column_tops(&self.table, x, z).0
     }
 
     fn seed_sky(&mut self, chunks: &Chunks, position: ChunkPos, chunk: &Chunk) {

@@ -36,7 +36,7 @@ pub fn column_heights_of(chunk: &ProtoChunk, blocks: &Blocks) -> ColumnHeights {
     for column in 0..256 {
         let (cx, cz) = (column & 15, column >> 4);
         let highest = chunk.top(cx, cz);
-        let highest_solid = (min_y..highest).rev().find(|&y| blocks.entry(chunk.get(cx, y, cz)).solid).map_or(min_y, |y| y + 1);
+        let highest_solid = (min_y..highest).rev().find(|&y| blocks.is_top_solid(chunk.get(cx, y, cz))).map_or(min_y, |y| y + 1);
         solid[column as usize] = highest_solid as i16;
         top[column as usize] = highest as i16;
     }
@@ -159,7 +159,7 @@ impl<'a> Plan<'a> {
     }
 
     pub fn is_solid(&self, block: BlockId) -> bool {
-        self.blocks.entry(block).solid
+        self.blocks.is_top_solid(block)
     }
 
     pub fn is_water(&self, block: BlockId) -> bool {

@@ -4,6 +4,7 @@ use super::inventory::sync_active_containers;
 use super::signal::{Connection, Kind, Signal};
 use super::table::RedstoneBlocks;
 use crate::block::BlockId;
+use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::core::math::enums::block_face::BlockFace;
@@ -152,7 +153,7 @@ impl Sim {
         self.place_block(position, block);
     }
 
-    pub fn block_entity(&self, block: BlockId) -> Option<crate::block::component::block_entity_component::BlockEntityComponent> {
+    pub fn block_entity(&self, block: BlockId) -> Option<BlockEntityComponent> {
         self.registry.component(block).copied()
     }
 

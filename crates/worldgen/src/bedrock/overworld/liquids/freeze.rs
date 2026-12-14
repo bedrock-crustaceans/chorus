@@ -19,7 +19,7 @@ pub fn freeze_chunk(region: &mut Region, ids: &Liquids, kinds: &Kinds) {
     let (min_x, min_z) = (region.owner_x << 4, region.owner_z << 4);
     for x in min_x..min_x + 16 {
         for z in min_z..min_z + 16 {
-            let top = region.height(Heightmap::MotionBlocking, x, z);
+            let top = region.height(Heightmap::Precipitation, x, z);
             let below = IVec3::new(x, top - 1, z);
             if kinds.is_water_source_block(cell(region, below)) && is_cold(region, below) {
                 region.set(below, ids.ice);

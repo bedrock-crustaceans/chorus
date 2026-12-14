@@ -4,6 +4,7 @@ use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::component::fluid_component::FluidComponent;
 use crate::component::liquid_detection_component::LiquidType;
+use crate::component::obstacle_component::ObstacleComponent;
 use crate::component::solid_component::SolidComponent;
 use crate::component::support_component::{SupportComponent, SupportFace, SupportFaces, SupportKind};
 use crate::component::survival_component::{At, Rule, SurvivalComponent};
@@ -33,7 +34,7 @@ pub fn is_solid_full_cube(registry: &BlockRegistry, block: BlockId) -> bool {
 pub fn face_support(registry: &BlockRegistry, block: BlockId, face: BlockFace) -> Option<SupportFace> {
     match registry.component::<SupportComponent>(block) {
         Some(support) => support.face(face),
-        None => is_solid_full_cube(registry, block).then_some(SupportFace::All),
+        None => (registry.component::<ObstacleComponent>(block).copied().unwrap_or_default() == ObstacleComponent::FULL).then_some(SupportFace::All),
     }
 }
 

@@ -8,13 +8,17 @@ use chorus_block::BlockId as RuntimeId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::gravity_component::GravityComponent;
+use chorus_block::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
 use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch};
+use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::obstacle_component::{Obstacle, ObstacleComponent};
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace, SupportFaces, SupportKind};
 use chorus_block::component::survival_component::{Rule, SurvivalComponent};
 use chorus_block::component::tags_component::TagsComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::orientation::Orientation;
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
@@ -61,6 +65,8 @@ pub struct Entry {
     pub block_tags: Vec<CowArc<'static, str>>,
     pub solid: bool,
     pub obstacle: Obstacle,
+    pub dampens_light: bool,
+    pub porous: bool,
     pub transparent: bool,
     pub vine_support: bool,
     pub face_support: SupportFaces,
@@ -235,9 +241,14 @@ impl<'a> BlockTable<'a> {
             .and_then(|components| components.get::<SupportComponent>())
             .map_or(CowArc::Static(&[][..]), |support| support.kinds.clone());
         let solid = components.is_none_or(|components| components.get::<SolidComponent>().is_none_or(|component| component.solid));
+        let dampens_light = components
+            .and_then(|components| components.get::<LightDampeningComponent>())
+            .map_or(DEFAULT_LIGHT_DAMPENING, |component| component.dampening)
+            > 0;
+        let porous = components.is_some_and(|components| components.get::<PorousComponent>().is_some());
         let obstacle = components.and_then(|components| components.get::<ObstacleComponent>()).copied().unwrap_or_default().0;
         let map_color = components
-            .and_then(|components| components.get::<chorus_block::component::map_color_component::MapColorComponent>())
+            .and_then(|components| components.get::<MapColorComponent>())
             .map(|color| (color.r, color.g, color.b, color.a))
             .unwrap_or((0, 0, 0, 255));
         let touch = |liquid| {
@@ -253,7 +264,7 @@ impl<'a> BlockTable<'a> {
                     .is_none_or(|box_| box_.enabled && box_.origin == glam::Vec3::ZERO && box_.size == glam::Vec3::ONE)
         });
         let transparent = components
-            .and_then(|components| components.get::<chorus_block::component::transparent_component::TransparentComponent>())
+            .and_then(|components| components.get::<TransparentComponent>())
             .is_some_and(|component| component.transparent);
         let holds_snow = self.supports_from_below(SNOW_LAYER, RuntimeId(runtime));
         let survival = components.and_then(|components| components.get::<SurvivalComponent>()).map(|survival| survival.rule.clone());
@@ -267,6 +278,8 @@ impl<'a> BlockTable<'a> {
             block_tags,
             solid,
             obstacle,
+            dampens_light,
+            porous,
             transparent,
             vine_support,
             face_support,
@@ -345,6 +358,11 @@ impl<'a> BlockTable<'a> {
 }
 
 impl Blocks {
+    pub fn is_top_solid(&self, block: BlockId) -> bool {
+        let entry = self.entry(block);
+        entry.obstacle != Obstacle::Passable && !entry.liquid && !self.is(block, Tag::Leaves)
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

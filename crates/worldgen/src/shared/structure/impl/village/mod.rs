@@ -98,7 +98,7 @@ impl Structures {
         let columns = |x: i32, z: i32| self.column_at(probe, x, z);
         let beyond = Plan::new(blocks, &self.blocks, &columns, probe);
         let generated: Vec<i32> = (0..CHUNK_WIDTH * CHUNK_WIDTH)
-            .map(|column| chunk.worldgen_height(false, column & 15, column >> 4).unwrap_or(chunk.min_y))
+            .map(|column| chunk.worldgen_height(column & 15, column >> 4).unwrap_or(chunk.min_y))
             .collect();
         let tops = |x: i32, z: i32| generated[(((z & 15) << 4) | (x & 15)) as usize];
         let top_material = |x: i32, y: i32, z: i32| {

@@ -62,6 +62,7 @@ impl StructureBuilder for TempleBuilder {
                     let site = Site {
                         start,
                         first_random: structures.seeds.random(height_x, height_z),
+                        sea_level: probe.sea_level(),
                         columns: &columns,
                     };
                     let mut random = structures.seeds.random(chunk_coords.0, chunk_coords.1);

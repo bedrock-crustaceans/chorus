@@ -1,6 +1,8 @@
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
-use rustc_hash::FxHashMap;
+use chorus_block::component::fluid_component::FluidComponent;
+use chorus_block::component::liquid_detection_component::LiquidType;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const MAX_LIGHT: u8 = 15;
 
@@ -18,6 +20,7 @@ impl LightProps {
 #[derive(Clone, Debug, Default)]
 pub struct LightTable {
     props: FxHashMap<i32, LightProps>,
+    water: FxHashSet<i32>,
 }
 
 impl LightTable {
@@ -34,11 +37,20 @@ impl LightTable {
                 (hash, props)
             })
             .collect();
-        Self { props }
+        let water = registry
+            .permutations()
+            .map(|permutation| permutation.get_hash())
+            .filter(|&hash| registry.component::<FluidComponent>(BlockId(hash)).is_some_and(|fluid| fluid.liquid_type == LiquidType::WATER))
+            .collect();
+        Self { props, water }
     }
 
     pub fn get(&self, block: i32) -> LightProps {
         self.props.get(&block).copied().unwrap_or(LightProps::OPAQUE)
+    }
+
+    pub fn is_water(&self, block: i32) -> bool {
+        self.water.contains(&block)
     }
 
     pub fn insert(&mut self, block: i32, props: LightProps) {

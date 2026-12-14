@@ -104,7 +104,7 @@ impl View<'_> {
     }
 
     fn solid(&self, block: BlockId) -> bool {
-        self.blocks.entry(block).solid
+        self.blocks.is_top_solid(block)
     }
 
     fn top(&self, x: i32, z: i32) -> i32 {

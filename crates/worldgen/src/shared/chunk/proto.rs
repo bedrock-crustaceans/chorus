@@ -19,7 +19,7 @@ pub struct ProtoChunk {
     pub lava: BlockId,
     store: BlockStore,
     tops: Vec<i16>,
-    worldgen_heights: Option<Arc<Vec<[i16; 2]>>>,
+    worldgen_heights: Option<Arc<Vec<i16>>>,
     volume: Option<Arc<BiomeVolume>>,
     entities: Vec<PlacedEntity>,
     post_process: Vec<(u8, i16, u8)>,
@@ -324,15 +324,14 @@ impl ProtoChunk {
             .map(|column| {
                 let (x, z) = (column as i32 & 15, column as i32 >> 4);
                 let surface = (self.min_y..self.tops[column] as i32).rev().find(|&y| !blocks.is_air(self.get(x, y, z))).map_or(self.min_y, |y| y + 1);
-                let floor = (self.min_y..surface).rev().find(|&y| blocks.entry(self.get(x, y, z)).solid).map_or(self.min_y, |y| y + 1);
-                [surface as i16, floor as i16]
+                surface as i16
             })
             .collect();
         self.worldgen_heights = Some(Arc::new(heights));
     }
 
-    pub fn worldgen_height(&self, ocean_floor: bool, x: i32, z: i32) -> Option<i32> {
-        self.worldgen_heights.as_ref()?.get(((z << 4) | x) as usize).map(|heights| heights[ocean_floor as usize] as i32)
+    pub fn worldgen_height(&self, x: i32, z: i32) -> Option<i32> {
+        self.worldgen_heights.as_ref()?.get(((z << 4) | x) as usize).map(|&height| height as i32)
     }
 
     pub fn top(&self, x: i32, z: i32) -> i32 {

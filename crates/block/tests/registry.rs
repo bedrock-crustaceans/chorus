@@ -1,6 +1,7 @@
 use chorus_block::BlockId;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::block_registry::*;
+use chorus_block::component::block_component::BlockComponent;
 use chorus_block::component::light_dampening_component::DEFAULT_LIGHT_DAMPENING;
 use chorus_block::component::light_emission_component::DEFAULT_LIGHT_EMISSION;
 use chorus_block::state::block_state::BlockState;
@@ -153,7 +154,7 @@ fn get_random_returns_a_registered_id() {
 
 #[derive(Debug, PartialEq)]
 struct Dusty(u8);
-impl chorus_block::component::block_component::BlockComponent for Dusty {}
+impl BlockComponent for Dusty {}
 
 #[test]
 fn components_attach_to_every_permutation_after_registration() {

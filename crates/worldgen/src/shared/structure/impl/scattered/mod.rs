@@ -28,6 +28,7 @@ pub enum Scattered {
 pub struct Site<'a> {
     pub start: (i32, i32),
     pub first_random: MersenneTwister,
+    pub sea_level: i32,
     pub columns: &'a dyn Fn(i32, i32) -> Probed<(i32, i32)>,
 }
 
@@ -84,7 +85,7 @@ impl Scattered {
     fn average_top(self, site: &Site) -> Probed<Option<i32>> {
         let (mut sum, mut count) = (0, 0);
         for (x, z) in self.columns_in(site.start, site.start) {
-            sum += surface_with_water((site.columns)(x, z)?);
+            sum += surface_with_water((site.columns)(x, z)?).max(site.sea_level);
             count += 1;
         }
         Ok((count > 0).then(|| sum / count))
