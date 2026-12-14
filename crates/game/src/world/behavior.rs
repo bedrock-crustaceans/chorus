@@ -1,7 +1,9 @@
 use crate::block::BlockId;
+use crate::block::component::attachment_component::{Attachment, AttachmentComponent};
 use crate::block::component::gravity_component::GravityComponent;
-use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent};
+use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent, TRIM_WHEN_UNSUPPORTED};
 use crate::block::shape;
+use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::block::tick::TickComponent;
 use crate::block_edit::BlockDestroyed;
@@ -115,7 +117,8 @@ impl Default for NeighborReactions {
         let mut reactions = Self { reactions: FxHashMap::default() };
         reactions
             .register(FALL_WHEN_UNSUPPORTED, fall_when_unsupported)
-            .register(BREAK_WHEN_UNSUPPORTED, break_when_unsupported);
+            .register(BREAK_WHEN_UNSUPPORTED, break_when_unsupported)
+            .register(TRIM_WHEN_UNSUPPORTED, trim_when_unsupported);
         reactions
     }
 }
@@ -140,6 +143,25 @@ fn fall_when_unsupported(context: &mut NeighborContext) {
 fn break_when_unsupported(context: &mut NeighborContext) {
     if !support::is_supported(context.registry, context.block, context.position, |position| context.block_at(position)) {
         context.destroy_block();
+    }
+}
+
+fn trim_when_unsupported(context: &mut NeighborContext) {
+    let Some(held) = support::held_faces(context.registry, context.block, context.position, |position| context.block_at(position)) else {
+        return;
+    };
+    let Some(attachment) = context.registry.component::<AttachmentComponent>(context.block) else {
+        return;
+    };
+    let Attachment::Faces { bits, .. } = attachment.attachment else {
+        return;
+    };
+    if held == 0 {
+        context.destroy_block();
+    } else if let Some(trimmed) = context.registry.with_state(context.block, bits, BlockState::Int(held))
+        && trimmed != context.block
+    {
+        context.set_block(context.position, trimmed);
     }
 }
 

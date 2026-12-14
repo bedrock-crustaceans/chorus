@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::permutation_tables;
 use crate::signal;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::interactable_component::InteractableComponent;
@@ -10,6 +11,8 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT};
@@ -28,6 +31,8 @@ pub static SPRUCE_DOOR: BlockDefinition = const_block! {
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         liquid::CONTAINS_WATER,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("wood")]),
+        SupportComponent::NONE,
     ],
     permutations: permutation_tables::door::PERMUTATIONS,
 };

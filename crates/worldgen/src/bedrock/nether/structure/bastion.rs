@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::shared::blocks::{AIR, BlockId, Blocks};
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::layout::{EntryKind, Palette, Part, PoolCatalogue, QueuedSpec, Sample, process};
-use crate::shared::structure::{BoundingBox, CHESTS, PaletteBlocks, StateKind, TemplateLibrary, entities_at, is_falling_block, report_structure_entities};
+use crate::shared::structure::{BoundingBox, CHESTS, PaletteBlocks, StateKind, TemplateLibrary, entities_at, report_structure_entities};
 
 use super::super::NetherChunk;
 use super::{CHUNK_MASK, Cell};
@@ -92,8 +92,7 @@ impl<'a> Canvas<'a> {
     }
 
     fn falls(&self, block: BlockId) -> bool {
-        let name = self.short_name(block);
-        is_falling_block(name)
+        self.blocks.entry(block).falls
     }
 }
 

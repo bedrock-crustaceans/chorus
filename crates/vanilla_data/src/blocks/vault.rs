@@ -1,8 +1,11 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CARDINAL_DIRECTION, OMINOUS, VAULT_STATE};
 
@@ -12,7 +15,9 @@ pub static VAULT: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 50.0 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
+        TagsComponent::new(&[CowArc::Static("not_feature_replaceable")]),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

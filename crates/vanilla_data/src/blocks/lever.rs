@@ -12,6 +12,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{LEVER_DIRECTION, OPEN_BIT};
@@ -33,6 +34,7 @@ pub static LEVER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

@@ -1,11 +1,14 @@
 use crate::block_id;
 use crate::shape;
+use crate::support_kind;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
 use chorus_block::const_block;
 
 pub static BARRIER: BlockDefinition = const_block! {
@@ -17,7 +20,8 @@ pub static BARRIER: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
-        SupportComponent::ALL,
+        SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_SETTLE),
+        CubeShapedComponent,
     ],
     permutations: [],
 };

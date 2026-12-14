@@ -1,9 +1,12 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
 
@@ -14,7 +17,9 @@ pub static DEEPSLATE_BRICK_DOUBLE_SLAB: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 100, g: 100, b: 100, a: 255 },
         MineableComponent::hardness(3.5),
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

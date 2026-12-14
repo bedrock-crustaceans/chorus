@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -8,6 +9,8 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::{AGE_3, DIRECTION};
 use chorus_block::{const_block, const_permutation};
@@ -26,6 +29,8 @@ pub static COCOA: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.375, 0.4375, 0.6875), Vec3::new(0.25, 0.3125, 0.25)),
         liquid::BROKEN_BY_WATER,
         SolidComponent { solid: false },
+        TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
+        SupportComponent::NONE,
     ],
     permutations: [
         const_permutation! {

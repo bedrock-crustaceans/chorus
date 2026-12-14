@@ -4,7 +4,7 @@ use super::blocks::{BlockId, Blocks};
 use super::chunk::region::BlockView;
 use super::tags::Tag;
 use chorus_block::component::placement_filter_component::PlacementFace;
-use chorus_block::state::common::{CORAL_DIRECTION, HANGING, HEIGHT};
+use chorus_block::state::common::{CORAL_DIRECTION, HANGING};
 use chorus_vanilla_data::block_id::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -209,12 +209,7 @@ pub fn can_survive(region: &(impl BlockView + ?Sized), block: BlockId, pos: IVec
                 blocks.placed_on(block, below, PlacementFace::Up)
             }
         }
-        Support::SnowLayer => {
-            if blocks.denied_on(block, below) {
-                return false;
-            }
-            blocks.placed_on(block, below, PlacementFace::Up) || blocks.entry(below).full || (blocks.name_of(below) == SNOW_LAYER && blocks.int(below, &HEIGHT) == Some(7))
-        }
+        Support::SnowLayer => blocks.entry(below).holds_snow,
         Support::AnyFloor => !blocks.is_air(below),
         Support::SporeBlossom => sturdy(region, pos + IVec3::Y) && fluid_at(blocks, region.get(pos)).is_none(),
         Support::SturdyCeiling => sturdy(region, pos + IVec3::Y),

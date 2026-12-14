@@ -5,6 +5,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::LIT;
@@ -18,6 +19,7 @@ pub static WHITE_CANDLE_CAKE: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
+        SupportComponent::NONE,
     ],
     permutations: permutation_tables::candle_cake::PERMUTATIONS,
 };

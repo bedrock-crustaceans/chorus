@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::neighbor;
 use crate::placement;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -12,7 +13,10 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::UPPER_BLOCK_BIT;
@@ -21,6 +25,7 @@ pub static TALL_GRASS: BlockDefinition = const_block! {
     identifier: block_id::TALL_GRASS,
     states: [UPPER_BLOCK_BIT],
     components: [
+        ReplaceableComponent { replaceable: true },
         ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
@@ -34,6 +39,8 @@ pub static TALL_GRASS: BlockDefinition = const_block! {
         liquid::BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::new(placement::VEGETATION).stacking(),
         neighbor::NEEDS_SUPPORT,
+        TagsComponent::new(&[CowArc::Static("plant")]),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

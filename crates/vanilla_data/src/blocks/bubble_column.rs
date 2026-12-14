@@ -10,6 +10,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::DRAG_DOWN;
@@ -29,6 +30,7 @@ pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
         MineableComponent::hardness(100.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::enabled(false),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

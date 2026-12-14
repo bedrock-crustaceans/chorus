@@ -1,5 +1,8 @@
 use crate::block_id;
+use crate::support_kind;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::friction_component::FrictionComponent;
@@ -7,6 +10,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 
@@ -21,7 +26,9 @@ pub static ICE: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 2 },
         FlammableComponent { catch_chance: -1, destroy_chance: 0 },
         MineableComponent::hardness(0.5),
-        SupportComponent::ALL,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
+        SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_SETTLE),
+        CubeShapedComponent,
     ],
     permutations: [],
 };

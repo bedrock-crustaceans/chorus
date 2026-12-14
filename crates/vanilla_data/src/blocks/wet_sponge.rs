@@ -1,9 +1,12 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
 
 pub static WET_SPONGE: BlockDefinition = const_block! {
@@ -13,7 +16,9 @@ pub static WET_SPONGE: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.6 },
         MapColorComponent { r: 229, g: 229, b: 51, a: 255 },
         MineableComponent::hardness(0.6),
+        TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

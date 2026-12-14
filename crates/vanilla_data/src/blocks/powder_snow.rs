@@ -9,6 +9,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::velocity_scale_component::VelocityScaleComponent;
 use chorus_block::const_block;
@@ -29,6 +30,7 @@ pub static POWDER_SNOW: BlockDefinition = const_block! {
         MineableComponent::hardness(0.25),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::enabled(false),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

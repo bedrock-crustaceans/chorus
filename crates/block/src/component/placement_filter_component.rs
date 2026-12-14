@@ -1,4 +1,5 @@
 use crate::component::block_component::BlockComponent;
+use crate::component::support_component::{SupportFace, SupportKind};
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -47,7 +48,8 @@ pub struct PlacementFilterComponent {
     pub conditions: &'static [PlacementRule],
     pub denied: &'static [&'static str],
     pub stacks: bool,
-    pub sturdy: bool,
+    pub support: Option<SupportFace>,
+    pub kind: Option<SupportKind>,
 }
 
 impl BlockComponent for PlacementFilterComponent {}
@@ -58,7 +60,8 @@ impl PlacementFilterComponent {
             conditions,
             denied: &[],
             stacks: false,
-            sturdy: false,
+            support: None,
+            kind: None,
         }
     }
 
@@ -67,7 +70,8 @@ impl PlacementFilterComponent {
             conditions,
             denied,
             stacks: false,
-            sturdy: false,
+            support: None,
+            kind: None,
         }
     }
 
@@ -76,9 +80,19 @@ impl PlacementFilterComponent {
         self
     }
 
-    pub const fn or_sturdy(mut self) -> Self {
-        self.sturdy = true;
+    pub const fn or_supported(mut self, need: SupportFace) -> Self {
+        self.support = Some(need);
         self
+    }
+
+    pub const fn supported_as(need: SupportFace, kind: SupportKind) -> Self {
+        Self {
+            conditions: &[],
+            denied: &[],
+            stacks: false,
+            support: Some(need),
+            kind: Some(kind),
+        }
     }
 
     pub fn denies(&self, block: &str) -> bool {
@@ -98,7 +112,7 @@ impl PlacementFilterComponent {
         if self.denies(support) {
             return false;
         }
-        self.conditions.is_empty() || (self.stacks && face == PlacementFace::Up && support == own) || self.allows(face, support)
+        (self.conditions.is_empty() && self.support.is_none()) || (self.stacks && face == PlacementFace::Up && support == own) || self.allows(face, support)
     }
 }
 

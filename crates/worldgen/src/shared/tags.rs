@@ -4,36 +4,39 @@ use chorus_vanilla_data::block_id;
 pub enum Tag {
     Air,
     Corals,
-    Dirt,
     FeaturesCannotReplace,
     Leaves,
     Logs,
     Mud,
-    Replaceable,
-    Sand,
     SulfurSpikeReplaceableBlocks,
     WallCorals,
     SupportsSugarCaneAdjacently,
 }
 
 impl Tag {
-    pub const ALL: [Tag; 12] = [
+    pub const ALL: [Tag; 9] = [
         Tag::Air,
         Tag::Corals,
-        Tag::Dirt,
         Tag::FeaturesCannotReplace,
         Tag::Leaves,
         Tag::Logs,
         Tag::Mud,
-        Tag::Replaceable,
-        Tag::Sand,
         Tag::SulfurSpikeReplaceableBlocks,
         Tag::WallCorals,
         Tag::SupportsSugarCaneAdjacently,
     ];
 
+    pub fn block_tag(self) -> Option<&'static str> {
+        match self {
+            Tag::FeaturesCannotReplace => Some("not_feature_replaceable"),
+            Tag::Leaves => Some("minecraft:leaves"),
+            _ => None,
+        }
+    }
+
     pub fn members(self) -> &'static [&'static str] {
         match self {
+            Tag::FeaturesCannotReplace | Tag::Leaves => &[],
             Tag::Air => &[block_id::AIR],
             Tag::Corals => &[
                 block_id::BRAIN_CORAL,
@@ -46,32 +49,6 @@ impl Tag {
                 block_id::HORN_CORAL_FAN,
                 block_id::TUBE_CORAL,
                 block_id::TUBE_CORAL_FAN,
-            ],
-            Tag::Dirt => &[block_id::COARSE_DIRT, block_id::DIRT, block_id::DIRT_WITH_ROOTS],
-            Tag::FeaturesCannotReplace => &[
-                block_id::BEDROCK,
-                block_id::CHEST,
-                block_id::END_PORTAL_FRAME,
-                block_id::REINFORCED_DEEPSLATE,
-                block_id::MOB_SPAWNER,
-                block_id::TRIAL_SPAWNER,
-                block_id::VAULT,
-            ],
-            Tag::Leaves => &[
-                block_id::ACACIA_LEAVES,
-                block_id::AZALEA_LEAVES,
-                block_id::BIRCH_LEAVES,
-                block_id::CHERRY_LEAVES,
-                block_id::DARK_OAK_LEAVES,
-                block_id::AZALEA_LEAVES_FLOWERED,
-                block_id::JUNGLE_LEAVES,
-                block_id::MANGROVE_LEAVES,
-                block_id::OAK_LEAVES,
-                block_id::ORANGE_POPLAR_LEAVES,
-                block_id::PALE_OAK_LEAVES,
-                block_id::RED_POPLAR_LEAVES,
-                block_id::SPRUCE_LEAVES,
-                block_id::YELLOW_POPLAR_LEAVES,
             ],
             Tag::Logs => &[
                 block_id::ACACIA_LOG,
@@ -124,35 +101,6 @@ impl Tag {
                 block_id::WARPED_STEM,
             ],
             Tag::Mud => &[block_id::MUD, block_id::MUDDY_MANGROVE_ROOTS],
-            Tag::Replaceable => &[
-                block_id::AIR,
-                block_id::BUBBLE_COLUMN,
-                block_id::BUSH,
-                block_id::CRIMSON_ROOTS,
-                block_id::DEADBUSH,
-                block_id::FERN,
-                block_id::FIRE,
-                block_id::GLOW_LICHEN,
-                block_id::HANGING_ROOTS,
-                block_id::LARGE_FERN,
-                block_id::LAVA,
-                block_id::LEAF_LITTER,
-                block_id::NETHER_SPROUTS,
-                block_id::RED_SHRUB,
-                block_id::RESIN_CLUMP,
-                block_id::SEAGRASS,
-                block_id::SHORT_DRY_GRASS,
-                block_id::SHORT_GRASS,
-                block_id::SNOW_LAYER,
-                block_id::SOUL_FIRE,
-                block_id::STRUCTURE_VOID,
-                block_id::TALL_DRY_GRASS,
-                block_id::TALL_GRASS,
-                block_id::VINE,
-                block_id::WARPED_ROOTS,
-                block_id::WATER,
-            ],
-            Tag::Sand => &[block_id::RED_SAND, block_id::SAND, block_id::SUSPICIOUS_SAND],
             Tag::SulfurSpikeReplaceableBlocks => &[block_id::CINNABAR, block_id::SULFUR],
             Tag::WallCorals => &[
                 block_id::BRAIN_CORAL_WALL_FAN,

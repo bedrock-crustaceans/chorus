@@ -25,8 +25,8 @@ mod template;
 use std::sync::{Arc, OnceLock};
 
 pub use adjust::Adjustments;
+pub(crate) use blocks::CHESTS;
 pub use blocks::StructureBlocks;
-pub(crate) use blocks::{CHESTS, is_falling_block};
 pub use bounds::BoundingBox;
 pub use builder::{DeclareBlocks, StructureBuilder, StructureContext, StructureRegistration, built_in_registrations};
 pub use data::StructureData;

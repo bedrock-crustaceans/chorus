@@ -1,11 +1,14 @@
 use crate::block_id;
+use crate::support_kind;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::friction_component::FrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::AGE_4;
@@ -20,7 +23,8 @@ pub static FROSTED_ICE: BlockDefinition = const_block! {
         FrictionComponent { friction: 0.98 },
         LightDampeningComponent { dampening: 2 },
         MineableComponent::hardness(0.5),
-        SupportComponent::ALL,
+        SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_SETTLE),
+        CubeShapedComponent,
     ],
     permutations: [],
 };

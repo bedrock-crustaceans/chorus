@@ -1,7 +1,8 @@
 use crate::block_id;
 use crate::neighbor;
-use crate::placement;
+use crate::support_kind;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -13,6 +14,9 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportFaces;
+use chorus_block::component::support_component::{SupportComponent, SupportFace};
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::{COVERED_BIT, HEIGHT};
 use chorus_block::{const_block, const_permutation};
@@ -34,7 +38,9 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         SolidComponent { solid: false },
-        PlacementFilterComponent::with_denied(placement::SNOW_LAYER, placement::SNOW_LAYER_DENIED).or_sturdy(),
+        PlacementFilterComponent::supported_as(SupportFace::Inner, support_kind::SETTLE),
+        TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("snow")]),
+        SupportComponent::NONE,
     ],
     permutations: [
         const_permutation! {
@@ -43,7 +49,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         },
         const_permutation! {
             condition: |it| it["height"] == 7,
-            components: [ReplaceableComponent { replaceable: false }]
+            components: [ReplaceableComponent { replaceable: false }, SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_CLING)]
         },
         const_permutation! {
             condition: |it| it["height"] == 1,

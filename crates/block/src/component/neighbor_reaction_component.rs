@@ -4,6 +4,8 @@ pub const FALL_WHEN_UNSUPPORTED: &str = "fall_when_unsupported";
 
 pub const BREAK_WHEN_UNSUPPORTED: &str = "break_when_unsupported";
 
+pub const TRIM_WHEN_UNSUPPORTED: &str = "trim_when_unsupported";
+
 #[derive(Clone, Copy, Debug)]
 pub struct NeighborReactionComponent {
     pub reactions: &'static [&'static str],

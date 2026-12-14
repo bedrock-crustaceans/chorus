@@ -29,7 +29,7 @@ fn offset<D: Draw>(random: &mut D, mask: u32) -> i32 {
 
 fn open_for_plant(region: &Region, pos: IVec3) -> bool {
     let block = read(region, pos);
-    region.blocks.is_air(block) || region.blocks.is(block, Tag::Replaceable)
+    region.blocks.is_air(block) || region.blocks.entry(block).replaceable
 }
 
 #[derive(Debug)]

@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -18,6 +19,7 @@ pub static BLUE_WOOL: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
         MineableComponent::hardness(0.8),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

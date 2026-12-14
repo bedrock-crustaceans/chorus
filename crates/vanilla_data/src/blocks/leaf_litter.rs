@@ -8,7 +8,9 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{GROWTH_8, MINECRAFT_CARDINAL_DIRECTION};
@@ -17,6 +19,7 @@ pub static LEAF_LITTER: BlockDefinition = const_block! {
     identifier: block_id::LEAF_LITTER,
     states: [GROWTH_8, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        ReplaceableComponent { replaceable: true },
         ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
@@ -27,6 +30,7 @@ pub static LEAF_LITTER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

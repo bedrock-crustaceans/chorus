@@ -4,6 +4,7 @@ use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::CRACKED_STATE;
@@ -18,6 +19,7 @@ pub static SNIFFER_EGG: BlockDefinition = const_block! {
         MapColorComponent { r: 153, g: 51, b: 51, a: 255 },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.125), Vec3::new(0.875, 1.0, 0.75)),
         LightDampeningComponent { dampening: 0 },
+        SupportComponent::POST,
     ],
     permutations: [],
 };

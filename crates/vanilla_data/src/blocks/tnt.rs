@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::explosive_component::ExplosiveComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
@@ -25,6 +26,7 @@ pub static TNT: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 15, destroy_chance: 100 },
         MineableComponent::hardness(0.0),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

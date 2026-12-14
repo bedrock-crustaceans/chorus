@@ -174,10 +174,3 @@ pub const WATERLILY: &[PlacementRule] = &[PlacementRule {
 pub const KELP_DENIED: &[&str] = &[block_id::MAGMA];
 
 pub const SEAGRASS_DENIED: &[&str] = &[block_id::MAGMA];
-
-pub const SNOW_LAYER: &[PlacementRule] = &[PlacementRule {
-    allowed_faces: &[PlacementFace::Up],
-    block_filter: &[block_id::HONEY_BLOCK, block_id::MUD, block_id::SOUL_SAND],
-}];
-
-pub const SNOW_LAYER_DENIED: &[&str] = &[block_id::BARRIER, block_id::ICE, block_id::PACKED_ICE];

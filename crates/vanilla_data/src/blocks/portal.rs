@@ -8,6 +8,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::PORTAL_AXIS;
@@ -25,6 +26,7 @@ pub static PORTAL: BlockDefinition = const_block! {
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

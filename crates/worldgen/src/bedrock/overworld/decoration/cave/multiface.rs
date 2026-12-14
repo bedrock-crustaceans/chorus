@@ -9,7 +9,7 @@ use crate::shared::structure::Probed;
 use crate::shared::survival::{Direction, multiface_bit};
 use crate::shared::tags::Tag;
 use chorus_block::state::common::{MINECRAFT_VERTICAL_HALF, MULTI_FACE_DIRECTION_BITS, UPSIDE_DOWN_BIT, WEIRDO_DIRECTION};
-use chorus_vanilla_data::block_id::{CALIBRATED_SCULK_SENSOR, FIRE, LAVA, SCULK, SCULK_CATALYST, SCULK_SENSOR, SCULK_SHRIEKER, SCULK_VEIN, SNOW_LAYER, SOUL_FIRE};
+use chorus_vanilla_data::block_id::{CALIBRATED_SCULK_SENSOR, FIRE, LAVA, SCULK, SCULK_CATALYST, SCULK_SENSOR, SCULK_SHRIEKER, SCULK_VEIN, SOUL_FIRE};
 use glam::IVec3;
 use serde_json::Value;
 use std::sync::Arc;
@@ -275,12 +275,7 @@ impl Multiface {
         if blocks.name_of(block) == FIRE || blocks.name_of(block) == SOUL_FIRE || blocks.name_of(block) == LAVA {
             return false;
         }
-        is_water_source(blocks, block)
-            || blocks.is_air(block)
-            || blocks.is(block, Tag::Replaceable)
-            || blocks.name_of(block) == SNOW_LAYER
-            || blocks.name_of(block).ends_with("_vein")
-            || blocks.name_of(block) == chorus_vanilla_data::block_id::GLOW_LICHEN
+        is_water_source(blocks, block) || blocks.is_air(block) || blocks.entry(block).replaceable
     }
 
     pub fn spread_all(&self, region: &mut Region, state: BlockId, at: IVec3, same_space_only: bool) -> usize {

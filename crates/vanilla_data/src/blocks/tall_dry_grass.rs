@@ -10,7 +10,9 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 
@@ -18,6 +20,7 @@ pub static TALL_DRY_GRASS: BlockDefinition = const_block! {
     identifier: block_id::TALL_DRY_GRASS,
     states: [],
     components: [
+        ReplaceableComponent { replaceable: true },
         ExplosionResistanceComponent { resistance: 0.0 },
         neighbor::NEEDS_SUPPORT,
         SolidComponent { solid: false },
@@ -29,6 +32,7 @@ pub static TALL_DRY_GRASS: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::new(placement::DRY_VEGETATION),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

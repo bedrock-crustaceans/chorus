@@ -13,6 +13,7 @@ pub mod permutation_tables;
 pub mod placement;
 pub mod shape;
 pub mod signal;
+pub mod support_kind;
 pub mod tick;
 pub mod window_kind;
 

@@ -2,7 +2,6 @@ use crate::shared::blocks::{BlockId, BlockTable, Blocks};
 use crate::shared::chunk::region::{Heightmap, Region};
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::{Rotation, StateKind, StructureData, Template, TemplateLibrary, register_named};
-use crate::shared::tags::Tag;
 use glam::IVec3;
 use serde_json::Value;
 use std::sync::Arc;
@@ -29,7 +28,6 @@ const SOUTH: u8 = 0;
 const WEST: u8 = 1;
 const NORTH: u8 = 2;
 const EAST: u8 = 3;
-const GRAVEL: &str = "minecraft:gravel";
 
 #[derive(Debug)]
 struct PartBlock {
@@ -43,7 +41,7 @@ struct PartBlock {
 #[derive(Debug, Default)]
 struct Allowlist {
     names: Vec<&'static str>,
-    tags: Vec<Tag>,
+    tags: Vec<&'static str>,
 }
 
 impl Allowlist {
@@ -56,21 +54,14 @@ impl Allowlist {
                 continue;
             }
             if let Some(expression) = item.get(TAGS_KEY).and_then(Value::as_str) {
-                for tag in expression.split('\'').skip(1).step_by(2) {
-                    match tag {
-                        "dirt" => allowlist.tags.push(Tag::Dirt),
-                        "sand" => allowlist.tags.push(Tag::Sand),
-                        "gravel" => allowlist.names.push(GRAVEL),
-                        _ => {}
-                    }
-                }
+                allowlist.tags.extend(expression.split('\'').skip(1).step_by(2));
             }
         }
         allowlist
     }
 
     fn allows(&self, blocks: &Blocks, block: BlockId) -> bool {
-        self.names.contains(&blocks.name_of(block)) || self.tags.iter().any(|tag| blocks.is(block, *tag))
+        self.names.contains(&blocks.name_of(block)) || self.tags.iter().any(|tag| blocks.has_block_tag(block, tag))
     }
 }
 

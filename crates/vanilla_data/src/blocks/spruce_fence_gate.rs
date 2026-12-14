@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::shape;
 use crate::signal;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
@@ -10,6 +11,8 @@ use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT};
@@ -28,6 +31,8 @@ pub static SPRUCE_FENCE_GATE: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },
         MineableComponent::hardness(2.0),
         liquid::CONTAINS_WATER,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("wood")]),
+        SupportComponent::NONE,
     ],
     permutations: permutation_tables::fence_gate::PERMUTATIONS,
 };

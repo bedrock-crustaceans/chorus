@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::signal;
 use crate::tick::liquid;
 use crate::window_kind;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
@@ -11,6 +12,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::window_component::WindowComponent;
 use chorus_block::state::common::{FACING_DIRECTION, TOGGLE_BIT};
@@ -40,6 +42,7 @@ pub static HOPPER: BlockDefinition = const_block! {
             CollisionVolume::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.25, 0.25, 0.25)),
         ]),
         liquid::CONTAINS_WATER,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::TOP,
     ],
     permutations: [

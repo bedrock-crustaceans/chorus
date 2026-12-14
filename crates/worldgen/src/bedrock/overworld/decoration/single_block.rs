@@ -3,9 +3,8 @@ use super::world::read;
 use crate::shared::blocks::{BlockId, BlockTable, State, int, state};
 use crate::shared::chunk::region::{Region, RuleKind};
 use crate::shared::survival::can_survive;
-use crate::shared::tags::Tag;
 use chorus_block::state::common::DIRECTION;
-use chorus_vanilla_data::block_id::{FERN, SHORT_GRASS, SNOW_LAYER};
+use chorus_vanilla_data::block_id::{FERN, SHORT_GRASS};
 use glam::IVec3;
 use serde_json::Value;
 
@@ -21,7 +20,7 @@ const DEFAULT_MIN_SIDES: i32 = 4;
 
 pub fn may_place(region: &Region, pos: IVec3, block: BlockId) -> bool {
     let there = region.blocks.entry(read(region, pos));
-    let open = region.blocks.is_air(read(region, pos)) || there.liquid || there.flooded || there.name.as_ref() == SNOW_LAYER || region.blocks.is(read(region, pos), Tag::Replaceable);
+    let open = region.blocks.is_air(read(region, pos)) || there.liquid || there.flooded || there.replaceable;
     let is_lower_half = region.blocks.entry(block).upper == Some(false);
     open && can_survive(region, block, pos) && (!is_lower_half || region.blocks.is_air(read(region, pos + IVec3::Y)))
 }

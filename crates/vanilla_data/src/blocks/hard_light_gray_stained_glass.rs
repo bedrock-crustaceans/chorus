@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,11 +16,12 @@ pub static HARD_LIGHT_GRAY_STAINED_GLASS: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 10.0 },
         NoteInstrumentComponent { instrument: Instrument::Hat },
-        SupportComponent::ALL,
         TransparentComponent { transparent: true },
         MapColorComponent { r: 76, g: 76, b: 76, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
+        SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

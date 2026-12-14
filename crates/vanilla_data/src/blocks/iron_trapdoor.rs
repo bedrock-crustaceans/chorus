@@ -1,12 +1,17 @@
 use crate::block_id;
 use crate::permutation_tables;
 use crate::signal;
+use crate::support_kind;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT};
@@ -22,6 +27,8 @@ pub static IRON_TRAPDOOR: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         liquid::CONTAINS_WATER,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("trapdoors")]),
+        SupportComponent::new(SupportFaces::BOTTOM, &[], support_kind::ONLY_CLING),
     ],
     permutations: permutation_tables::trapdoor::PERMUTATIONS,
 };

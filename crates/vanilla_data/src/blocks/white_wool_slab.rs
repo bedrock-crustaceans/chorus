@@ -1,11 +1,14 @@
 use crate::block_id;
 use crate::permutation_tables;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_VERTICAL_HALF;
@@ -20,6 +23,8 @@ pub static WHITE_WOOL_SLAB: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.8),
+        TagsComponent::new(&[CowArc::Static("minecraft:is_shears_item_destructible")]),
+        SupportComponent::BOTTOM,
     ],
     permutations: permutation_tables::slab::PERMUTATIONS,
 };

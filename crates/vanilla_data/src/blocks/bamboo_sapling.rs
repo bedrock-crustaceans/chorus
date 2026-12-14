@@ -12,6 +12,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::AGE_BIT;
@@ -32,6 +33,7 @@ pub static BAMBOO_SAPLING: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER,
         PlacementFilterComponent::new(placement::BAMBOO),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

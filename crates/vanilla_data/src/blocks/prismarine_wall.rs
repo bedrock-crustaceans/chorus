@@ -1,10 +1,15 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::support_kind;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT};
@@ -18,6 +23,8 @@ pub static PRISMARINE_WALL: BlockDefinition = const_block! {
         MapColorComponent { r: 76, g: 127, b: 153, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("stone")]),
+        SupportComponent::new(SupportFaces::POST, &[], support_kind::ONLY_SETTLE),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

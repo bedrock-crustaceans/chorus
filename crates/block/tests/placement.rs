@@ -15,9 +15,8 @@ const RULES: &[&[PlacementRule]] = &[
     SUGAR_CANE,
     VEGETATION,
     WATERLILY,
-    SNOW_LAYER,
 ];
-const DENIED: &[&[&str]] = &[KELP_DENIED, SEAGRASS_DENIED, SNOW_LAYER_DENIED];
+const DENIED: &[&[&str]] = &[KELP_DENIED, SEAGRASS_DENIED];
 
 fn lists() -> Vec<&'static [&'static str]> {
     let filters = RULES.iter().flat_map(|rules| rules.iter()).map(|rule| rule.block_filter);

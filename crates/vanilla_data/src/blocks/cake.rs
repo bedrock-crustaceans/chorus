@@ -5,6 +5,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::BITE_COUNTER;
 use chorus_block::{const_block, const_permutation};
@@ -20,6 +21,7 @@ pub static CAKE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875)),
+        SupportComponent::NONE,
     ],
     permutations: [
         const_permutation! {

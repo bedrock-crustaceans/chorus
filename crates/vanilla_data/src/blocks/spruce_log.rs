@@ -1,11 +1,14 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::state::common::PILLAR_AXIS;
 use chorus_block::{const_block, const_permutation};
 
@@ -18,7 +21,9 @@ pub static SPRUCE_LOG: BlockDefinition = const_block! {
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 10 },
         MineableComponent::hardness(2.0),
+        TagsComponent::new(&[CowArc::Static("log"), CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("spruce"), CowArc::Static("wood")]),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [
         const_permutation! {

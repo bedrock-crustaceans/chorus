@@ -1,7 +1,7 @@
 use super::blocks::MineshaftBlocks;
 use crate::shared::blocks::{BlockId, Blocks};
 use crate::shared::chunk::proto::ProtoChunk;
-use crate::shared::structure::{BoundingBox, Probed, StructureBlocks, is_falling_block};
+use crate::shared::structure::{BoundingBox, Probed, StructureBlocks};
 use crate::shared::{CHUNK_MASK, CHUNK_SHIFT};
 use chorus_level::dimension_definition::DimensionDefinition;
 use rustc_hash::FxHashSet;
@@ -126,7 +126,7 @@ impl<'a> Canvas<'a> {
     }
 
     pub fn falls(&self, block: BlockId) -> bool {
-        is_falling_block(self.blocks.entry(block).name.as_ref())
+        self.blocks.entry(block).falls
     }
 
     pub fn replaceable(&self, block: BlockId) -> bool {

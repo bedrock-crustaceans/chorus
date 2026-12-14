@@ -12,6 +12,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::KELP_AGE;
@@ -32,6 +33,7 @@ pub static KELP: BlockDefinition = const_block! {
         CollisionBoxComponent::enabled(false),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         PlacementFilterComponent::with_denied(&[], placement::KELP_DENIED),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

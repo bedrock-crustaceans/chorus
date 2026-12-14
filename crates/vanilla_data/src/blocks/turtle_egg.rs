@@ -6,9 +6,11 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{CRACKED_STATE, TURTLE_EGG_COUNT};
+use chorus_core::math::enums::block_face::BlockFace;
 use glam::Vec3;
 
 pub static TURTLE_EGG: BlockDefinition = const_block! {
@@ -22,6 +24,7 @@ pub static TURTLE_EGG: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.6, 0.45, 0.6)),
+        SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
     ],
     permutations: [],
 };

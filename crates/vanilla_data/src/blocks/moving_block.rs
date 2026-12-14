@@ -9,6 +9,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 
@@ -26,6 +27,7 @@ pub static MOVING_BLOCK: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MoveableComponent { movement: Movement::None, sticky: false },
         CollisionBoxComponent::enabled(false),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

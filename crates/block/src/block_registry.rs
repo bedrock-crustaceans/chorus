@@ -122,6 +122,19 @@ impl BlockRegistry {
         self.indexed_hash.get(&(definition.identifier.clone(), index)).copied().map(BlockId)
     }
 
+    pub fn with_state(&self, block: BlockId, name: &str, value: BlockState) -> Option<BlockId> {
+        let permutation = self.get_permutation(block)?;
+        let definition = self.definitions.get(permutation.get_identifier())?;
+        let state = definition.states.iter().find(|state| state.identifier().as_ref() == name)?;
+        if !(0..state.values_len() as i32).contains(&state.index_of(&value)) {
+            return None;
+        }
+        let mut values = permutation.get_states().clone();
+        values.insert(state.identifier().clone(), value);
+        let index = BlockPermutation::compute_index(&values, definition.states.as_ref());
+        self.indexed_hash.get(&(definition.identifier.clone(), index)).copied().map(BlockId)
+    }
+
     pub fn get_block_id_lenient(&self, identifier: &str, states: &[(&str, BlockState)]) -> Option<BlockId> {
         let definition = self.definitions.get(identifier)?;
         let mut values = self.permutations.get(self.default_hash.get(identifier)?)?.get_states().clone();

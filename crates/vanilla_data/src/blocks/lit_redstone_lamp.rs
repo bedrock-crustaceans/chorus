@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::signal;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -18,6 +19,7 @@ pub static LIT_REDSTONE_LAMP: BlockDefinition = const_block! {
         LightEmissionComponent { emission: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

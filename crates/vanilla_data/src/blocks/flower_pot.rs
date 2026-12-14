@@ -7,6 +7,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::UPDATE_BIT;
@@ -24,6 +25,7 @@ pub static FLOWER_POT: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.3125, 0.0, 0.3125), Vec3::new(0.375, 0.375, 0.375)),
         liquid::CONTAINS_AND_BROKEN_BY_WATER,
+        SupportComponent::NONE,
     ],
     permutations: [],
 };

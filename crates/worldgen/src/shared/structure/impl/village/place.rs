@@ -5,7 +5,7 @@ use crate::shared::structure::layout::{Connector, EntryKind, Grounding, Palette,
 use crate::shared::structure::palette::PaletteBlocks;
 use crate::shared::structure::plan::Plan;
 use crate::shared::structure::template::{StateKind, TemplateLibrary};
-use crate::shared::structure::{BoundingBox, CHESTS, Probed, StartProbe, StructureBlocks, is_falling_block};
+use crate::shared::structure::{BoundingBox, CHESTS, Probed, StartProbe, StructureBlocks};
 use crate::shared::tags::Tag;
 use crate::shared::{CHUNK_MASK, CHUNK_WIDTH};
 use chorus_vanilla_data::block_id::{GRASS_BLOCK, RED_SAND, RED_SANDSTONE, SAND, SANDSTONE};
@@ -110,8 +110,7 @@ impl Surface<'_> {
     }
 
     fn falls(&self, block: BlockId) -> bool {
-        let name = short_name(self.blocks, block);
-        is_falling_block(name)
+        self.blocks.entry(block).falls
     }
 
     fn world_subject(&self, block: BlockId) -> Sample<'_> {

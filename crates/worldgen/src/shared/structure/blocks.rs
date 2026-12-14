@@ -65,10 +65,3 @@ impl StructureBlocks {
 }
 
 pub(crate) const CHESTS: [&str; 2] = ["chest", "trapped_chest"];
-const FALLING: [&str; 6] = ["sand", "red_sand", "gravel", "suspicious_sand", "suspicious_gravel", "dragon_egg"];
-const FALLING_SUFFIXES: [&str; 2] = ["concrete_powder", "anvil"];
-
-pub(crate) fn is_falling_block(name: &str) -> bool {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    FALLING.contains(&name) || FALLING_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
-}

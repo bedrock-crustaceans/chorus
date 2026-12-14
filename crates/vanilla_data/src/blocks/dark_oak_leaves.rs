@@ -1,11 +1,16 @@
 use crate::block_id;
+use crate::support_kind;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::SupportFaces;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{PERSISTENT_BIT, UPDATE_BIT};
@@ -20,7 +25,9 @@ pub static DARK_OAK_LEAVES: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        SupportComponent::ALL,
+        TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible"), CowArc::Static("minecraft:leaves")]),
+        SupportComponent::new(SupportFaces::NONE, support_kind::SETTLE_AND_CLING, &[]),
+        CubeShapedComponent,
     ],
     permutations: [],
 };

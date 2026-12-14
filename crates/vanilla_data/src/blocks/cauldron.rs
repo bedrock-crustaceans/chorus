@@ -1,4 +1,5 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -6,9 +7,12 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::support_component::{SupportComponent, SupportFace};
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::{CAULDRON_LIQUID, FILL_LEVEL};
 use chorus_block::{const_block, const_permutation};
+use chorus_core::math::enums::block_face::BlockFace;
 use glam::Vec3;
 
 pub static CAULDRON: BlockDefinition = const_block! {
@@ -27,6 +31,8 @@ pub static CAULDRON: BlockDefinition = const_block! {
             CollisionVolume::new(Vec3::new(0.125, 0.0, 0.0), Vec3::new(0.75, 1.0, 0.125)),
             CollisionVolume::new(Vec3::new(0.125, 0.0, 0.875), Vec3::new(0.75, 1.0, 0.125)),
         ]),
+        TagsComponent::new(&[CowArc::Static("metal"), CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
+        SupportComponent::NONE.with(BlockFace::Up, SupportFace::Outer),
     ],
     permutations: [
         const_permutation! {

@@ -1,9 +1,12 @@
 use crate::block_id;
 use crate::permutation_tables;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DRIPSTONE_THICKNESS, HANGING};
 
@@ -14,6 +17,8 @@ pub static SULFUR_SPIKE: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 3.0 },
         MineableComponent::hardness(1.5),
         MoveableComponent { movement: Movement::None, sticky: false },
+        TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
+        SupportComponent::NONE,
     ],
     permutations: permutation_tables::dripstone_spike::PERMUTATIONS,
 };

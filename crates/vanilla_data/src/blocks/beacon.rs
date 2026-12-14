@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -24,6 +25,7 @@ pub static BEACON: BlockDefinition = const_block! {
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::ALL,
+        CubeShapedComponent,
     ],
     permutations: [],
 };

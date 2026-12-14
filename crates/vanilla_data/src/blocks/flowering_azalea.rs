@@ -8,6 +8,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_block;
 
 pub static FLOWERING_AZALEA: BlockDefinition = const_block! {
@@ -21,6 +22,7 @@ pub static FLOWERING_AZALEA: BlockDefinition = const_block! {
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::default(),
         PlacementFilterComponent::new(placement::AZALEA),
+        SupportComponent::NONE,
     ],
     permutations: [],
 };
