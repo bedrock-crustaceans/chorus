@@ -1,7 +1,7 @@
 <br />
 <div align="center">
 
-[![Chorus-OSS][chorus_logo_url]][chorus_url]
+[![chorus][chorus_logo_url]][chorus_url]
 
 # Chorus
 
