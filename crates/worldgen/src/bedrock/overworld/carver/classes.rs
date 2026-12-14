@@ -79,6 +79,7 @@ const SHARED_TERRAIN: [&str; 16] = [
 ];
 const CANYON_ONLY: [&str; 7] = [GRANITE, DIORITE, ANDESITE, MUD, SNOW, SULFUR, CINNABAR];
 
+#[derive(Debug)]
 pub struct Classes {
     flags_by_kind: Vec<u8>,
     pub air: BlockId,

@@ -203,7 +203,7 @@ fn dump_registry(out: &mut String, registry: &StructureRegistry) {
     }
 }
 
-const PINNED_SHA256: &str = "201a3d5124b3e2c9c90b81ff942f65ff270ec27ab76cb2bfe0d8b1776057e98d";
+const PINNED_SHA256: &str = "00ab6a31da47161725b840c5aefb5d342f564eadb49871a5e117df960d84784f";
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

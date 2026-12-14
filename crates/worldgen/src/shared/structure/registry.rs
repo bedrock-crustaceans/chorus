@@ -301,7 +301,7 @@ impl StructureRegistry {
 mod tag_tests {
     use super::*;
 
-    const SET_TAGS: [&str; 19] = [
+    const SET_TAGS: [&str; 20] = [
         "beaches",
         "buried_treasure",
         "deep_dark",
@@ -316,6 +316,7 @@ mod tag_tests {
         "shipwreck",
         "swamp_hut",
         "temple",
+        "trial_chambers",
         "village",
         "village_desert",
         "village_savanna",

@@ -156,6 +156,7 @@ impl<'a> FeatureLoader<'_, 'a> {
             kind: entry["type"].as_str().unwrap_or(MISSING_FEATURE),
             body: &entry["body"],
             depth,
+            format_version: parse_version(entry["format_version"].as_str().unwrap_or_default()),
         };
         if let Some(parser) = registry.document_id_parser(id) {
             return parser(self, &document);
@@ -165,6 +166,11 @@ impl<'a> FeatureLoader<'_, 'a> {
             None => Err(document.blocked()),
         }
     }
+}
+
+fn parse_version(text: &str) -> [u32; 3] {
+    let mut parts = text.split('.').map(|part| part.parse().unwrap_or(0));
+    [parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0)]
 }
 
 pub fn order_rules(rules: Vec<Rule>) -> BTreeMap<(usize, &'static str), Rule> {

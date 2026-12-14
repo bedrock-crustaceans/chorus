@@ -20,7 +20,7 @@ const BIOME_PREFIX: &str = "biome:";
 pub(super) fn job(generator: Arc<OverworldGenerator>, name: &str, from: (i32, i32), radius: i32) -> Option<Box<dyn LocateJob<OverworldGenerator>>> {
     if let Some(requested) = name.strip_prefix(BIOME_PREFIX) {
         let named = requested.strip_prefix("minecraft:").unwrap_or(requested);
-        let target = Biome::ALL.into_iter().find(|biome| biome.pack_name() == named)?;
+        let target = Biome::ALL.into_iter().find(|biome| biome.name() == named)?;
         let source = generator.clone();
         let sample = Box::new(move |x: i32, z: i32| {
             let terrain = &source.terrain;

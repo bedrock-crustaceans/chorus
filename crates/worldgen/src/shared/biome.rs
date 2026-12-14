@@ -7,114 +7,57 @@ use rustc_hash::FxHashMap;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-const REGISTRY_FILE: &str = "biomes.json";
-
 #[derive(Clone, Eq)]
 pub struct Biome(CowArc<'static, str>);
 
 include!(concat!(env!("OUT_DIR"), "/biome_constants.rs"));
 
-#[derive(Deserialize)]
-struct Document {
-    generated: Vec<GeneratedRow>,
-    other: Vec<OtherRow>,
-}
-
-#[derive(Deserialize)]
-struct GeneratedRow {
-    name: String,
-    pack: Option<String>,
-    id: i32,
-}
-
-#[derive(Deserialize)]
-struct OtherRow {
-    pack: String,
-    id: i32,
-}
-
-#[derive(Debug)]
-pub struct BiomeEntry {
-    pub name: String,
-    pub pack: String,
-    pub id: i32,
-}
-
 #[derive(Debug)]
 pub struct BiomeRegistry {
-    generated: Vec<BiomeEntry>,
-    positions: FxHashMap<String, usize>,
-    id_positions: FxHashMap<i32, usize>,
-    ids_by_pack: FxHashMap<String, i32>,
-    packs_by_id: FxHashMap<i32, String>,
+    ids_by_name: FxHashMap<String, i32>,
+    names_by_id: FxHashMap<i32, String>,
+    generated_by_id: FxHashMap<i32, usize>,
 }
 
 impl BiomeRegistry {
-    pub fn parse(json: &str) -> Result<Self, String> {
-        let document: Document = serde_json::from_str(json).map_err(|error| error.to_string())?;
-        let generated: Vec<BiomeEntry> = document
-            .generated
-            .into_iter()
-            .map(|row| BiomeEntry {
-                pack: row.pack.unwrap_or_else(|| row.name.clone()),
-                name: row.name,
-                id: row.id,
-            })
-            .collect();
-        let mut ids_by_pack = FxHashMap::default();
-        let mut packs_by_id = FxHashMap::default();
-        let rows = generated
-            .iter()
-            .map(|entry| (entry.pack.as_str(), entry.id))
-            .chain(document.other.iter().map(|row| (row.pack.as_str(), row.id)));
-        for (pack, id) in rows {
-            if ids_by_pack.insert(pack.to_owned(), id).is_some() || packs_by_id.insert(id, pack.to_owned()).is_some() {
-                return Err(format!("biome {pack} with id {id} repeats a pack name or an id"));
+    pub fn parse(ids_json: &str, generated: &[Biome]) -> Result<Self, String> {
+        let ids: FxHashMap<String, i32> = serde_json::from_str(ids_json).map_err(|error| error.to_string())?;
+        let mut names_by_id = FxHashMap::default();
+        for (name, &id) in &ids {
+            if names_by_id.insert(id, name.clone()).is_some() {
+                return Err(format!("biome {name} repeats the id {id}"));
             }
         }
-        let mut positions = FxHashMap::default();
-        let mut id_positions = FxHashMap::default();
-        for (position, entry) in generated.iter().enumerate() {
-            if positions.insert(entry.name.clone(), position).is_some() {
-                return Err(format!("the biome name {} repeats", entry.name));
-            }
-            id_positions.insert(entry.id, position);
+        let mut generated_by_id = FxHashMap::default();
+        for (position, biome) in generated.iter().enumerate() {
+            let id = *ids.get(biome.name()).ok_or_else(|| format!("the generated biome {} has no id", biome.name()))?;
+            generated_by_id.insert(id, position);
         }
         Ok(Self {
-            generated,
-            positions,
-            id_positions,
-            ids_by_pack,
-            packs_by_id,
+            ids_by_name: ids,
+            names_by_id,
+            generated_by_id,
         })
     }
 
     pub fn vanilla() -> &'static Self {
         static VANILLA: LazyLock<BiomeRegistry> = LazyLock::new(|| {
-            let registry = BiomeRegistry::parse(&crate::shared::resources::text(REGISTRY_FILE)).unwrap_or_else(|error| panic!("{REGISTRY_FILE}: {error}"));
-            assert!(
-                registry.generated.len() == Biome::ALL.len() && registry.generated.iter().zip(&BIOME_KEYS).all(|(entry, key)| entry.name == key.name()),
-                "{REGISTRY_FILE} does not match the compiled biome constants"
-            );
-            registry
+            let ids = bedrock_vanilla::text(bedrock_vanilla::ids(), "ids/biomes.json").expect("the vanilla pack has ids/biomes.json");
+            BiomeRegistry::parse(ids, &Biome::ALL).unwrap_or_else(|error| panic!("ids/biomes.json: {error}"))
         });
         &VANILLA
     }
 
-    pub fn pack_id(&self, pack: &str) -> Option<i32> {
-        self.ids_by_pack.get(pack).copied()
+    pub fn pack_id(&self, name: &str) -> Option<i32> {
+        self.ids_by_name.get(name).copied()
     }
 
     pub fn pack_name(&self, id: i32) -> Option<&str> {
-        self.packs_by_id.get(&id).map(String::as_str)
+        self.names_by_id.get(&id).map(String::as_str)
     }
 
-    pub fn position_of_id(&self, id: i32) -> Option<usize> {
-        self.id_positions.get(&id).copied()
-    }
-
-    pub fn entry(&self, name: &str) -> Option<&BiomeEntry> {
-        self.positions.get(name).map(|&position| &self.generated[position])
+    fn generated_position(&self, id: i32) -> Option<usize> {
+        self.generated_by_id.get(&id).copied()
     }
 }
 
@@ -127,16 +70,12 @@ impl Biome {
         &self.0
     }
 
-    pub fn pack_name(&self) -> &'static str {
-        &self.entry().pack
-    }
-
     pub fn bedrock_id(&self) -> i32 {
-        self.entry().id
+        BiomeRegistry::vanilla().pack_id(self.name()).unwrap_or_else(|| panic!("the biome {} has no id", self.name()))
     }
 
     pub fn from_id(id: i32) -> Option<Biome> {
-        BiomeRegistry::vanilla().position_of_id(id).map(|position| BIOME_KEYS[position].clone())
+        BiomeRegistry::vanilla().generated_position(id).map(|position| Biome::ALL[position].clone())
     }
 
     pub fn generated(id: i32) -> Biome {
@@ -145,16 +84,7 @@ impl Biome {
 
     pub fn from_name(name: &str) -> Option<Biome> {
         let bare = name.strip_prefix("minecraft:").unwrap_or(name);
-        Self::ALL
-            .into_iter()
-            .find(|biome| biome.name() == bare)
-            .or_else(|| BiomeRegistry::vanilla().pack_id(bare).and_then(Self::from_id))
-    }
-
-    fn entry(&self) -> &'static BiomeEntry {
-        BiomeRegistry::vanilla()
-            .entry(self.name())
-            .unwrap_or_else(|| panic!("the biome {} is not in the registry", self.name()))
+        Self::ALL.into_iter().find(|biome| biome.name() == bare)
     }
 }
 
@@ -208,8 +138,8 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), Biome::ALL.len());
         for biome in Biome::ALL {
-            assert_eq!(registry.pack_id(biome.pack_name()), Some(biome.bedrock_id()), "{}", biome.name());
-            assert_eq!(registry.pack_name(biome.bedrock_id()), Some(biome.pack_name()));
+            assert_eq!(registry.pack_name(biome.bedrock_id()), Some(biome.name()));
+            assert_eq!(Biome::from_id(biome.bedrock_id()), Some(biome.clone()));
         }
         assert_eq!(registry.pack_id("the_end"), Some(9));
         assert_eq!(registry.pack_id("hell"), Some(8));
@@ -218,12 +148,12 @@ mod tests {
 
     #[test]
     fn names_resolve_with_or_without_the_namespace_and_debug_is_camel_case() {
-        assert_eq!(Biome::from_name("minecraft:windswept_hills"), Some(Biome::WINDSWEPT_HILLS));
+        assert_eq!(Biome::from_name("minecraft:extreme_hills"), Some(Biome::EXTREME_HILLS));
         assert_eq!(Biome::from_name("deep_dark"), Some(Biome::DEEP_DARK));
         assert_eq!(Biome::from_name("deep dark"), None);
-        assert_eq!(Biome::from_name("swampland"), Some(Biome::SWAMP));
-        assert_eq!(Biome::from_name("minecraft:mesa"), Some(Biome::BADLANDS));
-        assert_eq!(format!("{:?}", Biome::OLD_GROWTH_PINE_TAIGA), "OldGrowthPineTaiga");
+        assert_eq!(Biome::from_name("minecraft:mesa"), Some(Biome::MESA));
+        assert_eq!(Biome::from_name("hell"), None);
+        assert_eq!(format!("{:?}", Biome::MEGA_TAIGA), "MegaTaiga");
     }
 
     #[test]
@@ -238,10 +168,9 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_with_a_repeated_id_is_refused() {
-        assert!(BiomeRegistry::parse(r#"{"generated": [{"name": "a", "id": 1}, {"name": "b", "id": 1}], "other": []}"#).is_err());
-        assert!(BiomeRegistry::parse(r#"{"generated": [{"name": "a", "id": 1}, {"name": "a", "pack": "x", "id": 2}], "other": []}"#).is_err());
-        assert!(BiomeRegistry::parse(r#"{"generated": [{"name": "a", "id": 1}], "other": [{"pack": "a", "id": 2}]}"#).is_err());
-        assert!(BiomeRegistry::parse(r#"{"generated": [{"name": "a", "id": 1}], "other": [{"pack": "b", "id": 2}]}"#).is_ok());
+    fn a_registry_with_a_repeated_id_or_a_generated_biome_without_id_is_refused() {
+        assert!(BiomeRegistry::parse(r#"{"a": 1, "b": 1}"#, &[]).is_err());
+        assert!(BiomeRegistry::parse(r#"{"a": 1}"#, &[Biome::new("b")]).is_err());
+        assert!(BiomeRegistry::parse(r#"{"a": 1, "b": 2}"#, &[Biome::new("b")]).is_ok());
     }
 }

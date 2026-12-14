@@ -1,6 +1,8 @@
 mod cluster;
 mod large;
 
+pub use cluster::Config;
+
 use super::super::world::read;
 use super::support::{is_lava, is_open_or_wet, is_water_source};
 use super::{BlockSet, CaveDraw};
@@ -8,7 +10,7 @@ use crate::shared::blocks::{BlockId, BlockTable, flag, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::survival::Direction;
 use crate::shared::tags::Tag;
-use chorus_block::state::common::{DRIPSTONE_THICKNESS, HANGING};
+use chorus_block::state::common::{ATTACHED_BIT, DRIPSTONE_THICKNESS, HANGING};
 use chorus_vanilla_data::block_id::*;
 use glam::IVec3;
 
@@ -19,6 +21,9 @@ const THICKNESS_MIDDLE: usize = 2;
 const THICKNESS_BASE: usize = 3;
 const THICKNESS_MERGE: usize = 4;
 const DRIPSTONE_REPLACEABLE: [&str; 5] = [DIRT, COARSE_DIRT, STONE, TUFF, DEEPSLATE];
+const ICICLE_REPLACEABLE: [&str; 1] = [PACKED_ICE];
+const LARGE_ICICLE_REPLACEABLE: [&str; 4] = [CALCITE, STONE, DEEPSLATE, PACKED_ICE];
+const SPELEOTHEMS: [&str; 3] = [POINTED_DRIPSTONE, SULFUR_SPIKE, ICICLE];
 const FACE_SKIP_CHANCE: f32 = 0.3;
 const TALL_CHANCE: f32 = 0.2;
 const FACE_COUNT: i32 = 6;
@@ -26,34 +31,53 @@ const FACE_COUNT: i32 = 6;
 #[derive(Debug)]
 pub struct Family {
     base: BlockId,
-    spike_kind: u16,
+    spike_kinds: Vec<u16>,
     spikes: [[BlockId; 5]; 2],
+    anchors: Option<[[BlockId; 5]; 2]>,
     replaceable: BlockSet,
 }
 
 impl Family {
-    fn new(table: &mut BlockTable, base: &'static str, spike: &'static str, replaceable: &[&'static str]) -> Self {
-        let spikes = [false, true].map(|hanging| {
-            THICKNESSES.map(|thickness| {
-                let block = table.get(spike, &[state(&HANGING, flag(hanging)), state(&DRIPSTONE_THICKNESS, text(thickness))]);
-                table.flooded(block);
-                block
+    fn new(table: &mut BlockTable, base: &'static str, spike: &'static str, replaceable: &[&'static str], recognised: &[&'static str], anchored: bool) -> Self {
+        let build = |table: &mut BlockTable, attached: Option<bool>| {
+            [false, true].map(|hanging| {
+                THICKNESSES.map(|thickness| {
+                    let mut states = vec![state(&HANGING, flag(hanging)), state(&DRIPSTONE_THICKNESS, text(thickness))];
+                    if let Some(attached) = attached {
+                        states.push(state(&ATTACHED_BIT, flag(attached)));
+                    }
+                    let block = table.get(spike, &states);
+                    table.flooded(block);
+                    block
+                })
             })
-        });
+        };
+        let spikes = build(table, anchored.then_some(false));
+        let anchors = anchored.then(|| build(table, Some(true)));
+        let spike_kinds = recognised.iter().map(|name| table.kind(*name)).collect();
         Self {
             base: table.name(base),
-            spike_kind: table.kind(spike),
+            spike_kinds,
             spikes,
+            anchors,
             replaceable: BlockSet::from_names(table, replaceable),
         }
     }
 
     pub fn dripstone(table: &mut BlockTable) -> Self {
-        Self::new(table, DRIPSTONE_BLOCK, POINTED_DRIPSTONE, &DRIPSTONE_REPLACEABLE)
+        Self::new(table, DRIPSTONE_BLOCK, POINTED_DRIPSTONE, &DRIPSTONE_REPLACEABLE, &[POINTED_DRIPSTONE], false)
     }
 
     pub fn sulfur(table: &mut BlockTable) -> Self {
-        Self::new(table, SULFUR, SULFUR_SPIKE, Tag::SulfurSpikeReplaceableBlocks.members())
+        Self::new(table, SULFUR, SULFUR_SPIKE, Tag::SulfurSpikeReplaceableBlocks.members(), &[SULFUR_SPIKE], false)
+    }
+
+    pub fn icicle(table: &mut BlockTable) -> Self {
+        Self::new(table, PACKED_ICE, ICICLE, &ICICLE_REPLACEABLE, &SPELEOTHEMS, true)
+    }
+
+    pub fn large_icicle(table: &mut BlockTable) -> Self {
+        Self::new(table, PACKED_ICE, ICICLE, &LARGE_ICICLE_REPLACEABLE, &SPELEOTHEMS, true)
     }
 
     fn is_base(&self, region: &Region, pos: IVec3) -> bool {
@@ -62,7 +86,7 @@ impl Family {
     }
 
     fn is_spike(&self, region: &Region, block: BlockId) -> bool {
-        region.blocks.is_kind(block, self.spike_kind)
+        self.spike_kinds.iter().any(|&kind| region.blocks.is_kind(block, kind))
     }
 
     fn replace(&self, region: &mut Region, pos: IVec3) -> bool {
@@ -88,7 +112,11 @@ impl Family {
                 _ if index == 0 => THICKNESS_BASE,
                 _ => THICKNESS_MIDDLE,
             };
-            let spike = self.spikes[usize::from(!up)][thickness];
+            let table = match &self.anchors {
+                Some(anchors) if index == 0 => anchors,
+                _ => &self.spikes,
+            };
+            let spike = table[usize::from(!up)][thickness];
             let spike = if is_water_source(region.blocks, block) { region.blocks.flooded(spike) } else { spike };
             region.set(pos, spike);
         }
@@ -132,7 +160,7 @@ impl Family {
 #[derive(Debug)]
 pub enum Speleothem {
     Pointed(Family),
-    Cluster { family: Family, height: [i32; 2], wetness: [f32; 4] },
+    Cluster { family: Family, config: Config },
     Large(Family),
 }
 
@@ -140,7 +168,7 @@ impl Speleothem {
     pub fn place<D: CaveDraw>(&self, region: &mut Region, random: &mut D, at: IVec3) -> bool {
         match self {
             Self::Pointed(family) => family.place_pointed(region, random, at),
-            Self::Cluster { family, height, wetness } => cluster::place(family, region, random, *height, *wetness, at),
+            Self::Cluster { family, config } => cluster::place(family, region, random, config, at),
             Self::Large(family) => large::place(family, region, random, at),
         }
     }

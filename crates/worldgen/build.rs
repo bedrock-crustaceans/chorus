@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write;
 use std::fs;
@@ -38,54 +39,23 @@ fn embed_resources(out: &std::path::Path) {
 }
 
 fn generate_biomes(out: &std::path::Path) {
-    println!("cargo:rerun-if-changed=resources/biomes.json");
-    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR")).join("resources").join("biomes.json");
-    let document: serde_json::Value = serde_json::from_slice(&fs::read(&root).expect("resources/biomes.json")).expect("biomes.json is json");
-    let names: Vec<&str> = document["generated"]
-        .as_array()
-        .expect("a generated list")
-        .iter()
-        .map(|row| row["name"].as_str().expect("a biome name"))
+    let ids: BTreeMap<String, i32> = serde_json::from_slice(bedrock_vanilla::get(bedrock_vanilla::ids(), "ids/biomes.json").expect("ids/biomes.json")).expect("biome ids are json");
+    let climate: BTreeMap<String, serde_json::Value> =
+        serde_json::from_slice(bedrock_vanilla::get(bedrock_vanilla::climate(), "climate/biome_climate.json").expect("climate/biome_climate.json")).expect("biome climate is json");
+    let mut generated: Vec<(&str, i32)> = climate
+        .keys()
+        .map(|name| (name.as_str(), *ids.get(name).unwrap_or_else(|| panic!("the climate biome {name} has no id"))))
         .collect();
-    let mut source = String::from(
-        "impl Biome {
-",
-    );
-    for name in &names {
+    generated.sort_by_key(|&(_, id)| id);
+    let mut source = String::from("impl Biome {\n");
+    for (name, _) in &generated {
         writeln!(source, "    pub const {}: Biome = Biome::new({name:?});", name.to_ascii_uppercase()).expect("constant");
     }
-    let all: Vec<String> = names.iter().map(|name| format!("Biome::{}", name.to_ascii_uppercase())).collect();
-    writeln!(
-        source,
-        "    pub const ALL: [Biome; {}] = [{}];
-}}",
-        names.len(),
-        all.join(", ")
-    )
-    .expect("list");
-    let keys: Vec<String> = names.iter().map(|name| format!("Biome::new({name:?})")).collect();
-    writeln!(
-        source,
-        "
-static BIOME_KEYS: [Biome; {}] = [{}];",
-        names.len(),
-        keys.join(", ")
-    )
-    .expect("keys");
+    let all: Vec<String> = generated.iter().map(|(name, _)| format!("Biome::{}", name.to_ascii_uppercase())).collect();
+    writeln!(source, "    pub const ALL: [Biome; {}] = [{}];\n}}", generated.len(), all.join(", ")).expect("list");
     source.push_str("\npub mod pack_ids {\n");
-    let generated = document["generated"].as_array().expect("a generated list").iter().map(|row| {
-        (
-            row["pack"].as_str().unwrap_or_else(|| row["name"].as_str().expect("a biome name")),
-            row["id"].as_i64().expect("a biome id"),
-        )
-    });
-    let other = document["other"]
-        .as_array()
-        .expect("an other list")
-        .iter()
-        .map(|row| (row["pack"].as_str().expect("a pack name"), row["id"].as_i64().expect("a biome id")));
-    for (pack, id) in generated.chain(other) {
-        writeln!(source, "    pub const {}: i32 = {id};", pack.to_ascii_uppercase()).expect("pack id");
+    for (name, id) in &ids {
+        writeln!(source, "    pub const {}: i32 = {id};", name.to_ascii_uppercase()).expect("pack id");
     }
     source.push_str("}\n");
     fs::write(out.join("biome_constants.rs"), source).expect("biome constants");

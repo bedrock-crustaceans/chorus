@@ -8,7 +8,7 @@ use super::patch::Patch;
 use super::plant::Plant;
 use super::sculk::Sculk;
 use super::snap::Snap;
-use super::speleothem::{Family, Speleothem};
+use super::speleothem::{Config, Family, Speleothem};
 use super::{BlockSet, Cave};
 use serde_json::Value;
 use std::sync::Arc;
@@ -33,6 +33,8 @@ const DRIPSTONE_CLUSTER: &str = "minecraft:dripstone_cluster_feature";
 const LARGE_DRIPSTONE: &str = "minecraft:large_dripstone_feature";
 const SULFUR_SPIKE: &str = "minecraft:sulfur_spike_feature";
 const SULFUR_SPIKE_CLUSTER: &str = "minecraft:sulfur_spike_cluster_feature";
+const ICICLE_CLUSTER: &str = "minecraft:icicle_cluster_feature";
+const LARGE_ICICLE: &str = "minecraft:large_icicle_feature";
 const BIG_DRIPLEAFS: [&str; 4] = [
     "minecraft:big_dripleaf_south_feature",
     "minecraft:big_dripleaf_west_feature",
@@ -45,7 +47,7 @@ fn invalid(kind: &'static str, id: Arc<str>) -> Blocker {
 }
 
 pub fn register(registry: &mut FeatureRegistry) {
-    for id in [POINTED_DRIPSTONE, DRIPSTONE_CLUSTER, LARGE_DRIPSTONE, SULFUR_SPIKE, SULFUR_SPIKE_CLUSTER] {
+    for id in [POINTED_DRIPSTONE, DRIPSTONE_CLUSTER, LARGE_DRIPSTONE, SULFUR_SPIKE, SULFUR_SPIKE_CLUSTER, ICICLE_CLUSTER, LARGE_ICICLE] {
         registry.register_override(id, speleothem);
     }
     for id in [MOSS_VEGETATION, VINES_SINGLE_FACE, SPORE_BLOSSOM, AZALEA_ROOT_SYSTEM, DRIPLEAF] {
@@ -72,16 +74,19 @@ fn speleothem(loader: &mut FeatureLoader, reference: FeatureRef) -> Result<Arc<P
         POINTED_DRIPSTONE => Speleothem::Pointed(Family::dripstone(loader.table())),
         DRIPSTONE_CLUSTER => Speleothem::Cluster {
             family: Family::dripstone(loader.table()),
-            height: [3, 5],
-            wetness: [0.1, 0.3, 0.1, 1.0],
+            config: Config::new([3, 5], [0.1, 0.3, 0.1, 1.0]),
         },
         LARGE_DRIPSTONE => Speleothem::Large(Family::dripstone(loader.table())),
         SULFUR_SPIKE => Speleothem::Pointed(Family::sulfur(loader.table())),
         SULFUR_SPIKE_CLUSTER => Speleothem::Cluster {
             family: Family::sulfur(loader.table()),
-            height: [1, 4],
-            wetness: [0.0, 0.0, 0.0, 0.0],
+            config: Config::new([1, 4], [0.0; 4]),
         },
+        ICICLE_CLUSTER => Speleothem::Cluster {
+            family: Family::icicle(loader.table()),
+            config: Config::icicle(),
+        },
+        LARGE_ICICLE => Speleothem::Large(Family::large_icicle(loader.table())),
         _ => return Err(invalid(MISSING_FEATURE, reference.id.clone())),
     };
     Ok(arc(Cave::Speleothem(speleothem)))
@@ -112,7 +117,7 @@ fn child(loader: &mut FeatureLoader, doc: &FeatureDocument, key: &str) -> Result
 fn snap(loader: &mut FeatureLoader, doc: &FeatureDocument) -> Result<Arc<Placed>, Blocker> {
     let feature = child(loader, doc, "feature_to_snap")?;
     let allowed = BlockSet::parse(loader.table(), doc.body.get("allowed_surface_blocks"));
-    Snap::parse(feature, doc.body, allowed).map(|snap| arc(Cave::Snap(snap))).ok_or(doc.blocked())
+    Snap::parse(feature, doc.body, allowed, doc.format_version).map(|snap| arc(Cave::Snap(snap))).ok_or(doc.blocked())
 }
 
 fn patch(loader: &mut FeatureLoader, doc: &FeatureDocument) -> Result<Arc<Placed>, Blocker> {

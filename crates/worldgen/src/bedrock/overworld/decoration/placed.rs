@@ -1,7 +1,8 @@
 use super::cave::Cave;
 use super::coral::{Coral, CoralCrust};
+use super::crevasse::Crevasse;
 use super::disk::Disk;
-use super::expression::Variables;
+use super::expression::{Expression, Variables};
 use super::fossil::Fossil;
 use super::geode::Geode;
 use super::ice::{IcePatch, IceSpike};
@@ -28,6 +29,25 @@ pub enum EarlyOut {
     None,
     FirstFailure,
     FirstSuccess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConditionalOut {
+    ConditionSuccess,
+    PlacementSuccess,
+    None,
+}
+
+#[derive(Debug)]
+pub struct ConditionalEntry {
+    pub feature: Arc<Placed>,
+    pub condition: Option<Expression>,
+}
+
+#[derive(Debug)]
+pub struct ConditionalList {
+    pub early_out: ConditionalOut,
+    pub entries: Vec<ConditionalEntry>,
 }
 
 #[derive(Debug)]
@@ -134,9 +154,10 @@ plain!(
     ForestRock,
     Shelf,
     Pale,
+    Crevasse,
 );
 probed!(Fossil, ScatterFeature, Aggregate, Geode, Cave, LegacyTrees, SwampFoliage);
-located!(Tree, Search, Sequence, OptionalBeehive);
+located!(Tree, Search, Sequence, OptionalBeehive, ConditionalList);
 
 impl PlacedFeature for Ore {
     fn run(&self, region: &mut Region, random: &mut MersenneTwister, pos: IVec3) -> Probed<bool> {
@@ -211,5 +232,35 @@ impl Aggregate {
             }
         }
         Ok(any)
+    }
+}
+
+impl ConditionalList {
+    fn place(&self, region: &mut Region, random: &mut MersenneTwister, pos: IVec3) -> Probed<Option<IVec3>> {
+        let coordinates = pos.as_vec3().to_array();
+        let variables = Variables {
+            origin: coordinates,
+            world: coordinates,
+        };
+        let mut result = None;
+        for entry in &self.entries {
+            let passes = entry.condition.as_ref().is_none_or(|condition| condition.evaluate(&variables, region, random) != 0.0);
+            if !passes {
+                continue;
+            }
+            let placed = entry.feature.place_at(region, random, pos)?;
+            let stop = match self.early_out {
+                ConditionalOut::ConditionSuccess => true,
+                ConditionalOut::PlacementSuccess => placed.is_some(),
+                ConditionalOut::None => false,
+            };
+            if stop {
+                return Ok(placed);
+            }
+            if placed.is_some() {
+                result = placed;
+            }
+        }
+        Ok(result)
     }
 }

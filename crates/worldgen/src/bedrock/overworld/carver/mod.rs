@@ -1,9 +1,9 @@
 mod canyon;
 mod carve;
 mod cave;
-mod classes;
+pub(super) mod classes;
 mod fluids;
-mod trig;
+pub(super) mod trig;
 
 #[cfg(test)]
 mod tests;

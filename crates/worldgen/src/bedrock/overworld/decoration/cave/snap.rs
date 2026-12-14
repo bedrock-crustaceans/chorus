@@ -11,6 +11,7 @@ use glam::IVec3;
 use serde_json::Value;
 use std::sync::Arc;
 
+const SEARCH_RANGE_SINCE: [u32; 3] = [1, 26, 50];
 const WALL_ORDER: [Direction; 4] = [Direction::North, Direction::West, Direction::South, Direction::East];
 const SURFACE_CEILING: &str = "ceiling";
 const SURFACE_FLOOR: &str = "floor";
@@ -50,11 +51,12 @@ pub struct Snap {
 }
 
 impl Snap {
-    pub fn parse(feature: Arc<Placed>, body: &'static Value, allowed: BlockSet) -> Option<Self> {
+    pub fn parse(feature: Arc<Placed>, body: &'static Value, allowed: BlockSet, format_version: [u32; 3]) -> Option<Self> {
+        let range_key = if format_version >= SEARCH_RANGE_SINCE { "search_range" } else { "vertical_search_range" };
         let flag = |key: &str, default: bool| body.get(key).and_then(Value::as_bool).unwrap_or(default);
         Some(Self {
             feature,
-            range: body.get("vertical_search_range")?.as_i64()? as i32,
+            range: body.get(range_key)?.as_i64()? as i32,
             surface: Surface::parse(body.get("surface")?.as_str()?)?,
             allow_air: flag("allow_air_placement", true),
             allow_water: flag("allow_underwater_placement", false),

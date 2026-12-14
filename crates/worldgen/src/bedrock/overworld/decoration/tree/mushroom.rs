@@ -71,7 +71,7 @@ impl HugeMushroom {
             }
         }
         let top = origin.y + height;
-        let swamp = biome_at(region, origin) == Biome::SWAMP;
+        let swamp = biome_at(region, origin) == Biome::SWAMPLAND;
         let soil = |region: &Region, depth: i32| self.soils.contains(region.blocks, block(region, origin - IVec3::Y * depth));
         let water = |region: &Region, depth: i32| region.blocks.entry(block(region, origin - IVec3::Y * depth)).name.as_ref() == WATER;
         let sink = if soil(region, 1) {

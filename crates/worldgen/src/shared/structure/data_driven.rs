@@ -254,7 +254,6 @@ impl Structures {
 
 #[derive(Clone, Copy)]
 pub enum StartRule {
-    Avoid(&'static str),
     Require(&'static str),
     Variants(&'static str),
 }
@@ -291,7 +290,7 @@ impl JigsawStructureBuilder {
     }
 
     pub fn trial_chambers() -> Self {
-        Self::built_in(StructureKind::TrialChambers, StartRule::Avoid("deep_dark"))
+        Self::built_in(StructureKind::TrialChambers, StartRule::Require("trial_chambers"))
             .starting_without_data()
             .without_connections()
     }
@@ -330,10 +329,6 @@ impl JigsawStructureBuilder {
     fn start_allowed(&self, structures: &Structures, probe: &dyn StartProbe, chunk: (i32, i32)) -> Probed<bool> {
         let Some(catalogue) = structures.v2_layout() else { return Ok(self.starts_without_data) };
         match self.rule {
-            StartRule::Avoid(tag) => match self.spec(structures) {
-                Some(spec) => Ok(!structures.tag(tag).contains(&structures.v2_biome(probe, catalogue, &spec, chunk)?)),
-                None => Ok(false),
-            },
             StartRule::Require(tag) => match self.spec(structures) {
                 Some(spec) => Ok(structures.tag(tag).contains(&structures.v2_biome(probe, catalogue, &spec, chunk)?)),
                 None => Ok(false),

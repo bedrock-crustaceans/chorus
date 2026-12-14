@@ -16,6 +16,6 @@
     "radius": 32
   },
   "biome_tags": {
-    "mansion": ["pale_garden", "roofed_forest", "roofed_forest_mutated", "dripstone_caves", "lush_caves", "sulfur_caves"]
+    "mansion": ["pale_garden", "roofed_forest", "roofed_forest_mutated", "dripstone_caves", "lush_caves", "sulfur_caves", "ice_caves"]
   }
 }

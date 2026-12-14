@@ -102,12 +102,12 @@ pub struct SurfaceData {
 
 pub fn climate(biome: &Biome) -> Option<(f32, bool)> {
     let root: &'static Value = &ROOT;
-    let components = &root.get(biome.pack_name())?["components"];
+    let components = &root.get(biome.name())?["components"];
     Some((number(components[CLIMATE].get("temperature")), components.get(PARTIALLY_FROZEN).is_some()))
 }
 
 pub fn tags(biome: &Biome) -> impl Iterator<Item = &'static str> {
-    crate::shared::biome_documents::tags(biome.pack_name())
+    crate::shared::biome_documents::tags(biome.name())
 }
 
 pub(super) fn material_name(value: &'static Value) -> Option<&'static str> {
@@ -242,7 +242,7 @@ impl SurfaceData {
         let biomes = Biome::ALL
             .into_iter()
             .filter_map(|biome| {
-                let surface = root.get(biome.pack_name()).and_then(|entry| parse_biome(table, factory, entry))?;
+                let surface = root.get(biome.name()).and_then(|entry| parse_biome(table, factory, entry))?;
                 Some((biome, surface))
             })
             .collect();

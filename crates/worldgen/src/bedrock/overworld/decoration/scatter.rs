@@ -97,7 +97,7 @@ pub struct Scatter {
     coordinates: [Coordinate; 3],
 }
 
-fn expression(value: &Value) -> Expression {
+pub(super) fn expression(value: &Value) -> Expression {
     match value {
         Value::Number(number) => Expression::Number(number.as_f64().unwrap_or_default() as f32),
         Value::String(text) => Expression::parse(text),

@@ -1,5 +1,6 @@
 use super::cave;
 use super::coral::{Coral, CoralCrust};
+use super::crevasse::Crevasse;
 use super::disk::Disk;
 use super::fossil::Fossil;
 use super::geode::Geode;
@@ -8,7 +9,7 @@ use super::iceberg::IcebergFeature;
 use super::ore::Ore;
 use super::pale::Pale;
 use super::pile::BlockPile;
-use super::placed::{Aggregate, CoralHang, EarlyOut, Placed, ScatterFeature, SeaAnemone};
+use super::placed::{Aggregate, ConditionalEntry, ConditionalList, ConditionalOut, CoralHang, EarlyOut, Placed, ScatterFeature, SeaAnemone};
 use super::plants::{Bamboo, Cactus, Flower, FlowerMode};
 use super::pool::SulfurPool;
 use super::rules::{self, Blocker, FeatureLoader, arc};
@@ -28,10 +29,12 @@ const DISK_FEATURE: &str = "chorus:disk";
 const ORE_FEATURE: &str = "minecraft:ore_feature";
 const SCATTER_FEATURE: &str = "minecraft:scatter_feature";
 const AGGREGATE_FEATURE: &str = "minecraft:aggregate_feature";
+const CONDITIONAL_LIST_FEATURE: &str = "minecraft:conditional_list";
 const GEODE_FEATURE: &str = "minecraft:geode_feature";
 const FOSSIL_FEATURE: &str = "minecraft:fossil_feature";
 const STRUCTURE_TEMPLATE_FEATURE: &str = "minecraft:structure_template_feature";
 const SINGLE_BLOCK_FEATURE: &str = "minecraft:single_block_feature";
+const CREVASSE_FEATURE: &str = "minecraft:crevasse_feature";
 
 #[derive(Clone, Debug)]
 pub struct FeatureDocument {
@@ -39,6 +42,7 @@ pub struct FeatureDocument {
     pub kind: &'static str,
     pub body: &'static Value,
     pub depth: usize,
+    pub format_version: [u32; 3],
 }
 
 impl FeatureDocument {
@@ -157,6 +161,7 @@ fn register_kinds(registry: &mut FeatureRegistry) {
     registry.register(SINGLE_BLOCK_FEATURE, |loader, doc| {
         SingleBlock::parse(loader.table(), doc.body).map(|single| arc(Vegetation::SingleBlock(single))).ok_or(doc.blocked())
     });
+    registry.register(CREVASSE_FEATURE, |loader, doc| Crevasse::parse(loader.table(), doc.body).map(arc).ok_or(doc.blocked()));
     registry.register(SCATTER_FEATURE, |loader, doc| {
         let inner = loader.feature(doc.body["places_feature"].as_str().unwrap_or_default(), doc.depth + 1)?;
         let scatter = Scatter::parse(doc.body);
@@ -182,6 +187,28 @@ fn register_kinds(registry: &mut FeatureRegistry) {
             .map(|item| loader.feature(item.as_str().unwrap_or_default(), doc.depth + 1))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(arc(Aggregate { early_out, features }))
+    });
+    registry.register(CONDITIONAL_LIST_FEATURE, |loader, doc| {
+        let early_out = match doc.body["early_out_scheme"].as_str() {
+            None | Some("none") => ConditionalOut::None,
+            Some("condition_success") => ConditionalOut::ConditionSuccess,
+            Some("placement_success") => ConditionalOut::PlacementSuccess,
+            Some(_) => return Err(doc.blocked()),
+        };
+        let mut unsupported = std::collections::BTreeMap::new();
+        let mut entries = Vec::new();
+        for item in doc.body["conditional_features"].as_array().into_iter().flatten() {
+            let feature = loader.feature(item["places_feature"].as_str().unwrap_or_default(), doc.depth + 1)?;
+            let condition = item.get("condition").map(super::scatter::expression);
+            if let Some(condition) = &condition {
+                condition.collect_unsupported(&mut unsupported);
+            }
+            entries.push(ConditionalEntry { feature, condition });
+        }
+        if !unsupported.is_empty() {
+            return Err(doc.blocked());
+        }
+        Ok(arc(ConditionalList { early_out, entries }))
     });
 }
 

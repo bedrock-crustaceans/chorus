@@ -123,7 +123,7 @@ fn biome_filters_resolve_through_the_biome_tags() {
     let dripstone_copper = mask("minecraft:dripstone_caves_underground_copper_ore_feature");
     assert!(dripstone_copper.contains(&Biome::DRIPSTONE_CAVES));
     assert_eq!(dripstone_copper.count(), 1);
-    assert!(mask("minecraft:overworld_underground_emerald_ore_feature").contains(&Biome::WINDSWEPT_HILLS));
+    assert!(mask("minecraft:overworld_underground_emerald_ore_feature").contains(&Biome::EXTREME_HILLS));
     assert!(!mask("minecraft:overworld_underground_emerald_ore_feature").contains(&Biome::PLAINS));
     assert!(mask("minecraft:overworld_underground_coal_ore_lower_feature").count() > 40);
 }
