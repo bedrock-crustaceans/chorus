@@ -1134,7 +1134,7 @@ dependencies = [
 [[package]]
 name = "bedrock_vanilla"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/vanilla?branch=main#48896698b234cf7307732b6110c4c77ccdd75d2f"
+source = "git+https://github.com/bedrock-crustaceans/vanilla?branch=main#248ba2ca8ed3e26ea99ea41aa99817398f6f3bf2"
 dependencies = [
  "bedrock_vanilla_codec",
 ]
@@ -1142,7 +1142,7 @@ dependencies = [
 [[package]]
 name = "bedrock_vanilla_codec"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/vanilla?branch=main#48896698b234cf7307732b6110c4c77ccdd75d2f"
+source = "git+https://github.com/bedrock-crustaceans/vanilla?branch=main#248ba2ca8ed3e26ea99ea41aa99817398f6f3bf2"
 dependencies = [
  "brotli",
  "nbtx",
@@ -3381,7 +3381,7 @@ dependencies = [
 [[package]]
 name = "nbtx"
 version = "4.0.0"
-source = "git+https://github.com/bedrock-crustaceans/nbtx#9bcb986cc7f17d9904c760947ca3491243b8e0b6"
+source = "git+https://github.com/bedrock-crustaceans/nbtx#f684675fcc41dcc3a2a28335578962e4fdc4d053"
 dependencies = [
  "bstr",
  "byteorder",
