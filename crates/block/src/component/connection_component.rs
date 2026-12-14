@@ -1,4 +1,6 @@
 use crate::component::block_component::BlockComponent;
+use crate::connection::{ConnectionDerive, derive_side_flags};
+use crate::wall::derive_wall;
 use atomicow::CowArc;
 use std::hash::{Hash, Hasher};
 
@@ -31,21 +33,22 @@ impl Hash for ConnectionId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct ConnectionComponent {
     pub id: ConnectionId,
     pub joins_plain_blocks: bool,
+    pub derive: ConnectionDerive,
 }
 
 impl ConnectionComponent {
-    pub const FENCE: Self = Self::new(ConnectionId::FENCE, true);
-    pub const NETHER_BRICK_FENCE: Self = Self::new(ConnectionId::NETHER_BRICK_FENCE, true);
-    pub const WALL: Self = Self::new(ConnectionId::WALL, true);
-    pub const THIN_FENCE: Self = Self::new(ConnectionId::THIN_FENCE, true);
-    pub const TRIP_WIRE: Self = Self::new(ConnectionId::TRIP_WIRE, false);
+    pub const FENCE: Self = Self::new(ConnectionId::FENCE, true, derive_side_flags);
+    pub const NETHER_BRICK_FENCE: Self = Self::new(ConnectionId::NETHER_BRICK_FENCE, true, derive_side_flags);
+    pub const WALL: Self = Self::new(ConnectionId::WALL, true, derive_wall);
+    pub const THIN_FENCE: Self = Self::new(ConnectionId::THIN_FENCE, true, derive_side_flags);
+    pub const TRIP_WIRE: Self = Self::new(ConnectionId::TRIP_WIRE, false, derive_side_flags);
 
-    pub const fn new(id: ConnectionId, joins_plain_blocks: bool) -> Self {
-        Self { id, joins_plain_blocks }
+    pub const fn new(id: ConnectionId, joins_plain_blocks: bool, derive: ConnectionDerive) -> Self {
+        Self { id, joins_plain_blocks, derive }
     }
 }
 

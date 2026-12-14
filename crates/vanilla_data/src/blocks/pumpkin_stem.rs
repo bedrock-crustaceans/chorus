@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::permutation_tables;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -11,11 +12,13 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{FACING_DIRECTION, GROWTH_8};
+use glam::Vec3;
 
 pub static PUMPKIN_STEM: BlockDefinition = const_block! {
     identifier: block_id::PUMPKIN_STEM,
@@ -31,10 +34,11 @@ pub static PUMPKIN_STEM: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.25, 0.5625, 0.25)),
     ],
-    permutations: [],
+    permutations: permutation_tables::stem::PERMUTATIONS,
 };

@@ -289,7 +289,7 @@ pub fn apply_use_actions(
         let mut play = |name: &'static str| {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name,
+                name: name.into(),
                 position: transform.position,
                 data: NO_SOUND_DATA,
                 source: None,

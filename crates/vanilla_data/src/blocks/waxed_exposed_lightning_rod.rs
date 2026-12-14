@@ -8,11 +8,13 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{FACING_DIRECTION, POWERED_BIT};
+use glam::Vec3;
 
 pub static WAXED_EXPOSED_LIGHTNING_ROD: BlockDefinition = const_block! {
     identifier: block_id::WAXED_EXPOSED_LIGHTNING_ROD,
@@ -27,6 +29,7 @@ pub static WAXED_EXPOSED_LIGHTNING_ROD: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("minecraft:stone_tier_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.25, 1.0, 0.25)),
     ],
     permutations: permutation_tables::rod::PERMUTATIONS,
 };

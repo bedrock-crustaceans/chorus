@@ -7,6 +7,7 @@ use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -25,6 +26,7 @@ pub static MANGROVE_ROOTS: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

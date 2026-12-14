@@ -1,3 +1,4 @@
+use atomicow::CowArc;
 use glam::IVec3;
 
 use super::blocks::{BlockId, Blocks};
@@ -141,8 +142,9 @@ impl<R: BlockView + ?Sized> Surroundings for Around<'_, R> {
         self.region.blocks().same_kind(a, b)
     }
 
-    fn named(&self, block: BlockId, names: &[&str]) -> bool {
-        names.contains(&self.region.blocks().name_of(block))
+    fn named(&self, block: BlockId, names: &[CowArc<'static, str>]) -> bool {
+        let name = self.region.blocks().name_of(block);
+        names.iter().any(|own| own.as_ref() == name)
     }
 
     fn tagged(&self, block: BlockId, tag: &str) -> bool {
@@ -172,7 +174,7 @@ impl<R: BlockView + ?Sized> Surroundings for Around<'_, R> {
         self.region.blocks().state(block, state).cloned()
     }
 
-    fn facing(&self, block: BlockId, orientation: Orientation) -> Option<BlockFace> {
+    fn facing(&self, block: BlockId, orientation: &Orientation) -> Option<BlockFace> {
         self.region.blocks().facing(block, orientation)
     }
 }

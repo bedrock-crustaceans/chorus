@@ -1,21 +1,22 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct InteractableComponent {
-    pub items: &'static [&'static str],
+    pub items: CowArc<'static, [CowArc<'static, str>]>,
 }
 
 impl InteractableComponent {
     pub const fn always() -> Self {
-        Self { items: &[] }
+        Self { items: CowArc::Static(&[]) }
     }
 
-    pub const fn with_items(items: &'static [&'static str]) -> Self {
-        Self { items }
+    pub const fn with_items(items: &'static [CowArc<'static, str>]) -> Self {
+        Self { items: CowArc::Static(items) }
     }
 
     pub fn responds_to(&self, held: Option<&str>) -> bool {
-        self.items.is_empty() || held.is_some_and(|held| self.items.contains(&held))
+        self.items.is_empty() || held.is_some_and(|held| self.items.iter().any(|item| item.as_ref() == held))
     }
 
     pub fn needs_item(&self) -> bool {

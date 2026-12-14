@@ -14,6 +14,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -32,7 +33,7 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 600.0 },
         BlockEntityComponent::movable("EnderChest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::PerPlayer),
-        WindowComponent { window: window_kind::ENDER_CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds { open: "enderchest.open", close: "enderchest.closed" })) },
+        WindowComponent { window: window_kind::ENDER_CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds::new("enderchest.open", "enderchest.closed"))) },
         PlacementComponent { orientation: PlacementOrientation::Cardinal },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 7 },
@@ -43,6 +44,7 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.025, 0.0, 0.025), Vec3::new(0.95, 0.95, 0.95)),
     ],
     permutations: [],
 };

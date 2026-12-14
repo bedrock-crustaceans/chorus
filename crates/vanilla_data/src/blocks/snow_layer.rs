@@ -17,6 +17,7 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
@@ -43,12 +44,13 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         SurvivalComponent::new(survival::SNOW_LAYER),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("snow")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.125, 1.0)),
     ],
     permutations: [
         const_permutation! {
@@ -90,6 +92,34 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["height"] == 7,
             components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.875, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 1,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.25, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 2,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.375, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 3,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 4,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.625, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 5,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.75, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 6,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.875, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["height"] == 7,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0))]
         },
     ],
 };

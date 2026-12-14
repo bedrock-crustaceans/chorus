@@ -15,6 +15,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
@@ -40,12 +41,13 @@ pub static BIG_DRIPLEAF: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 15, destroy_chance: 100 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER_AND_LAVA,
         SurvivalComponent::new(survival::BIG_DRIPLEAF),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.9375, 1.0)),
     ],
     permutations: [
         const_permutation! {
@@ -59,6 +61,22 @@ pub static BIG_DRIPLEAF: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["big_dripleaf_head"] == true && it["big_dripleaf_tilt"] == "partial_tilt",
             components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.6875, 0.0), Vec3::new(1.0, 0.125, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["big_dripleaf_head"] == false && it["minecraft:cardinal_direction"] == "east",
+            components: [SelectionBoxComponent::new(Vec3::new(0.125, 0.0, 0.3125), Vec3::new(0.375, 1.0, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["big_dripleaf_head"] == false && it["minecraft:cardinal_direction"] == "south",
+            components: [SelectionBoxComponent::new(Vec3::new(0.3125, 0.0, 0.125), Vec3::new(0.375, 1.0, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["big_dripleaf_head"] == false && it["minecraft:cardinal_direction"] == "north",
+            components: [SelectionBoxComponent::new(Vec3::new(0.3125, 0.0, 0.5), Vec3::new(0.375, 1.0, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["big_dripleaf_head"] == false && it["minecraft:cardinal_direction"] == "west",
+            components: [SelectionBoxComponent::new(Vec3::new(0.5, 0.0, 0.3125), Vec3::new(0.375, 1.0, 0.375))]
         },
     ],
 };

@@ -365,7 +365,7 @@ fn container_feedback(world: &World, window: Entity, open: bool) -> Vec<WindowEf
     let Some(block) = level.get_block(anchor.dimension, anchor.position.into(), 0) else {
         return Vec::new();
     };
-    let Some(opening) = blocks.component::<WindowComponent>(block).and_then(|component| component.opening) else {
+    let Some(opening) = blocks.component::<WindowComponent>(block).and_then(|component| component.opening.clone()) else {
         return Vec::new();
     };
     let mut effects: Vec<WindowEffect> = match opening {
@@ -382,7 +382,7 @@ fn container_feedback(world: &World, window: Entity, open: bool) -> Vec<WindowEf
     let sounds = opening.sounds();
     effects.push(WindowEffect::Sound {
         at: anchor,
-        name: if open { sounds.open } else { sounds.close },
+        name: if open { sounds.open.clone() } else { sounds.close.clone() },
         data: block.raw(),
     });
     effects
@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(kind_named(&blocks, "minecraft:ender_chest").unwrap().sharing, InventorySharing::PerPlayer);
         assert!(kind_named(&blocks, "minecraft:chest").unwrap().pairs());
         assert!(kind_named(&blocks, "minecraft:trapped_chest").unwrap().pairs());
-        let opening = |name: &str| blocks.component::<WindowComponent>(blocks.get_block_id(name).unwrap()).unwrap().opening;
+        let opening = |name: &str| blocks.component::<WindowComponent>(blocks.get_block_id(name).unwrap()).unwrap().opening.clone();
         assert!(matches!(opening("minecraft:barrel"), Some(OpeningFeedback::OpenBit(_))));
         assert!(matches!(opening("minecraft:chest"), Some(OpeningFeedback::Lid(_))));
     }
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn block_entity_ids_follow_vanilla() {
         let (_, blocks) = registries();
-        let id = |name: &str| blocks.component::<BlockEntityComponent>(blocks.get_block_id(name).unwrap()).unwrap().id;
+        let id = |name: &str| blocks.component::<BlockEntityComponent>(blocks.get_block_id(name).unwrap()).unwrap().id.to_string();
         assert_eq!(id("minecraft:chest"), "Chest");
         assert_eq!(id("minecraft:trapped_chest"), "Chest");
         assert_eq!(id("minecraft:barrel"), "Barrel");
@@ -1181,11 +1181,11 @@ mod tests {
         close_window_of(&mut harness, viewer);
         harness.tick();
         assert_eq!(harness.world.resource::<Level>().get_block(DimensionId(0), SPOT.into(), 0).unwrap(), closed);
-        let sounds: Vec<&str> = harness
+        let sounds: Vec<String> = harness
             .world
             .resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>()
             .iter_current_update_messages()
-            .map(|sound| sound.name)
+            .map(|sound| sound.name.to_string())
             .collect();
         assert_eq!(sounds, vec!["block.barrel.open", "block.barrel.close"]);
     }
@@ -1197,11 +1197,11 @@ mod tests {
         harness.open(viewer, FOLLOWER).expect("opens");
         close_window_of(&mut harness, viewer);
         harness.tick();
-        let sounds: Vec<&str> = harness
+        let sounds: Vec<String> = harness
             .world
             .resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>()
             .iter_current_update_messages()
-            .map(|sound| sound.name)
+            .map(|sound| sound.name.to_string())
             .collect();
         assert_eq!(sounds, vec!["chest.open", "chest.closed"]);
     }

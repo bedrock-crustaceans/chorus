@@ -20,7 +20,7 @@ use bevy_ecs::message::{Message, MessageCursor, Messages};
 use bevy_ecs::prelude::{Changed, Component, Entity, IntoScheduleConfigs, Local, Query, Without, World};
 use std::sync::Arc;
 
-pub const VIRTUAL_CONTAINER: WindowKind = WindowKind("chorus:virtual_container");
+pub const VIRTUAL_CONTAINER: WindowKind = WindowKind::new("chorus:virtual_container");
 pub const MIN_SLOTS: usize = 1;
 pub const MAX_SLOTS: usize = 54;
 pub const MAX_TITLE_BYTES: usize = 256;
@@ -529,7 +529,7 @@ mod tests {
         }
 
         fn closed(&self) -> Vec<WindowClosed> {
-            self.harness.world.resource::<Messages<WindowClosed>>().iter_current_update_messages().copied().collect()
+            self.harness.world.resource::<Messages<WindowClosed>>().iter_current_update_messages().cloned().collect()
         }
     }
 

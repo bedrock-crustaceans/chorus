@@ -10,6 +10,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -30,9 +31,10 @@ pub static GLOW_FRAME: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.25),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::disabled(Vec3::new(0.125, 0.125, 0.125), Vec3::new(0.75, 0.75, 0.75)),
+        CollisionBoxComponent::Disabled,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.9375, 0.0), Vec3::new(1.0, 0.0625, 1.0)),
     ],
     permutations: permutation_tables::item_frame::PERMUTATIONS,
 };

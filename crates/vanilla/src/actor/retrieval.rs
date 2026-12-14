@@ -88,7 +88,7 @@ pub fn return_to_owner(
         if retrievable.return_ticks == 0 {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: retrieval.return_sound.0,
+                name: retrieval.return_sound.0.into(),
                 position: owner_transform.position,
                 data: NO_SOUND_DATA,
                 source: None,

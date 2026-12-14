@@ -11,6 +11,7 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -29,8 +30,9 @@ pub static STRUCTURE_VOID: BlockDefinition = const_block! {
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         liquid::BROKEN_BY_LAVA,
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_CLING),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

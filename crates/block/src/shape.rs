@@ -3,46 +3,30 @@ use crate::block_registry::BlockRegistry;
 use crate::component::connection_component::ConnectionComponent;
 use crate::component::connection_rule_component::ConnectionRuleComponent;
 use crate::component::stair_corner_component::{CORNER_INNER_LEFT, CORNER_INNER_RIGHT, CORNER_NONE, CORNER_OUTER_LEFT, CORNER_OUTER_RIGHT, StairCornerComponent};
+use crate::connection::ConnectionContext;
 use crate::state::block_state::BlockState;
-use crate::wall;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
-const CONNECTION_STATES: [(BlockFace, &str); 4] = [
-    (BlockFace::North, "minecraft:connection_north"),
-    (BlockFace::East, "minecraft:connection_east"),
-    (BlockFace::South, "minecraft:connection_south"),
-    (BlockFace::West, "minecraft:connection_west"),
-];
-
 pub fn derives_shape(registry: &BlockRegistry, block: BlockId) -> bool {
-    registry.component::<StairCornerComponent>(block).is_some() || derived_connection(registry, block).is_some() || wall::derives_walls(registry, block)
-}
-
-fn derived_connection(registry: &BlockRegistry, block: BlockId) -> Option<&ConnectionComponent> {
-    let connection = registry.component::<ConnectionComponent>(block)?;
-    let permutation = registry.get_permutation(block)?;
-    permutation.get_state_value(CONNECTION_STATES[0].1).map(|_| connection)
+    registry.component::<StairCornerComponent>(block).is_some() || registry.has_component::<ConnectionComponent>(block)
 }
 
 pub fn resolve(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
     if let Some(component) = registry.component::<StairCornerComponent>(block) {
         return resolve_corner(registry, block, position, component, &block_at);
     }
-    if wall::derives_walls(registry, block) {
-        return wall::resolve(registry, block, position, &block_at);
-    }
-    let Some(connection) = derived_connection(registry, block) else {
+    let Some(connection) = registry.component::<ConnectionComponent>(block) else {
         return block;
     };
-    let updates = CONNECTION_STATES
-        .iter()
-        .map(|(face, state)| {
-            let joined = block_at(face.step(position)).is_some_and(|neighbour| connects(registry, neighbour, face.get_opposite(), connection));
-            (*state, BlockState::Bool(joined))
-        })
-        .collect::<Vec<_>>();
-    with_states(registry, block, &updates).unwrap_or(block)
+    let context = ConnectionContext {
+        registry,
+        block,
+        position,
+        connection,
+        block_at: &block_at,
+    };
+    (connection.derive)(&context).and_then(|states| with_states(registry, block, &states)).unwrap_or(block)
 }
 
 pub fn connects(registry: &BlockRegistry, neighbour: BlockId, face: BlockFace, connection: &ConnectionComponent) -> bool {

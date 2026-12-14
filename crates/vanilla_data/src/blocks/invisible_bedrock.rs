@@ -4,6 +4,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,6 +19,7 @@ pub static INVISIBLE_BEDROCK: BlockDefinition = const_block! {
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::new(SupportFaces::ALL, support_kind::BUILDABLE_BUT_REFUSES_CLING),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

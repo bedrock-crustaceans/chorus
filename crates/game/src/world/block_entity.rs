@@ -16,6 +16,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks};
 use crate::server::ServerState;
+use atomicow::CowArc;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, IntoScheduleConfigs, Res, ResMut, Resource, SystemSet};
@@ -152,8 +153,8 @@ pub struct BlockEntityEnv<'a> {
 
 impl<'a> BlockEntityEnv<'a> {
     fn create_entry(&self, key: BlockEntityKey, block_id: BlockId, nbt: Option<&nbtx::Value>) -> Option<ActiveEntry> {
-        let id = self.blocks.component::<BlockEntityComponent>(block_id)?.id;
-        let behavior = self.behaviors.get(id)?;
+        let id = self.blocks.component::<BlockEntityComponent>(block_id)?.id.clone();
+        let behavior = self.behaviors.get(&id)?;
         let ctx = context(self.blocks, self.items, self.recipes, self.level, key, block_id);
         Some(ActiveEntry {
             id,
@@ -167,7 +168,7 @@ impl<'a> BlockEntityEnv<'a> {
             let nbtx::Value::Compound(tag) = &entity.data else { return None };
             let key = BlockEntityKey::new(dimension, IVec3::new(int_of(tag, "x")?, int_of(tag, "y")?, int_of(tag, "z")?));
             let block = env.level.get_block(dimension, key.position.into(), 0)?;
-            let behavior = env.behaviors.get(env.blocks.component::<BlockEntityComponent>(block)?.id)?;
+            let behavior = env.behaviors.get(&env.blocks.component::<BlockEntityComponent>(block)?.id)?;
             let wanted = match behavior.activation() {
                 Activation::Always => true,
                 Activation::WhileActive => behavior.nbt_is_active(&entity.data, &context(env.blocks, env.items, env.recipes, env.level, key, block)),
@@ -197,7 +198,7 @@ fn int_of(tag: &nbtx::Compound, key: &str) -> Option<i32> {
 }
 
 struct ActiveEntry {
-    id: &'static str,
+    id: CowArc<'static, str>,
     state: Box<dyn BlockEntityState>,
 }
 
@@ -410,7 +411,7 @@ pub fn tick_entries(
 
     let mut updates = Vec::new();
     for key in keys {
-        let Some(stored_id) = store.entries.get(&key).map(|entry| entry.id) else { continue };
+        let Some(stored_id) = store.entries.get(&key).map(|entry| entry.id.clone()) else { continue };
         let block_id = level
             .get_block(key.dimension, key.position.into(), 0)
             .filter(|block| blocks.component::<BlockEntityComponent>(*block).is_some_and(|component| component.id == stored_id));
@@ -497,7 +498,7 @@ pub fn tick_block_entities(
         for sound in &update.sounds {
             sounds.write(LevelSoundRequest {
                 dimension: update.key.dimension,
-                name: sound.name,
+                name: sound.name.into(),
                 position: update.key.position.as_vec3() + Vec3::splat(0.5),
                 data: sound.data,
                 source: None,
@@ -533,10 +534,10 @@ pub fn drop_broken_block_entities(params: DropBrokenBlockEntitiesParams) {
         mut commands,
     } = params;
     for message in reader.read() {
-        let Some(id) = blocks.component::<BlockEntityComponent>(message.block_id).map(|component| component.id) else {
+        let Some(id) = blocks.component::<BlockEntityComponent>(message.block_id).map(|component| component.id.clone()) else {
             continue;
         };
-        if behaviors.get(id).is_none() {
+        if behaviors.get(&id).is_none() {
             continue;
         }
         let key = BlockEntityKey::new(message.dimension, message.position);

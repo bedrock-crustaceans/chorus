@@ -10,6 +10,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -30,9 +31,10 @@ pub static PORTAL: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

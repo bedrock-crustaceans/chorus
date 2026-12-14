@@ -228,7 +228,7 @@ fn the_attempt_names_the_viewer_the_kind_and_the_window() {
     let mut harness = dummy(true);
     harness
         .world
-        .add_observer(|attempt: bevy_ecs::observer::On<WindowOpenAttempt>, mut seen: ResMut<Seen>| seen.0.push((attempt.viewer, attempt.kind, attempt.window)));
+        .add_observer(|attempt: bevy_ecs::observer::On<WindowOpenAttempt>, mut seen: ResMut<Seen>| seen.0.push((attempt.viewer, attempt.kind.clone(), attempt.window)));
     harness.world.init_resource::<Seen>();
     let viewer = harness.viewer_near(SPOT);
     let window = harness.open(viewer, SPOT).unwrap();

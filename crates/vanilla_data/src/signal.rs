@@ -1,4 +1,5 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::component::signal_component::{Active, ContactArea, Faces, Output, Placement, Role, SignalComponent, WireStates};
 use chorus_block::orientation::Orientation;
 use chorus_core::math::enums::block_face::BlockFace;
@@ -39,46 +40,51 @@ const ALL_FACES: &[BlockFace] = &[BlockFace::Down, BlockFace::Up, BlockFace::Nor
 const HORIZONTAL_FACES: &[BlockFace] = &[BlockFace::South, BlockFace::West, BlockFace::North, BlockFace::East];
 const PISTON_FACES: &[BlockFace] = &[BlockFace::Down, BlockFace::Up, BlockFace::South, BlockFace::North, BlockFace::East, BlockFace::West];
 
-pub(crate) const FACING_DIRECTION: Orientation = Orientation::Indexed("facing_direction", ALL_FACES);
-const PISTON_FACING: Orientation = Orientation::Indexed("facing_direction", PISTON_FACES);
+pub(crate) const FACING_DIRECTION: Orientation = Orientation::Indexed(CowArc::Static("facing_direction"), CowArc::Static(ALL_FACES));
+const PISTON_FACING: Orientation = Orientation::Indexed(CowArc::Static("facing_direction"), CowArc::Static(PISTON_FACES));
 const CARDINAL: Orientation = Orientation::Named(
-    "minecraft:cardinal_direction",
-    &[("south", BlockFace::South), ("west", BlockFace::West), ("north", BlockFace::North), ("east", BlockFace::East)],
+    CowArc::Static("minecraft:cardinal_direction"),
+    CowArc::Static(&[
+        (CowArc::Static("south"), BlockFace::South),
+        (CowArc::Static("west"), BlockFace::West),
+        (CowArc::Static("north"), BlockFace::North),
+        (CowArc::Static("east"), BlockFace::East),
+    ]),
 );
 pub(crate) const TORCH_MOUNT: Orientation = Orientation::Named(
-    "torch_facing_direction",
-    &[
-        ("top", BlockFace::Down),
-        ("north", BlockFace::North),
-        ("south", BlockFace::South),
-        ("west", BlockFace::West),
-        ("east", BlockFace::East),
-        ("unknown", BlockFace::Down),
-    ],
+    CowArc::Static("torch_facing_direction"),
+    CowArc::Static(&[
+        (CowArc::Static("top"), BlockFace::Down),
+        (CowArc::Static("north"), BlockFace::North),
+        (CowArc::Static("south"), BlockFace::South),
+        (CowArc::Static("west"), BlockFace::West),
+        (CowArc::Static("east"), BlockFace::East),
+        (CowArc::Static("unknown"), BlockFace::Down),
+    ]),
 );
 pub(crate) const LEVER_MOUNT: Orientation = Orientation::Named(
-    "lever_direction",
-    &[
-        ("down_east_west", BlockFace::Up),
-        ("down_north_south", BlockFace::Up),
-        ("up_east_west", BlockFace::Down),
-        ("up_north_south", BlockFace::Down),
-        ("east", BlockFace::West),
-        ("west", BlockFace::East),
-        ("north", BlockFace::South),
-        ("south", BlockFace::North),
-    ],
+    CowArc::Static("lever_direction"),
+    CowArc::Static(&[
+        (CowArc::Static("down_east_west"), BlockFace::Up),
+        (CowArc::Static("down_north_south"), BlockFace::Up),
+        (CowArc::Static("up_east_west"), BlockFace::Down),
+        (CowArc::Static("up_north_south"), BlockFace::Down),
+        (CowArc::Static("east"), BlockFace::West),
+        (CowArc::Static("west"), BlockFace::East),
+        (CowArc::Static("north"), BlockFace::South),
+        (CowArc::Static("south"), BlockFace::North),
+    ]),
 );
 const LOOK_DIRECTION: Orientation = Orientation::Named(
-    "minecraft:facing_direction",
-    &[
-        ("down", BlockFace::Down),
-        ("up", BlockFace::Up),
-        ("north", BlockFace::North),
-        ("south", BlockFace::South),
-        ("west", BlockFace::West),
-        ("east", BlockFace::East),
-    ],
+    CowArc::Static("minecraft:facing_direction"),
+    CowArc::Static(&[
+        (CowArc::Static("down"), BlockFace::Down),
+        (CowArc::Static("up"), BlockFace::Up),
+        (CowArc::Static("north"), BlockFace::North),
+        (CowArc::Static("south"), BlockFace::South),
+        (CowArc::Static("west"), BlockFace::West),
+        (CowArc::Static("east"), BlockFace::East),
+    ]),
 );
 
 const FLOOR: Faces = Faces::only(BlockFace::Down);
@@ -86,9 +92,14 @@ const FULL: Output = Output::Constant(15);
 
 pub const WIRE: SignalComponent = SignalComponent {
     role: Role::Wire(WireStates {
-        power: "redstone_signal",
-        connections: ["redstone_north", "redstone_east", "redstone_south", "redstone_west"],
-        values: ["none", "side", "up"],
+        power: CowArc::Static("redstone_signal"),
+        connections: [
+            CowArc::Static("redstone_north"),
+            CowArc::Static("redstone_east"),
+            CowArc::Static("redstone_south"),
+            CowArc::Static("redstone_west"),
+        ],
+        values: [CowArc::Static("none"), CowArc::Static("side"), CowArc::Static("up")],
     }),
     wire_connects: Faces::ALL,
     notifies: true,
@@ -105,97 +116,97 @@ pub const REDSTONE_BLOCK: SignalComponent = SignalComponent {
 
 pub const TORCH: SignalComponent = SignalComponent {
     orientation: Some(TORCH_MOUNT),
-    twin: Some(block_id::UNLIT_REDSTONE_TORCH),
+    twin: Some(CowArc::Static(block_id::UNLIT_REDSTONE_TORCH)),
     output: FULL,
     weak: Faces::ALL_BUT_FACING,
     strong: Faces::only(BlockFace::Up),
     wire_connects: Faces::ALL,
     notifies: true,
     placement: Some(Placement::StandingMount),
-    reaction: Some(reaction::TORCH),
+    reaction: Some(CowArc::Static(reaction::TORCH)),
     ..SignalComponent::DEVICE
 };
 
 pub const UNLIT_TORCH: SignalComponent = SignalComponent {
     active: Active::Never,
-    twin: Some(block_id::REDSTONE_TORCH),
+    twin: Some(CowArc::Static(block_id::REDSTONE_TORCH)),
     ..TORCH
 };
 
 pub const LAMP: SignalComponent = SignalComponent {
     active: Active::Never,
-    twin: Some(block_id::LIT_REDSTONE_LAMP),
-    reaction: Some(reaction::LAMP),
+    twin: Some(CowArc::Static(block_id::LIT_REDSTONE_LAMP)),
+    reaction: Some(CowArc::Static(reaction::LAMP)),
     ..SignalComponent::DEVICE
 };
 
 pub const LIT_LAMP: SignalComponent = SignalComponent {
     active: Active::Always,
-    twin: Some(block_id::REDSTONE_LAMP),
+    twin: Some(CowArc::Static(block_id::REDSTONE_LAMP)),
     ..LAMP
 };
 
 pub const LEVER: SignalComponent = SignalComponent {
     orientation: Some(LEVER_MOUNT),
-    active: Active::Flag("open_bit"),
+    active: Active::Flag(CowArc::Static("open_bit")),
     output: FULL,
     weak: Faces::ALL,
     strong: Faces::FACING,
     wire_connects: Faces::ALL,
     notifies: true,
     placement: Some(Placement::Mount),
-    reaction: Some(reaction::LEVER),
+    reaction: Some(CowArc::Static(reaction::LEVER)),
     ..SignalComponent::DEVICE
 };
 
 pub const STONE_BUTTON: SignalComponent = SignalComponent {
     orientation: Some(FACING_DIRECTION),
-    active: Active::Flag("button_pressed_bit"),
+    active: Active::Flag(CowArc::Static("button_pressed_bit")),
     output: FULL,
     weak: Faces::ALL,
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
     notifies: true,
     placement: Some(Placement::ClickedFace),
-    reaction: Some(reaction::STONE_BUTTON),
+    reaction: Some(CowArc::Static(reaction::STONE_BUTTON)),
     ..SignalComponent::DEVICE
 };
 
 pub const WOODEN_BUTTON: SignalComponent = SignalComponent {
-    reaction: Some(reaction::WOODEN_BUTTON),
+    reaction: Some(CowArc::Static(reaction::WOODEN_BUTTON)),
     ..STONE_BUTTON
 };
 
 pub const STONE_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    output: Output::Level("redstone_signal"),
+    output: Output::Level(CowArc::Static("redstone_signal")),
     weak: Faces::ALL,
     strong: FLOOR,
     wire_connects: Faces::ALL,
     notifies: true,
     contact: Some(ContactArea { inset: 0.125, height: 0.25 }),
-    reaction: Some(reaction::STONE_PRESSURE_PLATE),
+    reaction: Some(CowArc::Static(reaction::STONE_PRESSURE_PLATE)),
     ..SignalComponent::DEVICE
 };
 
 pub const WOODEN_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(reaction::WOODEN_PRESSURE_PLATE),
+    reaction: Some(CowArc::Static(reaction::WOODEN_PRESSURE_PLATE)),
     ..STONE_PRESSURE_PLATE
 };
 
 pub const LIGHT_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(reaction::LIGHT_PRESSURE_PLATE),
+    reaction: Some(CowArc::Static(reaction::LIGHT_PRESSURE_PLATE)),
     ..STONE_PRESSURE_PLATE
 };
 
 pub const HEAVY_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(reaction::HEAVY_PRESSURE_PLATE),
+    reaction: Some(CowArc::Static(reaction::HEAVY_PRESSURE_PLATE)),
     ..STONE_PRESSURE_PLATE
 };
 
 pub const REPEATER: SignalComponent = SignalComponent {
     orientation: Some(CARDINAL),
     active: Active::Never,
-    twin: Some(block_id::POWERED_REPEATER),
+    twin: Some(CowArc::Static(block_id::POWERED_REPEATER)),
     output: FULL,
     weak: Faces::OPPOSITE,
     strong: Faces::OPPOSITE,
@@ -203,21 +214,21 @@ pub const REPEATER: SignalComponent = SignalComponent {
     notifies: true,
     diode: true,
     placement: Some(Placement::PlayerBehind),
-    reaction: Some(reaction::REPEATER),
+    reaction: Some(CowArc::Static(reaction::REPEATER)),
     ..SignalComponent::DEVICE
 };
 
 pub const POWERED_REPEATER: SignalComponent = SignalComponent {
     active: Active::Always,
-    twin: Some(block_id::UNPOWERED_REPEATER),
+    twin: Some(CowArc::Static(block_id::UNPOWERED_REPEATER)),
     ..REPEATER
 };
 
 pub const COMPARATOR: SignalComponent = SignalComponent {
     orientation: Some(CARDINAL),
-    requires: Some(("output_lit_bit", false)),
+    requires: Some((CowArc::Static("output_lit_bit"), false)),
     active: Active::Never,
-    twin: Some(block_id::POWERED_COMPARATOR),
+    twin: Some(CowArc::Static(block_id::POWERED_COMPARATOR)),
     output: Output::Stored,
     weak: Faces::OPPOSITE,
     strong: Faces::OPPOSITE,
@@ -225,20 +236,20 @@ pub const COMPARATOR: SignalComponent = SignalComponent {
     notifies: true,
     diode: true,
     placement: Some(Placement::PlayerBehind),
-    reaction: Some(reaction::COMPARATOR),
+    reaction: Some(CowArc::Static(reaction::COMPARATOR)),
     ..SignalComponent::DEVICE
 };
 
 pub const POWERED_COMPARATOR: SignalComponent = SignalComponent {
-    requires: Some(("output_lit_bit", true)),
+    requires: Some((CowArc::Static("output_lit_bit"), true)),
     active: Active::Always,
-    twin: Some(block_id::UNPOWERED_COMPARATOR),
+    twin: Some(CowArc::Static(block_id::UNPOWERED_COMPARATOR)),
     ..COMPARATOR
 };
 
 pub const OBSERVER: SignalComponent = SignalComponent {
     orientation: Some(LOOK_DIRECTION),
-    active: Active::Flag("powered_bit"),
+    active: Active::Flag(CowArc::Static("powered_bit")),
     output: FULL,
     weak: Faces::OPPOSITE,
     strong: Faces::OPPOSITE,
@@ -246,50 +257,50 @@ pub const OBSERVER: SignalComponent = SignalComponent {
     notifies: true,
     observes: true,
     placement: Some(Placement::LookDirection),
-    reaction: Some(reaction::OBSERVER),
+    reaction: Some(CowArc::Static(reaction::OBSERVER)),
     ..SignalComponent::DEVICE
 };
 
 pub const DAYLIGHT_DETECTOR: SignalComponent = SignalComponent {
-    twin: Some(block_id::DAYLIGHT_DETECTOR_INVERTED),
-    output: Output::Level("redstone_signal"),
+    twin: Some(CowArc::Static(block_id::DAYLIGHT_DETECTOR_INVERTED)),
+    output: Output::Level(CowArc::Static("redstone_signal")),
     weak: Faces::ALL,
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(reaction::DAYLIGHT_DETECTOR),
+    reaction: Some(CowArc::Static(reaction::DAYLIGHT_DETECTOR)),
     ..SignalComponent::DEVICE
 };
 
 pub const INVERTED_DAYLIGHT_DETECTOR: SignalComponent = SignalComponent {
-    twin: Some(block_id::DAYLIGHT_DETECTOR),
-    reaction: Some(reaction::INVERTED_DAYLIGHT_DETECTOR),
+    twin: Some(CowArc::Static(block_id::DAYLIGHT_DETECTOR)),
+    reaction: Some(CowArc::Static(reaction::INVERTED_DAYLIGHT_DETECTOR)),
     ..DAYLIGHT_DETECTOR
 };
 
 pub const DOOR: SignalComponent = SignalComponent {
-    reaction: Some(reaction::DOOR),
+    reaction: Some(CowArc::Static(reaction::DOOR)),
     ..SignalComponent::DEVICE
 };
 
 pub const TRAPDOOR: SignalComponent = SignalComponent {
-    reaction: Some(reaction::TRAPDOOR),
+    reaction: Some(CowArc::Static(reaction::TRAPDOOR)),
     ..SignalComponent::DEVICE
 };
 
 pub const FENCE_GATE: SignalComponent = SignalComponent {
-    reaction: Some(reaction::FENCE_GATE),
+    reaction: Some(CowArc::Static(reaction::FENCE_GATE)),
     ..SignalComponent::DEVICE
 };
 
 pub const COPPER_BULB: SignalComponent = SignalComponent {
-    reaction: Some(reaction::COPPER_BULB),
+    reaction: Some(CowArc::Static(reaction::COPPER_BULB)),
     ..SignalComponent::DEVICE
 };
 
 pub const PISTON: SignalComponent = SignalComponent {
     role: Role::Piston {
         sticky: false,
-        arm: block_id::PISTON_ARM_COLLISION,
+        arm: CowArc::Static(block_id::PISTON_ARM_COLLISION),
     },
     orientation: Some(PISTON_FACING),
     wire_connects: Faces::ALL_BUT_FACING,
@@ -301,7 +312,7 @@ pub const PISTON: SignalComponent = SignalComponent {
 pub const STICKY_PISTON: SignalComponent = SignalComponent {
     role: Role::Piston {
         sticky: true,
-        arm: block_id::STICKY_PISTON_ARM_COLLISION,
+        arm: CowArc::Static(block_id::STICKY_PISTON_ARM_COLLISION),
     },
     ..PISTON
 };
@@ -323,72 +334,72 @@ pub const MOVING_BLOCK: SignalComponent = SignalComponent {
 };
 
 pub const NOTE_BLOCK: SignalComponent = SignalComponent {
-    reaction: Some(reaction::NOTE_BLOCK),
+    reaction: Some(CowArc::Static(reaction::NOTE_BLOCK)),
     ..SignalComponent::DEVICE
 };
 
 pub const HOPPER: SignalComponent = SignalComponent {
     orientation: Some(FACING_DIRECTION),
     placement: Some(Placement::AwayFromClickedSide),
-    reaction: Some(reaction::HOPPER),
+    reaction: Some(CowArc::Static(reaction::HOPPER)),
     ..SignalComponent::DEVICE
 };
 
 pub const DROPPER: SignalComponent = SignalComponent {
     orientation: Some(FACING_DIRECTION),
     placement: Some(Placement::TowardPlayer),
-    reaction: Some(reaction::DROPPER),
+    reaction: Some(CowArc::Static(reaction::DROPPER)),
     ..SignalComponent::DEVICE
 };
 
 pub const DISPENSER: SignalComponent = SignalComponent {
-    reaction: Some(reaction::DISPENSER),
+    reaction: Some(CowArc::Static(reaction::DISPENSER)),
     ..DROPPER
 };
 
 pub const BELL: SignalComponent = SignalComponent {
     wire_connects: Faces::ALL,
-    reaction: Some(reaction::BELL),
+    reaction: Some(CowArc::Static(reaction::BELL)),
     ..SignalComponent::DEVICE
 };
 
 pub const POWERED_RAIL: SignalComponent = SignalComponent {
     notifies: true,
-    reaction: Some(reaction::POWERED_RAIL),
+    reaction: Some(CowArc::Static(reaction::POWERED_RAIL)),
     ..SignalComponent::DEVICE
 };
 
 pub const ACTIVATOR_RAIL: SignalComponent = SignalComponent {
-    reaction: Some(reaction::ACTIVATOR_RAIL),
+    reaction: Some(CowArc::Static(reaction::ACTIVATOR_RAIL)),
     ..POWERED_RAIL
 };
 
 pub const TRIPWIRE: SignalComponent = SignalComponent {
     contact: Some(ContactArea { inset: 0.0, height: 0.15625 }),
-    reaction: Some(reaction::TRIPWIRE),
+    reaction: Some(CowArc::Static(reaction::TRIPWIRE)),
     ..SignalComponent::DEVICE
 };
 
 pub const TRIPWIRE_HOOK: SignalComponent = SignalComponent {
-    orientation: Some(Orientation::Indexed("direction", HORIZONTAL_FACES)),
-    active: Active::Flag("powered_bit"),
+    orientation: Some(Orientation::Indexed(CowArc::Static("direction"), CowArc::Static(HORIZONTAL_FACES))),
+    active: Active::Flag(CowArc::Static("powered_bit")),
     output: FULL,
     weak: Faces::ALL,
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
     notifies: true,
     placement: Some(Placement::ClickedSide),
-    reaction: Some(reaction::TRIPWIRE_HOOK),
+    reaction: Some(CowArc::Static(reaction::TRIPWIRE_HOOK)),
     ..SignalComponent::DEVICE
 };
 
 pub const JUKEBOX: SignalComponent = SignalComponent {
     wire_connects: Faces::ALL,
-    analog: Some(reaction::JUKEBOX),
+    analog: Some(CowArc::Static(reaction::JUKEBOX)),
     ..SignalComponent::DEVICE
 };
 
 pub const TNT: SignalComponent = SignalComponent {
-    reaction: Some(reaction::TNT),
+    reaction: Some(CowArc::Static(reaction::TNT)),
     ..SignalComponent::DEVICE
 };

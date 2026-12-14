@@ -9,6 +9,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -32,6 +33,7 @@ pub static GRINDSTONE: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.125, 0.0, 0.125), Vec3::new(0.75, 1.0, 0.75)),
     ],
     permutations: [
         const_permutation! {
@@ -49,6 +51,14 @@ pub static GRINDSTONE: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["attachment"] == "standing",
             components: [SupportComponent::NONE.with(BlockFace::Up, SupportFace::Inner)]
+        },
+        const_permutation! {
+            condition: |it| it["attachment"] == "side" && (it["direction"] == 1 || it["direction"] == 3),
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.125, 0.125), Vec3::new(1.0, 0.75, 0.75))]
+        },
+        const_permutation! {
+            condition: |it| it["attachment"] == "side" && (it["direction"] == 0 || it["direction"] == 2),
+            components: [SelectionBoxComponent::new(Vec3::new(0.125, 0.125, 0.0), Vec3::new(0.75, 0.75, 1.0))]
         },
     ],
 };

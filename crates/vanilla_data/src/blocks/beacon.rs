@@ -9,6 +9,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::const_block;
 
@@ -25,6 +26,7 @@ pub static BEACON: BlockDefinition = const_block! {
         MineableComponent::hardness(3.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_BUILDABLE),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

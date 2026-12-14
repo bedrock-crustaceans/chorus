@@ -377,7 +377,7 @@ pub fn resolve_shield_blocks(
 
         sounds.write(LevelSoundRequest {
             dimension: *dimension,
-            name: rules.block_sound,
+            name: rules.block_sound.into(),
             position: transform.position,
             data: NO_SOUND_DATA,
             source: None,
@@ -452,7 +452,7 @@ pub fn punish_attackers(
         shield.start_cooldown(item, rules.cooldown_ticks, now);
         sounds.write(LevelSoundRequest {
             dimension,
-            name: rules.break_sound,
+            name: rules.break_sound.into(),
             position: blocker_position,
             data: NO_SOUND_DATA,
             source: None,
@@ -755,7 +755,7 @@ mod tests {
         assert_eq!((wear[0].amount, wear[0].target), (7, WearTarget::Offhand(0)));
         let sounds: Vec<LevelSoundRequest> = drain(&mut world);
         assert_eq!(sounds.len(), 1);
-        assert_eq!(sounds[0].name, "block");
+        assert_eq!(sounds[0].name.as_ref(), "block");
         let flags = world.get::<PlayerFlags>(blocker).unwrap().shield;
         assert!(flags.blocked && flags.damaged);
     }
@@ -935,7 +935,7 @@ mod tests {
         let now = world.resource::<ServerState>().tick();
         assert!(shield.on_cooldown(SHIELD_ID, now) && shield.on_cooldown(SHIELD_ID, now + 99) && !shield.on_cooldown(SHIELD_ID, now + 100));
         let sounds: Vec<LevelSoundRequest> = drain(&mut world);
-        assert_eq!(sounds[0].name, "break");
+        assert_eq!(sounds[0].name.as_ref(), "break");
         let started: Vec<ItemCooldownStarted> = drain(&mut world);
         assert_eq!((started[0].category.as_str(), started[0].ticks), ("shield", 100));
     }

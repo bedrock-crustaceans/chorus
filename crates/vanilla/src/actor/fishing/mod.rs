@@ -593,7 +593,7 @@ pub fn use_rod(
         if let Some(SoundName(sound)) = toggle.sound {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: sound,
+                name: sound.into(),
                 position: drop_point,
                 data: -1,
                 source: Some(SoundSource {

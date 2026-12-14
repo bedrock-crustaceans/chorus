@@ -12,12 +12,14 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT};
 use chorus_core::math::enums::block_face::BlockFace;
+use glam::Vec3;
 
 pub static CHERRY_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::CHERRY_FENCE_GATE,
@@ -35,6 +37,7 @@ pub static CHERRY_FENCE_GATE: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("wood")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::FENCE, ConnectionId::NETHER_BRICK_FENCE, ConnectionId::WALL]), ConnectionFaces::NONE.with(BlockFace::West).with(BlockFace::East)),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.375), Vec3::new(1.0, 1.0, 0.25)),
     ],
     permutations: permutation_tables::fence_gate::PERMUTATIONS,
 };

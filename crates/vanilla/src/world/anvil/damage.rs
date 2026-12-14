@@ -66,9 +66,12 @@ pub fn wear_anvils(
     mut events: MessageWriter<LevelEventRequest>,
 ) {
     for message in activity.read() {
-        let InventoryActivity::OfferCrafted { entity, window: window_kind::ANVIL } = message else {
+        let InventoryActivity::OfferCrafted { entity, window } = message else {
             continue;
         };
+        if *window != window_kind::ANVIL {
+            continue;
+        }
         let Ok((open, gamemode)) = players.get(*entity) else { continue };
         let Some(BlockWindow(anchor)) = open.current().and_then(|window| windows.get(window).ok()) else {
             continue;

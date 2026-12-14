@@ -24,6 +24,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks, Finish, FinishStage, PlayerStage, Players};
 use crate::world::block_entity::{BlockEntityKey, BlockEntitySystems};
+use atomicow::CowArc;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
@@ -40,11 +41,11 @@ use tracing::warn;
 const FIRST_WINDOW_ID: i8 = 1;
 const LAST_WINDOW_ID: i8 = 99;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WindowEffect {
     BlockEvent { at: BlockEntityKey, event: i32, value: i32 },
     ReplaceBlock { at: BlockEntityKey, block: BlockId },
-    Sound { at: BlockEntityKey, name: &'static str, data: i32 },
+    Sound { at: BlockEntityKey, name: CowArc<'static, str>, data: i32 },
 }
 
 pub trait WindowBehavior: Send + Sync {
@@ -107,12 +108,12 @@ impl WindowBehaviors {
         self.by_kind.insert(kind, behavior);
     }
 
-    pub fn get(&self, kind: WindowKind) -> Option<&Arc<dyn WindowBehavior>> {
-        self.by_kind.get(&kind)
+    pub fn get(&self, kind: &WindowKind) -> Option<&Arc<dyn WindowBehavior>> {
+        self.by_kind.get(kind)
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct Window {
     pub kind: WindowKind,
     pub id: ContainerID,
@@ -153,7 +154,7 @@ pub enum WindowCloseCause {
     DimensionChanged,
 }
 
-#[derive(Message, Clone, Copy, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct WindowOpened {
     pub viewer: Entity,
     pub window: Entity,
@@ -161,7 +162,7 @@ pub struct WindowOpened {
     pub id: ContainerID,
 }
 
-#[derive(Message, Clone, Copy, Debug)]
+#[derive(Message, Clone, Debug)]
 pub struct WindowClosed {
     pub viewer: Entity,
     pub window: Entity,
@@ -222,12 +223,12 @@ pub struct WindowOpenAttempt {
 
 crate::request::attempt!(WindowOpenAttempt);
 
-pub(crate) fn behavior_of(world: &World, kind: WindowKind) -> Option<Arc<dyn WindowBehavior>> {
+pub(crate) fn behavior_of(world: &World, kind: &WindowKind) -> Option<Arc<dyn WindowBehavior>> {
     world.resource::<WindowBehaviors>().get(kind).cloned()
 }
 
 pub(crate) fn window_behavior(world: &World, window: Entity) -> Option<Arc<dyn WindowBehavior>> {
-    behavior_of(world, world.get::<Window>(window)?.kind)
+    behavior_of(world, &world.get::<Window>(window)?.kind)
 }
 
 pub fn current_window(world: &World, viewer: Entity) -> Option<Entity> {
@@ -238,7 +239,7 @@ pub fn large_grid_of(windows: &WindowBehaviors, open: &Query<&Window>, viewer_wi
     viewer_windows
         .and_then(OpenWindows::current)
         .and_then(|window| open.get(window).ok())
-        .and_then(|window| windows.get(window.kind))
+        .and_then(|window| windows.get(&window.kind))
         .is_some_and(|behavior| behavior.large_grid())
 }
 
@@ -311,9 +312,9 @@ pub fn open_window(world: &mut World, viewer: Entity, kind: WindowKind, init: im
     if !ready {
         return None;
     }
-    let behavior = behavior_of(world, kind)?;
+    let behavior = behavior_of(world, &kind)?;
     let id = allocate_id(world, viewer);
-    let window = world.spawn((Window { kind, id }, WindowOf(viewer), OpenedIn(dimension))).id();
+    let window = world.spawn((Window { kind: kind.clone(), id }, WindowOf(viewer), OpenedIn(dimension))).id();
     init(&mut world.entity_mut(window));
     if !behavior.open(world, window) {
         world.despawn(window);
@@ -321,7 +322,7 @@ pub fn open_window(world: &mut World, viewer: Entity, kind: WindowKind, init: im
     }
     let mut attempt = WindowOpenAttempt {
         viewer,
-        kind,
+        kind: kind.clone(),
         window,
         cancelled: None,
     };
@@ -346,7 +347,7 @@ pub fn open_window(world: &mut World, viewer: Entity, kind: WindowKind, init: im
 }
 
 fn begin_close(world: &mut World, window: Entity, cause: WindowCloseCause) -> bool {
-    let (Some(&Window { kind, id }), Some(&WindowOf(viewer))) = (world.get::<Window>(window), world.get::<WindowOf>(window)) else {
+    let (Some(Window { kind, id }), Some(&WindowOf(viewer))) = (world.get::<Window>(window).cloned(), world.get::<WindowOf>(window)) else {
         return false;
     };
     if world.entity(window).contains::<Closing>() {
@@ -401,7 +402,7 @@ pub fn close_invalid_windows(world: &mut World) {
 
 pub fn settle_closed_windows(world: &mut World, mut cursor: Local<MessageCursor<WindowClosed>>) {
     for message in read_messages(world, &mut cursor) {
-        let Some(behavior) = behavior_of(world, message.kind) else { continue };
+        let Some(behavior) = behavior_of(world, &message.kind) else { continue };
         if world.get_entity(message.window).is_err() {
             continue;
         }
@@ -470,7 +471,7 @@ pub fn settle_closed_ui(
         let Ok(mut inventory) = players.get_mut(message.viewer) else {
             continue;
         };
-        let ui_slots = windows.get(message.kind).map_or(&[][..], |behavior| behavior.ui_slots());
+        let ui_slots = windows.get(&message.kind).map_or(&[][..], |behavior| behavior.ui_slots());
         settle_ui(message.viewer, &mut inventory, ui_slots, &items, &mut dropped, &mut grid);
     }
 }

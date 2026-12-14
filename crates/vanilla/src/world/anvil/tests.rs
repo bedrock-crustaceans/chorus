@@ -151,7 +151,7 @@ impl Anvil {
         self.world
             .resource::<Messages<InventoryActivity>>()
             .iter_current_update_messages()
-            .filter(|message| matches!(message, InventoryActivity::OfferCrafted { window: window_kind::ANVIL, .. }))
+            .filter(|message| matches!(message, InventoryActivity::OfferCrafted { window, .. } if *window == window_kind::ANVIL))
             .count()
     }
 }

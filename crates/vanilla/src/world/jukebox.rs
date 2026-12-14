@@ -102,7 +102,7 @@ pub fn use_jukebox(
             }
             sounds.write(LevelSoundRequest {
                 dimension,
-                name: SOUND_RECORD,
+                name: SOUND_RECORD.into(),
                 position: center,
                 data: 0,
                 source: None,

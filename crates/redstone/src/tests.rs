@@ -29,7 +29,7 @@ pub struct Sim {
     pub blocks: RedstoneBlocks,
     pub state: RedstoneState,
     pub now: i64,
-    pub sounds: Vec<&'static str>,
+    pub sounds: Vec<String>,
     pub sound_data: Vec<i32>,
     pub destroyed: Vec<Destroyed>,
     pub ejections: Vec<super::engine::Ejection>,
@@ -132,7 +132,7 @@ impl Sim {
         );
         let result = act(&mut engine);
         for sound in engine.sounds.drain(..) {
-            self.sounds.push(sound.name);
+            self.sounds.push(sound.name.to_string());
             self.sound_data.push(sound.data);
         }
         self.destroyed.append(&mut engine.destroyed);
@@ -154,7 +154,7 @@ impl Sim {
     }
 
     pub fn block_entity(&self, block: BlockId) -> Option<BlockEntityComponent> {
-        self.registry.component(block).copied()
+        self.registry.component(block).cloned()
     }
 
     pub fn registries(&self) -> super::power::Registries<'_> {

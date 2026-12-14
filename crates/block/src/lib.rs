@@ -6,6 +6,7 @@ pub mod block_type;
 pub mod block_upgrade;
 pub mod client_definition;
 pub mod component;
+pub mod connection;
 pub mod hash;
 pub mod orientation;
 pub mod shape;

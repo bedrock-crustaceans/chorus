@@ -10,6 +10,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::pick_item_component::PickItemComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::window_component::WindowComponent;
@@ -21,21 +22,17 @@ pub static LIT_BLAST_FURNACE: BlockDefinition = const_block! {
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
         ExplosionResistanceComponent { resistance: 3.5 },
-        PickItemComponent { item: block_id::BLAST_FURNACE },
+        PickItemComponent::new(block_id::BLAST_FURNACE),
         BlockEntityComponent::movable("BlastFurnace"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::BLAST_FURNACE, opening: None },
-        FurnaceComponent {
-            kind: FurnaceType::Blast,
-            lit: true,
-            unlit_block: block_id::BLAST_FURNACE,
-            lit_block: block_id::LIT_BLAST_FURNACE,
-        },
+        FurnaceComponent::new(FurnaceType::Blast, true, block_id::BLAST_FURNACE, block_id::LIT_BLAST_FURNACE),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 13 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

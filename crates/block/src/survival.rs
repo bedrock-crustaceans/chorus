@@ -3,6 +3,7 @@ use crate::component::support_component::{SupportFace, SupportKind};
 use crate::component::survival_component::{At, Rule};
 use crate::orientation::Orientation;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
+use atomicow::CowArc;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -11,14 +12,14 @@ pub trait Surroundings {
 
     fn block(&self, position: IVec3) -> Option<Self::Block>;
     fn same_block(&self, a: Self::Block, b: Self::Block) -> bool;
-    fn named(&self, block: Self::Block, names: &[&str]) -> bool;
+    fn named(&self, block: Self::Block, names: &[CowArc<'static, str>]) -> bool;
     fn tagged(&self, block: Self::Block, tag: &str) -> bool;
     fn held(&self, anchor: Self::Block, face: BlockFace, need: Option<SupportFace>, kind: Option<&SupportKind>) -> bool;
     fn fluid(&self, position: IVec3, block: Self::Block) -> Option<LiquidType>;
     fn solid(&self, block: Self::Block) -> bool;
     fn empty(&self, block: Self::Block) -> bool;
     fn state(&self, block: Self::Block, state: &BlockStateDefinition) -> Option<BlockState>;
-    fn facing(&self, block: Self::Block, orientation: Orientation) -> Option<BlockFace>;
+    fn facing(&self, block: Self::Block, orientation: &Orientation) -> Option<BlockFace>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,31 +64,31 @@ impl Truth {
 }
 
 #[derive(Clone, Copy)]
-struct Frame<B> {
+struct Frame<'a, B> {
     block: B,
     position: IVec3,
     attached: Option<BlockFace>,
-    bit: Option<(&'static BlockStateDefinition, i32)>,
+    bit: Option<(&'a BlockStateDefinition, i32)>,
 }
 
 const SIDES: [BlockFace; 4] = [BlockFace::North, BlockFace::East, BlockFace::South, BlockFace::West];
 
-fn face_of<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: At) -> Option<Option<BlockFace>> {
+fn face_of<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: &At) -> Option<Option<BlockFace>> {
     match at {
         At::Here => Some(None),
-        At::Face(face) => Some(Some(face)),
+        At::Face(face) => Some(Some(*face)),
         At::Facing(orientation) => world.facing(frame.block, orientation).map(Some),
         At::AwayFrom(orientation) => world.facing(frame.block, orientation).map(|face| Some(face.get_opposite())),
         At::Attached => frame.attached.map(Some),
     }
 }
 
-fn locate<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: At) -> Option<(IVec3, Option<BlockFace>)> {
+fn locate<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: &At) -> Option<(IVec3, Option<BlockFace>)> {
     let face = face_of(world, frame, at)?;
     Some((face.map_or(frame.position, |face| face.step(frame.position)), face))
 }
 
-fn at_block<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: At, test: impl FnOnce(IVec3, Option<BlockFace>, S::Block) -> bool) -> Truth {
+fn at_block<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: &At, test: impl FnOnce(IVec3, Option<BlockFace>, S::Block) -> bool) -> Truth {
     let Some((position, face)) = locate(world, frame, at) else {
         return Truth::No;
     };
@@ -97,23 +98,23 @@ fn at_block<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: At, test: i
     }
 }
 
-fn evaluate<S: Surroundings>(world: &S, rule: &Rule, frame: Frame<S::Block>) -> Truth {
+fn evaluate<'a, S: Surroundings>(world: &S, rule: &'a Rule, frame: Frame<'a, S::Block>) -> Truth {
     match rule {
         Rule::Always => Truth::Yes,
-        Rule::Held { at, need, kind } => at_block(world, &frame, *at, |_, face, anchor| {
+        Rule::Held { at, need, kind } => at_block(world, &frame, at, |_, face, anchor| {
             face.is_some_and(|face| world.held(anchor, face.get_opposite(), *need, kind.as_ref()))
         }),
-        Rule::Named { at, blocks } => at_block(world, &frame, *at, |_, _, block| world.named(block, blocks)),
-        Rule::Tagged { at, tags } => at_block(world, &frame, *at, |_, _, block| tags.iter().any(|tag| world.tagged(block, tag))),
-        Rule::Fluid { at, fluid } => at_block(world, &frame, *at, |position, _, block| match (world.fluid(position, block), fluid) {
+        Rule::Named { at, blocks } => at_block(world, &frame, at, |_, _, block| world.named(block, blocks)),
+        Rule::Tagged { at, tags } => at_block(world, &frame, at, |_, _, block| tags.iter().any(|tag| world.tagged(block, tag))),
+        Rule::Fluid { at, fluid } => at_block(world, &frame, at, |position, _, block| match (world.fluid(position, block), fluid) {
             (Some(own), Some(fluid)) => own == *fluid,
             (own, None) => own.is_some(),
             (None, Some(_)) => false,
         }),
-        Rule::Solid { at } => at_block(world, &frame, *at, |_, _, block| world.solid(block)),
-        Rule::Empty { at } => at_block(world, &frame, *at, |_, _, block| world.empty(block)),
-        Rule::Itself { at } => at_block(world, &frame, *at, |_, _, block| world.same_block(block, frame.block)),
-        Rule::ItselfOnFace { at } => at_block(world, &frame, *at, |_, _, block| {
+        Rule::Solid { at } => at_block(world, &frame, at, |_, _, block| world.solid(block)),
+        Rule::Empty { at } => at_block(world, &frame, at, |_, _, block| world.empty(block)),
+        Rule::Itself { at } => at_block(world, &frame, at, |_, _, block| world.same_block(block, frame.block)),
+        Rule::ItselfOnFace { at } => at_block(world, &frame, at, |_, _, block| {
             world.same_block(block, frame.block)
                 && frame
                     .bit
@@ -123,7 +124,7 @@ fn evaluate<S: Surroundings>(world: &S, rule: &Rule, frame: Frame<S::Block>) -> 
         Rule::Any(rules) => Truth::any(rules.iter().map(|rule| evaluate(world, rule, frame))),
         Rule::All(rules) => Truth::all(rules.iter().map(|rule| evaluate(world, rule, frame))),
         Rule::Not(rule) => evaluate(world, rule, frame).not(),
-        Rule::From { at, rule } => match locate(world, &frame, *at) {
+        Rule::From { at, rule } => match locate(world, &frame, at) {
             Some((position, _)) => evaluate(world, rule, Frame { position, ..frame }),
             None => Truth::No,
         },
@@ -133,7 +134,7 @@ fn evaluate<S: Surroundings>(world: &S, rule: &Rule, frame: Frame<S::Block>) -> 
     }
 }
 
-fn held_faces_in<S: Surroundings>(world: &S, rule: &Rule, frame: Frame<S::Block>) -> Option<(&'static BlockStateDefinition, i32)> {
+fn held_faces_in<'a, S: Surroundings>(world: &S, rule: &'a Rule, frame: Frame<'a, S::Block>) -> Option<(&'a BlockStateDefinition, i32)> {
     let Rule::OnFaces { bits, faces, rule } = rule else {
         return None;
     };
@@ -161,7 +162,7 @@ fn held_faces_in<S: Surroundings>(world: &S, rule: &Rule, frame: Frame<S::Block>
     Some((bits, held))
 }
 
-fn frame<B>(block: B, position: IVec3) -> Frame<B> {
+fn frame<'a, B>(block: B, position: IVec3) -> Frame<'a, B> {
     Frame {
         block,
         position,
@@ -174,6 +175,6 @@ pub fn survives<S: Surroundings>(world: &S, rule: &Rule, block: S::Block, positi
     evaluate(world, rule, frame(block, position)).holds()
 }
 
-pub fn held_faces<S: Surroundings>(world: &S, rule: &Rule, block: S::Block, position: IVec3) -> Option<(&'static BlockStateDefinition, i32)> {
+pub fn held_faces<'a, S: Surroundings>(world: &S, rule: &'a Rule, block: S::Block, position: IVec3) -> Option<(&'a BlockStateDefinition, i32)> {
     held_faces_in(world, rule, frame(block, position))
 }

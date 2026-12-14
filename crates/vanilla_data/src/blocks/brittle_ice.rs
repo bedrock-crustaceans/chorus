@@ -7,6 +7,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -25,6 +26,7 @@ pub static BRITTLE_ICE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_BUILDABLE),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

@@ -212,13 +212,12 @@ pub fn refresh_enchant_options(
 
 pub fn reroll_enchant_seeds(mut activity: MessageReader<InventoryActivity>, mut players: Query<&mut EnchantSeed>) {
     for message in activity.read() {
-        let InventoryActivity::OfferCrafted {
-            entity,
-            window: window_kind::ENCHANTING_TABLE,
-        } = message
-        else {
+        let InventoryActivity::OfferCrafted { entity, window } = message else {
             continue;
         };
+        if *window != window_kind::ENCHANTING_TABLE {
+            continue;
+        }
         if let Ok(mut seed) = players.get_mut(*entity) {
             seed.reroll();
         }

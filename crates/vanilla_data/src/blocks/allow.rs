@@ -4,6 +4,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_block;
 
@@ -16,6 +17,7 @@ pub static ALLOW: BlockDefinition = const_block! {
         MineableComponent::hardness(-1.0),
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

@@ -476,7 +476,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             updates.notify(edit.dimension, position);
             sounds.write(LevelSoundRequest {
                 dimension: edit.dimension,
-                name: SOUND_PLACE,
+                name: SOUND_PLACE.into(),
                 position: position.as_vec3() + Vec3::splat(0.5),
                 data: edit.block_id.raw(),
                 source: None,
@@ -1086,7 +1086,7 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
 
                 sound_writer.write(LevelSoundRequest {
                     dimension: dimension_id,
-                    name: SOUND_HIT,
+                    name: SOUND_HIT.into(),
                     position,
                     data: handler.block_id().raw(),
                     source: None,

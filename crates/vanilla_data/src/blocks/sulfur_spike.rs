@@ -7,11 +7,13 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DRIPSTONE_THICKNESS, HANGING};
+use glam::Vec3;
 
 pub static SULFUR_SPIKE: BlockDefinition = const_block! {
     identifier: block_id::SULFUR_SPIKE,
@@ -25,6 +27,7 @@ pub static SULFUR_SPIKE: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.158333, 0.0, 0.191667), Vec3::new(0.5, 1.0, 0.5)),
     ],
     permutations: permutation_tables::dripstone_spike::PERMUTATIONS,
 };

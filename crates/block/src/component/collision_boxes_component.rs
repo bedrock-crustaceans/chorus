@@ -1,6 +1,7 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 use glam::Vec3;
-use std::borrow::Cow;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollisionVolume {
@@ -16,18 +17,20 @@ impl CollisionVolume {
 
 #[derive(Clone, Debug)]
 pub struct CollisionBoxesComponent {
-    pub volumes: Cow<'static, [CollisionVolume]>,
+    pub volumes: CowArc<'static, [CollisionVolume]>,
 }
 
 impl BlockComponent for CollisionBoxesComponent {}
 
 impl CollisionBoxesComponent {
     pub const fn new(volumes: &'static [CollisionVolume]) -> Self {
-        Self { volumes: Cow::Borrowed(volumes) }
+        Self { volumes: CowArc::Static(volumes) }
     }
 
     pub fn owned(volumes: Vec<CollisionVolume>) -> Self {
-        Self { volumes: Cow::Owned(volumes) }
+        Self {
+            volumes: CowArc::Owned(Arc::from(volumes)),
+        }
     }
 
     pub fn bounds(&self) -> Option<(Vec3, Vec3)> {

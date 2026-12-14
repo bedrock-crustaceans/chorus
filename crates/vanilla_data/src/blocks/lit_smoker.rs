@@ -10,6 +10,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::pick_item_component::PickItemComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::window_component::WindowComponent;
@@ -21,21 +22,17 @@ pub static LIT_SMOKER: BlockDefinition = const_block! {
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
         ExplosionResistanceComponent { resistance: 3.5 },
-        PickItemComponent { item: block_id::SMOKER },
+        PickItemComponent::new(block_id::SMOKER),
         BlockEntityComponent::movable("Smoker"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::SMOKER, opening: None },
-        FurnaceComponent {
-            kind: FurnaceType::Smoker,
-            lit: true,
-            unlit_block: block_id::SMOKER,
-            lit_block: block_id::LIT_SMOKER,
-        },
+        FurnaceComponent::new(FurnaceType::Smoker, true, block_id::SMOKER, block_id::LIT_SMOKER),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 13 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

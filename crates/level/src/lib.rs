@@ -29,6 +29,7 @@ pub use level::Level;
 pub use plugin::LevelPlugin;
 pub use world_state::WorldState;
 
+use atomicow::CowArc;
 use bevy_ecs::prelude::Message;
 use chorus_block::BlockId;
 use chorus_core::math::BlockPos;
@@ -60,7 +61,7 @@ pub struct LevelEventRequest {
 #[derive(Message, Clone)]
 pub struct LevelSoundRequest {
     pub dimension: DimensionId,
-    pub name: &'static str,
+    pub name: CowArc<'static, str>,
     pub position: Vec3,
     pub data: i32,
     pub source: Option<SoundSource>,

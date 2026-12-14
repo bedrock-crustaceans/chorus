@@ -37,10 +37,12 @@ pub struct CollidableBox {
 impl LevelCollision<'_> {
     fn liquid(&self, id: BlockId) -> Option<Liquid> {
         let found = liquid_of(self.blocks, id)?;
-        let fluid = match found.flow.liquid {
-            LiquidType::WATER => Fluid::Water,
-            LiquidType::LAVA => Fluid::Lava,
-            _ => return None,
+        let fluid = if found.flow.liquid == LiquidType::WATER {
+            Fluid::Water
+        } else if found.flow.liquid == LiquidType::LAVA {
+            Fluid::Lava
+        } else {
+            return None;
         };
         Some(Liquid { fluid, depth: found.depth })
     }
@@ -70,8 +72,7 @@ impl CollisionWorld for LevelCollision<'_> {
             return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
         }
         match self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
-            Some(collision) if !collision.enabled || !collision.applies_to(block, None) => None,
-            Some(collision) => Some((origin + collision.origin, origin + collision.origin + collision.size)),
+            Some(collision) => collision.shape(block, None).map(|shape| (origin + shape.min, origin + shape.max)),
             None => Some((origin, origin + Vec3::ONE)),
         }
     }
@@ -111,7 +112,7 @@ impl CollisionWorld for LevelCollision<'_> {
             .and_then(|id| self.blocks.get_components(id))
             .filter(|components| !components.contains::<CollisionBoxesComponent>())
             .and_then(|components| components.get::<CollisionBoxComponent>())
-            .filter(|collision| collision.enabled && collision.condition.is_some());
+            .filter(|collision| collision.is_dynamic());
         match conditional {
             Some(collision) => {
                 let entity = CollidingEntity {
@@ -121,9 +122,9 @@ impl CollisionWorld for LevelCollision<'_> {
                     sneaking: body.motion.sneaking,
                     descending: body.motion.descending,
                 };
-                if collision.applies_to(block, Some(entity)) {
-                    let origin = block.as_vec3() + collision.origin;
-                    visit(origin, origin + collision.size);
+                if let Some(shape) = collision.shape(block, Some(entity)) {
+                    let origin = block.as_vec3();
+                    visit(origin + shape.min, origin + shape.max);
                 }
             }
             None => self.collision_boxes(block, visit),
@@ -143,7 +144,7 @@ impl CollisionWorld for LevelCollision<'_> {
         let Some(components) = self.blocks.get_components(id) else {
             return BlockProperties::with_friction(FrictionComponent::DEFAULT);
         };
-        let movement = components.get::<MovementComponent>().copied().unwrap_or(MovementComponent::DEFAULT);
+        let movement = components.get::<MovementComponent>().cloned().unwrap_or(MovementComponent::DEFAULT);
         let liquid = self.liquid(id).or_else(|| self.layer_liquid(block, 1));
         let blocks_motion = liquid.is_none() && self.collision_box(block).is_some();
         BlockProperties {
@@ -163,11 +164,11 @@ impl CollisionWorld for LevelCollision<'_> {
             honey_slide: movement.side_slide,
             ground_speed_friction_scale: movement.ground_speed_friction_scale,
             soul_speed_surface: movement.soul_speed_surface,
-            bubble_column: movement.bubble_column_drag_state.map(|state| BubbleColumn {
+            bubble_column: movement.bubble_column_drag_state.as_ref().map(|state| BubbleColumn {
                 drag_down: self
                     .blocks
                     .get_permutation(id)
-                    .is_some_and(|permutation| matches!(permutation.get_state_value(state), Some(BlockState::Bool(true)))),
+                    .is_some_and(|permutation| matches!(permutation.get_state_value(state.as_ref()), Some(BlockState::Bool(true)))),
             }),
             is_air: false,
         }
@@ -332,7 +333,7 @@ mod tests {
             .get_components(level.get_block(DimensionId(0), cell.into(), 0).expect("block"))
             .and_then(|components| components.get::<CollisionBoxComponent>())
             .expect("box");
-        assert!(scaffolding.condition.is_some() && !scaffolding.applies_to(cell, None));
+        assert!(scaffolding.is_dynamic() && scaffolding.shape(cell, None).is_none());
         let mut shapes = Vec::new();
         world.collision_boxes(cell, &mut |min, max| shapes.push((min, max)));
         assert!(shapes.is_empty());

@@ -56,7 +56,7 @@ pub fn play_equip_sounds(mut changes: MessageReader<ArmorChanged>, items: Res<It
         let Ok((transform, dimension)) = wearers.get(change.entity) else { continue };
         sounds.write(LevelSoundRequest {
             dimension: *dimension,
-            name,
+            name: name.into(),
             position: transform.position,
             data: NO_SOUND_DATA,
             source: None,
@@ -155,7 +155,7 @@ fn apply_wear(world: &mut World, message: &ItemWearRequest, mut stack: ItemStack
     };
     let sound = LevelSoundRequest {
         dimension: *dimension,
-        name: SOUND_ITEM_BREAK,
+        name: SOUND_ITEM_BREAK.into(),
         position: transform.position,
         data: 0,
         source: None,

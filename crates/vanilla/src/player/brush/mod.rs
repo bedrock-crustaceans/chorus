@@ -244,7 +244,7 @@ pub fn brush_blocks(
             let default_state = identifier.as_deref().and_then(|identifier| blocks.get_block_id(identifier)).unwrap_or(block);
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: rules.brushing_sound,
+                name: rules.brushing_sound.into(),
                 position: centre(position),
                 data: default_state.raw(),
                 source: None,
@@ -292,7 +292,7 @@ pub fn finish_brushing(
         }
         sounds.write(LevelSoundRequest {
             dimension,
-            name: rules.completed_sound,
+            name: rules.completed_sound.into(),
             position: centre(position),
             data: -1,
             source: None,
@@ -549,9 +549,9 @@ mod tests {
         assert_eq!(brushing.block(), Some(brushing.sand));
         let worn: Vec<i32> = brushing.drain::<ItemWearRequest>().into_iter().map(|message| message.amount).collect();
         assert_eq!(worn, vec![1]);
-        let sounds: Vec<&str> = brushing.drain::<LevelSoundRequest>().into_iter().map(|sound| sound.name).collect();
-        assert_eq!(sounds.iter().filter(|name| **name == "brush_completed").count(), 1);
-        assert!(sounds.iter().filter(|name| **name == "brush").count() >= 9);
+        let sounds: Vec<String> = brushing.drain::<LevelSoundRequest>().into_iter().map(|sound| sound.name.to_string()).collect();
+        assert_eq!(sounds.iter().filter(|name| *name == "brush_completed").count(), 1);
+        assert!(sounds.iter().filter(|name| *name == "brush").count() >= 9);
         let events: Vec<i32> = brushing.drain::<LevelEventRequest>().into_iter().map(|event| event.event_id).collect();
         assert_eq!(events, vec![2021]);
         assert!(brushing.world.get::<ItemInUse>(brushing.player).is_some_and(|using| using.0.is_some()));
@@ -569,7 +569,7 @@ mod tests {
         assert_ne!(block, brushing.sand);
         assert_eq!(brushed_into(block, brushing.world.resource::<BlockRegistry>()), Some(SAND));
         assert!(brushing.drain::<ItemWearRequest>().is_empty());
-        assert!(brushing.drain::<LevelSoundRequest>().iter().all(|sound| sound.name != "brush_completed"));
+        assert!(brushing.drain::<LevelSoundRequest>().iter().all(|sound| sound.name.as_ref() != "brush_completed"));
         assert!(brushing.drain::<LevelEventRequest>().is_empty());
         let rejections: Vec<_> = brushing
             .drain::<BlockEditRejected>()

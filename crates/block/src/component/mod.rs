@@ -41,6 +41,7 @@ pub mod porous_component;
 pub mod record_player_component;
 pub mod redstone_conductivity_component;
 pub mod replaceable_component;
+pub mod selection_box_component;
 pub mod signal_component;
 pub mod solid_component;
 pub mod stair_corner_component;

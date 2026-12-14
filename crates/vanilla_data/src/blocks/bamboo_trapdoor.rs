@@ -11,12 +11,14 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT};
+use glam::Vec3;
 
 pub static BAMBOO_TRAPDOOR: BlockDefinition = const_block! {
     identifier: block_id::BAMBOO_TRAPDOOR,
@@ -33,6 +35,7 @@ pub static BAMBOO_TRAPDOOR: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("trapdoors"), CowArc::Static("wood")]),
         SupportComponent::new(SupportFaces::BOTTOM, support_kind::REFUSES_CLING),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::ALL),
+        SelectionBoxComponent::new(Vec3::new(0.0005, 0.0005, 0.0005), Vec3::new(0.999, 0.182, 0.999)),
     ],
     permutations: permutation_tables::trapdoor::PERMUTATIONS,
 };

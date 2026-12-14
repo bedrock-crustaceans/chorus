@@ -36,7 +36,7 @@ fn content_packets(world: &World, behavior: &dyn WindowBehavior, viewer: Entity,
 
 pub fn send_window_opened(world: &mut World, mut cursor: Local<MessageCursor<WindowOpened>>) {
     for message in read_messages(world, &mut cursor) {
-        let Some(behavior) = behavior_of(world, message.kind) else {
+        let Some(behavior) = behavior_of(world, &message.kind) else {
             continue;
         };
         let Some(content) = content_packets(world, &*behavior, message.viewer, message.window, message.id) else {
@@ -57,7 +57,7 @@ pub fn send_forced_closes(world: &mut World, mut cursor: Local<MessageCursor<Win
         if matches!(message.cause, WindowCloseCause::Player | WindowCloseCause::Disconnected) {
             continue;
         }
-        let Some(behavior) = behavior_of(world, message.kind) else {
+        let Some(behavior) = behavior_of(world, &message.kind) else {
             continue;
         };
         let packets = behavior.close_packets(world, message.window);

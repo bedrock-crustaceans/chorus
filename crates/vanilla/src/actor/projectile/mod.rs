@@ -976,7 +976,7 @@ pub fn launch_projectiles(
         if let Some(sound) = launcher.release_sound {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: sound.0,
+                name: sound.0.into(),
                 position: transform.position,
                 data: NO_SOUND_DATA,
                 source: launcher.release_sound_from_projectile.then(|| SoundSource {
@@ -1269,7 +1269,7 @@ pub fn play_hit_sounds(mut hits: MessageReader<ProjectileHit>, definitions: Res<
         if let Some(sound) = sound {
             sounds.write(LevelSoundRequest {
                 dimension: hit.dimension,
-                name: sound.0,
+                name: sound.0.into(),
                 position: hit.position,
                 data: NO_SOUND_DATA,
                 source: definition.hit_sound_from_projectile.then(|| actors.get(hit.projectile).ok()).flatten().map(|actor| SoundSource {
@@ -1567,7 +1567,7 @@ mod tests {
             });
         }
         world.run_system_once(play_hit_sounds).unwrap();
-        let names: Vec<&str> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name).collect();
+        let names: Vec<String> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name.to_string()).collect();
         assert_eq!(names, vec!["bow.hit", "bow.hit", "item.trident.hit_ground"]);
     }
 
@@ -1597,7 +1597,7 @@ mod tests {
         world.run_system_once(play_hit_sounds).unwrap();
         let sounds: Vec<LevelSoundRequest> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().collect();
         assert_eq!(sounds.len(), 1);
-        assert_eq!(sounds[0].name, "land");
+        assert_eq!(sounds[0].name.as_ref(), "land");
         assert_eq!(
             sounds[0].source,
             Some(SoundSource {

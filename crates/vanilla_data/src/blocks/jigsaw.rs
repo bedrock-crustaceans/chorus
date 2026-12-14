@@ -6,6 +6,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{FACING_DIRECTION, ROTATION};
@@ -21,6 +22,7 @@ pub static JIGSAW: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::None, sticky: false },
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

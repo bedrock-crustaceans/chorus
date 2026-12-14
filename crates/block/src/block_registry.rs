@@ -27,7 +27,7 @@ pub struct BlockRegistry {
 
     permutations: Arc<PermutationTable>,
     components: FxHashMap<i32, BlockComponents>,
-    item_blocks: FxHashMap<&'static str, i32>,
+    item_blocks: FxHashMap<CowArc<'static, str>, i32>,
     client_definitions: Vec<ClientBlockDefinition>,
     air: i32,
 }
@@ -72,7 +72,7 @@ impl BlockRegistry {
             self.air = default;
         }
         if let Some(placed) = components.get(&default).and_then(|components| components.get::<PlacedByItemComponent>()) {
-            self.item_blocks.insert(placed.item, default);
+            self.item_blocks.insert(placed.item.clone(), default);
         }
 
         let indexed_hashes: HashMap<(CowArc<'static, str>, u16), i32> = permutations.iter().map(|(hash, p)| ((definition.identifier.clone(), p.get_index()), *hash)).collect();

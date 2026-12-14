@@ -10,9 +10,11 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
+use glam::Vec3;
 
 pub static MOVING_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::MOVING_BLOCK,
@@ -27,9 +29,10 @@ pub static MOVING_BLOCK: BlockDefinition = const_block! {
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MoveableComponent { movement: Movement::None, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0)),
     ],
     permutations: [],
 };

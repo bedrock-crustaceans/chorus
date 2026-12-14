@@ -10,12 +10,14 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT};
+use glam::Vec3;
 
 pub static POLISHED_SULFUR_WALL: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_SULFUR_WALL,
@@ -31,6 +33,7 @@ pub static POLISHED_SULFUR_WALL: BlockDefinition = const_block! {
         SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
         ConnectionComponent::WALL,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.9999, 1.0)),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

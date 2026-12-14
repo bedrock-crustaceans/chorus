@@ -12,6 +12,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::movement_component::MovementComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::const_block;
@@ -33,6 +34,7 @@ pub static HONEY_BLOCK: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Both, sticky: true },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.9375, 0.875)),
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_CLING),
+        SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 1.0, 0.875)),
     ],
     permutations: [],
 };

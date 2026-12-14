@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::permutation_tables;
 use crate::support_kind;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -10,6 +11,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -33,6 +35,7 @@ pub static CHORUS_PLANT: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::new(SupportFaces::NONE, support_kind::HOLDS_CLING),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.125, 0.125, 0.125), Vec3::new(0.75, 0.75, 0.75)),
     ],
-    permutations: [],
+    permutations: permutation_tables::chorus_plant::PERMUTATIONS,
 };

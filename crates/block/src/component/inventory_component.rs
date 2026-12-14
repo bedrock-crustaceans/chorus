@@ -1,4 +1,5 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
 pub const CHEST_SLOTS: u8 = 27;
 
@@ -27,10 +28,10 @@ pub enum InventorySharing {
     PerPlayer,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InventoryComponent {
     pub slots: u8,
-    pub access: &'static [SlotAccess],
+    pub access: CowArc<'static, [SlotAccess]>,
     pub sharing: InventorySharing,
 }
 
@@ -51,13 +52,17 @@ pub const DISPENSER_SLOTS: u8 = 9;
 
 impl InventoryComponent {
     pub const fn storage(slots: u8, sharing: InventorySharing) -> Self {
-        Self { slots, access: &[], sharing }
+        Self {
+            slots,
+            access: CowArc::Static(&[]),
+            sharing,
+        }
     }
 
     pub const fn furnace() -> Self {
         Self {
             slots: FURNACE_ACCESS.len() as u8,
-            access: FURNACE_ACCESS,
+            access: CowArc::Static(FURNACE_ACCESS),
             sharing: InventorySharing::Own,
         }
     }

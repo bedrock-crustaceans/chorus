@@ -118,7 +118,7 @@ pub fn start_spin(
         if let Some(sound) = riptide.sound(level) {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: sound.0,
+                name: sound.0.into(),
                 position: body.view().position(),
                 data: NO_SOUND_DATA,
                 source: None,

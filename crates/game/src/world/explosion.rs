@@ -271,11 +271,7 @@ fn solid_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell:
 
 fn blocked_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
     level.get_block(dimension, cell.into(), 0).is_some_and(|block| {
-        block != blocks.air()
-            && blocks
-                .component::<CollisionBoxComponent>(block)
-                .is_none_or(|collision| collision.enabled && collision.applies_to(cell, None))
-            && liquid_of(blocks, block).is_none()
+        block != blocks.air() && blocks.component::<CollisionBoxComponent>(block).is_none_or(|collision| collision.shape(cell, None).is_some()) && liquid_of(blocks, block).is_none()
     })
 }
 
@@ -584,7 +580,7 @@ pub fn apply_explosions(mut queue: ResMut<ExplosionQueue>, mut world: ExplosionW
         if let Some(sound) = request.sound {
             output.sounds.write(LevelSoundRequest {
                 dimension,
-                name: sound,
+                name: sound.into(),
                 position: center,
                 data: -1,
                 source: None,

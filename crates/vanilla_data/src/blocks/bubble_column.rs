@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::tick::liquid;
+use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -12,6 +13,7 @@ use chorus_block::component::movement_component::MovementComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -27,16 +29,17 @@ pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
-        MovementComponent { bubble_column_drag_state: Some("drag_down"), ..MovementComponent::DEFAULT },
+        MovementComponent { bubble_column_drag_state: Some(CowArc::Static("drag_down")), ..MovementComponent::DEFAULT },
         MapColorComponent { r: 64, g: 64, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 1 },
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(100.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

@@ -5,6 +5,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
@@ -19,6 +20,7 @@ pub static SMITHING_TABLE: BlockDefinition = const_block! {
         MineableComponent::hardness(2.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

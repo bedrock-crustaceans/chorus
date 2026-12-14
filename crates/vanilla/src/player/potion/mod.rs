@@ -297,7 +297,7 @@ pub fn tick_drinking(
         let drinkable = items.identifier(held.id).and_then(|identifier| potions.drinkable.get(identifier));
         sounds.write(LevelSoundRequest {
             dimension: *dimension,
-            name: potions.drink_sound,
+            name: potions.drink_sound.into(),
             position: transform.position,
             data: NO_SOUND_DATA,
             source: None,
@@ -661,7 +661,7 @@ mod tests {
         let inventory = world.get::<PlayerInventory>(player).unwrap();
         assert_eq!(inventory.main().get(0).unwrap().id, potion);
         assert!(inventory.main().slots().iter().any(|stack| stack.id == bottle));
-        let sounds: Vec<_> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name).collect();
+        let sounds: Vec<_> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name.to_string()).collect();
         assert_eq!(sounds, vec!["bottle.empty"]);
     }
 

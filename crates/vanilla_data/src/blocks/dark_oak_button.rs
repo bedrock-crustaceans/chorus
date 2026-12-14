@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::permutation_tables;
 use crate::signal;
 use crate::survival;
 use atomicow::CowArc;
@@ -13,12 +14,14 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{BUTTON_PRESSED_BIT, FACING_DIRECTION};
+use glam::Vec3;
 
 pub static DARK_OAK_BUTTON: BlockDefinition = const_block! {
     identifier: block_id::DARK_OAK_BUTTON,
@@ -35,10 +38,11 @@ pub static DARK_OAK_BUTTON: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.3125, 0.875, 0.375), Vec3::new(0.375, 0.125, 0.25)),
     ],
-    permutations: [],
+    permutations: permutation_tables::button::PERMUTATIONS,
 };

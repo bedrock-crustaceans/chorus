@@ -16,6 +16,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::tests::flat_level;
 use crate::world::behavior::*;
 use crate::worldgen::flat::{FlatGenerator, FlatLayer};
+use atomicow::CowArc;
 use chorus_vanilla_data::tick::liquid as vanilla_liquid;
 use glam::IVec3;
 use std::collections::HashSet;
@@ -114,7 +115,7 @@ const TOWER: &str = "tower";
 static TOWER_BLOCK: BlockDefinition = crate::block::const_block! {
     identifier: "test:tower",
     states: [],
-    components: [NeighborReactionComponent::new(&[TOWER])],
+    components: [NeighborReactionComponent::new(&[CowArc::Static(TOWER)])],
     permutations: [],
 };
 
@@ -515,7 +516,7 @@ fn run_fluids(fixture: &mut Fixture, ticks: usize) {
 
 fn liquid_at(fixture: &Fixture, position: IVec3) -> Option<(LiquidType, u8)> {
     let liquid = crate::world::fluid::liquid_at(fixture.level.dimension(DimensionId(0)).unwrap(), &fixture.blocks, position)?;
-    Some((liquid.flow.liquid, liquid.depth))
+    Some((liquid.flow.liquid.clone(), liquid.depth))
 }
 
 #[test]

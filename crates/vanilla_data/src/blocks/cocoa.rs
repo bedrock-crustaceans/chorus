@@ -11,6 +11,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -37,6 +38,7 @@ pub static COCOA: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.375, 0.4375, 0.6875), Vec3::new(0.25, 0.3125, 0.25)),
     ],
     permutations: [
         const_permutation! {
@@ -66,6 +68,50 @@ pub static COCOA: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| !(it["direction"] != 3 || it["age"] != 1 && it["age"] != 2),
             components: [CollisionBoxComponent::new(Vec3::new(0.5625, 0.3125, 0.3125), Vec3::new(0.375, 0.4375, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 2 && it["direction"] == 1,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0625, 0.1875, 0.25), Vec3::new(0.5, 0.5625, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 1 && it["direction"] == 1,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0625, 0.3125, 0.3125), Vec3::new(0.375, 0.4375, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 0 && it["direction"] == 1,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0625, 0.4375, 0.375), Vec3::new(0.25, 0.3125, 0.25))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 2 && it["direction"] == 2,
+            components: [SelectionBoxComponent::new(Vec3::new(0.25, 0.1875, 0.0625), Vec3::new(0.5, 0.5625, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 2 && it["direction"] == 0,
+            components: [SelectionBoxComponent::new(Vec3::new(0.25, 0.1875, 0.4375), Vec3::new(0.5, 0.5625, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 1 && it["direction"] == 2,
+            components: [SelectionBoxComponent::new(Vec3::new(0.3125, 0.3125, 0.0625), Vec3::new(0.375, 0.4375, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 1 && it["direction"] == 0,
+            components: [SelectionBoxComponent::new(Vec3::new(0.3125, 0.3125, 0.5625), Vec3::new(0.375, 0.4375, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 0 && it["direction"] == 2,
+            components: [SelectionBoxComponent::new(Vec3::new(0.375, 0.4375, 0.0625), Vec3::new(0.25, 0.3125, 0.25))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 2 && it["direction"] == 3,
+            components: [SelectionBoxComponent::new(Vec3::new(0.4375, 0.1875, 0.25), Vec3::new(0.5, 0.5625, 0.5))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 1 && it["direction"] == 3,
+            components: [SelectionBoxComponent::new(Vec3::new(0.5625, 0.3125, 0.3125), Vec3::new(0.375, 0.4375, 0.375))]
+        },
+        const_permutation! {
+            condition: |it| it["age"] == 0 && it["direction"] == 3,
+            components: [SelectionBoxComponent::new(Vec3::new(0.6875, 0.4375, 0.375), Vec3::new(0.25, 0.3125, 0.25))]
         },
     ],
 };

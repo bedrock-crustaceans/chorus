@@ -264,7 +264,7 @@ pub fn track_falls(
             let mut play = |name: &'static str, data: i32| {
                 sounds.write(LevelSoundRequest {
                     dimension: *dimension,
-                    name,
+                    name: name.into(),
                     position: actor.position(),
                     data,
                     source: None,

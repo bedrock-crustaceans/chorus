@@ -26,7 +26,9 @@ pub fn explosive_item(blocks: &BlockRegistry, item: &str) -> Option<ExplosiveCom
 }
 
 pub fn ignites(blocks: &BlockRegistry, block: BlockId, item: &str) -> bool {
-    blocks.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.items.contains(&item))
+    blocks
+        .component::<InteractableComponent>(block)
+        .is_some_and(|interactable| interactable.items.iter().any(|own| own.as_ref() == item))
 }
 
 #[derive(EcsComponent, Clone, Copy, Debug)]

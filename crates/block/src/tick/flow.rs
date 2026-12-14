@@ -42,7 +42,7 @@ pub struct FlowTick {
     levels: OnceLock<Vec<i32>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hardening {
     pub near: LiquidType,
     pub displaces_into: &'static str,
@@ -72,6 +72,14 @@ pub struct Liquid {
 
 impl FlowTick {
     pub const fn new(liquid: LiquidType, still: &'static str, flowing: &'static str) -> Self {
+        Self::with_hardening(liquid, still, flowing, None)
+    }
+
+    pub const fn hardened(liquid: LiquidType, still: &'static str, flowing: &'static str, hardening: Hardening) -> Self {
+        Self::with_hardening(liquid, still, flowing, Some(hardening))
+    }
+
+    const fn with_hardening(liquid: LiquidType, still: &'static str, flowing: &'static str, hardening: Option<Hardening>) -> Self {
         Self {
             liquid,
             undetected: LiquidTouch::Blocking,
@@ -82,7 +90,7 @@ impl FlowTick {
             speed: None,
             slope_reach: 1,
             infinite_source: false,
-            hardening: None,
+            hardening,
             depths: DEFAULT_DEPTHS,
             levels: OnceLock::new(),
         }
@@ -130,11 +138,6 @@ impl FlowTick {
         self
     }
 
-    pub const fn hardens_against(mut self, hardening: Hardening) -> Self {
-        self.hardening = Some(hardening);
-        self
-    }
-
     pub fn liquid_block(&self, registry: &BlockRegistry, depth: u8) -> i32 {
         let levels = self.levels.get_or_init(|| {
             (0..=self.depths.max as i32)
@@ -153,7 +156,7 @@ impl FlowTick {
 }
 
 pub(super) fn blocks_by_detection(detection: Option<&LiquidDetectionComponent>, flow: &FlowTick) -> bool {
-    detection.map_or(flow.undetected, |component| component.touches(flow.liquid)) == LiquidTouch::Blocking
+    detection.map_or(flow.undetected, |component| component.touches(&flow.liquid)) == LiquidTouch::Blocking
 }
 
 fn downcast_static(behavior: &'static dyn TickBehavior) -> Option<&'static FlowTick> {
@@ -247,7 +250,7 @@ impl<'a> Fluids<'a> {
             BlockInfo {
                 liquid: liquid_of(registry, BlockId(block)),
                 solid: registry.component::<SolidComponent>(BlockId(block)).is_none_or(|component| component.solid),
-                detection: registry.component::<LiquidDetectionComponent>(BlockId(block)).copied(),
+                detection: registry.component::<LiquidDetectionComponent>(BlockId(block)).cloned(),
             }
         })
     }
@@ -276,11 +279,11 @@ impl<'a> Fluids<'a> {
         self.liquid_layer(pos).map(|(found, _)| found)
     }
 
-    fn liquid_depth(&self, pos: IVec3, liquid: LiquidType) -> Option<i32> {
-        self.liquid_at(pos).filter(|found| found.flow.liquid == liquid).map(|found| found.depth as i32)
+    fn liquid_depth(&self, pos: IVec3, liquid: &LiquidType) -> Option<i32> {
+        self.liquid_at(pos).filter(|found| found.flow.liquid == *liquid).map(|found| found.depth as i32)
     }
 
-    fn holds(&self, block: i32, liquid: LiquidType) -> bool {
+    fn holds(&self, block: i32, liquid: &LiquidType) -> bool {
         self.info(block).detection.is_some_and(|detection| detection.can_contain(liquid))
     }
 
@@ -317,8 +320,8 @@ impl<'a> Fluids<'a> {
         flow.speed_in(self.dimension)
     }
 
-    fn occupies(held: &Option<Liquid>, liquid: LiquidType) -> bool {
-        held.as_ref().is_some_and(|held| held.flow.liquid == liquid || held.flow.hardening.is_some())
+    fn occupies(held: &Option<Liquid>, liquid: &LiquidType) -> bool {
+        held.as_ref().is_some_and(|held| held.flow.liquid == *liquid || held.flow.hardening.is_some())
     }
 
     fn replace_cell(&mut self, pos: IVec3, block: i32) {
@@ -329,7 +332,7 @@ impl<'a> Fluids<'a> {
         }
     }
 
-    fn place_liquid(&mut self, pos: IVec3, block: i32, liquid: LiquidType) {
+    fn place_liquid(&mut self, pos: IVec3, block: i32, liquid: &LiquidType) {
         let layer = usize::from(self.liquid(self.read(pos)).is_none() && self.holds(self.read(pos), liquid));
         self.world.set_block(pos, layer, block);
     }
@@ -355,7 +358,7 @@ impl<'a> Fluids<'a> {
             if found.flow.hardening.is_some() {
                 self.harden(neighbour);
             }
-            if self.liquid_depth(neighbour, found.flow.liquid).is_some() {
+            if self.liquid_depth(neighbour, &found.flow.liquid).is_some() {
                 let delay = self.speed(&found.flow).delay;
                 self.world.schedule(neighbour, delay);
             }
@@ -364,8 +367,8 @@ impl<'a> Fluids<'a> {
 
     fn harden(&mut self, pos: IVec3) {
         let Some(found) = self.liquid_at(pos) else { return };
-        let Some(hardening) = found.flow.hardening else { return };
-        if HARDENING_SOURCES.iter().any(|&offset| self.liquid_depth(pos + offset, hardening.near).is_some()) {
+        let Some(hardening) = found.flow.hardening.as_ref() else { return };
+        if HARDENING_SOURCES.iter().any(|&offset| self.liquid_depth(pos + offset, &hardening.near).is_some()) {
             let identifier = if found.depth == 0 { hardening.source_into } else { hardening.flow_into };
             let hardness = self.resolve(identifier);
             self.replace_cell(pos, hardness);
@@ -373,8 +376,8 @@ impl<'a> Fluids<'a> {
     }
 
     fn flow(&mut self, pos: IVec3, parameters: &FlowTick) {
-        let liquid = parameters.liquid;
-        let Some((found, layer)) = self.liquid_layer(pos).filter(|(found, _)| found.flow.liquid == liquid) else {
+        let liquid = &parameters.liquid;
+        let Some((found, layer)) = self.liquid_layer(pos).filter(|(found, _)| found.flow.liquid == *liquid) else {
             return;
         };
         let mut depth = found.depth as i32;
@@ -386,7 +389,7 @@ impl<'a> Fluids<'a> {
         if self.world.get_block(below, 0).is_some() {
             let held = self.liquid_at(below);
             if !Self::occupies(&held, liquid) && !self.stops(below, parameters) {
-                if let Some(hardening) = parameters.hardening.filter(|_| held.is_some()) {
+                if let Some(hardening) = parameters.hardening.as_ref().filter(|_| held.is_some()) {
                     let displaced = self.resolve(hardening.displaces_into);
                     self.replace_cell(below, displaced);
                 } else {
@@ -402,7 +405,7 @@ impl<'a> Fluids<'a> {
     }
 
     fn settle_depth(&mut self, pos: IVec3, layer: usize, parameters: &FlowTick, depth: i32, drop: i32) -> i32 {
-        let liquid = parameters.liquid;
+        let liquid = &parameters.liquid;
         let (mut nearest, mut sources) = (None::<i32>, 0);
         for side in SIDES {
             let Some(side_depth) = self.liquid_depth(pos + side, liquid) else { continue };
@@ -441,7 +444,7 @@ impl<'a> Fluids<'a> {
     }
 
     fn spread_sideways(&mut self, pos: IVec3, parameters: &FlowTick, depth: i32, drop: i32) {
-        let liquid = parameters.liquid;
+        let liquid = &parameters.liquid;
         let mut costs = [NO_DROP; 4];
         for (index, side) in SIDES.into_iter().enumerate() {
             let next = pos + side;
@@ -473,7 +476,7 @@ impl<'a> Fluids<'a> {
     }
 
     fn drop_distance(&self, from: IVec3, pass: i32, entered_by: usize, parameters: &FlowTick) -> i32 {
-        let liquid = parameters.liquid;
+        let liquid = &parameters.liquid;
         let mut best = NO_DROP;
         for (index, side) in SIDES.into_iter().enumerate() {
             if index == entered_by ^ 1 {
@@ -497,11 +500,11 @@ impl<'a> Fluids<'a> {
         if self.world.get_block(pos, 0).is_none() {
             return;
         }
-        if Self::occupies(&self.liquid_at(pos), parameters.liquid) || self.stops(pos, parameters) {
+        if Self::occupies(&self.liquid_at(pos), &parameters.liquid) || self.stops(pos, parameters) {
             return;
         }
         let block = self.liquid_block(parameters, depth as u8);
-        self.place_liquid(pos, block, parameters.liquid);
+        self.place_liquid(pos, block, &parameters.liquid);
         self.wake_neighbours(pos);
         let delay = self.speed(parameters).delay;
         self.world.schedule(pos, delay);
@@ -516,11 +519,20 @@ mod tests {
     #[test]
     fn a_custom_liquid_passes_or_stops_by_the_rule_or_the_unlisted_touch() {
         use crate::component::liquid_detection_component::LiquidType;
-        const HONEY: LiquidType = LiquidType("honey");
+        const HONEY: LiquidType = LiquidType::new("honey");
         let honey = FlowTick::new(HONEY, "honey", "flowing_honey").delay(20).decay(1).slope_reach(2).depths(DEFAULT_DEPTHS);
-        const LETS_HONEY_THROUGH: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Blocking).with_rules(&[LiquidRule::broken(HONEY)]);
-        const BLOCKS_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Blocking).with_rules(&[LiquidRule::broken(LiquidType::WATER)]);
-        const PASSES_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent::new(LiquidTouch::Broken).with_rules(&[LiquidRule::containing(LiquidType::WATER)]);
+        const LETS_HONEY_THROUGH: LiquidDetectionComponent = LiquidDetectionComponent {
+            rules: CowArc::Static(&[LiquidRule::broken(HONEY)]),
+            unlisted: LiquidTouch::Blocking,
+        };
+        const BLOCKS_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent {
+            rules: CowArc::Static(&[LiquidRule::broken(LiquidType::WATER)]),
+            unlisted: LiquidTouch::Blocking,
+        };
+        const PASSES_HONEY_BY_DEFAULT: LiquidDetectionComponent = LiquidDetectionComponent {
+            rules: CowArc::Static(&[LiquidRule::containing(LiquidType::WATER)]),
+            unlisted: LiquidTouch::Broken,
+        };
         assert!(!blocks_by_detection(Some(&LETS_HONEY_THROUGH), &honey));
         assert!(blocks_by_detection(Some(&BLOCKS_HONEY_BY_DEFAULT), &honey));
         assert!(!blocks_by_detection(Some(&PASSES_HONEY_BY_DEFAULT), &honey));

@@ -12,6 +12,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
@@ -40,11 +41,24 @@ pub static PALE_MOSS_CARPET: BlockDefinition = const_block! {
         SurvivalComponent::new(survival::ANY_FLOOR),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [
         const_permutation! {
             condition: |it| it["upper_block_bit"] == true,
-            components: [CollisionBoxComponent::enabled(false)]
+            components: [CollisionBoxComponent::Disabled]
+        },
+        const_permutation! {
+            condition: |it| it["pale_moss_carpet_side_east"] == "none" && it["pale_moss_carpet_side_north"] == "none" && it["pale_moss_carpet_side_south"] == "none" && it["pale_moss_carpet_side_west"] == "none" && it["upper_block_bit"] == true,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0))]
+        },
+        const_permutation! {
+            condition: |it| it["pale_moss_carpet_side_east"] == "none" && it["pale_moss_carpet_side_north"] == "none" && it["pale_moss_carpet_side_south"] == "none" && it["pale_moss_carpet_side_west"] == "none" && it["upper_block_bit"] == false,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0625, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| ((it["pale_moss_carpet_side_east"] == "none" || it["pale_moss_carpet_side_east"] == "short") && (it["pale_moss_carpet_side_north"] == "none" || it["pale_moss_carpet_side_north"] == "short") && (it["pale_moss_carpet_side_south"] == "none" || it["pale_moss_carpet_side_south"] == "short") && it["pale_moss_carpet_side_west"] == "short") || ((it["pale_moss_carpet_side_east"] == "none" || it["pale_moss_carpet_side_east"] == "short") && (it["pale_moss_carpet_side_north"] == "none" || it["pale_moss_carpet_side_north"] == "short") && it["pale_moss_carpet_side_south"] == "short" && it["pale_moss_carpet_side_west"] == "none") || ((it["pale_moss_carpet_side_east"] == "none" || it["pale_moss_carpet_side_east"] == "short") && it["pale_moss_carpet_side_north"] == "short" && it["pale_moss_carpet_side_south"] == "none" && it["pale_moss_carpet_side_west"] == "none") || (it["pale_moss_carpet_side_east"] == "short" && it["pale_moss_carpet_side_north"] == "none" && it["pale_moss_carpet_side_south"] == "none" && it["pale_moss_carpet_side_west"] == "none"),
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.625, 1.0))]
         },
     ],
 };

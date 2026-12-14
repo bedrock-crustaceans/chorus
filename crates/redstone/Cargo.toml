@@ -12,6 +12,7 @@ workspace = true
 chorus_game.workspace = true
 chorus_vanilla_data.workspace = true
 
+atomicow.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true

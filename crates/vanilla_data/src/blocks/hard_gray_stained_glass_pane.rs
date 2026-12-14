@@ -7,10 +7,12 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST};
+use glam::Vec3;
 
 pub static HARD_GRAY_STAINED_GLASS_PANE: BlockDefinition = const_block! {
     identifier: block_id::HARD_GRAY_STAINED_GLASS_PANE,
@@ -24,6 +26,7 @@ pub static HARD_GRAY_STAINED_GLASS_PANE: BlockDefinition = const_block! {
         SupportComponent::POST,
         ConnectionComponent::THIN_FENCE,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 1.0, 0.125)),
     ],
     permutations: permutation_tables::pane::PERMUTATIONS,
 };

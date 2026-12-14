@@ -14,12 +14,14 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::SEA_GRASS_TYPE;
+use glam::Vec3;
 
 pub static SEAGRASS: BlockDefinition = const_block! {
     identifier: block_id::SEAGRASS,
@@ -37,11 +39,12 @@ pub static SEAGRASS: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         SurvivalComponent::new(survival::SEAGRASS),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.1, 0.0, 0.1), Vec3::new(0.8, 0.8, 0.8)),
     ],
     permutations: [],
 };

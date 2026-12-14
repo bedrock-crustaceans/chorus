@@ -9,6 +9,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -30,6 +31,7 @@ pub static SPRUCE_LEAVES: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible"), CowArc::Static("minecraft:leaves")]),
         SupportComponent::new(SupportFaces::NONE, support_kind::LEAVES),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

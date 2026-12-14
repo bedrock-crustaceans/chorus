@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::permutation_tables;
 use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -13,6 +14,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -40,6 +42,7 @@ pub static BAMBOO: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.316667, 0.0, 0.383333), Vec3::new(0.125, 1.0, 0.125)),
     ],
-    permutations: [],
+    permutations: permutation_tables::bamboo::PERMUTATIONS,
 };

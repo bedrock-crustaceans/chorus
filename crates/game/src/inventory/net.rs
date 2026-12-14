@@ -288,7 +288,7 @@ pub fn decode_inventory_requests(params: InventoryPacketsParams) {
             }
             InventoryPacket::Stack(packet) => {
                 let window = windows_of.and_then(OpenWindows::current).and_then(|window| open.get(window).ok());
-                let open_layout = window.and_then(|window| windows.get(window.kind)).map(|behavior| &**behavior);
+                let open_layout = window.and_then(|window| windows.get(&window.kind)).map(|behavior| &**behavior);
                 let mut rejected = Vec::new();
 
                 if packet.requests.len() > MAX_STACK_REQUESTS_PER_PACKET {

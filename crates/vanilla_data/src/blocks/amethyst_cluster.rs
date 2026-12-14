@@ -9,6 +9,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -31,6 +32,7 @@ pub static AMETHYST_CLUSTER: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.1875, 0.5625, 0.1875), Vec3::new(0.625, 0.4375, 0.625)),
     ],
     permutations: [
         const_permutation! {
@@ -52,6 +54,26 @@ pub static AMETHYST_CLUSTER: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["minecraft:block_face"] == "east",
             components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.1875, 0.1875), Vec3::new(0.4375, 0.625, 0.625))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "east",
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.1875, 0.1875), Vec3::new(0.4375, 0.625, 0.625))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "up",
+            components: [SelectionBoxComponent::new(Vec3::new(0.1875, 0.0, 0.1875), Vec3::new(0.625, 0.4375, 0.625))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "south",
+            components: [SelectionBoxComponent::new(Vec3::new(0.1875, 0.1875, 0.0), Vec3::new(0.625, 0.625, 0.4375))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "north",
+            components: [SelectionBoxComponent::new(Vec3::new(0.1875, 0.1875, 0.5625), Vec3::new(0.625, 0.625, 0.4375))]
+        },
+        const_permutation! {
+            condition: |it| it["minecraft:block_face"] == "west",
+            components: [SelectionBoxComponent::new(Vec3::new(0.5625, 0.1875, 0.1875), Vec3::new(0.4375, 0.625, 0.625))]
         },
     ],
 };

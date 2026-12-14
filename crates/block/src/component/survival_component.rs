@@ -3,9 +3,10 @@ use crate::component::liquid_detection_component::LiquidType;
 use crate::component::support_component::{SupportFace, SupportKind};
 use crate::orientation::Orientation;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
+use atomicow::CowArc;
 use chorus_core::math::enums::block_face::BlockFace;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum At {
     Here,
     Face(BlockFace),
@@ -29,11 +30,11 @@ pub enum Rule {
     },
     Named {
         at: At,
-        blocks: &'static [&'static str],
+        blocks: CowArc<'static, [CowArc<'static, str>]>,
     },
     Tagged {
         at: At,
-        tags: &'static [&'static str],
+        tags: CowArc<'static, [CowArc<'static, str>]>,
     },
     Fluid {
         at: At,
@@ -52,22 +53,22 @@ pub enum Rule {
         at: At,
     },
     State {
-        state: &'static BlockStateDefinition,
+        state: CowArc<'static, BlockStateDefinition>,
         value: BlockState,
     },
-    Any(&'static [Rule]),
-    All(&'static [Rule]),
-    Not(&'static Rule),
+    Any(CowArc<'static, [Rule]>),
+    All(CowArc<'static, [Rule]>),
+    Not(CowArc<'static, Rule>),
     From {
         at: At,
-        rule: &'static Rule,
+        rule: CowArc<'static, Rule>,
     },
-    AnySide(&'static Rule),
-    EverySide(&'static Rule),
+    AnySide(CowArc<'static, Rule>),
+    EverySide(CowArc<'static, Rule>),
     OnFaces {
-        bits: &'static BlockStateDefinition,
-        faces: &'static [BlockFace],
-        rule: &'static Rule,
+        bits: CowArc<'static, BlockStateDefinition>,
+        faces: CowArc<'static, [BlockFace]>,
+        rule: CowArc<'static, Rule>,
     },
 }
 
@@ -88,8 +89,12 @@ impl Rule {
         }
     }
 
-    pub const fn on(blocks: &'static [&'static str]) -> Self {
-        Self::Named { at: At::BELOW, blocks }
+    pub const fn on(blocks: &'static [CowArc<'static, str>]) -> Self {
+        Self::named(At::BELOW, blocks)
+    }
+
+    pub const fn named(at: At, blocks: &'static [CowArc<'static, str>]) -> Self {
+        Self::Named { at, blocks: CowArc::Static(blocks) }
     }
 }
 

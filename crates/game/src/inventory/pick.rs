@@ -9,8 +9,8 @@ use crate::registry::item_registry::ItemRegistry;
 pub fn picked_item(blocks: &BlockRegistry, items: &ItemRegistry, block_id: BlockId) -> Option<ItemStack> {
     let permutation = blocks.get_permutation(block_id)?;
     let identifier = permutation.get_identifier();
-    let placed_by = blocks.component::<PlacedByItemComponent>(block_id).map(|placed| placed.item);
-    let item = blocks.component::<PickItemComponent>(block_id).map(|pick| pick.item).or(placed_by).unwrap_or(identifier);
+    let placed_by = blocks.component::<PlacedByItemComponent>(block_id).map(|placed| placed.item.as_ref());
+    let item = blocks.component::<PickItemComponent>(block_id).map(|pick| pick.item.as_ref()).or(placed_by).unwrap_or(identifier);
     let id = items.get(item)?;
     let own_block = (placed_by.is_none() && item == identifier).then(|| blocks.get_block_id(item)).flatten().map(BlockId::raw);
 

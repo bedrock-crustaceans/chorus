@@ -192,7 +192,7 @@ fn apply_stack(world: &mut World, entity: Entity, actor: &mut Actor, request_id:
         return (InventoryOutcome::Rejected, Vec::new());
     }
     let behavior: Option<Arc<dyn WindowBehavior>> = actor.window.and_then(|window| window_behavior(world, window));
-    let kind = actor.window.and_then(|window| world.get::<Window>(window)).map(|open| open.kind);
+    let kind = actor.window.and_then(|window| world.get::<Window>(window)).map(|open| open.kind.clone());
     let mut open_inventory = actor.window.zip(behavior.as_deref()).and_then(|(window, behavior)| behavior.inventory(world, window));
     let levels = world.get::<Experience>(entity).map_or(0, Experience::level);
     let result = {
@@ -256,7 +256,7 @@ fn apply_stack(world: &mut World, entity: Entity, actor: &mut Actor, request_id:
     }
     if let Some(kind) = kind {
         for _ in 0..applied.offers_crafted {
-            activity.push(InventoryActivity::OfferCrafted { entity, window: kind });
+            activity.push(InventoryActivity::OfferCrafted { entity, window: kind.clone() });
         }
     }
     let held = SlotAddress::new(Container::Main, actor.inventory.held_slot() as usize);

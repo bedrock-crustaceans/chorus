@@ -10,6 +10,7 @@ use crate::component::tags_component::TagsComponent;
 use crate::orientation::Orientation;
 use crate::state::block_state::{BlockState, BlockStateDefinition};
 use crate::survival::{self, Surroundings, survives};
+use atomicow::CowArc;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -80,8 +81,10 @@ impl<F: Fn(IVec3) -> Option<BlockId>> Surroundings for RegistrySurroundings<'_, 
         self.registry.same_block_type(a, b)
     }
 
-    fn named(&self, block: BlockId, names: &[&str]) -> bool {
-        self.registry.get_permutation(block).is_some_and(|permutation| names.contains(&permutation.get_identifier()))
+    fn named(&self, block: BlockId, names: &[CowArc<'static, str>]) -> bool {
+        self.registry
+            .get_permutation(block)
+            .is_some_and(|permutation| names.iter().any(|name| name.as_ref() == permutation.get_identifier()))
     }
 
     fn tagged(&self, block: BlockId, tag: &str) -> bool {
@@ -93,7 +96,7 @@ impl<F: Fn(IVec3) -> Option<BlockId>> Surroundings for RegistrySurroundings<'_, 
     }
 
     fn fluid(&self, _position: IVec3, block: BlockId) -> Option<LiquidType> {
-        self.registry.component::<FluidComponent>(block).map(|fluid| fluid.liquid_type)
+        self.registry.component::<FluidComponent>(block).map(|fluid| fluid.liquid_type.clone())
     }
 
     fn solid(&self, block: BlockId) -> bool {
@@ -108,7 +111,7 @@ impl<F: Fn(IVec3) -> Option<BlockId>> Surroundings for RegistrySurroundings<'_, 
         self.registry.get_permutation(block)?.get_states().get(state.identifier().as_ref()).cloned()
     }
 
-    fn facing(&self, block: BlockId, orientation: Orientation) -> Option<BlockFace> {
+    fn facing(&self, block: BlockId, orientation: &Orientation) -> Option<BlockFace> {
         orientation.facing(self.registry.get_permutation(block)?)
     }
 }
@@ -119,7 +122,7 @@ pub fn is_supported(registry: &BlockRegistry, block: BlockId, position: IVec3, b
         .is_none_or(|survival| survives(&RegistrySurroundings { registry, block_at }, &survival.rule, block, position))
 }
 
-pub fn held_faces(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<(&'static BlockStateDefinition, i32)> {
+pub fn held_faces(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<(&BlockStateDefinition, i32)> {
     let survival = registry.component::<SurvivalComponent>(block)?;
     survival::held_faces(&RegistrySurroundings { registry, block_at }, &survival.rule, block, position)
 }
@@ -127,8 +130,8 @@ pub fn held_faces(registry: &BlockRegistry, block: BlockId, position: IVec3, blo
 pub fn attached_side(registry: &BlockRegistry, block: BlockId) -> Option<BlockFace> {
     let survival = registry.component::<SurvivalComponent>(block)?;
     let permutation = registry.get_permutation(block)?;
-    match survival.rule {
-        Rule::Held { at: At::Face(face), .. } => Some(face),
+    match &survival.rule {
+        Rule::Held { at: At::Face(face), .. } => Some(*face),
         Rule::Held { at: At::Facing(orientation), .. } => orientation.facing(permutation),
         Rule::Held { at: At::AwayFrom(orientation), .. } => orientation.facing(permutation).map(|face| face.get_opposite()),
         _ => None,

@@ -8,6 +8,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
@@ -36,6 +37,7 @@ pub static COMPOSTER: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::new(SupportFaces::ALL.with(BlockFace::Up, SupportFace::Outer), support_kind::REFUSES_CLING),
+        SelectionBoxComponent::full(),
     ],
     permutations: [
         const_permutation! {

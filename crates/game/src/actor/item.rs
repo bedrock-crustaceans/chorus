@@ -313,7 +313,7 @@ pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: BlockI
     let Some(loot) = blocks.get_components(block_id).and_then(|components| components.get::<LootComponent>()) else {
         return picked_item(blocks, items, block_id);
     };
-    let identifier = loot.item?;
+    let identifier = loot.item.as_deref()?;
 
     Some(ItemStack {
         id: items.get(identifier)?,

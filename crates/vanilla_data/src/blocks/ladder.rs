@@ -11,6 +11,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -37,6 +38,7 @@ pub static LADDER: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 0.0)),
     ],
     permutations: [
         const_permutation! {
@@ -54,6 +56,22 @@ pub static LADDER: BlockDefinition = const_block! {
         const_permutation! {
             condition: |it| it["facing_direction"] == 5,
             components: [CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.1875, 1.0, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["facing_direction"] == 5,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.1875, 1.0, 1.0))]
+        },
+        const_permutation! {
+            condition: |it| it["facing_direction"] == 3,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.1875))]
+        },
+        const_permutation! {
+            condition: |it| it["facing_direction"] == 2,
+            components: [SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.8125), Vec3::new(1.0, 1.0, 0.1875))]
+        },
+        const_permutation! {
+            condition: |it| it["facing_direction"] == 4,
+            components: [SelectionBoxComponent::new(Vec3::new(0.8125, 0.0, 0.0), Vec3::new(0.1875, 1.0, 1.0))]
         },
     ],
 };

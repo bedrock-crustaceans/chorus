@@ -248,7 +248,7 @@ impl Runner<'_> {
             schedules: Vec::new(),
             destroyed: false,
         };
-        for reaction in reactive.iter().flat_map(|component| component.reactions).filter_map(|key| self.reactions.get(key)) {
+        for reaction in reactive.iter().flat_map(|component| component.reactions.iter()).filter_map(|key| self.reactions.get(key)) {
             reaction.neighbor_changed(&mut context);
         }
         if shaped && !context.destroyed {

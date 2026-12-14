@@ -14,6 +14,7 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::placed_by_item_component::PlacedByItemComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
@@ -31,7 +32,7 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
-        PlacedByItemComponent { item: "minecraft:repeater" },
+        PlacedByItemComponent::new("minecraft:repeater"),
         signal::REPEATER,
         SurvivalComponent::new(survival::FLOOR),
         neighbor::NEEDS_SUPPORT,
@@ -43,6 +44,7 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
         liquid::CONTAINS_AND_BROKEN_BY_WATER,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.125, 1.0)),
     ],
     permutations: [],
 };

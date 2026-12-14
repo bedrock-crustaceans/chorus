@@ -11,6 +11,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -32,6 +33,7 @@ pub static FLOWERING_AZALEA: BlockDefinition = const_block! {
         SurvivalComponent::new(survival::AZALEA),
         SupportComponent::new(SupportFaces::NONE, support_kind::MULTIFACE_ON_TOP),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

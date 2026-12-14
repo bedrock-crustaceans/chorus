@@ -11,12 +11,13 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
+use atomicow::CowArc;
 use bevy_ecs::prelude::Entity;
 use chorus_game::inventory::container::container_from_nbt;
 use glam::IVec3;
 use nbtx::{Compound, Value};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Segment {
     position: IVec3,
     offset: usize,
@@ -28,7 +29,7 @@ struct Segment {
 
 pub struct Contents {
     segments: Vec<Segment>,
-    access: &'static [SlotAccess],
+    access: CowArc<'static, [SlotAccess]>,
     slots: Vec<Option<StoredItem>>,
 }
 
@@ -60,12 +61,12 @@ fn entity_tag(level: &Level, dimension: DimensionId, position: IVec3) -> Option<
 
 fn segment_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<(Segment, InventoryComponent)> {
     let block = level.get_block(dimension, position.into(), 0)?;
-    let inventory = *blocks.component::<InventoryComponent>(block)?;
+    let inventory = blocks.component::<InventoryComponent>(block)?.clone();
     let segment = Segment {
         position,
         offset: 0,
         size: inventory.slots as usize,
-        entity: blocks.component::<BlockEntityComponent>(block).copied(),
+        entity: blocks.component::<BlockEntityComponent>(block).cloned(),
         banks_experience: blocks.has_component::<FurnaceComponent>(block),
         banked: 0.0,
     };
@@ -85,7 +86,8 @@ impl Contents {
         let segments = match partner {
             Some((partner, own_is_lead)) => {
                 let (first, second) = if own_is_lead { (own, partner) } else { (partner, own) };
-                vec![first, Segment { offset: first.size, ..second }]
+                let offset = first.size;
+                vec![first, Segment { offset, ..second }]
             }
             None => vec![own],
         };
@@ -100,7 +102,7 @@ impl Contents {
         }
         Some(Contents {
             segments,
-            access: inventory.access,
+            access: inventory.access.clone(),
             slots,
         })
     }
@@ -118,7 +120,7 @@ impl Contents {
             let position = segment.position;
             let mut tag = entity_tag(level, dimension, position)
                 .cloned()
-                .unwrap_or_else(|| segment.entity.map_or_else(Compound::new, |entity| entity.base_tag(position.x, position.y, position.z)));
+                .unwrap_or_else(|| segment.entity.as_ref().map_or_else(Compound::new, |entity| entity.base_tag(position.x, position.y, position.z)));
             let stored: Vec<StoredSlot> = self.slots[segment.offset..segment.offset + segment.size]
                 .iter()
                 .enumerate()
@@ -331,7 +333,7 @@ mod tests {
                 banks_experience: false,
                 banked: 0.0,
             }],
-            access: &[],
+            access: CowArc::Static(&[]),
             slots: vec![None; slots],
         }
     }

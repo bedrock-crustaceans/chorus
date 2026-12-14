@@ -63,7 +63,7 @@ pub fn play_level_ups(state: Res<ServerState>, mut players: Query<(&mut Experien
         if let Some(level) = experience.take_level_up(state.tick()) {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: SOUND_LEVEL_UP,
+                name: SOUND_LEVEL_UP.into(),
                 position: transform.position,
                 data: level_up_data(level),
                 source: None,

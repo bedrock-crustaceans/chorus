@@ -79,7 +79,7 @@ mod tests {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let table = blocks.get_block_id("minecraft:crafting_table").unwrap();
-        assert_eq!(blocks.component::<WindowComponent>(table).map(|component| component.window), Some(window_kind::CRAFTING_TABLE));
+        assert_eq!(blocks.component::<WindowComponent>(table).map(|component| component.window.clone()), Some(window_kind::CRAFTING_TABLE));
     }
 
     #[test]
@@ -87,7 +87,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<WindowBehaviors>().add_plugins(WorkbenchPlugin);
         let windows = app.world().resource::<WindowBehaviors>();
-        let behavior = windows.get(window_kind::CRAFTING_TABLE).unwrap();
+        let behavior = windows.get(&window_kind::CRAFTING_TABLE).unwrap();
         assert!(matches!(behavior.container_type(), ContainerType::Workbench));
         assert!(behavior.large_grid());
         assert_eq!(behavior.ui_slots(), [UI_LARGE_GRID]);

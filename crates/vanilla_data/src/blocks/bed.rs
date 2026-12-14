@@ -13,6 +13,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::placed_by_item_component::PlacedByItemComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -27,7 +28,7 @@ pub static BED: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.2 },
         FallDamageComponent { multiplier: 0.5 },
-        PlacedByItemComponent { item: "minecraft:bed" },
+        PlacedByItemComponent::new("minecraft:bed"),
         BedComponent,
         neighbor::BED,
         BounceComponent { bounciness: 0.75 },
@@ -38,6 +39,7 @@ pub static BED: BlockDefinition = const_block! {
         liquid::CONTAINS_WATER,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.5625, 1.0)),
     ],
     permutations: [],
 };

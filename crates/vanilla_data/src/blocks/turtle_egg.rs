@@ -8,6 +8,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -29,6 +30,7 @@ pub static TURTLE_EGG: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.6, 0.45, 0.6)),
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.6, 0.45, 0.6)),
     ],
     permutations: [],
 };

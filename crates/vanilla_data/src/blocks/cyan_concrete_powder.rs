@@ -6,6 +6,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
@@ -23,6 +24,7 @@ pub static CYAN_CONCRETE_POWDER: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

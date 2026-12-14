@@ -4,6 +4,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_block;
 
@@ -18,6 +19,7 @@ pub static ELEMENT_109: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

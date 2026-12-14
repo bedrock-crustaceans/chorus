@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::permutation_tables;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -13,6 +14,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
@@ -35,11 +37,12 @@ pub static PALE_HANGING_MOSS: BlockDefinition = const_block! {
         FlammableComponent { catch_chance: 5, destroy_chance: 0 },
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER_AND_LAVA,
         SurvivalComponent::new(survival::PALE_HANGING_MOSS),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
-    permutations: [],
+    permutations: permutation_tables::pale_hanging_moss::PERMUTATIONS,
 };

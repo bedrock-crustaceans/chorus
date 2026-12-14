@@ -1,3 +1,4 @@
+use atomicow::CowArc;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::component::survival_component::{Rule, SurvivalComponent};
 use chorus_vanilla_data::DEFINITIONS;
@@ -10,7 +11,7 @@ fn registry() -> BlockRegistry {
     registry
 }
 
-fn named_lists(rule: &Rule, lists: &mut Vec<&'static [&'static str]>) {
+fn named_lists<'a>(rule: &'a Rule, lists: &mut Vec<&'a [CowArc<'static, str>]>) {
     match rule {
         Rule::Named { blocks, .. } => lists.push(blocks),
         Rule::Any(rules) | Rule::All(rules) => rules.iter().for_each(|rule| named_lists(rule, lists)),
@@ -19,7 +20,7 @@ fn named_lists(rule: &Rule, lists: &mut Vec<&'static [&'static str]>) {
     }
 }
 
-fn lists(registry: &BlockRegistry) -> Vec<&'static [&'static str]> {
+fn lists(registry: &BlockRegistry) -> Vec<&[CowArc<'static, str>]> {
     let mut lists = Vec::new();
     for block in registry.get_all_block_ids() {
         if let Some(survival) = registry.component::<SurvivalComponent>(block) {

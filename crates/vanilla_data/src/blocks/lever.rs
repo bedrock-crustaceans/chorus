@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::permutation_tables;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -14,12 +15,14 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{LEVER_DIRECTION, OPEN_BIT};
+use glam::Vec3;
 
 pub static LEVER: BlockDefinition = const_block! {
     identifier: block_id::LEVER,
@@ -38,10 +41,11 @@ pub static LEVER: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.25, 0.4, 0.25), Vec3::new(0.5, 0.6, 0.5)),
     ],
-    permutations: [],
+    permutations: permutation_tables::lever::PERMUTATIONS,
 };

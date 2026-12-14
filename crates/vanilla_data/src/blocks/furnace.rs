@@ -8,6 +8,7 @@ use chorus_block::component::furnace_component::{FurnaceComponent, FurnaceType};
 use chorus_block::component::inventory_component::InventoryComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::window_component::WindowComponent;
@@ -22,16 +23,12 @@ pub static FURNACE: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Furnace"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::FURNACE, opening: None },
-        FurnaceComponent {
-            kind: FurnaceType::Furnace,
-            lit: false,
-            unlit_block: block_id::FURNACE,
-            lit_block: block_id::LIT_FURNACE,
-        },
+        FurnaceComponent::new(FurnaceType::Furnace, false, block_id::FURNACE, block_id::LIT_FURNACE),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

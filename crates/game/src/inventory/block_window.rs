@@ -44,7 +44,7 @@ pub struct BlockWindowRequest {
 
 pub fn window_kind_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<WindowKind> {
     let block = level.get_block(dimension, position.into(), 0)?;
-    blocks.component::<WindowComponent>(block).map(|component| component.window)
+    blocks.component::<WindowComponent>(block).map(|component| component.window.clone())
 }
 
 pub fn has_window(blocks: &BlockRegistry, block_id: BlockId) -> bool {
@@ -95,7 +95,7 @@ pub fn is_valid(world: &World, window: Entity) -> bool {
     };
     view.dimension() == key.dimension
         && within_reach(transform, key.position)
-        && window_kind_at(world.resource::<Level>(), world.resource::<BlockRegistry>(), key.dimension, key.position) == Some(open.kind)
+        && window_kind_at(world.resource::<Level>(), world.resource::<BlockRegistry>(), key.dimension, key.position) == Some(open.kind.clone())
 }
 
 pub fn open_stored(world: &mut World, window: Entity) -> bool {

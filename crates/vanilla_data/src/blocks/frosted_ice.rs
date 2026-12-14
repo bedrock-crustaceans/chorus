@@ -7,6 +7,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -24,6 +25,7 @@ pub static FROSTED_ICE: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 2 },
         MineableComponent::hardness(0.5),
         SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_SETTLE_AND_BUILDABLE),
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

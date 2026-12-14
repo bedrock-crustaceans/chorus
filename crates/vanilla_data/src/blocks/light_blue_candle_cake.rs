@@ -7,10 +7,12 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::LIT;
+use glam::Vec3;
 
 pub static LIGHT_BLUE_CANDLE_CAKE: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_BLUE_CANDLE_CAKE,
@@ -24,6 +26,7 @@ pub static LIGHT_BLUE_CANDLE_CAKE: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875)),
     ],
     permutations: permutation_tables::candle_cake::PERMUTATIONS,
 };

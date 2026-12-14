@@ -15,7 +15,7 @@ use chorus_vanilla_data::blocks::trapdoor::TRAPDOOR;
 use chorus_vanilla_data::blocks::white_carpet::WHITE_CARPET;
 use chorus_vanilla_data::blocks::white_stained_glass_pane::WHITE_STAINED_GLASS_PANE;
 use chorus_vanilla_data::blocks::wooden_door::WOODEN_DOOR;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 type Box16 = ([f32; 3], [f32; 3]);
 
@@ -31,8 +31,7 @@ fn shape(definition: &BlockDefinition, wanted: &[(&str, BlockState)]) -> Vec<Box
         return boxes.volumes.iter().map(|volume| sixteenths(volume.origin, volume.size)).collect();
     }
     match components.get::<CollisionBoxComponent>() {
-        Some(single) if !single.enabled => Vec::new(),
-        Some(single) => vec![sixteenths(single.origin, single.size)],
+        Some(single) => single.shape(IVec3::ZERO, None).map(|shape| sixteenths(shape.min, shape.max - shape.min)).into_iter().collect(),
         None => vec![([0.0; 3], [16.0; 3])],
     }
 }

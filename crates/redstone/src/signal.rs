@@ -235,10 +235,10 @@ fn decode_wire(permutation: &BlockPermutation, states: &WireStates) -> Option<Wi
     let mut connections = [Connection::None; 4];
     for (slot, name) in states.connections.iter().enumerate() {
         let value = text(permutation, name)?;
-        connections[slot] = Connection::ALL[states.values.iter().position(|candidate| *candidate == value)?];
+        connections[slot] = Connection::ALL[states.values.iter().position(|candidate| candidate.as_ref() == value)?];
     }
     Some(WireState {
-        power: u8::try_from(number(permutation, states.power)?).ok()?,
+        power: u8::try_from(number(permutation, &states.power)?).ok()?,
         connections,
     })
 }
@@ -255,37 +255,37 @@ fn faces_with(mask: u8, value: u8) -> [u8; 6] {
 }
 
 fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u32, conducts: bool) -> Option<Signal> {
-    if let Some((name, wanted)) = profile.requires
-        && flag(permutation, name)? != wanted
+    if let Some((name, wanted)) = &profile.requires
+        && flag(permutation, name)? != *wanted
     {
         return None;
     }
-    let facing = match profile.orientation {
+    let facing = match &profile.orientation {
         Some(orientation) => Some(orientation.facing(permutation)?),
         None => None,
     };
-    let active = match profile.active {
+    let active = match &profile.active {
         Active::Always => true,
         Active::Never => false,
         Active::Flag(name) => flag(permutation, name)?,
     };
-    let level = match profile.output {
+    let level = match &profile.output {
         Output::Level(name) => u8::try_from(number(permutation, name)?).ok()?,
         _ => 0,
     };
-    let output = match profile.output {
+    let output = match &profile.output {
         Output::None | Output::Stored => 0,
-        Output::Constant(value) if active => value,
+        Output::Constant(value) if active => *value,
         Output::Constant(_) => 0,
         Output::Level(_) => level,
     };
     let weak_mask = profile.weak.mask(facing);
     let strong_mask = profile.strong.mask(facing);
-    let (kind, wire, sticky) = match profile.role {
+    let (kind, wire, sticky) = match &profile.role {
         Role::Device => (Kind::Device, WireState::default(), false),
-        Role::Wire(states) => (Kind::Wire, decode_wire(permutation, &states)?, false),
-        Role::Piston { sticky, .. } => (Kind::Piston, WireState::default(), sticky),
-        Role::PistonArm { sticky } => (Kind::PistonArm, WireState::default(), sticky),
+        Role::Wire(states) => (Kind::Wire, decode_wire(permutation, states)?, false),
+        Role::Piston { sticky, .. } => (Kind::Piston, WireState::default(), *sticky),
+        Role::PistonArm { sticky } => (Kind::PistonArm, WireState::default(), *sticky),
         Role::Moving => (Kind::Moving, WireState::default(), false),
     };
     let (weak, strong) = if kind == Kind::Wire {
@@ -325,33 +325,33 @@ impl SignalTable {
         permutations.sort_unstable_by(|first, second| (first.get_identifier(), first.get_index()).cmp(&(second.get_identifier(), second.get_index())));
         let mut table = Self::default();
         let mut family_of: FxHashMap<String, u32> = FxHashMap::default();
-        let mut reaction_of: FxHashMap<&str, u16> = FxHashMap::default();
-        let mut analog_of: FxHashMap<&str, u16> = FxHashMap::default();
+        let mut reaction_of: FxHashMap<String, u16> = FxHashMap::default();
+        let mut analog_of: FxHashMap<String, u16> = FxHashMap::default();
         let mut profiled: Vec<(&BlockPermutation, u32)> = Vec::new();
         for permutation in permutations {
             let block_id = BlockId(permutation.get_hash());
             let conducts = is_conductor(registry, block_id);
-            let profile = registry.component::<SignalComponent>(block_id).copied();
+            let profile = registry.component::<SignalComponent>(block_id).cloned();
             let compiled = profile.and_then(|profile| {
                 let family = *family_of.entry(permutation.get_identifier().to_owned()).or_insert_with(|| {
                     table.families.push(Family {
                         identifier: permutation.get_identifier().to_owned(),
-                        profile,
+                        profile: profile.clone(),
                     });
                     table.families.len() as u32 - 1
                 });
                 profiled.push((permutation, family));
                 table.first_blocks.entry(permutation.get_identifier().to_owned()).or_insert(block_id);
-                let reaction = profile.reaction.and_then(|key| {
+                let reaction = profile.reaction.as_deref().and_then(|key| {
                     let reaction = reactions.get(key)?;
-                    Some(*reaction_of.entry(key).or_insert_with(|| {
+                    Some(*reaction_of.entry(key.to_owned()).or_insert_with(|| {
                         table.reactions.push(reaction.clone());
                         table.reactions.len() as u16 - 1
                     }))
                 });
-                let analog = profile.analog.and_then(|key| {
+                let analog = profile.analog.as_deref().and_then(|key| {
                     let analog = reactions.analog(key)?;
-                    Some(*analog_of.entry(key).or_insert_with(|| {
+                    Some(*analog_of.entry(key.to_owned()).or_insert_with(|| {
                         table.analogs.push(analog.clone());
                         table.analogs.len() as u16 - 1
                     }))
@@ -436,7 +436,7 @@ impl SignalTable {
                     }
                 }
             }
-            if let Some(twin) = self.families[family as usize].profile.twin {
+            if let Some(twin) = self.families[family as usize].profile.twin.as_deref() {
                 for permutation in &members {
                     let states: Vec<(&str, BlockState)> = permutation.get_states().iter().map(|(name, value)| (name.as_ref(), value.clone())).collect();
                     if let Some(target) = registry.get_block_id_lenient(twin, &states) {
@@ -467,15 +467,15 @@ impl SignalTable {
         self.analogs.get(signal.analog? as usize).map(|analog| analog.as_ref())
     }
 
-    pub fn reaction_key(&self, signal: &Signal) -> Option<&'static str> {
-        self.family(signal)?.profile.reaction
+    pub fn reaction_key(&self, signal: &Signal) -> Option<&str> {
+        self.family(signal)?.profile.reaction.as_deref()
     }
 
     pub fn arm_block(&self, piston: &Signal, facing: BlockFace) -> Option<BlockId> {
-        let Role::Piston { arm, .. } = self.family(piston)?.profile.role else {
+        let Role::Piston { arm, .. } = &self.family(piston)?.profile.role else {
             return None;
         };
-        self.with_facing(*self.first_blocks.get(arm)?, facing, false)
+        self.with_facing(*self.first_blocks.get(arm.as_ref())?, facing, false)
     }
 
     pub fn moving(&self) -> Option<BlockId> {
@@ -513,13 +513,13 @@ impl SignalTable {
 
     pub fn with_facing(&self, block_id: BlockId, facing: BlockFace, second: bool) -> Option<BlockId> {
         let signal = self.find(block_id)?;
-        match self.family(signal)?.profile.orientation? {
+        match self.family(signal)?.profile.orientation.as_ref()? {
             Orientation::Indexed(name, faces) => self.with_number(block_id, name, faces.iter().position(|face| *face == facing)? as i32),
             Orientation::Named(name, table) => {
                 let mut candidates = table.iter().filter(|(_, face)| *face == facing);
                 let first = candidates.next()?;
                 let picked = if second { candidates.next().unwrap_or(first) } else { first };
-                self.with_value(block_id, name, picked.0)
+                self.with_value(block_id, name, &picked.0)
             }
         }
     }
@@ -529,14 +529,14 @@ impl SignalTable {
         if signal.active == active {
             return Some(block_id);
         }
-        let profile = self.family(signal)?.profile;
-        if let Active::Flag(name) = profile.active {
+        let profile = &self.family(signal)?.profile;
+        if let Active::Flag(name) = &profile.active {
             return self.with_flag(block_id, name, active);
         }
         let mut twin = self.twin(block_id)?;
-        let twin_profile = self.families.iter().find(|family| registry_identifier_matches(family, profile.twin))?.profile;
-        if let Some((name, wanted)) = twin_profile.requires {
-            twin = self.with_flag(twin, name, wanted)?;
+        let twin_profile = self.families.iter().find(|family| registry_identifier_matches(family, profile.twin.as_deref()))?.profile.clone();
+        if let Some((name, wanted)) = &twin_profile.requires {
+            twin = self.with_flag(twin, name, *wanted)?;
         }
         match signal.facing {
             Some(facing) => self.with_facing(twin, facing, false),

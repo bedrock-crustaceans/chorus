@@ -190,7 +190,7 @@ impl Harness {
     }
 
     pub fn open_window(&self, viewer: Entity) -> Option<Window> {
-        self.window_of(viewer).and_then(|window| self.world.get::<Window>(window).copied())
+        self.window_of(viewer).and_then(|window| self.world.get::<Window>(window).cloned())
     }
 
     pub fn requests(&mut self) {
@@ -212,7 +212,7 @@ impl Harness {
     }
 
     pub fn closed(&self) -> Vec<WindowClosed> {
-        self.world.resource::<Messages<WindowClosed>>().iter_current_update_messages().copied().collect()
+        self.world.resource::<Messages<WindowClosed>>().iter_current_update_messages().cloned().collect()
     }
 
     pub fn events(&self) -> Vec<(IVec3, i32)> {

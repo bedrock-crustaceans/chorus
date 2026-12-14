@@ -1814,6 +1814,7 @@ dependencies = [
 name = "chorus_redstone"
 version = "0.0.1"
 dependencies = [
+ "atomicow",
  "bedrock",
  "bevy_app",
  "bevy_ecs",

@@ -179,7 +179,7 @@ pub fn smash_effects(
 
         sounds.write(LevelSoundRequest {
             dimension,
-            name: sound(victim_grounded, fall),
+            name: sound(victim_grounded, fall).into(),
             position: attacker_feet,
             data: NO_SOUND_DATA,
             source: None,
@@ -325,7 +325,7 @@ mod tests {
         assert!((world.get::<FallProtection>(attacker).unwrap().y - 64.0).abs() < 1e-4);
         let sounds: Vec<LevelSoundRequest> = drain(&mut world);
         assert_eq!(sounds.len(), 1);
-        assert_eq!(sounds[0].name, "mace.smash_air");
+        assert_eq!(sounds[0].name.as_ref(), "mace.smash_air");
         assert!(sounds[0].position.distance(Vec3::new(0.0, 64.0, 0.0)) < 1e-4);
     }
 
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!((events[0].event_id, events[0].position), (9815, Vec3::new(1.0, 64.0, 0.0)));
         let sounds: Vec<LevelSoundRequest> = drain(&mut world);
-        assert_eq!(sounds[0].name, "mace.heavy_smash_ground");
+        assert_eq!(sounds[0].name.as_ref(), "mace.heavy_smash_ground");
     }
 
     #[test]

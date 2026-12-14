@@ -8,6 +8,7 @@ use chorus_block::component::inventory_component::{CHEST_SLOTS, InventoryCompone
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::window_component::{OpeningFeedback, OpeningSounds, WindowComponent};
@@ -21,12 +22,13 @@ pub static BARREL: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 2.5 },
         BlockEntityComponent::movable("Barrel"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Own),
-        WindowComponent { window: window_kind::CHEST, opening: Some(OpeningFeedback::OpenBit(OpeningSounds { open: "block.barrel.open", close: "block.barrel.close" })) },
+        WindowComponent { window: window_kind::CHEST, opening: Some(OpeningFeedback::OpenBit(OpeningSounds::new("block.barrel.open", "block.barrel.close"))) },
         PlacementComponent { orientation: PlacementOrientation::PitchFacing },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         MineableComponent::hardness(2.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [],
 };

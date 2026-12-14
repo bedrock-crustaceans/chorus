@@ -16,6 +16,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -23,7 +24,6 @@ use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::LIQUID_DEPTH;
 use chorus_block::tick::TickComponent;
-use glam::Vec3;
 
 pub static FLOWING_WATER: BlockDefinition = const_block! {
     identifier: block_id::FLOWING_WATER,
@@ -42,10 +42,11 @@ pub static FLOWING_WATER: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(100.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::disabled(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.888_888_9, 1.0)),
+        CollisionBoxComponent::Disabled,
         TagsComponent::new(&[CowArc::Static("water")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

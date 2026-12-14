@@ -1,5 +1,6 @@
 use crate::component::block_component::BlockComponent;
 use crate::orientation::Orientation;
+use atomicow::CowArc;
 use chorus_core::math::enums::block_face::BlockFace;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -63,35 +64,35 @@ pub const fn face_bit(face: BlockFace) -> u8 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Active {
     Always,
     Never,
-    Flag(&'static str),
+    Flag(CowArc<'static, str>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Output {
     None,
     Constant(u8),
-    Level(&'static str),
+    Level(CowArc<'static, str>),
     Stored,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Role {
     Device,
     Wire(WireStates),
-    Piston { sticky: bool, arm: &'static str },
+    Piston { sticky: bool, arm: CowArc<'static, str> },
     PistonArm { sticky: bool },
     Moving,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WireStates {
-    pub power: &'static str,
-    pub connections: [&'static str; 4],
-    pub values: [&'static str; 3],
+    pub power: CowArc<'static, str>,
+    pub connections: [CowArc<'static, str>; 4],
+    pub values: [CowArc<'static, str>; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,13 +113,13 @@ pub struct ContactArea {
     pub height: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SignalComponent {
     pub role: Role,
     pub orientation: Option<Orientation>,
-    pub requires: Option<(&'static str, bool)>,
+    pub requires: Option<(CowArc<'static, str>, bool)>,
     pub active: Active,
-    pub twin: Option<&'static str>,
+    pub twin: Option<CowArc<'static, str>>,
     pub output: Output,
     pub weak: Faces,
     pub strong: Faces,
@@ -128,8 +129,8 @@ pub struct SignalComponent {
     pub observes: bool,
     pub contact: Option<ContactArea>,
     pub placement: Option<Placement>,
-    pub reaction: Option<&'static str>,
-    pub analog: Option<&'static str>,
+    pub reaction: Option<CowArc<'static, str>>,
+    pub analog: Option<CowArc<'static, str>>,
 }
 
 impl SignalComponent {

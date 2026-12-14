@@ -1,11 +1,9 @@
 use crate::BlockId;
 use crate::block_registry::BlockRegistry;
-use crate::component::collision_box_component::CollisionBoxComponent;
-use crate::component::collision_boxes_component::CollisionBoxesComponent;
-use crate::component::connection_component::{ConnectionComponent, ConnectionId};
-use crate::component::obstacle_component::{Obstacle, ObstacleComponent};
-use crate::shape::{connects, with_states};
+use crate::component::selection_box_component::{SelectionBoxComponent, ShapeContext};
+use crate::connection::ConnectionContext;
 use crate::state::block_state::BlockState;
+use chorus_core::math::Aabb;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::{IVec3, Vec3};
 
@@ -61,34 +59,28 @@ impl Arm {
     }
 }
 
-pub fn derives_walls(registry: &BlockRegistry, block: BlockId) -> bool {
-    registry.component::<ConnectionComponent>(block).is_some_and(|connection| connection.id == ConnectionId::WALL)
-        && registry.get_permutation(block).is_some_and(|permutation| permutation.get_state_value(POST_STATE).is_some())
-}
-
-pub fn resolve(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
-    let Some(connection) = registry.component::<ConnectionComponent>(block) else {
-        return block;
+pub fn derive_wall(context: &ConnectionContext) -> Option<Vec<(&'static str, BlockState)>> {
+    let registry = context.registry;
+    registry.get_permutation(context.block)?.get_state_value(POST_STATE)?;
+    let position = context.position;
+    let above = (context.block_at)(position + IVec3::Y);
+    let above_context = above.map(|block| ShapeContext {
+        registry,
+        block,
+        position: position + IVec3::Y,
+        block_at: context.block_at,
+    });
+    let overlaps = |probe: ProbeBox| above_context.as_ref().is_some_and(|above| reaches_into(above, probe));
+    let arm = |face: BlockFace| match (context.joined(face), arm_probe(face)) {
+        (false, _) => Arm::None,
+        (true, Some(probe)) if overlaps(probe) => Arm::Tall,
+        (true, _) => Arm::Short,
     };
-    let above = block_at(position + IVec3::Y);
-    let overlaps = |probe: ProbeBox| above.is_some_and(|above| reaches_into(registry, above, probe));
-    let arm = |face: BlockFace| {
-        let joined = block_at(face.step(position)).is_some_and(|neighbour| connects(registry, neighbour, face.get_opposite(), connection));
-        match (joined, arm_probe(face)) {
-            (false, _) => Arm::None,
-            (true, Some(probe)) if overlaps(probe) => Arm::Tall,
-            (true, _) => Arm::Short,
-        }
-    };
-    let [north, east, south, west] = ARM_STATES.map(|(face, _)| arm(face));
-    let post = needs_post(registry, above, overlaps(POST_PROBE), [north, east, south, west]);
-    let mut updates: Vec<(&str, BlockState)> = ARM_STATES
-        .iter()
-        .zip([north, east, south, west])
-        .map(|((_, state), arm)| (*state, BlockState::from(arm.label())))
-        .collect();
+    let arms = ARM_STATES.map(|(face, _)| arm(face));
+    let post = needs_post(registry, above, overlaps(POST_PROBE), arms);
+    let mut updates: Vec<(&'static str, BlockState)> = ARM_STATES.iter().zip(arms).map(|((_, state), arm)| (*state, BlockState::from(arm.label()))).collect();
     updates.push((POST_STATE, BlockState::Bool(post)));
-    with_states(registry, block, &updates).unwrap_or(block)
+    Some(updates)
 }
 
 fn needs_post(registry: &BlockRegistry, above: Option<BlockId>, post_covered: bool, [north, east, south, west]: [Arm; 4]) -> bool {
@@ -114,25 +106,16 @@ fn arm_probe(face: BlockFace) -> Option<ProbeBox> {
     ARM_PROBES.iter().find(|(own, _)| *own == face).map(|(_, probe)| *probe)
 }
 
-fn reaches_into(registry: &BlockRegistry, above: BlockId, probe: ProbeBox) -> bool {
-    extents(registry, above).into_iter().any(|(min, max)| {
+fn reaches_into(context: &ShapeContext, probe: ProbeBox) -> bool {
+    extents(context).into_iter().any(|Aabb { min, max }| {
         let low = Vec3::new(min.x, min.y + 1.0 - PROBE_MARGIN, min.z);
         let high = Vec3::new(max.x, max.y + 1.0 + PROBE_MARGIN, max.z);
         low.cmplt(probe.max).all() && high.cmpgt(probe.min).all()
     })
 }
 
-fn extents(registry: &BlockRegistry, block: BlockId) -> Vec<(Vec3, Vec3)> {
-    let Some(components) = registry.get_components(block) else {
-        return Vec::new();
-    };
-    if let Some(boxes) = components.get::<CollisionBoxesComponent>() {
-        return boxes.volumes.iter().map(|volume| (volume.origin, volume.origin + volume.size)).collect();
-    }
-    match components.get::<CollisionBoxComponent>() {
-        Some(collision) if collision.enabled => vec![(collision.origin, collision.origin + collision.size)],
-        Some(_) => Vec::new(),
-        None if components.get::<ObstacleComponent>().is_some_and(|obstacle| obstacle.0 == Obstacle::Passable) => Vec::new(),
-        None => vec![(Vec3::ZERO, Vec3::ONE)],
-    }
+fn extents(context: &ShapeContext) -> Option<Aabb> {
+    let components = context.registry.get_components(context.block)?;
+    let selection = components.get::<SelectionBoxComponent>().copied().unwrap_or_default();
+    Some(selection.extents(context))
 }

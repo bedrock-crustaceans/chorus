@@ -117,7 +117,7 @@ fn water_and_lava_carry_their_own_flow_and_delay() {
     assert_eq!((lava_tick.delay, liquid_of(registry(), BlockId(lava(0))).unwrap().flow.decay), (30, 2));
     assert!(liquid_of(registry(), BlockId(id(block_id::SAND))).is_none());
     let found = liquid_of(registry(), BlockId(water(3))).unwrap();
-    assert_eq!((found.depth, found.flow.liquid), (3, liquid::WATER));
+    assert_eq!((found.depth, found.flow.liquid.clone()), (3, liquid::WATER));
     assert_eq!(liquid_of(registry(), BlockId(lava(0))).unwrap().flow.liquid, liquid::LAVA);
     assert!(liquid_of(registry(), BlockId(id(block_id::STONE))).is_none());
 }

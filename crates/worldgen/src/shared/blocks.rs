@@ -9,7 +9,7 @@ use chorus_block::block_registry::BlockRegistry;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
-use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch};
+use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch, LiquidType};
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::obstacle_component::{Obstacle, ObstacleComponent};
 use chorus_block::component::porous_component::PorousComponent;
@@ -22,10 +22,11 @@ use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::orientation::Orientation;
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
 use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
+use chorus_core::math::Aabb;
 use chorus_core::math::enums::block_face::BlockFace;
 use chorus_vanilla_data::block_id::*;
 use chorus_vanilla_data::tick::liquid as vanilla_liquid;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 pub type BlockId = u16;
 
@@ -251,7 +252,7 @@ impl<'a> BlockTable<'a> {
             .and_then(|components| components.get::<MapColorComponent>())
             .map(|color| (color.r, color.g, color.b, color.a))
             .unwrap_or((0, 0, 0, 255));
-        let touch = |liquid| {
+        let touch = |liquid: &LiquidType| {
             components
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
                 .map_or(LiquidTouch::Blocking, |rules| rules.touches(liquid))
@@ -261,7 +262,7 @@ impl<'a> BlockTable<'a> {
             components.get::<SolidComponent>().is_none_or(|component| component.solid)
                 && components
                     .get::<CollisionBoxComponent>()
-                    .is_none_or(|box_| box_.enabled && box_.origin == glam::Vec3::ZERO && box_.size == glam::Vec3::ONE)
+                    .is_none_or(|collision| collision.shape(IVec3::ZERO, None).is_some_and(|shape| shape == Aabb::new(Vec3::ZERO, Vec3::ONE)))
         });
         let transparent = components
             .and_then(|components| components.get::<TransparentComponent>())
@@ -295,9 +296,9 @@ impl<'a> BlockTable<'a> {
             fluid: chorus_block::tick::liquid_of(self.registry, RuntimeId(runtime)),
             waterloggable: components
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
-                .is_some_and(|rules| rules.can_contain(vanilla_liquid::WATER)),
-            water_touch: touch(vanilla_liquid::WATER),
-            lava_touch: touch(vanilla_liquid::LAVA),
+                .is_some_and(|rules| rules.can_contain(&vanilla_liquid::WATER)),
+            water_touch: touch(&vanilla_liquid::WATER),
+            lava_touch: touch(&vanilla_liquid::LAVA),
             flooded,
             upper: upper_half(states),
             survival,
@@ -396,7 +397,7 @@ impl Blocks {
         self.holds(block, BlockFace::Up, Some(SupportFace::All), Some(&chorus_vanilla_data::support_kind::BUILDABLE))
     }
 
-    pub fn facing(&self, id: BlockId, orientation: Orientation) -> Option<BlockFace> {
+    pub fn facing(&self, id: BlockId, orientation: &Orientation) -> Option<BlockFace> {
         let state = self.entries[id as usize].states.iter().find(|(name, _)| name.as_ref() == orientation.state()).map(|(_, value)| value)?;
         orientation.face_of(state)
     }

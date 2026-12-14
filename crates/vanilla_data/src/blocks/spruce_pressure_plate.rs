@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::permutation_tables;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -14,6 +15,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -37,11 +39,12 @@ pub static SPRUCE_PRESSURE_PLATE: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::disabled(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.25, 0.875)),
+        CollisionBoxComponent::Disabled,
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.03125, 0.875)),
     ],
-    permutations: [],
+    permutations: permutation_tables::pressure_plate::PERMUTATIONS,
 };

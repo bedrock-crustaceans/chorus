@@ -7,11 +7,13 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::PILLAR_AXIS;
+use glam::Vec3;
 
 pub static COPPER_CHAIN: BlockDefinition = const_block! {
     identifier: block_id::COPPER_CHAIN,
@@ -25,6 +27,7 @@ pub static COPPER_CHAIN: BlockDefinition = const_block! {
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.40625, 0.0, 0.40625), Vec3::new(0.1875, 1.0, 0.1875)),
     ],
     permutations: permutation_tables::chain::PERMUTATIONS,
 };

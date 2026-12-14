@@ -95,8 +95,7 @@ pub fn collision_box_of(blocks: &BlockRegistry, id: BlockId, air: Option<BlockId
         return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
     }
     match blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
-        Some(collision) if !collision.enabled || !collision.applies_to(position, None) => None,
-        Some(collision) => Some((origin + collision.origin, origin + collision.origin + collision.size)),
+        Some(collision) => collision.shape(position, None).map(|shape| (origin + shape.min, origin + shape.max)),
         None => Some((origin, origin + Vec3::ONE)),
     }
 }

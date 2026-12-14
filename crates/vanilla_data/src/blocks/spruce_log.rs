@@ -6,6 +6,7 @@ use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::state::common::PILLAR_AXIS;
@@ -22,6 +23,7 @@ pub static SPRUCE_LOG: BlockDefinition = const_block! {
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("log"), CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("spruce"), CowArc::Static("wood")]),
         SupportComponent::ALL,
+        SelectionBoxComponent::full(),
     ],
     permutations: [
         const_permutation! {

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::permutation_tables;
 use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -13,6 +14,7 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::SurvivalComponent;
@@ -36,11 +38,12 @@ pub static SCULK_VEIN: BlockDefinition = const_block! {
         ReplaceableComponent { replaceable: true },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::enabled(false),
+        CollisionBoxComponent::Disabled,
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
         SurvivalComponent::new(survival::MULTIFACE),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::full(),
     ],
-    permutations: [],
+    permutations: permutation_tables::glow_lichen::PERMUTATIONS,
 };

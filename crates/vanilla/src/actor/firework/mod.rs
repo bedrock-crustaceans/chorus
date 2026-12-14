@@ -233,7 +233,7 @@ pub fn tick_rockets(
         if rocket.age == 0 {
             sounds.write(LevelSoundRequest {
                 dimension: *dimension,
-                name: definition.launch_sound.0,
+                name: definition.launch_sound.0.into(),
                 position: transform.position,
                 data: NO_SOUND_DATA,
                 source: None,

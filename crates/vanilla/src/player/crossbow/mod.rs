@@ -268,7 +268,7 @@ pub fn fire_charged(
         }
         sounds.write(LevelSoundRequest {
             dimension: *dimension,
-            name: rules.fire_sound,
+            name: rules.fire_sound.into(),
             position: transform.position,
             data: NO_SOUND_DATA,
             source: None,

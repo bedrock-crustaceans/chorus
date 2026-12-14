@@ -10,12 +10,14 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{CANDLES, LIT};
 use chorus_core::math::enums::block_face::BlockFace;
+use glam::Vec3;
 
 pub static GRAY_CANDLE: BlockDefinition = const_block! {
     identifier: block_id::GRAY_CANDLE,
@@ -33,6 +35,7 @@ pub static GRAY_CANDLE: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
+        SelectionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 0.375, 0.125)),
     ],
     permutations: permutation_tables::candle::PERMUTATIONS,
 };

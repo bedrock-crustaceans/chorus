@@ -1,6 +1,7 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MovementComponent {
     pub prevents_jumping: bool,
     pub jump_check_below: bool,
@@ -11,7 +12,7 @@ pub struct MovementComponent {
     pub climbable_with_powder_snow_gear: bool,
     pub ground_speed_friction_scale: f32,
     pub soul_speed_surface: bool,
-    pub bubble_column_drag_state: Option<&'static str>,
+    pub bubble_column_drag_state: Option<CowArc<'static, str>>,
     pub piston_launch: bool,
 }
 
