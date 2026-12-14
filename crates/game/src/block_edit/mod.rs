@@ -26,7 +26,7 @@ use crate::player::interaction::{InteractionRules, body_bounds};
 use crate::player::movement::AuthoritativeMovement;
 use crate::player::tool::{Tool, efficiency_speed, mining};
 use crate::player::wear::{ItemWearRequest, block_break_wear, held_wear};
-use crate::player::{Player, PlayerFlags};
+use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
@@ -93,6 +93,8 @@ pub struct BlockActionRequest {
     pub face: i32,
     pub slot: Option<u8>,
     pub predicted: bool,
+    pub click_position: Vec3,
+    pub target_block: Option<BlockId>,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -127,6 +129,7 @@ pub enum RejectReason {
     Occupied,
     Unbreakable,
     Stale,
+    TargetMismatch,
     Obstructed,
     Unsupported,
     Vetoed,
@@ -297,6 +300,7 @@ pub struct BlockEdit {
     pub target: IVec3,
     pub consumed_slot: Option<u8>,
     pub item: ItemStack,
+    pub click_position: Vec3,
     rejection: Option<RejectReason>,
 }
 
@@ -312,8 +316,14 @@ impl BlockEdit {
             target: position,
             consumed_slot: None,
             item: ItemStack::air(),
+            click_position: Vec3::ZERO,
             rejection: None,
         }
+    }
+
+    pub fn clicking(mut self, click_position: Vec3) -> Self {
+        self.click_position = click_position;
+        self
     }
 
     pub fn holding(mut self, item: ItemStack) -> Self {
@@ -525,6 +535,7 @@ type Builder = (
     Has<Dead>,
     &'static PlayerFlags,
     &'static Effects,
+    Option<&'static AuthoritativeMovement>,
 );
 
 type Obstacle = (
@@ -588,13 +599,14 @@ pub fn handle_block_actions(params: BlockActionParams) {
     reserved.clear();
     queued.0.clear();
     for action in action_reader.read() {
-        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects)) = query.get_mut(action.entity) else {
+        let Ok((session, transform, mut breaking, mut inventory, view, gamemode, dead, flags, effects, movement)) = query.get_mut(action.entity) else {
             continue;
         };
         let dimension = view.dimension;
         let reach = Reach {
             rules: rules.block_reach,
             creative: *gamemode == Gamemode::Creative,
+            origin: player_feet(transform, movement),
         };
         if dead || session.get_state() != SessionState::Play {
             debug!("block {:?} dropped: player={:?} dead={} state={:?}", action.action, action.entity, dead, session.get_state());
@@ -605,7 +617,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         {
             inventory.set_held_slot(slot);
         }
-        if matches!(action.action, BlockAction::Place) && !in_reach(transform, action.position, &reach) {
+        if matches!(action.action, BlockAction::Place) && !in_use_reach(action.position, &reach) {
             debug!("block Place out of reach: player={:?} target={} face={}", action.entity, action.position, action.face);
             reject(
                 &mut rejected,
@@ -614,6 +626,22 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 action.position,
                 BlockActionKind::Place,
                 RejectReason::OutOfReach,
+                action.predicted,
+            );
+            continue;
+        }
+        if matches!(action.action, BlockAction::Place) && !target_matches(action, &queued, &level, dimension) {
+            debug!(
+                "block Place target mismatch: player={:?} target={} face={} claimed={:?}",
+                action.entity, action.position, action.face, action.target_block
+            );
+            reject(
+                &mut rejected,
+                action.entity,
+                action.position,
+                action.position,
+                BlockActionKind::Place,
+                RejectReason::TargetMismatch,
                 action.predicted,
             );
             continue;
@@ -641,6 +669,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         dimension,
                         position: action.position,
                         face: action.face,
+                        click_position: action.click_position,
                     })
                 } else {
                     return None;
@@ -656,7 +685,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     action.face,
                     held.unwrap_or("none")
                 );
-                let attempt = BlockInteractAttempt::new(action.entity, dimension, action.position, action.face, block, inventory.held_item().clone());
+                let attempt = BlockInteractAttempt::new(action.entity, dimension, action.position, action.face, block, inventory.held_item().clone()).clicking(action.click_position);
                 commands.queue(interact_command(attempt, interaction, action.predicted));
                 continue;
             }
@@ -681,7 +710,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     }
                 }
                 BlockAction::StartBreak | BlockAction::ContinueBreak => {
-                    attack_block(action, transform, &reach, &inventory, effects, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
+                    attack_block(action, &reach, &inventory, effects, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
                 }
                 BlockAction::AbortBreak | BlockAction::StopBreak => {
                     stop_break(&mut breaking, dimension, &mut event_writer);
@@ -709,7 +738,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     break_block(
                         action.entity,
                         action,
-                        transform,
                         &reach,
                         &mut breaking,
                         dimension,
@@ -727,6 +755,13 @@ pub fn handle_block_actions(params: BlockActionParams) {
             }
         }
     }
+}
+
+fn target_matches(action: &BlockActionRequest, queued: &QueuedBlocks, level: &Level, dimension: DimensionId) -> bool {
+    let Some(claimed) = action.target_block else {
+        return true;
+    };
+    queued.block(level, dimension, action.position) == Some(claimed) || level.get_block(dimension, action.position.into(), 1) == Some(claimed)
 }
 
 fn placement_position(level: &Level, queued: &QueuedBlocks, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
@@ -764,7 +799,7 @@ fn place_block(
         kind: BlockActionKind::Place,
         action,
         cell: position,
-        distance: transform.position.distance(cell_center(position)),
+        distance: reach.origin.distance(action.position.as_vec3()),
         limit: reach.rules.max_distance(reach.creative),
         held: items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
     };
@@ -779,11 +814,6 @@ fn place_block(
     let reservation = reserved.entry((player_entity, slot)).or_default();
     if consumes && *reservation >= inventory.held_item().count {
         trace.reject(rejected, RejectReason::NotPlaceable);
-        return;
-    }
-
-    if !in_reach(transform, position, reach) {
-        trace.reject(rejected, RejectReason::OutOfReach);
         return;
     }
 
@@ -827,6 +857,7 @@ fn place_block(
 
     let mut edit = BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)
         .targeting(action.position)
+        .clicking(action.click_position)
         .holding(inventory.held_item().clone());
     if consumes {
         *reservation += 1;
@@ -852,7 +883,6 @@ fn obstructing_entity(registry: &BlockRegistry, block_id: BlockId, air: Option<B
 
 fn attack_block(
     action: &BlockActionRequest,
-    transform: &Transform,
     reach: &Reach,
     inventory: &PlayerInventory,
     effects: &Effects,
@@ -872,13 +902,13 @@ fn attack_block(
                 action.entity,
                 action.position,
                 action.face,
-                transform.position.distance(action.position.as_vec3()),
-                reach.rules.max_distance(reach.creative),
+                reach.origin.distance(action.position.as_vec3()),
+                reach.rules.break_distance(reach.creative),
                 block_name(level, registry, dimension, action.position),
             );
         }
     };
-    if !in_reach(transform, action.position, reach) {
+    if !in_break_reach(action.position, reach) {
         skipped("out of reach");
         return;
     }
@@ -942,7 +972,6 @@ fn stop_break(breaking: &mut BlockBreaking, dimension: DimensionId, event_writer
 fn break_block(
     player_entity: Entity,
     action: &BlockActionRequest,
-    transform: &Transform,
     reach: &Reach,
     breaking: &mut BlockBreaking,
     dimension: DimensionId,
@@ -968,11 +997,11 @@ fn break_block(
         kind: BlockActionKind::Break,
         action,
         cell: position,
-        distance: transform.position.distance(cell_center(position)),
-        limit: reach.rules.max_distance(reach.creative),
+        distance: reach.origin.distance(position.as_vec3()),
+        limit: reach.rules.break_distance(reach.creative),
         held,
     };
-    if !in_reach(transform, position, reach) {
+    if !in_break_reach(position, reach) {
         trace.reject(rejected, RejectReason::OutOfReach);
         return;
     }
@@ -1101,14 +1130,19 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
 struct Reach {
     rules: BlockReach,
     creative: bool,
+    origin: Vec3,
 }
 
-fn in_reach(transform: &Transform, position: IVec3, reach: &Reach) -> bool {
-    reach.rules.contains(transform.position, cell_center(position), reach.creative)
+pub fn player_feet(transform: &Transform, movement: Option<&AuthoritativeMovement>) -> Vec3 {
+    transform.position - Vec3::Y * movement.map_or(PLAYER_EYE_HEIGHT, |movement| movement.state.dimensions.eye_height)
 }
 
-fn cell_center(position: IVec3) -> Vec3 {
-    position.as_vec3() + Vec3::splat(0.5)
+fn in_use_reach(position: IVec3, reach: &Reach) -> bool {
+    reach.rules.contains(reach.origin, position.as_vec3(), reach.creative)
+}
+
+fn in_break_reach(position: IVec3, reach: &Reach) -> bool {
+    reach.rules.allows_break(reach.origin, position.as_vec3(), reach.creative)
 }
 
 #[derive(bevy_ecs::prelude::EntityEvent, Clone, Debug)]
@@ -1204,6 +1238,8 @@ pub(crate) mod tests {
                 face: 1,
                 slot: None,
                 predicted: true,
+                click_position: Vec3::ZERO,
+                target_block: None,
             });
         }
         let review = world.register_system(review_block_actions);

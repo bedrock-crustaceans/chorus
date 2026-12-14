@@ -21,7 +21,7 @@ use bevy_ecs::system::RunSystemOnce;
 use chorus_game::inventory::net::{decode_inventory_requests, send_inventory_results};
 use chorus_game::inventory::systems::handle_inventory_requests;
 use chorus_game::inventory::{InventoryActivity, InventoryRequested, InventoryResolved, PlayerInventory};
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
 type Action = ItemStackRequestActionType<BedrockProtocol>;
 type SlotInfo = ItemStackRequestSlotInfo<BedrockProtocol>;
@@ -152,6 +152,8 @@ impl Harness {
             face: UP,
             slot: Some(slot),
             predicted: true,
+            click_position: Vec3::ZERO,
+            target_block: None,
         });
         self.world.run_system_once(crate::block_edit::handle_block_actions).unwrap();
         self.world.flush();

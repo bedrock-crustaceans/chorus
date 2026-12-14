@@ -22,7 +22,9 @@ pub mod vanilla {
         BlockReach {
             survival: 6.7,
             creative: 12.0,
-            slack: 2.0,
+            use_margin: 0.5,
+            pick_margin: 2.0,
+            break_scale: 1.5,
         }
     }
 }

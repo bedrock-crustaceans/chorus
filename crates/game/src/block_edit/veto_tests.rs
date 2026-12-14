@@ -24,6 +24,9 @@ struct Harness {
 }
 
 #[derive(Resource, Default)]
+struct Clicks(Vec<Vec3>);
+
+#[derive(Resource, Default)]
 struct Seen(Vec<(BlockActionKind, BlockId, i16, i32)>);
 
 fn harness(gamemode: Gamemode) -> Harness {
@@ -37,6 +40,7 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.insert_resource(InteractionRules::default());
     world.init_resource::<BlockUpdates>();
     world.init_resource::<Seen>();
+    world.init_resource::<Clicks>();
     world.init_resource::<Messages<BlockActionRequest>>();
     world.init_resource::<Messages<BlockEffectRequest>>();
     world.init_resource::<Messages<LevelSoundRequest>>();
@@ -110,14 +114,29 @@ impl Harness {
     }
 
     fn act(&mut self, action: BlockAction, position: IVec3) {
-        self.world.write_message(BlockActionRequest {
+        let request = self.request(action, position);
+        self.send(request);
+    }
+
+    fn request(&self, action: BlockAction, position: IVec3) -> BlockActionRequest {
+        BlockActionRequest {
             entity: self.player,
             action,
             position,
             face: UP,
             slot: Some(0),
             predicted: true,
-        });
+            click_position: Vec3::ZERO,
+            target_block: None,
+        }
+    }
+
+    fn stand_at(&mut self, feet: Vec3) {
+        self.world.get_mut::<Transform>(self.player).unwrap().position = feet + Vec3::Y * PLAYER_EYE_HEIGHT;
+    }
+
+    fn send(&mut self, request: BlockActionRequest) {
+        self.world.write_message(request);
         self.world.run_system_once(handle_block_actions).expect("block actions run");
         self.world.flush();
         self.world.run_system_once(consume_placed_items).expect("consumption runs");
@@ -306,4 +325,117 @@ fn a_placed_fence_takes_its_connection_from_the_fence_beside_it() {
     let placed = registry.get_permutation(harness.at(ABOVE)).unwrap();
     assert_eq!(placed.get_state_value("minecraft:connection_east"), Some(&BlockState::Bool(true)));
     assert_eq!(placed.get_state_value("minecraft:connection_west"), Some(&BlockState::Bool(false)));
+}
+
+fn corner_offset(corner: IVec3, distance: f32) -> Vec3 {
+    corner.as_vec3() + Vec3::new(distance, 0.0, 0.0)
+}
+
+#[test]
+fn survival_breaking_is_measured_to_the_block_corner_inside_the_pick_range() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.stand_at(corner_offset(TARGET, 10.0));
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.rejections(), vec![(TARGET, BlockActionKind::Break, RejectReason::TooEarly)]);
+    harness.stand_at(corner_offset(TARGET, 10.2));
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.rejections(), vec![(TARGET, BlockActionKind::Break, RejectReason::OutOfReach)]);
+}
+
+#[test]
+fn creative_breaking_is_measured_to_the_block_corner_inside_the_pick_range() {
+    let mut harness = harness(Gamemode::Creative);
+    harness.hold("minecraft:diamond_pickaxe", 1);
+    harness.stand_at(corner_offset(TARGET, 18.1));
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.rejections(), vec![(TARGET, BlockActionKind::Break, RejectReason::OutOfReach)]);
+    harness.stand_at(corner_offset(TARGET, 17.9));
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert!(harness.rejections().is_empty());
+    assert_eq!(harness.at(TARGET), harness.world.resource::<BlockRegistry>().air());
+}
+
+#[test]
+fn item_use_reaches_half_a_block_past_the_pick_range() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 4);
+    harness.stand_at(corner_offset(TARGET, 7.1));
+    harness.act(BlockAction::Place, TARGET);
+    assert!(harness.rejections().is_empty());
+    assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
+    harness.stand_at(corner_offset(TARGET, 7.3));
+    harness.act(BlockAction::Place, ABOVE + IVec3::Y);
+    assert_eq!(harness.rejections(), vec![(ABOVE + IVec3::Y, BlockActionKind::Place, RejectReason::OutOfReach)]);
+}
+
+#[test]
+fn the_placement_cell_is_not_checked_for_reach() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 4);
+    harness.stand_at(TARGET.as_vec3() - Vec3::new(0.0, 7.1, 0.0));
+    harness.act(BlockAction::Place, TARGET);
+    assert!(harness.rejections().is_empty());
+    assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
+}
+
+#[test]
+fn a_target_block_the_server_does_not_hold_is_resent_instead_of_placed() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 4);
+    let air = harness.world.resource::<BlockRegistry>().air();
+    let stone = harness.block("minecraft:stone");
+    let mut request = harness.request(BlockAction::Place, TARGET);
+    request.target_block = Some(harness.block("minecraft:dirt"));
+    harness.send(request);
+    assert_eq!(harness.rejections(), vec![(TARGET, BlockActionKind::Place, RejectReason::TargetMismatch)]);
+    assert_eq!(harness.at(ABOVE), air);
+    assert_eq!(harness.held_count(), 4);
+    assert!(harness.resent_blocks().contains(&(TARGET, stone.raw() as u32)));
+    assert!(harness.resent_blocks().contains(&(ABOVE, air.raw() as u32)));
+}
+
+#[test]
+fn a_matching_target_block_places_normally() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 4);
+    let mut request = harness.request(BlockAction::Place, TARGET);
+    request.target_block = Some(harness.block("minecraft:stone"));
+    harness.send(request);
+    assert!(harness.rejections().is_empty());
+    assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
+}
+
+#[test]
+fn the_click_position_reaches_the_block_use_and_the_placement_handlers() {
+    let click = Vec3::new(0.25, 0.5, 0.75);
+    let mut harness = harness(Gamemode::Survival);
+    harness.set(ABOVE, "minecraft:lever");
+    harness.hold("minecraft:stone", 4);
+    harness
+        .world
+        .add_observer(|attempt: On<BlockInteractAttempt>, mut clicks: ResMut<Clicks>| clicks.0.push(attempt.click_position));
+    harness.world.add_observer(|edit: On<BlockEdit>, mut clicks: ResMut<Clicks>| clicks.0.push(edit.click_position));
+
+    let mut request = harness.request(BlockAction::Place, ABOVE);
+    request.click_position = click;
+    harness.send(request);
+    let used: Vec<Vec3> = harness.world.resource::<Messages<BlockUsed>>().iter_current_update_messages().map(|used| used.click_position).collect();
+    assert_eq!(used, vec![click]);
+
+    let mut request = harness.request(BlockAction::Place, TARGET + IVec3::NEG_X);
+    request.click_position = click;
+    harness.send(request);
+    assert_eq!(harness.world.resource::<Clicks>().0, vec![click, click]);
+}
+
+#[test]
+fn a_target_claim_matching_the_empty_extra_layer_is_accepted() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:stone", 4);
+    let air = harness.world.resource::<BlockRegistry>().air();
+    let mut request = harness.request(BlockAction::Place, TARGET);
+    request.target_block = Some(air);
+    harness.send(request);
+    assert!(harness.rejections().is_empty());
+    assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
 }

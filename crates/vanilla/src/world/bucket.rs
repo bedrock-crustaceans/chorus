@@ -2,8 +2,8 @@ use crate::block::BlockId;
 use crate::block::component::bucket_component::BucketComponent;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
-use crate::block_edit::is_replaceable;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, BlockEditStage, BlockPlaced, placement_free, resync_block, reviewed_edit_command};
+use crate::block_edit::{is_replaceable, player_feet};
 use crate::core::math::enums::block_face::BlockFace;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
@@ -16,6 +16,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::interaction::InteractionRules;
 use crate::player::item_use::{ItemUseKind, ItemUsed};
+use crate::player::movement::AuthoritativeMovement;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::Players;
@@ -181,7 +182,14 @@ fn can_hold(level: &Level, registry: &BlockRegistry, dimension: DimensionId, pos
     placement_free(level, registry, dimension, position) && !matches!(cell_at(level, registry, dimension, position), Cell::Liquid { kind: held, .. } if held != *kind)
 }
 
-type BucketUser = (&'static Transform, &'static PlayerInventory, &'static ChunkView, &'static Gamemode, Has<Dead>);
+type BucketUser = (
+    &'static Transform,
+    &'static PlayerInventory,
+    &'static ChunkView,
+    &'static Gamemode,
+    Has<Dead>,
+    Option<&'static AuthoritativeMovement>,
+);
 
 pub fn request_bucket_use(
     mut actions: MessageReader<BlockActionRequest>,
@@ -208,7 +216,7 @@ pub fn request_bucket_use(
         if !seen.insert((entity, clicked.map(|(position, face)| (position.to_array(), face)))) {
             continue;
         }
-        let Ok((transform, inventory, view, gamemode, dead)) = players.get(entity) else {
+        let Ok((transform, inventory, view, gamemode, dead, movement)) = players.get(entity) else {
             continue;
         };
         if dead || !gamemode.allows_editing() {
@@ -231,7 +239,8 @@ pub fn request_bucket_use(
             }
             (BucketAction::Empty(_), None) => ray_free_cell(&level, &registry, dimension, &cells),
         };
-        let Some(position) = target.filter(|&position| rules.block_reach.contains(transform.position, position.as_vec3(), *gamemode == Gamemode::Creative)) else {
+        let reached = clicked.map_or(target, |(position, _)| Some(position));
+        let Some(position) = target.filter(|_| reached.is_some_and(|point| rules.block_reach.contains(player_feet(transform, movement), point.as_vec3(), *gamemode == Gamemode::Creative))) else {
             continue;
         };
         let (action, kind, block) = match (&action, cell_at(&level, &registry, dimension, position)) {
@@ -526,6 +535,8 @@ mod tests {
                     face: BlockFace::Up as i32,
                     slot: Some(0),
                     predicted: true,
+                    click_position: Vec3::ZERO,
+                    target_block: None,
                 });
                 self.world.run_system_once(request_bucket_use).expect("bucket requests run");
                 self.world.run_system_once(apply_bucket_requests).expect("bucket requests apply");

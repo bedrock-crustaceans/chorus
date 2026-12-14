@@ -8,14 +8,15 @@ use crate::world::bed::SleepRequest;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Entity, EntityEvent, World};
 use bevy_ecs::system::Command;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct BlockUsed {
     pub entity: Entity,
     pub dimension: DimensionId,
     pub position: IVec3,
     pub face: i32,
+    pub click_position: Vec3,
 }
 
 #[derive(EntityEvent, Clone, Debug)]
@@ -27,6 +28,7 @@ pub struct BlockInteractAttempt {
     pub face: i32,
     pub block: BlockId,
     pub item: ItemStack,
+    pub click_position: Vec3,
     cancelled: Option<Option<String>>,
 }
 
@@ -41,8 +43,14 @@ impl BlockInteractAttempt {
             face,
             block,
             item,
+            click_position: Vec3::ZERO,
             cancelled: None,
         }
+    }
+
+    pub fn clicking(mut self, click_position: Vec3) -> Self {
+        self.click_position = click_position;
+        self
     }
 }
 

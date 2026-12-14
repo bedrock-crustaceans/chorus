@@ -3,6 +3,9 @@ use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, SlotSnapshot};
 use super::slots::PlayerInventory;
 use super::stack_request::{Applied, Container, OfferEvaluator, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
+use crate::block::component::fluid_component::FluidComponent;
+use crate::block::component::pickable_component::PickableComponent;
+use crate::block_edit::player_feet;
 use crate::chat::PlayerTextRequest;
 use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
@@ -17,6 +20,7 @@ use crate::player::experience::Experience;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::interaction::InteractionRules;
+use crate::player::movement::AuthoritativeMovement;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
@@ -36,7 +40,7 @@ struct Actor {
     inventory: PlayerInventory,
     gamemode: Gamemode,
     dimension: DimensionId,
-    position: Vec3,
+    feet: Vec3,
     window: Option<Entity>,
 }
 
@@ -49,7 +53,7 @@ fn load_actor(world: &World, entity: Entity) -> Option<Actor> {
         inventory: actor.get::<PlayerInventory>()?.clone(),
         gamemode: *actor.get::<Gamemode>()?,
         dimension: actor.get::<ChunkView>()?.dimension(),
-        position: actor.get::<Transform>()?.position,
+        feet: player_feet(actor.get::<Transform>()?, actor.get::<AuthoritativeMovement>()),
         window: current_window(world, entity),
     })
 }
@@ -85,7 +89,7 @@ fn resolve_request(world: &mut World, message: &InventoryRequested) -> (Inventor
             if !world
                 .resource::<InteractionRules>()
                 .block_reach
-                .contains(actor.position, position.as_vec3(), actor.gamemode == Gamemode::Creative) =>
+                .allows_pick(actor.feet, position.as_vec3(), actor.gamemode == Gamemode::Creative) =>
         {
             debug!("pick block at {} refused: out of reach", position);
             (InventoryOutcome::Rejected, Vec::new())
@@ -156,8 +160,12 @@ fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, dimension: Di
         debug!("pick block at {:?} refused: chunk not loaded", position);
         return InventoryOutcome::Rejected;
     };
-    if block_id == blocks.air() {
-        debug!("pick block at {:?} refused: air", position);
+    if blocks.component::<FluidComponent>(block_id).is_some() {
+        debug!("pick block at {:?} refused: liquid", position);
+        return InventoryOutcome::Rejected;
+    }
+    if blocks.component::<PickableComponent>(block_id).is_some_and(|component| !component.pickable) {
+        debug!("pick block at {:?} refused: not pickable", position);
         return InventoryOutcome::Rejected;
     }
     let Some(item) = picked_item(blocks, items, block_id) else {
@@ -387,6 +395,56 @@ mod tests {
         world.run_system_once(handle_inventory_requests).unwrap();
         let outcome = world.resource_mut::<Messages<InventoryResolved>>().drain().next().expect("a result").outcome;
         assert!(matches!(outcome, InventoryOutcome::Rejected));
+    }
+
+    const PICKED: IVec3 = IVec3::new(8, 3, 8);
+
+    fn pick_from(feet: Vec3, set: &[(IVec3, &str)], position: IVec3) -> InventoryOutcome {
+        let (mut world, player) = world_with_player();
+        let level = {
+            let blocks = world.resource::<BlockRegistry>();
+            let mut level = crate::block_edit::tests::flat_level(blocks);
+            for (cell, name) in set {
+                let id = blocks.get_block_id(name).expect(name);
+                level.dimension_mut(DimensionId(0)).unwrap().set_block((*cell).into(), 0, id);
+            }
+            level
+        };
+        world.insert_resource(level);
+        *world.get_mut::<Gamemode>(player).unwrap() = Gamemode::Creative;
+        world.get_mut::<Transform>(player).unwrap().position = feet + Vec3::Y * 1.62;
+        world.write_message(InventoryRequested {
+            entity: player,
+            tag: 1,
+            request: InventoryRequest::PickBlock { position },
+        });
+        world.run_system_once(handle_inventory_requests).unwrap();
+        world.resource_mut::<Messages<InventoryResolved>>().drain().next().expect("a result").outcome
+    }
+
+    #[test]
+    fn a_block_is_picked_within_the_pick_range_and_margin_of_the_feet() {
+        let below = |distance: f32| PICKED.as_vec3() + Vec3::new(0.0, distance, 0.0);
+        assert!(matches!(pick_from(below(13.9), &[], PICKED), InventoryOutcome::Applied(_)));
+        assert!(matches!(pick_from(below(14.1), &[], PICKED), InventoryOutcome::Rejected));
+    }
+
+    #[test]
+    fn a_liquid_cannot_be_picked() {
+        let feet = PICKED.as_vec3() + Vec3::new(0.0, 2.0, 0.0);
+        let cell = PICKED + IVec3::Y;
+        assert!(matches!(pick_from(feet, &[(cell, "minecraft:water")], cell), InventoryOutcome::Rejected));
+        assert!(matches!(pick_from(feet, &[(cell, "minecraft:lava")], cell), InventoryOutcome::Rejected));
+    }
+
+    #[test]
+    fn fire_and_air_cannot_be_picked_but_solid_blocks_can() {
+        let feet = PICKED.as_vec3() + Vec3::new(0.0, 2.0, 0.0);
+        let cell = PICKED + IVec3::Y;
+        assert!(matches!(pick_from(feet, &[(cell, "minecraft:fire")], cell), InventoryOutcome::Rejected));
+        assert!(matches!(pick_from(feet, &[(cell, "minecraft:soul_fire")], cell), InventoryOutcome::Rejected));
+        assert!(matches!(pick_from(feet, &[], cell), InventoryOutcome::Rejected));
+        assert!(matches!(pick_from(feet, &[], PICKED), InventoryOutcome::Applied(_)));
     }
 
     fn drop_from_slot(world: &mut World, player: Entity, slot: usize, amount: u16) -> InventoryOutcome {

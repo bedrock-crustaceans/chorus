@@ -1,6 +1,7 @@
 use super::{FLOOR_HEIGHT, PLAYER_NAME, Sent, TestApp};
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
+use crate::level::{DimensionId, Level};
 use crate::network::session::state::SessionState;
 use crate::protocol::{BedrockProtocol, ProtoVersionEnums, ProtoVersionTypes};
 use crate::registry::item_registry::ItemRegistry;
@@ -205,6 +206,7 @@ impl Client {
     fn click(&mut self, position: IVec3, face: i32, slot: i8) {
         let eye = self.position + Vec3::Y * EYE_HEIGHT;
         let held_item = self.held(slot).to_descriptor(None);
+        let block_runtime_id = self.app.world().resource::<Level>().get_block(DimensionId(0), position.into(), 0).map_or(0, |block| block.raw() as u32);
         self.send(BedrockProtocol::InventoryTransactionPacket(
             InventoryTransactionPacket {
                 legacy_request_id: 0,
@@ -224,7 +226,7 @@ impl Client {
                     held_item,
                     player_position: (eye.x, eye.y, eye.z),
                     click_position: (0.5, 1.0, 0.5),
-                    block_runtime_id: 0,
+                    block_runtime_id,
                     client_prediction: 0,
                     client_cooldown_state: 0,
                 }),

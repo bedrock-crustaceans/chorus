@@ -2,7 +2,7 @@ pub mod vanilla;
 
 use crate::block::BlockId;
 use crate::block::state::block_state::BlockState;
-use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, reviewed_edit_command};
+use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, player_feet, reviewed_edit_command};
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
@@ -12,6 +12,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::interaction::InteractionRules;
 use crate::player::item_use::using::{ActiveUse, ItemInUse};
+use crate::player::movement::AuthoritativeMovement;
 use crate::player::wear::{ItemWearRequest, WearTarget};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -163,6 +164,7 @@ type Brushing = (
     &'static mut ItemInUse,
     Option<&'static mut BrushSoundCooldown>,
     Has<Dead>,
+    Option<&'static AuthoritativeMovement>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -186,13 +188,13 @@ pub fn brush_blocks(
         if action.action != BlockAction::Place {
             continue;
         }
-        let Ok((transform, dimension, gamemode, inventory, mut using, sound_cooldown, dead)) = players.get_mut(action.entity) else {
+        let Ok((transform, dimension, gamemode, inventory, mut using, sound_cooldown, dead, movement)) = players.get_mut(action.entity) else {
             continue;
         };
         let slot = action.slot.unwrap_or_else(|| inventory.held_slot());
         let holds_brush = inventory.main().get(slot as usize).is_some_and(|stack| is_brush(stack, &items));
         let creative = *gamemode == Gamemode::Creative;
-        if dead || !holds_brush || !gamemode.allows_interaction() || !interaction.block_reach.contains(transform.position, centre(action.position), creative) {
+        if dead || !holds_brush || !gamemode.allows_interaction() || !interaction.block_reach.contains(player_feet(transform, movement), action.position.as_vec3(), creative) {
             continue;
         }
         let position = action.position;
@@ -521,6 +523,8 @@ mod tests {
                     face: 1,
                     slot: Some(0),
                     predicted: true,
+                    click_position: Vec3::ZERO,
+                    target_block: None,
                 });
                 schedule.run(&mut self.world);
             }

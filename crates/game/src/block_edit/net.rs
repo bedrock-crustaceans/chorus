@@ -1,3 +1,4 @@
+use crate::block::BlockId;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest};
 use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest};
 use crate::inventory::PlayerInventory;
@@ -19,11 +20,12 @@ use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v1001::packets::LevelSoundEventPacket;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
+use bedrock::protocol::v2193::types::ItemUseTransactionData;
 use bedrock::protocol::v2259::enums::PlayerActionType;
 use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use tracing::debug;
 
 macro_rules! action_mapper {
@@ -45,6 +47,19 @@ macro_rules! action_mapper {
 action_mapper!(map_action, PlayerActionType);
 action_mapper!(map_block_action, BlockActionType);
 
+fn place_request(entity: Entity, data: &ItemUseTransactionData<BedrockProtocol>) -> BlockActionRequest {
+    BlockActionRequest {
+        entity,
+        action: BlockAction::Place,
+        position: IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
+        face: data.block_face as i32,
+        slot: u8::try_from(data.hotbar_slot).ok(),
+        predicted: data.client_prediction == 1,
+        click_position: Vec3::new(data.click_position.0, data.click_position.1, data.click_position.2),
+        target_block: Some(BlockId(data.block_runtime_id as i32)),
+    }
+}
+
 pub fn decode_block_actions(
     mut actions: MessageReader<PacketReceived<PlayerActionPacket<BedrockProtocol>>>,
     mut transactions: MessageReader<PacketReceived<InventoryTransactionPacket<BedrockProtocol>>>,
@@ -64,6 +79,8 @@ pub fn decode_block_actions(
                     face: ev.packet.face,
                     slot: None,
                     predicted: true,
+                    click_position: Vec3::ZERO,
+                    target_block: None,
                 },
             ));
         }
@@ -72,17 +89,7 @@ pub fn decode_block_actions(
         if let InventoryTransactionData::ItemUse(data) = &ev.packet.data
             && data.action_type as u32 == ItemUseInventoryTransactionType::Place as u32
         {
-            decoded.push((
-                ev.sequence,
-                BlockActionRequest {
-                    entity: ev.entity,
-                    action: BlockAction::Place,
-                    position: IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
-                    face: data.block_face as i32,
-                    slot: u8::try_from(data.hotbar_slot).ok(),
-                    predicted: data.client_prediction == 1,
-                },
-            ));
+            decoded.push((ev.sequence, place_request(ev.entity, data)));
         }
     }
     for ev in inputs.read() {
@@ -91,17 +98,7 @@ pub fn decode_block_actions(
             && transaction.item_use.action_type as u32 == ItemUseInventoryTransactionType::Place as u32
         {
             let data = &transaction.item_use;
-            decoded.push((
-                ev.sequence,
-                BlockActionRequest {
-                    entity: ev.entity,
-                    action: BlockAction::Place,
-                    position: IVec3::new(data.block_position.x, data.block_position.y, data.block_position.z),
-                    face: data.block_face as i32,
-                    slot: u8::try_from(data.hotbar_slot).ok(),
-                    predicted: data.client_prediction == 1,
-                },
-            ));
+            decoded.push((ev.sequence, place_request(ev.entity, data)));
         }
         for (action, kind) in packet
             .player_block_actions
@@ -118,6 +115,8 @@ pub fn decode_block_actions(
                     face: action.facing,
                     slot: None,
                     predicted: true,
+                    click_position: Vec3::ZERO,
+                    target_block: None,
                 },
             ));
         }

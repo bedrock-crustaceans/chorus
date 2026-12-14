@@ -11,6 +11,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::pickable_component::PickableComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
@@ -28,6 +29,7 @@ pub static SOUL_FIRE: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,
         PorousComponent,
+        PickableComponent::NEVER,
         ExplosionResistanceComponent { resistance: 0.0 },
         MapColorComponent { r: 102, g: 153, b: 216, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },

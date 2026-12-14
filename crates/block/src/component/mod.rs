@@ -35,6 +35,7 @@ pub mod neighbor_reaction_component;
 pub mod note_instrument_component;
 pub mod obstacle_component;
 pub mod pick_item_component;
+pub mod pickable_component;
 pub mod placed_by_item_component;
 pub mod placement_component;
 pub mod porous_component;
