@@ -6,6 +6,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,8 +19,9 @@ pub static OXIDIZED_COPPER_CHEST: BlockDefinition = const_block! {
     identifier: block_id::OXIDIZED_COPPER_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.5),

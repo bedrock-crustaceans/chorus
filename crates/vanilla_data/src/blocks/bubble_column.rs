@@ -8,6 +8,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -19,10 +21,12 @@ pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
     identifier: block_id::BUBBLE_COLUMN,
     states: [DRAG_DOWN],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
-        MovementComponent { bubble_column_drag_state: Some("drag_down"), ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
+        MovementComponent { bubble_column_drag_state: Some("drag_down"), ..MovementComponent::DEFAULT },
         MapColorComponent { r: 64, g: 64, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 1 },

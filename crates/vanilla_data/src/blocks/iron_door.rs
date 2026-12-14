@@ -8,7 +8,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -19,10 +19,10 @@ pub static IRON_DOOR: BlockDefinition = const_block! {
     identifier: block_id::IRON_DOOR,
     states: [DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 5.0 },
         signal::DOOR,
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),

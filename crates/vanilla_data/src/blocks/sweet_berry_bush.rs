@@ -1,6 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
-use crate::placement;
+use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -12,9 +12,11 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::velocity_scale_component::VelocityScaleComponent;
@@ -26,11 +28,13 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
     identifier: block_id::SWEET_BERRY_BUSH,
     states: [GROWTH_8],
     components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         neighbor::NEEDS_SUPPORT,
         VelocityScaleComponent { scale: Vec3::new(0.8, 0.75, 0.8) },
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
@@ -39,7 +43,7 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        PlacementFilterComponent::new(placement::VEGETATION),
+        SurvivalComponent::new(survival::VEGETATION),
         TagsComponent::new(&[CowArc::Static("minecraft:crop")]),
         SupportComponent::NONE,
     ],

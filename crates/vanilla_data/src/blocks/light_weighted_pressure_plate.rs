@@ -1,7 +1,7 @@
-use crate::attachment;
 use crate::block_id;
 use crate::neighbor;
 use crate::signal;
+use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -11,8 +11,9 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -23,12 +24,12 @@ pub static LIGHT_WEIGHTED_PRESSURE_PLATE: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_WEIGHTED_PRESSURE_PLATE,
     states: [REDSTONE_SIGNAL],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::LIGHT_PRESSURE_PLATE,
-        attachment::FLOOR,
+        SurvivalComponent::new(survival::FLOOR),
         neighbor::NEEDS_SUPPORT,
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 250, g: 238, b: 77, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },

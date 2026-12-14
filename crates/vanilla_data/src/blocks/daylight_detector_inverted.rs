@@ -8,7 +8,7 @@ use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -20,11 +20,11 @@ pub static DAYLIGHT_DETECTOR_INVERTED: BlockDefinition = const_block! {
     identifier: block_id::DAYLIGHT_DETECTOR_INVERTED,
     states: [REDSTONE_SIGNAL],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.2 },
         signal::INVERTED_DAYLIGHT_DETECTOR,
         InteractableComponent::always(),
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),

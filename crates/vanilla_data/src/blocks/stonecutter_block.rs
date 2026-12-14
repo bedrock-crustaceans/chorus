@@ -7,6 +7,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,8 +19,9 @@ pub static STONECUTTER_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::STONECUTTER_BLOCK,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 3.5 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 3.5 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.5),

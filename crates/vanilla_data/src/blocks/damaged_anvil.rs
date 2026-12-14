@@ -10,6 +10,7 @@ use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -23,11 +24,12 @@ pub static DAMAGED_ANVIL: BlockDefinition = const_block! {
     identifier: block_id::DAMAGED_ANVIL,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         GravityComponent,
         neighbor::FALLS,
         TickComponent::new(2, &FallingTick),
         ExplosionResistanceComponent { resistance: 1200.0 },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),

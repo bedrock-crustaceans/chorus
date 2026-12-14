@@ -1,28 +1,35 @@
 use crate::block_id;
 use crate::neighbor;
-use crate::placement;
+use crate::support_kind;
+use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::placement_filter_component::PlacementFilterComponent;
-use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::support_component::{SupportComponent, SupportFaces};
+use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 
 pub static AZALEA: BlockDefinition = const_block! {
     identifier: block_id::AZALEA,
     states: [],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         neighbor::NEEDS_SUPPORT,
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         MineableComponent::hardness(0.0),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::default(),
-        PlacementFilterComponent::new(placement::AZALEA),
-        SupportComponent::NONE,
+        SurvivalComponent::new(survival::AZALEA),
+        SupportComponent::new(SupportFaces::NONE, support_kind::MULTIFACE_ON_TOP),
     ],
     permutations: [],
 };

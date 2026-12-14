@@ -9,6 +9,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -18,11 +19,12 @@ pub static DRAGON_EGG: BlockDefinition = const_block! {
     identifier: block_id::DRAGON_EGG,
     states: [],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         GravityComponent,
         neighbor::FALLS,
         TickComponent::new(2, &FallingTick),
         ExplosionResistanceComponent { resistance: 9.0 },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         LightEmissionComponent { emission: 1 },
         LightDampeningComponent { dampening: 0 },

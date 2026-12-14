@@ -27,14 +27,14 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["minecraft:cardinal_direction"] == "east",
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::West, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::West, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["minecraft:cardinal_direction"] == "north",
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::South, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::South, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["minecraft:cardinal_direction"] == "west",
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::East, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::East, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
 ];

@@ -5,6 +5,7 @@ use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -17,6 +18,7 @@ pub static ICE_CRYSTAL: BlockDefinition = const_block! {
     states: [MINECRAFT_BLOCK_FACE],
     components: [
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),

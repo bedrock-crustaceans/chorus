@@ -2,7 +2,6 @@ use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -21,7 +20,6 @@ pub static MUD: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("dirt"), CowArc::Static("minecraft:is_shovel_item_destructible")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

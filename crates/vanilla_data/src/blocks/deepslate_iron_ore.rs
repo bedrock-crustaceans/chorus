@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -18,7 +17,6 @@ pub static DEEPSLATE_IRON_ORE: BlockDefinition = const_block! {
         MineableComponent::hardness(4.5),
         TagsComponent::new(&[CowArc::Static("diamond_pick_diggable"), CowArc::Static("iron_pick_diggable"), CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("minecraft:stone_tier_destructible")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

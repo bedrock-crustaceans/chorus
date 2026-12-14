@@ -5,7 +5,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -15,10 +15,10 @@ pub static LIGHT_GRAY_STAINED_GLASS_PANE: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_GRAY_STAINED_GLASS_PANE,
     states: [MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         shape::PANE,
         ExplosionResistanceComponent { resistance: 0.3 },
-        TransparentComponent { transparent: true },
-        SolidComponent { solid: false },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.3),
         SupportComponent::POST,

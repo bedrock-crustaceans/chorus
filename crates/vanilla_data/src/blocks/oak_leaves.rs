@@ -3,12 +3,12 @@ use crate::support_kind;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -20,16 +20,16 @@ pub static OAK_LEAVES: BlockDefinition = const_block! {
     identifier: block_id::OAK_LEAVES,
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
-        ExplosionResistanceComponent { resistance: 0.2 },
         TransparentComponent { transparent: true },
+        RedstoneConductivityComponent { conductor: false },
+        ExplosionResistanceComponent { resistance: 0.2 },
         LightDampeningComponent { dampening: 1 },
         FlammableComponent { catch_chance: 30, destroy_chance: 60 },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible"), CowArc::Static("minecraft:leaves")]),
-        SupportComponent::new(SupportFaces::NONE, support_kind::SETTLE_AND_CLING, &[]),
-        CubeShapedComponent,
+        SupportComponent::new(SupportFaces::NONE, support_kind::LEAVES),
     ],
     permutations: [],
 };

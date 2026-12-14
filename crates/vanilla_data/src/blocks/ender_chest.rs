@@ -11,6 +11,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
@@ -25,12 +26,13 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
     identifier: block_id::ENDER_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 600.0 },
         BlockEntityComponent::movable("EnderChest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::PerPlayer),
         WindowComponent { window: window_kind::ENDER_CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds { open: "enderchest.open", close: "enderchest.closed" })) },
         PlacementComponent { orientation: PlacementOrientation::Cardinal },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 7 },
         LightDampeningComponent { dampening: 0 },

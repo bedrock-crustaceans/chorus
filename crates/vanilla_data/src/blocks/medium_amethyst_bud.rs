@@ -7,6 +7,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,8 +19,9 @@ pub static MEDIUM_AMETHYST_BUD: BlockDefinition = const_block! {
     identifier: block_id::MEDIUM_AMETHYST_BUD,
     states: [MINECRAFT_BLOCK_FACE],
     components: [
-        ExplosionResistanceComponent { resistance: 1.5 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 1.5 },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
         LightEmissionComponent { emission: 2 },
         LightDampeningComponent { dampening: 0 },

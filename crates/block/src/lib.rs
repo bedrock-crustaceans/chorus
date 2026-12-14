@@ -11,6 +11,7 @@ pub mod orientation;
 pub mod shape;
 pub mod state;
 pub mod support;
+pub mod survival;
 pub mod tick;
 
 pub use block_id::BlockId;

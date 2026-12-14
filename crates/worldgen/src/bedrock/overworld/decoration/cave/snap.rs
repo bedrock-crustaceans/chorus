@@ -1,12 +1,13 @@
 use super::super::placed::Placed;
 use super::super::world::{biome_id_at, read};
 use super::BlockSet;
-use super::support::{holds_face, is_open, is_water_source};
+use super::support::{is_open, is_water_source};
 use crate::shared::blocks::BlockId;
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::Probed;
 use crate::shared::survival::Direction;
+use chorus_block::component::support_component::SupportFace;
 use glam::IVec3;
 use serde_json::Value;
 use std::sync::Arc;
@@ -104,7 +105,7 @@ impl Snap {
             } else if solid {
                 open(block)
             } else {
-                holds_face(blocks, block)
+                blocks.holds(block, direction.opposite().block_face(), Some(SupportFace::Inner), None)
             }
         };
         if !inside(origin) {

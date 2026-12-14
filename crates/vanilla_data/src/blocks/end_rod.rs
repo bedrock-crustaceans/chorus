@@ -6,6 +6,8 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -16,13 +18,15 @@ pub static END_ROD: BlockDefinition = const_block! {
     identifier: block_id::END_ROD,
     states: [FACING_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
+        SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
         LightEmissionComponent { emission: 14 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         liquid::BROKEN_BY_WATER,
-        SolidComponent { solid: false },
         SupportComponent::NONE,
     ],
     permutations: permutation_tables::rod::PERMUTATIONS,

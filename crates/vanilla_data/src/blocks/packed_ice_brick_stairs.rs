@@ -7,6 +7,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -17,8 +18,9 @@ pub static PACKED_ICE_BRICK_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::PACKED_ICE_BRICK_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
-        shape::STAIRCASE,
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        shape::STAIRCASE,
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.5),

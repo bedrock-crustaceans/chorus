@@ -1,4 +1,4 @@
-use super::super::decorate::{View, opaque_solid};
+use super::super::decorate::View;
 use super::vines::{vine_length, weeping_column};
 use super::{buildable, nether_soil};
 use crate::bedrock::overworld::ore::Cells;
@@ -123,7 +123,7 @@ fn fungus_hat(view: &mut View, random: &mut MersenneTwister, [x, y, z]: [i32; 3]
             for dz in -edge..=edge {
                 let at = [x + dx, y + level, z + dz];
                 let there = view.get(at[0], at[1], at[2]);
-                if opaque_solid(view.blocks(), there) || !buildable(view, there) {
+                if !view.blocks().entry(there).transparent || !buildable(view, there) {
                     continue;
                 }
                 let (on_x, on_z, top) = (dx.abs() == edge, dz.abs() == edge, level == height);

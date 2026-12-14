@@ -1,4 +1,4 @@
-use super::super::decorate::{View, opaque_solid, solid};
+use super::super::decorate::{View, solid};
 use crate::bedrock::overworld::ore::Cells;
 use crate::shared::blocks::AIR;
 use crate::shared::rng::mersenne::MersenneTwister;
@@ -43,7 +43,7 @@ pub(super) fn columns(view: &mut View, random: &mut MersenneTwister, [x, mut y, 
         if y <= view.min_y() || y >= (view.max_y() + 1) {
             return false;
         }
-        if !solid(view.blocks(), view.get(x, y, z)) && opaque_solid(view.blocks(), view.get(x, y - 1, z)) {
+        if !view.blocks().entry(view.get(x, y, z)).solid && !view.blocks().entry(view.get(x, y - 1, z)).transparent {
             break y;
         }
         y -= 1;
@@ -86,7 +86,7 @@ fn column_base(view: &View, [x, mut y, z]: [i32; 3], mut steps: i32) -> Option<i
         }
         let here = view.get(x, y, z);
         let below = view.get(x, y - 1, z);
-        if !solid(view.blocks(), here) && opaque_solid(view.blocks(), below) {
+        if !view.blocks().entry(here).solid && !view.blocks().entry(below).transparent {
             return (view.blocks().same_kind(below, ids.basalt) || view.blocks().same_kind(below, ids.blackstone)).then_some(y);
         }
         y += step;

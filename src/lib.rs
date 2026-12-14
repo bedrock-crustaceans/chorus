@@ -18,7 +18,7 @@ pub use chorus_vanilla::{actor, loot, player, registry, world};
 pub mod block {
     pub use chorus_block::*;
     pub use chorus_vanilla_data::blocks as r#impl;
-    pub use chorus_vanilla_data::{BLOCK_DEFINITIONS, VanillaBlocks, permutation_tables, placement};
+    pub use chorus_vanilla_data::{BLOCK_DEFINITIONS, VanillaBlocks, permutation_tables, survival};
 
     pub mod block_id {
         pub use chorus_block::block_id::*;

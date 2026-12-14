@@ -9,6 +9,7 @@ use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -20,15 +21,16 @@ pub static BIRCH_TRAPDOOR: BlockDefinition = const_block! {
     identifier: block_id::BIRCH_TRAPDOOR,
     states: [DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::TRAPDOOR,
         InteractableComponent::always(),
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("one_way_collidable"), CowArc::Static("trapdoors"), CowArc::Static("wood")]),
-        SupportComponent::new(SupportFaces::BOTTOM, &[], support_kind::ONLY_CLING),
+        SupportComponent::new(SupportFaces::BOTTOM, support_kind::REFUSES_CLING),
     ],
     permutations: permutation_tables::trapdoor::PERMUTATIONS,
 };

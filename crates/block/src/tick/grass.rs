@@ -2,7 +2,7 @@ use super::{RandomTickBehavior, TickContext};
 use crate::BlockId;
 use crate::component::fluid_component::FluidComponent;
 use crate::component::light_dampening_component::{DEFAULT_LIGHT_DAMPENING, LightDampeningComponent};
-use crate::component::solid_component::SolidComponent;
+use crate::component::transparent_component::TransparentComponent;
 use glam::IVec3;
 
 const SPREAD_ATTEMPTS: usize = 4;
@@ -60,6 +60,6 @@ fn can_be_grass(context: &TickContext, pos: IVec3) -> bool {
     if registry.component::<FluidComponent>(BlockId(above)).is_some() {
         return false;
     }
-    let solid = registry.component::<SolidComponent>(BlockId(above)).is_none_or(|component| component.solid);
+    let solid = registry.component::<TransparentComponent>(BlockId(above)).is_none_or(|component| !component.transparent);
     !solid || dampening < OPAQUE_DAMPENING
 }

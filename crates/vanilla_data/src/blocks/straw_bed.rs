@@ -7,6 +7,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,8 +19,9 @@ pub static STRAW_BED: BlockDefinition = const_block! {
     identifier: block_id::STRAW_BED,
     states: [HEAD_PIECE_BIT, MINECRAFT_CARDINAL_DIRECTION, OCCUPIED_BIT],
     components: [
-        ExplosionResistanceComponent { resistance: 0.2 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 0.2 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },

@@ -6,6 +6,8 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -16,9 +18,11 @@ pub static AIR: BlockDefinition = const_block! {
     identifier: block_id::AIR,
     states: [],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         ReplaceableComponent { replaceable: true },

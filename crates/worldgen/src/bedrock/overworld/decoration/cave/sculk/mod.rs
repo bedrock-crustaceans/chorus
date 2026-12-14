@@ -1,8 +1,7 @@
 use super::super::world::{is_air, read};
 use super::BlockSet;
 use super::multiface::{Multiface, SPREAD_ORDER};
-use super::support::holds_face;
-use crate::shared::blocks::{self, BlockId, BlockTable, Blocks};
+use crate::shared::blocks::{self, BlockId, BlockTable};
 use crate::shared::chunk::region::{Region, RuleKind};
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::tags::Tag;
@@ -16,7 +15,9 @@ mod charge;
 mod spread;
 mod tables;
 
-use tables::{CLEAR_SOLIDS, GLASS_SUFFIX, LIGHT_BLOCK_PREFIX, REPLACEABLE};
+use chorus_block::component::support_component::SupportFace;
+use chorus_core::math::enums::block_face::BlockFace;
+use tables::REPLACEABLE;
 
 const MAX_CURSORS: usize = 32;
 
@@ -31,16 +32,6 @@ const FACINGS_EMPTY: i32 = -2;
 const SHRIEKER_SPREAD: i32 = 5;
 
 const SHRIEKER_OFFSET: i32 = 2;
-
-fn opaque_solid(blocks: &Blocks, block: BlockId) -> bool {
-    let entry = blocks.entry(block);
-    entry.cube
-        && !blocks.is(block, Tag::Leaves)
-        && !entry.name.ends_with(GLASS_SUFFIX)
-        && !entry.name.starts_with(LIGHT_BLOCK_PREFIX)
-        && !entry.name.contains("copper_grate")
-        && !CLEAR_SOLIDS.iter().any(|name| *name == entry.name.as_ref())
-}
 
 #[derive(Debug)]
 pub struct Sculk {
@@ -124,7 +115,7 @@ impl Sculk {
         SPREAD_ORDER.iter().any(|&face| {
             let next = read(region, at + face.offset());
             if self.can_place_on.is_empty() {
-                opaque_solid(blocks, next)
+                !blocks.entry(next).transparent
             } else {
                 self.can_place_on.contains(blocks, next)
             }
@@ -159,7 +150,7 @@ impl Sculk {
             }
             cursors.clear();
         }
-        if random.next_float() <= self.catalyst_chance && holds_face(region.blocks, read(region, at - IVec3::Y)) {
+        if random.next_float() <= self.catalyst_chance && !region.blocks.entry(read(region, at - IVec3::Y)).transparent {
             region.set(at, self.catalyst);
         }
         let (low, high) = self.extra;
@@ -168,7 +159,7 @@ impl Sculk {
             let dx = random.next_int_bounded(SHRIEKER_SPREAD) - SHRIEKER_OFFSET;
             let dz = random.next_int_bounded(SHRIEKER_SPREAD) - SHRIEKER_OFFSET;
             let pos = at + IVec3::new(dx, 0, dz);
-            if is_air(region, pos) && holds_face(region.blocks, read(region, pos - IVec3::Y)) {
+            if is_air(region, pos) && region.blocks.holds(read(region, pos - IVec3::Y), BlockFace::Up, Some(SupportFace::All), None) {
                 region.set(pos, self.shrieker);
             }
         }

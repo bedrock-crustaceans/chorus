@@ -14,6 +14,7 @@ use chorus_block::component::internal_friction_component::InternalFrictionCompon
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -28,6 +29,9 @@ pub static WATER: BlockDefinition = const_block! {
     identifier: block_id::WATER,
     states: [LIQUID_DEPTH],
     components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
         ExplosionResistanceComponent { resistance: 100.0 },
         FallDamageComponent { multiplier: 0.0 },
         TickComponent::new(5, &WATER_FLOW),
@@ -40,8 +44,6 @@ pub static WATER: BlockDefinition = const_block! {
             empty_sound: "bucket.empty_water",
             evaporates: true,
         },
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.5 },
         LightDampeningComponent { dampening: 2 },
         ReplaceableComponent { replaceable: true },

@@ -8,6 +8,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,9 +19,10 @@ pub static LIGHT_GRAY_CONCRETE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_GRAY_CONCRETE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         shape::STAIRCASE,
         ExplosionResistanceComponent { resistance: 0.35999998 },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.8),

@@ -2,9 +2,13 @@ use glam::IVec3;
 
 use super::blocks::{BlockId, Blocks};
 use super::chunk::region::BlockView;
-use super::tags::Tag;
-use chorus_block::component::placement_filter_component::PlacementFace;
-use chorus_block::state::common::{CORAL_DIRECTION, HANGING};
+use chorus_block::component::liquid_detection_component::LiquidType;
+use chorus_block::component::support_component::{SupportFace, SupportKind};
+use chorus_block::orientation::Orientation;
+use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
+use chorus_block::state::common::CORAL_DIRECTION;
+use chorus_block::survival::{self, Surroundings, survives};
+use chorus_core::math::enums::block_face::BlockFace;
 use chorus_vanilla_data::block_id::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -43,6 +47,17 @@ impl Direction {
         }
     }
 
+    pub fn block_face(self) -> BlockFace {
+        match self {
+            Self::Down => BlockFace::Down,
+            Self::Up => BlockFace::Up,
+            Self::North => BlockFace::North,
+            Self::South => BlockFace::South,
+            Self::West => BlockFace::West,
+            Self::East => BlockFace::East,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Down => "down",
@@ -70,10 +85,6 @@ pub fn fluid_at(blocks: &Blocks, block: BlockId) -> Option<Fluid> {
     } else {
         None
     }
-}
-
-fn sturdy(region: &(impl BlockView + ?Sized), pos: IVec3) -> bool {
-    region.blocks().entry(region.get(pos)).full
 }
 
 pub fn vine_bit(face: Direction) -> i32 {
@@ -115,113 +126,68 @@ pub fn coral_fan_facing(blocks: &Blocks, fan: BlockId) -> Direction {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Support {
-    Anywhere,
-    SugarCane,
-    Cactus,
-    CactusFlower,
-    Mushroom,
-    SturdyFloor,
-    Seagrass,
-    SolidFloor,
-    Kelp,
-    Propagule,
-    SnowLayer,
-    AnyFloor,
-    SporeBlossom,
-    SturdyCeiling,
-    PaleHangingMoss,
-    Waterlily,
-    BigDripleaf,
-    WallCoral,
-    Coral,
-    Placed,
+struct Around<'a, R: ?Sized> {
+    region: &'a R,
 }
 
-impl Support {
-    pub fn of(name: &str, has: impl Fn(Tag) -> bool, has_placement: bool) -> Self {
-        match name {
-            REEDS => Self::SugarCane,
-            CACTUS => Self::Cactus,
-            CACTUS_FLOWER => Self::CactusFlower,
-            BROWN_MUSHROOM | RED_MUSHROOM => Self::Mushroom,
-            LEAF_LITTER => Self::SturdyFloor,
-            SEAGRASS => Self::Seagrass,
-            SEA_PICKLE => Self::SolidFloor,
-            KELP => Self::Kelp,
-            MANGROVE_PROPAGULE => Self::Propagule,
-            SNOW_LAYER => Self::SnowLayer,
-            MOSS_CARPET | PALE_MOSS_CARPET => Self::AnyFloor,
-            SPORE_BLOSSOM => Self::SporeBlossom,
-            HANGING_ROOTS => Self::SturdyCeiling,
-            PALE_HANGING_MOSS => Self::PaleHangingMoss,
-            WATERLILY => Self::Waterlily,
-            BIG_DRIPLEAF => Self::BigDripleaf,
-            MELON_BLOCK | PUMPKIN | CARVED_PUMPKIN | BUBBLE_COLUMN => Self::Anywhere,
-            _ if has(Tag::Leaves) => Self::Anywhere,
-            _ if has(Tag::WallCorals) => Self::WallCoral,
-            _ if has(Tag::Corals) => Self::Coral,
-            _ if has_placement => Self::Placed,
-            _ => Self::Anywhere,
-        }
+impl<R: BlockView + ?Sized> Surroundings for Around<'_, R> {
+    type Block = BlockId;
+
+    fn block(&self, position: IVec3) -> Option<BlockId> {
+        Some(self.region.get(position))
+    }
+
+    fn same_block(&self, a: BlockId, b: BlockId) -> bool {
+        self.region.blocks().same_kind(a, b)
+    }
+
+    fn named(&self, block: BlockId, names: &[&str]) -> bool {
+        names.contains(&self.region.blocks().name_of(block))
+    }
+
+    fn tagged(&self, block: BlockId, tag: &str) -> bool {
+        self.region.blocks().has_block_tag(block, tag)
+    }
+
+    fn held(&self, anchor: BlockId, face: BlockFace, need: Option<SupportFace>, kind: Option<&SupportKind>) -> bool {
+        self.region.blocks().holds(anchor, face, need, kind)
+    }
+
+    fn fluid(&self, _position: IVec3, block: BlockId) -> Option<LiquidType> {
+        fluid_at(self.region.blocks(), block).map(|fluid| match fluid {
+            Fluid::Water => LiquidType::WATER,
+            Fluid::Lava => LiquidType::LAVA,
+        })
+    }
+
+    fn solid(&self, block: BlockId) -> bool {
+        self.region.blocks().entry(block).solid
+    }
+
+    fn empty(&self, block: BlockId) -> bool {
+        self.region.blocks().is_air(block)
+    }
+
+    fn state(&self, block: BlockId, state: &BlockStateDefinition) -> Option<BlockState> {
+        self.region.blocks().state(block, state).cloned()
+    }
+
+    fn facing(&self, block: BlockId, orientation: Orientation) -> Option<BlockFace> {
+        self.region.blocks().facing(block, orientation)
     }
 }
 
 pub fn can_survive(region: &(impl BlockView + ?Sized), block: BlockId, pos: IVec3) -> bool {
     let blocks = region.blocks();
     let entry = blocks.entry(block);
-    let below = region.get(pos - IVec3::Y);
     if entry.upper == Some(true) {
+        let below = region.get(pos - IVec3::Y);
         return blocks.same_kind(below, block) && blocks.entry(below).upper != Some(true);
     }
-    match entry.support {
-        Support::SugarCane => {
-            if blocks.same_kind(below, block) {
-                return true;
-            }
-            blocks.placed_on(block, below, PlacementFace::Up)
-                && Direction::HORIZONTAL.iter().any(|direction| {
-                    let neighbor = region.get(pos - IVec3::Y + direction.offset());
-                    fluid_at(blocks, neighbor) == Some(Fluid::Water) || blocks.is(neighbor, Tag::SupportsSugarCaneAdjacently)
-                })
-        }
-        Support::Cactus => {
-            let blocked = Direction::HORIZONTAL.iter().any(|direction| {
-                let neighbor = region.get(pos + direction.offset());
-                blocks.entry(neighbor).solid || fluid_at(blocks, neighbor) == Some(Fluid::Lava)
-            });
-            !blocked && (blocks.same_kind(below, block) || blocks.placed_on(block, below, PlacementFace::Up)) && fluid_at(blocks, region.get(pos + IVec3::Y)).is_none()
-        }
-        Support::CactusFlower => matches!(blocks.name_of(below), CACTUS | FARMLAND) || blocks.entry(below).full,
-        Support::Mushroom => {
-            let entry = blocks.entry(below);
-            blocks.is(below, Tag::Mud) || matches!(entry.name.as_ref(), MYCELIUM | PODZOL) || (entry.full && !blocks.is(below, Tag::Leaves))
-        }
-        Support::SturdyFloor => sturdy(region, pos - IVec3::Y),
-        Support::Seagrass => sturdy(region, pos - IVec3::Y) && !blocks.denied_on(block, below),
-        Support::SolidFloor => blocks.entry(below).solid,
-        Support::Kelp => (sturdy(region, pos - IVec3::Y) || blocks.name_of(below) == KELP) && !blocks.denied_on(block, below),
-        Support::Propagule => {
-            if blocks.flag(block, &HANGING) {
-                blocks.placed_on(block, region.get(pos + IVec3::Y), PlacementFace::Down)
-            } else {
-                blocks.placed_on(block, below, PlacementFace::Up)
-            }
-        }
-        Support::SnowLayer => blocks.entry(below).holds_snow,
-        Support::AnyFloor => !blocks.is_air(below),
-        Support::SporeBlossom => sturdy(region, pos + IVec3::Y) && fluid_at(blocks, region.get(pos)).is_none(),
-        Support::SturdyCeiling => sturdy(region, pos + IVec3::Y),
-        Support::PaleHangingMoss => {
-            let above = region.get(pos + IVec3::Y);
-            sturdy(region, pos + IVec3::Y) || blocks.same_kind(above, block)
-        }
-        Support::Waterlily => blocks.placed_on(block, below, PlacementFace::Up) && fluid_at(blocks, region.get(pos)).is_none(),
-        Support::BigDripleaf => blocks.placed_on(block, below, PlacementFace::Up) || blocks.name_of(below) == BIG_DRIPLEAF,
-        Support::WallCoral => sturdy(region, pos - coral_fan_facing(blocks, block).offset()),
-        Support::Coral => sturdy(region, pos - IVec3::Y),
-        Support::Placed => blocks.placed_on(block, below, PlacementFace::Up),
-        Support::Anywhere => true,
-    }
+    entry.survival.as_ref().is_none_or(|rule| survives(&Around { region }, rule, block, pos))
+}
+
+pub fn held_faces(region: &(impl BlockView + ?Sized), block: BlockId, pos: IVec3) -> Option<i32> {
+    let rule = region.blocks().entry(block).survival.as_ref()?;
+    survival::held_faces(&Around { region }, rule, block, pos).map(|(_, held)| held)
 }

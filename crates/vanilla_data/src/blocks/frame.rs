@@ -7,6 +7,8 @@ use chorus_block::component::internal_friction_component::InternalFrictionCompon
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,14 +20,16 @@ pub static FRAME: BlockDefinition = const_block! {
     identifier: block_id::FRAME,
     states: [FACING_DIRECTION, ITEM_FRAME_MAP_BIT, ITEM_FRAME_PHOTO_BIT],
     components: [
-        ExplosionResistanceComponent { resistance: 0.25 },
+        SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.25 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.25),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent { origin: Vec3::new(0.125, 0.125, 0.125), size: Vec3::new(0.75, 0.75, 0.75), enabled: false },
-        SolidComponent { solid: false },
         SupportComponent::NONE,
     ],
     permutations: permutation_tables::item_frame::PERMUTATIONS,

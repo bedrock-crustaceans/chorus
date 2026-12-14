@@ -11,6 +11,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::movement_component::MovementComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::const_block;
@@ -20,6 +21,7 @@ pub static HONEY_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::HONEY_BLOCK,
     states: [],
     components: [
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.0 },
         FrictionComponent { friction: 0.8 },
         BounceComponent { bounciness: -1.0 },
@@ -30,7 +32,7 @@ pub static HONEY_BLOCK: BlockDefinition = const_block! {
         MineableComponent::hardness(0.0),
         MoveableComponent { movement: Movement::Both, sticky: true },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.9375, 0.875)),
-        SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_CLING),
+        SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_CLING),
     ],
     permutations: [],
 };

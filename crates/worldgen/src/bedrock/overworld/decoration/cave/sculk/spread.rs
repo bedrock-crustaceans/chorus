@@ -1,11 +1,12 @@
 use super::super::super::world::read;
 use super::super::multiface::SPREAD_ORDER;
-use super::super::support::holds_face;
 use super::tables::NEIGHBOURS;
 use super::{Behaviour, FACINGS_EMPTY, FACINGS_UNSET, Sculk};
 use crate::shared::blocks::BlockId;
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
+use chorus_block::component::support_component::SupportFace;
+use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
 impl Sculk {
@@ -36,7 +37,15 @@ impl Sculk {
         let walled = |axis: usize, sign: i32| {
             let mut step = IVec3::ZERO;
             step[axis] = sign;
-            holds_face(region.blocks, read(region, pos + step))
+            let facing = match (axis, sign > 0) {
+                (0, true) => BlockFace::West,
+                (0, false) => BlockFace::East,
+                (1, true) => BlockFace::Down,
+                (1, false) => BlockFace::Up,
+                (2, true) => BlockFace::North,
+                _ => BlockFace::South,
+            };
+            region.blocks.holds(read(region, pos + step), facing, Some(SupportFace::All), None)
         };
         let (first, second) = if offset.x == 0 {
             (walled(1, offset.y), walled(2, offset.z))

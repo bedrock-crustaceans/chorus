@@ -1,6 +1,8 @@
 use super::reaction::{AnalogOutput, SignalReaction, SignalReactions};
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
+use crate::block::component::obstacle_component::ObstacleComponent;
+use crate::block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use crate::block::component::signal_component::{Active, ContactArea, Output, Placement, Role, SignalComponent, face_bit};
 use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
@@ -241,7 +243,10 @@ fn decode_wire(permutation: &BlockPermutation, states: &crate::block::component:
 }
 
 pub fn is_conductor(registry: &BlockRegistry, block_id: BlockId) -> bool {
-    crate::block::support::is_solid_full_cube(registry, block_id)
+    match registry.component::<RedstoneConductivityComponent>(block_id) {
+        Some(conductivity) => conductivity.conductor,
+        None => registry.component::<ObstacleComponent>(block_id).copied().unwrap_or_default() == ObstacleComponent::FULL,
+    }
 }
 
 fn faces_with(mask: u8, value: u8) -> [u8; 6] {

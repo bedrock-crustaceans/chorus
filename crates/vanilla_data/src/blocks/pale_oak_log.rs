@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -23,7 +22,6 @@ pub static PALE_OAK_LOG: BlockDefinition = const_block! {
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [
         const_permutation! {

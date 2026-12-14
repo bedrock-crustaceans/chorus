@@ -7,7 +7,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,14 +19,15 @@ pub static CONDUIT: BlockDefinition = const_block! {
     identifier: block_id::CONDUIT,
     states: [],
     components: [
-        ExplosionResistanceComponent { resistance: 3.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 3.0 },
         MapColorComponent { r: 92, g: 219, b: 213, a: 255 },
         LightEmissionComponent { emission: 15 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
         CollisionBoxComponent::new(Vec3::new(0.3125, 0.3125, 0.3125), Vec3::new(0.375, 0.375, 0.375)),
-        SolidComponent { solid: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::NONE,
     ],

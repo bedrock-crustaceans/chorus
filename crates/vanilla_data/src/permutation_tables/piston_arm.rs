@@ -35,22 +35,22 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["facing_direction"] == 1,
-        components: [SupportComponent::new(SupportFaces::TOP, &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::TOP, support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["facing_direction"] == 2,
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::South, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::South, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["facing_direction"] == 3,
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::North, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::North, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["facing_direction"] == 4,
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::East, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::East, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["facing_direction"] == 5,
-        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::West, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::NONE.with(BlockFace::West, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
 ];

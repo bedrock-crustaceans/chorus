@@ -11,6 +11,7 @@ use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -21,11 +22,12 @@ pub static JUNGLE_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::JUNGLE_FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         shape::FENCE_GATE,
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::FENCE_GATE,
         InteractableComponent::always(),
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },
         MineableComponent::hardness(2.0),

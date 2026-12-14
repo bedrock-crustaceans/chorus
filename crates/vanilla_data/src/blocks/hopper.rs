@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::signal;
+use crate::support_kind;
 use crate::tick::liquid;
 use crate::window_kind;
 use atomicow::CowArc;
@@ -11,7 +12,8 @@ use chorus_block::component::inventory_component::{HOPPER_SLOTS, InventoryCompon
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::window_component::WindowComponent;
@@ -23,12 +25,13 @@ pub static HOPPER: BlockDefinition = const_block! {
     identifier: block_id::HOPPER,
     states: [FACING_DIRECTION, TOGGLE_BIT],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 4.8 },
         BlockEntityComponent::movable("Hopper"),
         InventoryComponent::storage(HOPPER_SLOTS, InventorySharing::Own),
         signal::HOPPER,
         WindowComponent { window: window_kind::HOPPER, opening: None },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(3.0),
@@ -43,7 +46,7 @@ pub static HOPPER: BlockDefinition = const_block! {
         ]),
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
-        SupportComponent::TOP,
+        SupportComponent::new(SupportFaces::TOP, support_kind::REFUSES_BUILDABLE),
     ],
     permutations: [
         const_permutation! {

@@ -6,6 +6,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -17,8 +18,9 @@ pub static HEAVY_CORE: BlockDefinition = const_block! {
     identifier: block_id::HEAVY_CORE,
     states: [],
     components: [
-        ExplosionResistanceComponent { resistance: 1200.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 1200.0 },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MoveableComponent { movement: Movement::Both, sticky: false },

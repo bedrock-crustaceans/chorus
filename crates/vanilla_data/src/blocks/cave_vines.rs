@@ -7,6 +7,8 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -17,10 +19,12 @@ pub static CAVE_VINES: BlockDefinition = const_block! {
     identifier: block_id::CAVE_VINES,
     states: [GROWING_PLANT_AGE],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
-        ClimbableComponent { climbable: true },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
+        ClimbableComponent { climbable: true },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),

@@ -7,7 +7,6 @@ use crate::shared::blocks::{AIR, BlockId, Blocks};
 use crate::shared::chunk::proto::{ProtoChunk, RoutedTick};
 use crate::shared::chunk::region::{BlockView, Changes};
 use crate::shared::decoration_class::is_class;
-use crate::shared::survival::Support;
 use chorus_level::chunk::Chunk;
 use chorus_level::generator::error::PhaseError;
 use chorus_level::generator::phase::{Dependency, Phase, PhaseContext, SAME_CELL};
@@ -72,7 +71,7 @@ impl Phase<OverworldGenerator> for ColumnPhase {
 
 fn needs_support(blocks: &Blocks, block: BlockId) -> bool {
     let entry = blocks.entry(block);
-    entry.support != Support::Anywhere || entry.upper.is_some() || matches!(entry.name.as_ref(), VINE | COCOA | GLOW_LICHEN | SCULK_VEIN)
+    entry.survival.is_some() || entry.upper.is_some() || matches!(entry.name.as_ref(), VINE | COCOA | GLOW_LICHEN | SCULK_VEIN)
 }
 
 struct Finished<'a> {

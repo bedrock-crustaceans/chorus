@@ -20,7 +20,10 @@ pub fn place(blocks: &Blocks, structure_blocks: &StructureBlocks, random: &mut M
         let entry = blocks.entry(chunk.get(x, y, z));
         entry.solid && !entry.liquid
     };
-    let floor = (chunk.min_y..chunk.max_y() + 1).rev().find(|&y| blocks.entry(chunk.get(x, y, z)).solid).map_or(chunk.min_y, |y| y + 1);
+    let floor = (chunk.min_y..chunk.max_y() + 1)
+        .rev()
+        .find(|&y| blocks.entry(chunk.get(x, y, z)).solid)
+        .map_or(chunk.min_y, |y| y + 1);
     let mut y = floor - random.next_int_bounded(BURIAL_JITTER) - BURIAL_DEPTH;
     loop {
         let enclosed = ENCLOSING_NEIGHBOURS.iter().all(|&(dx, dy, dz)| solid(chunk, x + dx, y + dy, z + dz));

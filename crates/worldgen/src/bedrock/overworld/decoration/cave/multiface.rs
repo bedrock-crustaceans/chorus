@@ -1,63 +1,23 @@
 use super::super::placed::Placed;
 use super::super::world::read;
 use super::BlockSet;
-use super::support::{holds_face, is_open, is_water_source, is_wet};
-use crate::shared::blocks::{BlockId, BlockTable, Blocks, int, state};
+use super::support::{is_open, is_water_source, is_wet};
+use crate::shared::blocks::{BlockId, BlockTable, int, state};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::Probed;
 use crate::shared::survival::{Direction, multiface_bit};
-use crate::shared::tags::Tag;
-use chorus_block::state::common::{MINECRAFT_VERTICAL_HALF, MULTI_FACE_DIRECTION_BITS, UPSIDE_DOWN_BIT, WEIRDO_DIRECTION};
-use chorus_vanilla_data::block_id::{CALIBRATED_SCULK_SENSOR, FIRE, LAVA, SCULK, SCULK_CATALYST, SCULK_SENSOR, SCULK_SHRIEKER, SCULK_VEIN, SOUL_FIRE};
+use chorus_block::component::support_component::SupportFace;
+use chorus_block::state::common::MULTI_FACE_DIRECTION_BITS;
+use chorus_vanilla_data::block_id::{FIRE, LAVA, SCULK, SCULK_CATALYST, SCULK_VEIN, SOUL_FIRE};
+use chorus_vanilla_data::support_kind;
 use glam::IVec3;
 use serde_json::Value;
 use std::sync::Arc;
 
 const FACE_COMBINATIONS: usize = 64;
 const SPREAD_KINDS: [u8; 3] = [0, 1, 2];
-const STAIRS_SUFFIX: &str = "_stairs";
-const SLAB_SUFFIX: &str = "_slab";
-const PANE_SUFFIX: &str = "_pane";
-const BARS_SUFFIX: &str = "_bars";
-const TOP_HALF: &str = "top";
 pub const SPREAD_ORDER: [Direction; 6] = [Direction::Up, Direction::Down, Direction::North, Direction::South, Direction::West, Direction::East];
-
-fn stair_back(weirdo: i32) -> Direction {
-    match weirdo {
-        0 => Direction::East,
-        1 => Direction::West,
-        2 => Direction::South,
-        _ => Direction::North,
-    }
-}
-
-fn multiface_support(blocks: &Blocks, block: BlockId, face: Direction) -> bool {
-    let entry = blocks.entry(block);
-    let name = entry.name.as_ref();
-    if name == SCULK_SENSOR || name == SCULK_SHRIEKER || name == CALIBRATED_SCULK_SENSOR {
-        return face == Direction::Up;
-    }
-    if name.ends_with(PANE_SUFFIX) || name.ends_with(BARS_SUFFIX) {
-        return false;
-    }
-    if entry.cube || blocks.is(block, Tag::Leaves) {
-        return true;
-    }
-    if name.ends_with(STAIRS_SUFFIX) {
-        let vertical = if blocks.flag(block, &UPSIDE_DOWN_BIT) { Direction::Up } else { Direction::Down };
-        return face.opposite() == vertical || Some(face) == Some(stair_back(blocks.int(block, &WEIRDO_DIRECTION).unwrap_or(0)).opposite());
-    }
-    if name.ends_with(SLAB_SUFFIX) {
-        let vertical = if blocks.text(block, &MINECRAFT_VERTICAL_HALF) == Some(TOP_HALF) {
-            Direction::Up
-        } else {
-            Direction::Down
-        };
-        return face.opposite() == vertical;
-    }
-    false
-}
 
 #[derive(Debug)]
 pub struct Multiface {
@@ -132,12 +92,9 @@ impl Multiface {
     }
 
     fn supports(&self, region: &Region, pos: IVec3, face: Direction) -> bool {
-        let block = read(region, pos);
-        if self.vein {
-            multiface_support(region.blocks, block, face)
-        } else {
-            region.blocks.is(block, Tag::Leaves) || holds_face(region.blocks, block)
-        }
+        region
+            .blocks
+            .holds(read(region, pos), face.opposite().block_face(), Some(SupportFace::All), Some(&support_kind::MULTIFACE))
     }
 
     fn placement(&self, region: &Region, at: IVec3, existing: BlockId, face: Direction) -> BlockId {

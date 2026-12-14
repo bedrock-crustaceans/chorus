@@ -2,7 +2,6 @@ use crate::block_id;
 use crate::shape;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -23,7 +22,6 @@ pub static CARVED_PUMPKIN: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("pumpkin")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

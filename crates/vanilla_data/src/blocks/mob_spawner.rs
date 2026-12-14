@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -22,7 +21,6 @@ pub static MOB_SPAWNER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::None, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("mob_spawner"), CowArc::Static("not_feature_replaceable")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

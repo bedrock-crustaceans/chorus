@@ -126,7 +126,7 @@ impl CollisionWorld for LevelCollision<'_> {
             ascendable: movement.ascendable,
             powder_snow: movement.climbable_with_powder_snow_gear,
             liquid,
-            solid: components.get::<SolidComponent>().is_none_or(|solid| solid.solid),
+            solid: components.get::<SolidComponent>().is_none_or(|component| component.solid),
             blocks_motion,
             slowdown: components.get::<VelocityScaleComponent>().map(|scale| scale.scale),
             bounciness: components.get::<BounceComponent>().map_or(0.0, |bounce| bounce.bounciness),

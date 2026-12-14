@@ -3,10 +3,11 @@ use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::viewers::Despawn;
 use crate::block::BlockId;
+use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::liquid_detection_component::LiquidType;
-use crate::block::component::solid_component::SolidComponent;
+use crate::block::component::transparent_component::TransparentComponent;
 use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::item::item_entity::ItemEntity;
@@ -265,7 +266,13 @@ pub fn water_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, c
 fn solid_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
     level
         .get_block(dimension, cell.into(), 0)
-        .is_some_and(|block| block != blocks.air() && blocks.component::<SolidComponent>(block).is_none_or(|solid| solid.solid) && liquid_of(blocks, block).is_none())
+        .is_some_and(|block| block != blocks.air() && blocks.component::<TransparentComponent>(block).is_none_or(|component| !component.transparent))
+}
+
+fn blocked_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+    level
+        .get_block(dimension, cell.into(), 0)
+        .is_some_and(|block| block != blocks.air() && blocks.component::<CollisionBoxComponent>(block).is_none_or(|collision| collision.enabled) && liquid_of(blocks, block).is_none())
 }
 
 pub fn step_back(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, velocity: Vec3) -> Vec3 {
@@ -364,7 +371,7 @@ pub fn segment_blocked(level: &Level, blocks: &BlockRegistry, dimension: Dimensi
     let t_delta = Vec3::new(1.0 / delta.x.abs(), 1.0 / delta.y.abs(), 1.0 / delta.z.abs());
     let limit = (end - cell).abs().element_sum() + 1;
     for _ in 0..=limit {
-        if solid_at(level, blocks, dimension, cell) {
+        if blocked_at(level, blocks, dimension, cell) {
             return true;
         }
         if cell == end {

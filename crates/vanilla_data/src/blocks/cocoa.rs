@@ -8,6 +8,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -20,15 +22,17 @@ pub static COCOA: BlockDefinition = const_block! {
     identifier: block_id::COCOA,
     states: [AGE_3, DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 3.0 },
+        SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 3.0 },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.375, 0.4375, 0.6875), Vec3::new(0.25, 0.3125, 0.25)),
         liquid::BROKEN_BY_WATER,
-        SolidComponent { solid: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
     ],

@@ -9,7 +9,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -21,16 +21,16 @@ pub static PISTON_ARM_COLLISION: BlockDefinition = const_block! {
     identifier: block_id::PISTON_ARM_COLLISION,
     states: [FACING_DIRECTION],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.5 },
         signal::PISTON_ARM,
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),
         MoveableComponent { movement: Movement::None, sticky: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
-        SupportComponent::new(SupportFaces::BOTTOM, &[], support_kind::ONLY_CLING),
+        SupportComponent::new(SupportFaces::BOTTOM, support_kind::REFUSES_CLING),
     ],
     permutations: permutation_tables::piston_arm::PERMUTATIONS,
 };

@@ -1,12 +1,17 @@
 use crate::BlockId;
 use crate::block_registry::BlockRegistry;
-use crate::component::attachment_component::{Attachment, AttachmentComponent};
 use crate::component::collision_box_component::CollisionBoxComponent;
 use crate::component::collision_boxes_component::CollisionBoxesComponent;
-use crate::component::placement_filter_component::{PlacementFace, PlacementFilterComponent};
+use crate::component::fluid_component::FluidComponent;
+use crate::component::liquid_detection_component::LiquidType;
 use crate::component::solid_component::SolidComponent;
-use crate::component::support_component::{SupportComponent, SupportFace, SupportKind};
+use crate::component::support_component::{SupportComponent, SupportFace, SupportFaces, SupportKind};
+use crate::component::survival_component::{At, Rule, SurvivalComponent};
+use crate::component::tags_component::TagsComponent;
 use crate::component::transparent_component::TransparentComponent;
+use crate::orientation::Orientation;
+use crate::state::block_state::{BlockState, BlockStateDefinition};
+use crate::survival::{self, Surroundings, survives};
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::{IVec3, Vec3};
 
@@ -40,79 +45,109 @@ pub fn holds_need(registry: &BlockRegistry, block: BlockId, face: BlockFace, nee
     face_support(registry, block, face).is_some_and(|own| own.holds(need))
 }
 
+pub fn anchor_faces(registry: &BlockRegistry, block: BlockId) -> SupportFaces {
+    let mut faces = SupportFaces::NONE;
+    for face in BlockFace::ALL {
+        if let Some(support) = face_support(registry, block, face) {
+            faces = faces.with(face, support);
+        }
+    }
+    faces
+}
+
 pub fn anchor_holds(registry: &BlockRegistry, need: Option<SupportFace>, kind: Option<&SupportKind>, anchor: BlockId, face: BlockFace) -> bool {
-    if let (Some(kind), Some(support)) = (kind, registry.component::<SupportComponent>(anchor)) {
-        if support.rejects(kind) {
-            return false;
-        }
-        if support.accepts(kind) {
-            return true;
-        }
-    }
-    match need {
-        Some(need) => holds_need(registry, anchor, face, need),
-        None => holds(registry, anchor, face),
+    let kinds = registry.component::<SupportComponent>(anchor).map_or(&[][..], |support| &support.kinds[..]);
+    faces_hold(anchor_faces(registry, anchor), kinds, face, need, kind)
+}
+
+pub fn faces_hold(faces: SupportFaces, kinds: &[(SupportKind, SupportFaces)], face: BlockFace, need: Option<SupportFace>, kind: Option<&SupportKind>) -> bool {
+    match kind {
+        Some(kind) => kind_holds(faces, kinds, face, need, kind),
+        None => meets(faces, face, need),
     }
 }
 
-pub fn supports(registry: &BlockRegistry, filter: &PlacementFilterComponent, own: &str, face: PlacementFace, support: BlockId) -> bool {
-    registry.get_permutation(support).is_some_and(|permutation| {
-        let identifier = permutation.get_identifier();
-        if filter.supported_by(own, face, identifier) {
-            return true;
-        }
-        if filter.denies(identifier) || (filter.support.is_none() && filter.kind.is_none()) {
-            return false;
-        }
-        anchor_holds(registry, filter.support, filter.kind.as_ref(), support, face.block_face())
-    })
-}
-
-pub fn held_faces(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<i32> {
-    let attachment = registry.component::<AttachmentComponent>(block)?;
-    let Attachment::Faces { faces, .. } = attachment.attachment else {
-        return None;
-    };
-    let permutation = registry.get_permutation(block)?;
-    let current = attachment.face_bits(permutation)?;
-    let above = block_at(position + IVec3::Y)
-        .and_then(|above| registry.get_permutation(above))
-        .filter(|above| above.get_identifier() == permutation.get_identifier());
-    let mut held = current;
-    for (bit, face) in faces.iter().enumerate() {
-        let mask = 1 << bit;
-        if current & mask == 0 {
-            continue;
-        }
-        let anchored = block_at(face.step(position)).is_none_or(|anchor| anchor_holds(registry, attachment.need, attachment.kind.as_ref(), anchor, face.get_opposite()));
-        let hanging = attachment.hangs && above.and_then(|above| attachment.face_bits(above)).is_some_and(|bits| bits & mask != 0);
-        if !anchored && !hanging {
-            held &= !mask;
-        }
+fn kind_holds(faces: SupportFaces, kinds: &[(SupportKind, SupportFaces)], face: BlockFace, need: Option<SupportFace>, kind: &SupportKind) -> bool {
+    if let Some((_, own)) = kinds.iter().find(|(own, _)| own == kind) {
+        return meets(*own, face, need);
     }
-    Some(held)
+    if kind.refines().is_empty() {
+        return meets(faces, face, need);
+    }
+    kind.refines().iter().all(|base| kind_holds(faces, kinds, face, need, base))
 }
 
-pub fn attached_side(registry: &BlockRegistry, block: BlockId) -> Option<BlockFace> {
-    let attachment = registry.component::<AttachmentComponent>(block)?;
-    attachment.side_of(registry.get_permutation(block)?)
+fn meets(faces: SupportFaces, face: BlockFace, need: Option<SupportFace>) -> bool {
+    faces.face(face).is_some_and(|own| need.is_none_or(|need| own.holds(need)))
+}
+
+pub struct RegistrySurroundings<'a, F> {
+    pub registry: &'a BlockRegistry,
+    pub block_at: F,
+}
+
+impl<F: Fn(IVec3) -> Option<BlockId>> Surroundings for RegistrySurroundings<'_, F> {
+    type Block = BlockId;
+
+    fn block(&self, position: IVec3) -> Option<BlockId> {
+        (self.block_at)(position)
+    }
+
+    fn same_block(&self, a: BlockId, b: BlockId) -> bool {
+        self.registry.same_block_type(a, b)
+    }
+
+    fn named(&self, block: BlockId, names: &[&str]) -> bool {
+        self.registry.get_permutation(block).is_some_and(|permutation| names.contains(&permutation.get_identifier()))
+    }
+
+    fn tagged(&self, block: BlockId, tag: &str) -> bool {
+        self.registry.component::<TagsComponent>(block).is_some_and(|tags| tags.has(tag))
+    }
+
+    fn held(&self, anchor: BlockId, face: BlockFace, need: Option<SupportFace>, kind: Option<&SupportKind>) -> bool {
+        anchor_holds(self.registry, need, kind, anchor, face)
+    }
+
+    fn fluid(&self, _position: IVec3, block: BlockId) -> Option<LiquidType> {
+        self.registry.component::<FluidComponent>(block).map(|fluid| fluid.liquid_type)
+    }
+
+    fn solid(&self, block: BlockId) -> bool {
+        self.registry.component::<SolidComponent>(block).is_none_or(|component| component.solid)
+    }
+
+    fn empty(&self, block: BlockId) -> bool {
+        block == self.registry.air()
+    }
+
+    fn state(&self, block: BlockId, state: &BlockStateDefinition) -> Option<BlockState> {
+        self.registry.get_permutation(block)?.get_states().get(state.identifier().as_ref()).cloned()
+    }
+
+    fn facing(&self, block: BlockId, orientation: Orientation) -> Option<BlockFace> {
+        orientation.facing(self.registry.get_permutation(block)?)
+    }
 }
 
 pub fn is_supported(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> bool {
-    if let Some(held) = held_faces(registry, block, position, &block_at) {
-        return held != 0;
+    registry
+        .component::<SurvivalComponent>(block)
+        .is_none_or(|survival| survives(&RegistrySurroundings { registry, block_at }, &survival.rule, block, position))
+}
+
+pub fn held_faces(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<(&'static BlockStateDefinition, i32)> {
+    let survival = registry.component::<SurvivalComponent>(block)?;
+    survival::held_faces(&RegistrySurroundings { registry, block_at }, &survival.rule, block, position)
+}
+
+pub fn attached_side(registry: &BlockRegistry, block: BlockId) -> Option<BlockFace> {
+    let survival = registry.component::<SurvivalComponent>(block)?;
+    let permutation = registry.get_permutation(block)?;
+    match survival.rule {
+        Rule::Held { at: At::Face(face), .. } => Some(face),
+        Rule::Held { at: At::Facing(orientation), .. } => orientation.facing(permutation),
+        Rule::Held { at: At::AwayFrom(orientation), .. } => orientation.facing(permutation).map(|face| face.get_opposite()),
+        _ => None,
     }
-    let attachment = registry.component::<AttachmentComponent>(block);
-    let attached = attached_side(registry, block).is_none_or(|side| {
-        block_at(side.step(position)).is_none_or(|support| attachment.is_some_and(|attachment| anchor_holds(registry, attachment.need, attachment.kind.as_ref(), support, side.get_opposite())))
-    });
-    attached
-        && registry.component::<PlacementFilterComponent>(block).is_none_or(|filter| {
-            let Some(own) = registry.get_permutation(block).map(|permutation| permutation.get_identifier()) else {
-                return true;
-            };
-            filter
-                .faces()
-                .any(|face| block_at(position - face.normal()).is_none_or(|support| supports(registry, filter, own, face, support)))
-        })
 }

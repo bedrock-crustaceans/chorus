@@ -27,18 +27,17 @@ fn the_constants_carry_their_faces() {
 #[test]
 fn snow_settles_on_leaves_and_on_tops_whose_inner_part_holds_but_not_on_walls_or_fences() {
     use chorus_block::block_registry::BlockRegistry;
-    use chorus_block::component::placement_filter_component::{PlacementFace, PlacementFilterComponent};
     use chorus_block::state::block_state::BlockState;
-    use chorus_block::support::supports;
+    use chorus_block::support::is_supported;
     use chorus_vanilla_data::DEFINITIONS;
     use chorus_vanilla_data::block_id;
     let mut registry = BlockRegistry::new();
     registry.register_all(DEFINITIONS.iter().copied());
     let snow = registry.get_block_id(block_id::SNOW_LAYER).unwrap();
-    let filter = registry.component::<PlacementFilterComponent>(snow).unwrap().clone();
+    let air = registry.air();
     let holds = |identifier: &str, states: &[(&str, BlockState)]| {
         let support = registry.get_block_id_with_states(identifier, states).unwrap();
-        supports(&registry, &filter, block_id::SNOW_LAYER, PlacementFace::Up, support)
+        is_supported(&registry, snow, glam::IVec3::ZERO, |at| Some(if at == glam::IVec3::NEG_Y { support } else { air }))
     };
     assert!(holds(block_id::GRASS_BLOCK, &[]));
     assert!(holds(block_id::PACKED_ICE, &[]));
@@ -79,7 +78,7 @@ fn a_vine_keeps_the_faces_that_cling_or_hang_from_the_vine_above() {
     let south = IVec3::new(0, 0, 1);
     let north = IVec3::new(0, 0, -1);
     let world = |cells: &[(IVec3, chorus_block::BlockId)]| cells.iter().copied().collect::<HashMap<_, _>>();
-    let held = |cells: &HashMap<IVec3, chorus_block::BlockId>, block| held_faces(&registry, block, IVec3::ZERO, |at| Some(cells.get(&at).copied().unwrap_or(air)));
+    let held = |cells: &HashMap<IVec3, chorus_block::BlockId>, block| held_faces(&registry, block, IVec3::ZERO, |at| Some(cells.get(&at).copied().unwrap_or(air))).map(|(_, held)| held);
 
     assert_eq!(held(&world(&[(south, stone)]), vine(1)), Some(1));
     assert_eq!(held(&world(&[(south, leaves)]), vine(1)), Some(1));

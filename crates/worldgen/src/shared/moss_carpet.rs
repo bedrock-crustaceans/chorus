@@ -3,9 +3,11 @@ use glam::IVec3;
 use super::blocks::{AIR, BlockId, BlockTable, flag, state, text};
 use super::chunk::region::BlockView;
 use super::survival::{Direction, can_survive};
+use chorus_block::component::support_component::SupportFace;
 use chorus_block::state::block_state::BlockStateDefinition;
 use chorus_block::state::common::{PALE_MOSS_CARPET_SIDE_EAST, PALE_MOSS_CARPET_SIDE_NORTH, PALE_MOSS_CARPET_SIDE_SOUTH, PALE_MOSS_CARPET_SIDE_WEST, UPPER_BLOCK_BIT};
 use chorus_vanilla_data::block_id::PALE_MOSS_CARPET;
+use chorus_vanilla_data::support_kind;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -76,7 +78,12 @@ impl MossCarpet {
     fn updated(&self, region: &(impl BlockView + ?Sized), mut carpet: Carpet, pos: IVec3, create_sides: bool) -> Carpet {
         let create_sides = create_sides || carpet.base;
         for (index, direction) in Direction::HORIZONTAL.into_iter().enumerate() {
-            let supported = region.blocks().entry(region.get(pos + direction.offset())).full;
+            let supported = region.blocks().holds(
+                region.get(pos + direction.offset()),
+                direction.opposite().block_face(),
+                Some(SupportFace::All),
+                Some(&support_kind::MULTIFACE),
+            );
             let mut side = if supported { if create_sides { Side::Low } else { carpet.sides[index] } } else { Side::None };
             if side == Side::Low {
                 if let Some(above) = self.decode(region.get(pos + IVec3::Y))

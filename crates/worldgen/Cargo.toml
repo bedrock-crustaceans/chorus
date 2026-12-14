@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 chorus_vanilla_data.workspace = true
 chorus_block.workspace = true
+chorus_core.workspace = true
 chorus_level.workspace = true
 chorus_structure_data.workspace = true
 bedrock_vanilla.workspace = true

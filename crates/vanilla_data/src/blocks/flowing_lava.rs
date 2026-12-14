@@ -13,6 +13,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
@@ -26,12 +27,13 @@ pub static FLOWING_LAVA: BlockDefinition = const_block! {
     identifier: block_id::FLOWING_LAVA,
     states: [LIQUID_DEPTH],
     components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
         ExplosionResistanceComponent { resistance: 100.0 },
         TickComponent::new(30, &LAVA_FLOW),
         neighbor::FLUID,
         FluidComponent { liquid_type: liquid::LAVA },
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.3 },
         LightEmissionComponent { emission: 15 },

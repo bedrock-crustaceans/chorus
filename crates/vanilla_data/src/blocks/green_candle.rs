@@ -7,6 +7,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,9 +20,11 @@ pub static GREEN_CANDLE: BlockDefinition = const_block! {
     identifier: block_id::GREEN_CANDLE,
     states: [CANDLES, LIT],
     components: [
-        ExplosionResistanceComponent { resistance: 0.1 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.1 },
         MapColorComponent { r: 102, g: 127, b: 51, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },

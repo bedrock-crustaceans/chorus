@@ -6,6 +6,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -16,8 +17,9 @@ pub static IRON_CHAIN: BlockDefinition = const_block! {
     identifier: block_id::IRON_CHAIN,
     states: [PILLAR_AXIS],
     components: [
-        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 6.0 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         liquid::CONTAINS_WATER,

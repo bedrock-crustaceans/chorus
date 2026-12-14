@@ -1,9 +1,11 @@
-use super::super::decorate::{View, opaque_solid};
+use super::super::decorate::View;
 use super::Materials;
 use crate::bedrock::overworld::ore::Cells;
 use crate::shared::blocks::AIR;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::{Rotation, StateKind};
+use chorus_block::component::support_component::SupportFace;
+use chorus_core::math::enums::block_face::BlockFace;
 use chorus_vanilla_data::block_id::{BONE_BLOCK, LAVA};
 
 const FOSSIL_BOTTOM: i32 = 32;
@@ -50,7 +52,7 @@ pub(super) fn fossil(view: &mut View, random: &mut MersenneTwister, [x, y0, z]: 
         }
         let fits = corners.iter().all(|&(cx, cz)| {
             let ground = view.get(cx, y, cz);
-            view.get(cx, y + size_y - 1, cz) == AIR && (opaque_solid(view.blocks(), ground) || ground == materials.ground)
+            view.get(cx, y + size_y - 1, cz) == AIR && (view.blocks().holds(ground, BlockFace::Up, Some(SupportFace::All), None) || ground == materials.ground)
         });
         if fits {
             break y;

@@ -3,7 +3,6 @@ use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -28,7 +27,6 @@ pub static BARREL: BlockDefinition = const_block! {
         MineableComponent::hardness(2.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible"), CowArc::Static("wood")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

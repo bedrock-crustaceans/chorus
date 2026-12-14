@@ -8,7 +8,8 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -20,14 +21,15 @@ pub static SOUL_CAMPFIRE: BlockDefinition = const_block! {
     identifier: block_id::SOUL_CAMPFIRE,
     states: [EXTINGUISHED, MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 2.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 2.0 },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(5.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.4375, 1.0)),
-        SolidComponent { solid: false },
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::BOTTOM,
     ],

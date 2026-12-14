@@ -8,6 +8,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -17,8 +19,10 @@ pub static SHELF_MUSHROOM: BlockDefinition = const_block! {
     identifier: block_id::SHELF_MUSHROOM,
     states: [GROWTH_2, MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
         MapColorComponent { r: 186, g: 133, b: 36, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },

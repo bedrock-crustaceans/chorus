@@ -2,7 +2,6 @@ use crate::block_id;
 use crate::signal;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -23,7 +22,6 @@ pub static WAXED_COPPER_BULB: BlockDefinition = const_block! {
         MineableComponent::hardness(3.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("minecraft:stone_tier_destructible"), CowArc::Static("stone_pick_diggable")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [
         const_permutation! {

@@ -7,6 +7,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -19,8 +20,9 @@ pub static CAULDRON: BlockDefinition = const_block! {
     identifier: block_id::CAULDRON,
     states: [CAULDRON_LIQUID, FILL_LEVEL],
     components: [
-        ExplosionResistanceComponent { resistance: 2.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 2.0 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 3 },
         MineableComponent::hardness(2.0),

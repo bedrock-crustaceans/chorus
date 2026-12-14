@@ -1,5 +1,4 @@
 use crate::block::BlockId;
-use crate::block::component::attachment_component::{Attachment, AttachmentComponent};
 use crate::block::component::gravity_component::GravityComponent;
 use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTED, FALL_WHEN_UNSUPPORTED, NeighborReactionComponent, TRIM_WHEN_UNSUPPORTED};
 use crate::block::shape;
@@ -147,18 +146,12 @@ fn break_when_unsupported(context: &mut NeighborContext) {
 }
 
 fn trim_when_unsupported(context: &mut NeighborContext) {
-    let Some(held) = support::held_faces(context.registry, context.block, context.position, |position| context.block_at(position)) else {
-        return;
-    };
-    let Some(attachment) = context.registry.component::<AttachmentComponent>(context.block) else {
-        return;
-    };
-    let Attachment::Faces { bits, .. } = attachment.attachment else {
+    let Some((bits, held)) = support::held_faces(context.registry, context.block, context.position, |position| context.block_at(position)) else {
         return;
     };
     if held == 0 {
         context.destroy_block();
-    } else if let Some(trimmed) = context.registry.with_state(context.block, bits, BlockState::Int(held))
+    } else if let Some(trimmed) = context.registry.with_state(context.block, bits.identifier(), BlockState::Int(held))
         && trimmed != context.block
     {
         context.set_block(context.position, trimmed);

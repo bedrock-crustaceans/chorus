@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::loot_component::LootComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -23,7 +22,6 @@ pub static DEEPSLATE: BlockDefinition = const_block! {
         LootComponent::item(block_id::COBBLED_DEEPSLATE),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

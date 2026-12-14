@@ -1,7 +1,7 @@
 use super::super::ore::resolve_block;
 use super::super::placed::Placed;
 use super::super::world::{is_air, read};
-use super::support::holds_face_at;
+use super::support::holds_toward;
 use super::{BlockSet, Span};
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::{Region, RuleKind};
@@ -103,7 +103,7 @@ impl Patch {
                     }
                 }
                 let ground = pos + scan;
-                if !is_air(region, pos) || !holds_face_at(region, ground) {
+                if !is_air(region, pos) || !holds_toward(region, ground, -scan) {
                     continue;
                 }
                 let deep = i32::from(self.extra_deep_chance > 0.0 && random.next_float() < self.extra_deep_chance);
@@ -134,6 +134,6 @@ impl Patch {
     }
 
     fn exposed(&self, region: &Region, cell: IVec3) -> bool {
-        EDGE_NEIGHBOURS.iter().any(|&offset| !holds_face_at(region, cell + offset))
+        EDGE_NEIGHBOURS.iter().any(|&offset| !holds_toward(region, cell + offset, -offset))
     }
 }

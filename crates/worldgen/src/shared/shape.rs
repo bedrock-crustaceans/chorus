@@ -3,24 +3,15 @@ use glam::IVec3;
 use super::blocks::{self, AIR, BlockId, Blocks, int};
 use super::chunk::region::BlockView;
 use super::moss_carpet::MossCarpet;
-use super::survival::{Direction, can_survive, from_legacy_direction, multiface_bit, vine_bit};
+use super::survival::{Direction, can_survive, from_legacy_direction, held_faces, multiface_bit};
 use super::tags::Tag;
+use chorus_block::component::support_component::SupportFace;
 use chorus_block::state::common::{DIRECTION, MULTI_FACE_DIRECTION_BITS, VINE_DIRECTION_BITS};
 use chorus_vanilla_data::block_id::*;
 
 fn broken(blocks: &Blocks, state: BlockId, water: BlockId) -> BlockId {
     if blocks.entry(state).flooded { water } else { AIR }
 }
-
-fn vine_has_face(blocks: &Blocks, vine: BlockId, face: Direction) -> bool {
-    let bits = blocks.int(vine, &VINE_DIRECTION_BITS).unwrap_or(0);
-    if bits == 0 {
-        return face == Direction::Up;
-    }
-    face != Direction::Up && bits & vine_bit(face) != 0
-}
-
-const VINE_CANDIDATES: [Direction; 5] = [Direction::Up, Direction::North, Direction::East, Direction::South, Direction::West];
 
 fn half(blocks: &Blocks, state: BlockId) -> Option<bool> {
     blocks.entry(state).upper
@@ -55,21 +46,15 @@ impl Shapes<'_> {
             return if can_survive(view, state, pos) { state } else { broken(blocks, state, self.water) };
         }
         match blocks.name_of(state) {
-            VINE => {
-                if direction == Direction::Down {
-                    return state;
-                }
-                let above = view.get(pos + IVec3::Y);
-                let supported = VINE_CANDIDATES.into_iter().filter(|&face| vine_has_face(blocks, state, face)).all(|face| {
-                    let attached = blocks.entry(view.get(pos + face.offset())).full;
-                    attached || (face != Direction::Up && blocks.same_kind(above, state) && vine_has_face(blocks, above, face))
-                });
-                if supported { state } else { AIR }
-            }
+            VINE => match held_faces(view, state, pos) {
+                Some(0) => AIR,
+                Some(held) if Some(held) != blocks.int(state, &VINE_DIRECTION_BITS) => blocks.with(state, blocks::state(&VINE_DIRECTION_BITS, int(held))),
+                _ => state,
+            },
             GLOW_LICHEN | SCULK_VEIN => {
                 let bits = blocks.int(state, &MULTI_FACE_DIRECTION_BITS).unwrap_or(0);
                 let bit = multiface_bit(direction);
-                if bits & bit == 0 || blocks.entry(neighbour).full {
+                if bits & bit == 0 || blocks.holds(neighbour, direction.block_face(), Some(SupportFace::Inner), None) {
                     return state;
                 }
                 let remaining = bits & !bit;

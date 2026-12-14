@@ -4,6 +4,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{FACING_DIRECTION, ROTATION};
@@ -12,6 +13,7 @@ pub static JIGSAW: BlockDefinition = const_block! {
     identifier: block_id::JIGSAW,
     states: [FACING_DIRECTION, ROTATION],
     components: [
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3600000.0 },
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
         MineableComponent::hardness(-1.0),

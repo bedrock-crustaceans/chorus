@@ -1,40 +1,45 @@
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::component::placement_filter_component::{PlacementFace, PlacementRule};
+use chorus_block::component::survival_component::{Rule, SurvivalComponent};
 use chorus_vanilla_data::DEFINITIONS;
 use chorus_vanilla_data::block_id;
-use chorus_vanilla_data::placement::*;
+use glam::IVec3;
 
-const RULES: &[&[PlacementRule]] = &[
-    AZALEA,
-    DRY_VEGETATION,
-    BAMBOO,
-    SMALL_DRIPLEAF,
-    BIG_DRIPLEAF,
-    MANGROVE_PROPAGULE,
-    CACTUS,
-    SUGAR_CANE,
-    VEGETATION,
-    WATERLILY,
-];
-const DENIED: &[&[&str]] = &[KELP_DENIED, SEAGRASS_DENIED];
+fn registry() -> BlockRegistry {
+    let mut registry = BlockRegistry::new();
+    registry.register_all(DEFINITIONS.iter().copied());
+    registry
+}
 
-fn lists() -> Vec<&'static [&'static str]> {
-    let filters = RULES.iter().flat_map(|rules| rules.iter()).map(|rule| rule.block_filter);
-    filters.chain(DENIED.iter().copied()).collect()
+fn named_lists(rule: &Rule, lists: &mut Vec<&'static [&'static str]>) {
+    match rule {
+        Rule::Named { blocks, .. } => lists.push(blocks),
+        Rule::Any(rules) | Rule::All(rules) => rules.iter().for_each(|rule| named_lists(rule, lists)),
+        Rule::Not(rule) | Rule::From { rule, .. } | Rule::AnySide(rule) | Rule::EverySide(rule) | Rule::OnFaces { rule, .. } => named_lists(rule, lists),
+        _ => {}
+    }
+}
+
+fn lists(registry: &BlockRegistry) -> Vec<&'static [&'static str]> {
+    let mut lists = Vec::new();
+    for block in registry.get_all_block_ids() {
+        if let Some(survival) = registry.component::<SurvivalComponent>(block) {
+            named_lists(&survival.rule, &mut lists);
+        }
+    }
+    lists
 }
 
 #[test]
-fn every_listed_block_is_registered() {
-    let mut registry = BlockRegistry::new();
-    registry.register_all(DEFINITIONS.iter().copied());
-    for identifier in lists().into_iter().flatten() {
+fn every_named_block_is_registered() {
+    let registry = registry();
+    for identifier in lists(&registry).into_iter().flatten() {
         assert!(registry.get_block_id(identifier).is_some(), "{identifier}");
     }
 }
 
 #[test]
 fn no_list_repeats_a_block() {
-    for list in lists() {
+    for list in lists(&registry()) {
         let mut sorted = list.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -43,23 +48,13 @@ fn no_list_repeats_a_block() {
 }
 
 #[test]
-fn every_rule_names_a_face() {
-    for rule in RULES.iter().flat_map(|rules| rules.iter()) {
-        assert!(!rule.allowed_faces.is_empty());
-        assert!(!rule.block_filter.is_empty());
-    }
-}
-
-#[test]
 fn vegetation_grows_on_dirt_but_not_stone() {
-    let rule = &VEGETATION[0];
-    assert!(rule.allowed_faces.contains(&PlacementFace::Up));
-    assert!(rule.block_filter.contains(&block_id::DIRT));
-    assert!(!rule.block_filter.contains(&block_id::STONE));
-}
-
-#[test]
-fn a_propagule_also_hangs_from_leaves() {
-    let hanging = MANGROVE_PROPAGULE.iter().find(|rule| rule.allowed_faces.contains(&PlacementFace::Down)).expect("a hanging rule");
-    assert_eq!(hanging.block_filter, &[block_id::MANGROVE_LEAVES]);
+    let registry = registry();
+    let grass = registry.get_block_id(block_id::SHORT_GRASS).unwrap();
+    let on = |ground: &str| {
+        let ground = registry.get_block_id(ground).unwrap();
+        chorus_block::support::is_supported(&registry, grass, IVec3::ZERO, |at| Some(if at == IVec3::NEG_Y { ground } else { registry.air() }))
+    };
+    assert!(on(block_id::DIRT));
+    assert!(!on(block_id::STONE));
 }

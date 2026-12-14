@@ -6,7 +6,6 @@ use crate::shared::chunk::proto::ProtoChunk;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::structure::place::{Library, Options, Rotation};
 use crate::shared::structure::plan::Plan;
-use crate::shared::structure::template::FULL_CUBE;
 use crate::shared::structure::{BoundingBox, Probed, Reaching, StartProbe, StructureKind, Structures};
 use crate::shared::{CHUNK_MASK, CHUNK_WIDTH};
 use chorus_level::dimension_definition::DimensionDefinition;
@@ -214,7 +213,6 @@ impl Structures {
 
     fn lay_foundation(&self, blocks: &Blocks, chunk: &mut ProtoChunk, piece: &BoundingBox, y: i32) {
         let (min_x, min_z) = (chunk.min_x(), chunk.min_z());
-        let palette = self.blocks.palette.as_ref();
         for x in piece.x0.max(min_x)..=piece.x1.min(min_x + CHUNK_WIDTH - 1) {
             for z in piece.z0.max(min_z)..=piece.z1.min(min_z + CHUNK_WIDTH - 1) {
                 let (local_x, local_z) = (x - min_x, z - min_z);
@@ -222,11 +220,7 @@ impl Structures {
                 if top == AIR {
                     continue;
                 }
-                let full = match palette.and_then(|palette| palette.flags_of(top)) {
-                    Some(flags) => flags & FULL_CUBE != 0,
-                    None => blocks.entry(top).full,
-                };
-                let fill = if full { top } else { self.blocks.cobblestone };
+                let fill = if !blocks.entry(top).transparent { top } else { self.blocks.cobblestone };
                 let mut below = y - 1;
                 while below >= FOUNDATION_FLOOR {
                     let block = chunk.get(local_x, below, local_z);

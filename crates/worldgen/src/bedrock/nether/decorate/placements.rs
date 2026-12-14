@@ -1,6 +1,6 @@
 use super::super::NetherBlocks;
 use super::ores::{LegacyOres, position, scatter_ore, spread, zyx_offset};
-use super::view::{View, opaque_solid, opaque_to_light};
+use super::view::{View, opaque_to_light};
 use super::{CHUNK_WIDTH, FACES};
 use crate::shared::blocks::{AIR, BlockId};
 use crate::shared::rng::mersenne::MersenneTwister;
@@ -121,7 +121,7 @@ fn mushroom(view: &mut View, random: &mut MersenneTwister, at: [i32; 3], block: 
         if view.get(x, y, z) == AIR && below != AIR {
             let wood = view.blocks().same_kind(below, view.ids().crimson_stem) || view.blocks().same_kind(below, view.ids().warped_stem);
             let soil = wood || below == view.ids().mycelium || below == view.ids().podzol;
-            let ground = opaque_solid(view.blocks(), below) && view.blocks().entry(below).cube;
+            let ground = view.blocks().entry(below).top_centre;
             if soil || MUSHROOM_SHADE.iter().all(|&[dx, dz]| shaded(view, [x + dx, y, z + dz])) && ground {
                 view.set(x, y, z, block);
             }

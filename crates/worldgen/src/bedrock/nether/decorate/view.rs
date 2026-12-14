@@ -47,10 +47,6 @@ pub fn solid(blocks: &Blocks, id: BlockId) -> bool {
     !blocks.is_air(id) && !lava_block(blocks, id) && !blocks.entry(id).liquid && !thin(blocks, id)
 }
 
-pub fn opaque_solid(blocks: &Blocks, id: BlockId) -> bool {
-    solid(blocks, id) && blocks.entry(id).cube
-}
-
 pub(super) fn opaque_to_light(blocks: &Blocks, id: BlockId) -> bool {
     !blocks.is_air(id) && !blocks.entry(id).liquid && !thin(blocks, id)
 }

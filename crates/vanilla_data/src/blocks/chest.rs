@@ -11,6 +11,7 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
@@ -25,13 +26,14 @@ pub static CHEST: BlockDefinition = const_block! {
     identifier: block_id::CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 2.5 },
         NoteInstrumentComponent { instrument: Instrument::Bass },
         BlockEntityComponent::movable("Chest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Paired),
         WindowComponent { window: window_kind::CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds { open: "chest.open", close: "chest.closed" })) },
         PlacementComponent { orientation: PlacementOrientation::Cardinal },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.5),

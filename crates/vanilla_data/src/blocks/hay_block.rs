@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
@@ -25,7 +24,6 @@ pub static HAY_BLOCK: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

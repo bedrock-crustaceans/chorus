@@ -5,15 +5,14 @@ use chorus_block::client_definition::decode_client_definitions;
 use chorus_item::item_registry::ItemRegistry;
 use chorus_item::recipe_registry::RecipeRegistry;
 
-pub mod attachment;
 pub mod block_id;
 pub mod blocks;
 pub mod neighbor;
 pub mod permutation_tables;
-pub mod placement;
 pub mod shape;
 pub mod signal;
 pub mod support_kind;
+pub mod survival;
 pub mod tick;
 pub mod window_kind;
 

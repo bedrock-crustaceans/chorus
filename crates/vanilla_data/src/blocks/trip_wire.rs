@@ -7,6 +7,8 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -20,15 +22,17 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
     identifier: block_id::TRIP_WIRE,
     states: [ATTACHED_BIT, DISARMED_BIT, POWERED_BIT, SUSPENDED_BIT, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST],
     components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE,
-        TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
         CollisionBoxComponent { origin: Vec3::new(0.0, 0.0, 0.0), size: Vec3::new(1.0, 0.5, 1.0), enabled: false },
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
-        SolidComponent { solid: false },
         SupportComponent::NONE,
     ],
     permutations: [],

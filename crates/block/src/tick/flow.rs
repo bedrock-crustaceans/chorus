@@ -246,7 +246,7 @@ impl<'a> Fluids<'a> {
             let registry = self.world.registry();
             BlockInfo {
                 liquid: liquid_of(registry, BlockId(block)),
-                solid: registry.component::<SolidComponent>(BlockId(block)).is_none_or(|solid| solid.solid),
+                solid: registry.component::<SolidComponent>(BlockId(block)).is_none_or(|component| component.solid),
                 detection: registry.component::<LiquidDetectionComponent>(BlockId(block)).copied(),
             }
         })

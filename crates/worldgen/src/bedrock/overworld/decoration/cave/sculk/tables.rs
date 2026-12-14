@@ -58,25 +58,6 @@ pub(super) const REPLACEABLE: [&str; 54] = [
     POLISHED_DEEPSLATE,
 ];
 
-pub(super) const CLEAR_SOLIDS: [&str; 12] = [
-    "ice",
-    "frosted_ice",
-    "mangrove_roots",
-    "farmland",
-    "grass_path",
-    "decorated_pot",
-    "chorus_flower",
-    "chorus_plant",
-    "piston",
-    "sticky_piston",
-    "structure_void",
-    "invisible_bedrock",
-];
-
-pub(super) const LIGHT_BLOCK_PREFIX: &str = "light_block";
-
-pub(super) const GLASS_SUFFIX: &str = "glass";
-
 pub(super) const NEIGHBOURS: [IVec3; 18] = [
     IVec3::new(-1, -1, 0),
     IVec3::new(0, -1, -1),

@@ -206,7 +206,7 @@ fn lay_rails(frame: &Frame, canvas: &mut Canvas, random: &mut MersenneTwister, l
         canvas.shaft.rail_north_south
     };
     for z in 0..length.max(1) {
-        if canvas.full_solid(frame.get(canvas, (1, -1, z))?) {
+        if canvas.solid(frame.get(canvas, (1, -1, z))?) {
             let chance = if frame.interior(canvas, (1, 0, z))? { INTERIOR_RAIL_CHANCE } else { BURIED_RAIL_CHANCE };
             if random.next_float() < chance {
                 frame.place(canvas, rail, (1, 0, z))?;

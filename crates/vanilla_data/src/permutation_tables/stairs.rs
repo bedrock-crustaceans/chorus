@@ -250,34 +250,34 @@ pub static PERMUTATIONS: &[CowArc<'static, BlockPermutationDefinition>] = &[
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == false && it["weirdo_direction"] == 0,
-        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::East, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::East, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == false && it["weirdo_direction"] == 1,
-        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::West, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::West, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == false && it["weirdo_direction"] == 2,
-        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::South, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::South, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == false && it["weirdo_direction"] == 3,
-        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::North, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::BOTTOM.with(BlockFace::North, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == true && it["weirdo_direction"] == 0,
-        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::East, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::East, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == true && it["weirdo_direction"] == 1,
-        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::West, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::West, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == true && it["weirdo_direction"] == 2,
-        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::South, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::South, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
     CowArc::Static(&const_permutation! {
         condition: |it| it["upside_down_bit"] == true && it["weirdo_direction"] == 3,
-        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::North, SupportFace::All), &[], support_kind::ONLY_CLING)]
+        components: [SupportComponent::new(SupportFaces::TOP.with(BlockFace::North, SupportFace::All), support_kind::REFUSES_CLING)]
     }),
 ];

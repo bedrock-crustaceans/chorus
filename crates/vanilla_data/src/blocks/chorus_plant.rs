@@ -4,7 +4,6 @@ use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -22,8 +21,8 @@ pub static CHORUS_PLANT: BlockDefinition = const_block! {
     identifier: block_id::CHORUS_PLANT,
     states: [MINECRAFT_CONNECTION_DOWN, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_UP, MINECRAFT_CONNECTION_WEST],
     components: [
-        ExplosionResistanceComponent { resistance: 0.4 },
         TransparentComponent { transparent: true },
+        ExplosionResistanceComponent { resistance: 0.4 },
         MapColorComponent { r: 153, g: 90, b: 205, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.4),
@@ -31,8 +30,7 @@ pub static CHORUS_PLANT: BlockDefinition = const_block! {
         liquid::BROKEN_BY_WATER_AND_LAVA,
         CollisionBoxComponent::new(Vec3::new(0.125, 0.125, 0.125), Vec3::new(0.75, 0.75, 0.75)),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
-        SupportComponent::new(SupportFaces::NONE, support_kind::ONLY_CLING, &[]),
-        CubeShapedComponent,
+        SupportComponent::new(SupportFaces::NONE, support_kind::HOLDS_CLING),
     ],
     permutations: [],
 };

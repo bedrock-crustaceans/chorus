@@ -1,11 +1,12 @@
 use crate::block_id;
+use crate::support_kind;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
+use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 
@@ -13,13 +14,13 @@ pub static TINTED_GLASS: BlockDefinition = const_block! {
     identifier: block_id::TINTED_GLASS,
     states: [],
     components: [
-        ExplosionResistanceComponent { resistance: 0.3 },
         TransparentComponent { transparent: true },
+        RedstoneConductivityComponent { conductor: false },
+        ExplosionResistanceComponent { resistance: 0.3 },
         MapColorComponent { r: 76, g: 76, b: 76, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.3),
-        SupportComponent::ALL,
-        CubeShapedComponent,
+        SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_BUILDABLE),
     ],
     permutations: [],
 };

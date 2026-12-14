@@ -5,7 +5,6 @@ use crate::shared::blocks::{BlockId, BlockTable, flag, state, text};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
 use crate::shared::survival::can_survive;
-use crate::shared::tags::Tag;
 use chorus_block::state::common::{PALE_MOSS_CARPET_SIDE_EAST, PALE_MOSS_CARPET_SIDE_NORTH, PALE_MOSS_CARPET_SIDE_SOUTH, PALE_MOSS_CARPET_SIDE_WEST, UPPER_BLOCK_BIT};
 use chorus_vanilla_data::block_id::{CLOSED_EYEBLOSSOM, PALE_MOSS_CARPET, SHORT_GRASS, TALL_GRASS};
 use glam::IVec3;
@@ -96,7 +95,7 @@ fn carpet_variants(table: &mut BlockTable) -> (Vec<BlockId>, Vec<BlockId>) {
 
 fn supports(region: &Region, pos: IVec3) -> bool {
     let found = read(region, pos);
-    region.blocks.entry(found).solid && !region.blocks.is(found, Tag::Leaves)
+    region.blocks.buildable(found)
 }
 
 fn pick(choices: &[(Choice, i32)], random: &mut MersenneTwister) -> Choice {

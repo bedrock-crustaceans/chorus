@@ -3,8 +3,8 @@ use super::world::{biome_at, read};
 use crate::bedrock::overworld::surface::temperature_at;
 use crate::shared::blocks::{BlockId, BlockTable, int, state, text};
 use crate::shared::chunk::region::Region;
-use crate::shared::tags::Tag;
-use chorus_block::state::common::{KELP_AGE, MINECRAFT_VERTICAL_HALF, SEA_GRASS_TYPE, UPSIDE_DOWN_BIT};
+use crate::shared::survival::can_survive;
+use chorus_block::state::common::{KELP_AGE, SEA_GRASS_TYPE};
 use chorus_vanilla_data::block_id::{KELP, MUD, SEAGRASS, WATER};
 use glam::IVec3;
 use serde_json::Value;
@@ -27,29 +27,11 @@ pub fn is_water(region: &Region, pos: IVec3) -> bool {
 
 pub fn is_solid_blocking(region: &Region, pos: IVec3) -> bool {
     let block = read(region, pos);
-    let entry = region.blocks.entry(block);
-    entry.solid && !region.blocks.is(block, Tag::Leaves) && (!region.is_partial_template(block) || region.blocks.name_of(block) == MUD)
+    region.blocks.buildable(block) && (!region.is_partial_template(block) || region.blocks.name_of(block) == MUD)
 }
 
 fn is_air_or_water(region: &Region, pos: IVec3) -> bool {
     region.blocks.is_air(read(region, pos)) || is_water(region, pos)
-}
-
-fn supports_seagrass(region: &Region, block: BlockId, pos: IVec3) -> bool {
-    let below = read(region, pos - IVec3::Y);
-    let entry = region.blocks.entry(below);
-    entry.top_centre && !region.blocks.denied_on(block, below) && !region.blocks.name_of(below).ends_with("_fence")
-}
-
-fn turned(region: &Region, block: BlockId) -> bool {
-    region.blocks.flag(block, &UPSIDE_DOWN_BIT) || region.blocks.text(block, &MINECRAFT_VERTICAL_HALF) == Some("top")
-}
-
-fn supports_kelp(region: &Region, block: BlockId, pos: IVec3) -> bool {
-    let below = read(region, pos - IVec3::Y);
-    let entry = region.blocks.entry(below);
-    let holds = entry.cube || entry.raised_top || region.blocks.name_of(below) == KELP || turned(region, below);
-    holds && !region.blocks.denied_on(block, below)
 }
 
 fn climb(region: &Region, mut pos: IVec3) -> IVec3 {
@@ -106,7 +88,7 @@ impl Kelp {
                 KELP_MIN_DEPTH
             };
             let age = KELP_AGE_COUNT - length - 1;
-            if !self.holds_kelp(region, pos - IVec3::Y) && supports_kelp(region, self.ages[0], pos) {
+            if !self.holds_kelp(region, pos - IVec3::Y) && can_survive(region, self.ages[0], pos) {
                 region.set(pos, self.ages[age as usize]);
                 for step in 1..length {
                     let above = pos + IVec3::Y * step;
@@ -163,7 +145,7 @@ impl Seagrass {
         for _ in 0..self.count {
             let pos = climb(region, column);
             let waters = [0, 1, 2].map(|height| is_water(region, pos + IVec3::Y * height));
-            if waters[0] && supports_seagrass(region, self.single, pos) {
+            if waters[0] && can_survive(region, self.single, pos) {
                 if self.tall_chance > random.float() {
                     if waters[1] && (!cold || waters[2]) {
                         region.set(pos, self.bottom);

@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::neighbor;
 use crate::support_kind;
+use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -11,11 +12,13 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::placement_filter_component::PlacementFilterComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
-use chorus_block::component::support_component::{SupportComponent, SupportFace};
+use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::{COVERED_BIT, HEIGHT};
@@ -26,9 +29,12 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
     identifier: block_id::SNOW_LAYER,
     states: [COVERED_BIT, HEIGHT],
     components: [
+        SolidComponent { solid: false },
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
         ExplosionResistanceComponent { resistance: 0.1 },
         neighbor::NEEDS_SUPPORT,
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
@@ -37,8 +43,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::enabled(false),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
-        SolidComponent { solid: false },
-        PlacementFilterComponent::supported_as(SupportFace::Inner, support_kind::SETTLE),
+        SurvivalComponent::new(survival::SNOW_LAYER),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("snow")]),
         SupportComponent::NONE,
     ],
@@ -49,7 +54,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
         },
         const_permutation! {
             condition: |it| it["height"] == 7,
-            components: [ReplaceableComponent { replaceable: false }, SupportComponent::new(SupportFaces::ALL, &[], support_kind::ONLY_CLING)]
+            components: [ReplaceableComponent { replaceable: false }, SupportComponent::new(SupportFaces::ALL, support_kind::REFUSES_CLING)]
         },
         const_permutation! {
             condition: |it| it["height"] == 1,

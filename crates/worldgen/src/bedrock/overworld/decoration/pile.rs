@@ -3,8 +3,6 @@ use super::world::{is_air, read};
 use crate::shared::blocks::{BlockId, BlockTable};
 use crate::shared::chunk::region::Region;
 use crate::shared::rng::mersenne::MersenneTwister;
-use crate::shared::tags::Tag;
-use chorus_vanilla_data::block_id::{GRASS_PATH, SNOW_LAYER};
 use glam::IVec3;
 use serde_json::Value;
 
@@ -39,8 +37,6 @@ pub struct BlockPile {
     far_scale: f32,
     stray_chance: f32,
     min_height_above_floor: i32,
-    path: u16,
-    snow_layer: u16,
 }
 
 fn number(body: &Value, key: &str, default: f64) -> f64 {
@@ -74,15 +70,11 @@ impl BlockPile {
             far_scale: number(body, "far_scale", DEFAULT_FAR_SCALE as f64) as f32,
             stray_chance: number(body, "stray_chance", DEFAULT_STRAY_CHANCE as f64) as f32,
             min_height_above_floor: number(body, "min_height_above_floor", DEFAULT_MIN_HEIGHT_ABOVE_FLOOR as f64) as i32,
-            path: table.kind(GRASS_PATH),
-            snow_layer: table.kind(SNOW_LAYER),
         })
     }
 
     fn supports(&self, region: &Region, pos: IVec3) -> bool {
-        let below = read(region, pos);
-        let entry = region.blocks.entry(below);
-        region.blocks.is_kind(below, self.path) || (entry.cube && !region.blocks.is(below, Tag::Leaves) && !region.blocks.is_kind(below, self.snow_layer))
+        region.blocks.buildable(read(region, pos))
     }
 
     fn pick(&self, random: &mut MersenneTwister) -> BlockId {

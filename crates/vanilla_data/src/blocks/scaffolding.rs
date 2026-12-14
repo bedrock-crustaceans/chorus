@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::neighbor;
+use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -9,8 +10,10 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
-use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -21,10 +24,12 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
     identifier: block_id::SCAFFOLDING,
     states: [BOTTOM, STABILITY, STABILITY_CHECK],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
-        MovementComponent { ascendable: true, hoverable: true, ..MovementComponent::DEFAULT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
+        MovementComponent { ascendable: true, hoverable: true, ..MovementComponent::DEFAULT },
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         LightDampeningComponent { dampening: 0 },
         FlammableComponent { catch_chance: 60, destroy_chance: 60 },
@@ -32,7 +37,7 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.0, 0.875, 0.0), Vec3::new(1.0, 0.125, 1.0)),
         neighbor::SCAFFOLDING,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
-        SupportComponent::TOP,
+        SupportComponent::new(SupportFaces::TOP, support_kind::REFUSES_BUILDABLE),
     ],
     permutations: [],
 };

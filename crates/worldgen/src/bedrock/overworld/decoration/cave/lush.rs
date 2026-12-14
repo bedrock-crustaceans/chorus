@@ -1,6 +1,6 @@
 use super::super::placed::Placed;
 use super::super::world::{is_air, read};
-use super::support::{holds_face_at, holds_vine, is_wet};
+use super::support::{holds_toward, holds_vine, is_wet};
 use super::{BlockSet, pick_weighted};
 use crate::shared::blocks::{BlockId, BlockTable, State, flag, int, state, text};
 use crate::shared::chunk::region::{Heightmap, Region};
@@ -151,7 +151,7 @@ impl Lush {
         Ok(match self {
             Self::MossVegetation(choices) => {
                 let Some(plantlet) = pick_weighted(choices, random) else { return Ok(false) };
-                is_air(region, pos) && holds_face_at(region, pos - IVec3::Y) && put_plantlet(region, pos, plantlet)
+                is_air(region, pos) && holds_toward(region, pos - IVec3::Y, IVec3::Y) && put_plantlet(region, pos, plantlet)
             }
             Self::Dripleaf { small, big } => {
                 let is_small = random.next_float() < SMALL_DRIPLEAF_CHANCE;

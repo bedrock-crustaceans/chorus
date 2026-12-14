@@ -10,7 +10,11 @@ pub enum Orientation {
 
 impl Orientation {
     pub fn facing(self, permutation: &BlockPermutation) -> Option<BlockFace> {
-        match (self, permutation.get_state_value(self.state())?) {
+        self.face_of(permutation.get_state_value(self.state())?)
+    }
+
+    pub fn face_of(self, value: &BlockState) -> Option<BlockFace> {
+        match (self, value) {
             (Orientation::Indexed(_, faces), BlockState::Int(index)) => faces.get(usize::try_from(*index).ok()?).copied(),
             (Orientation::Indexed(_, faces), BlockState::Bool(value)) => faces.get(*value as usize).copied(),
             (Orientation::Named(_, table), BlockState::Enum(value)) => table.iter().find(|(name, _)| *name == value.as_ref()).map(|(_, face)| *face),

@@ -7,6 +7,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -19,12 +20,13 @@ pub static SNOW_BRICK_WALL: BlockDefinition = const_block! {
     states: [WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT],
     components: [
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         MapColorComponent { r: 255, g: 255, b: 255, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible")]),
-        SupportComponent::new(SupportFaces::POST, &[], support_kind::ONLY_SETTLE),
+        SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

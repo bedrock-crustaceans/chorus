@@ -45,7 +45,7 @@ impl HugeMushroom {
 
     fn solid_blocking(region: &Region, pos: IVec3) -> bool {
         let found = block(region, pos);
-        region.blocks.entry(found).solid && !region.blocks.is(found, Tag::Leaves)
+        region.blocks.buildable(found)
     }
 
     pub fn place(&self, region: &mut Region, random: &mut MersenneTwister, origin: IVec3) -> bool {

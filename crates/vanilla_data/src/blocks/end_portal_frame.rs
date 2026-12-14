@@ -8,6 +8,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -19,8 +20,9 @@ pub static END_PORTAL_FRAME: BlockDefinition = const_block! {
     identifier: block_id::END_PORTAL_FRAME,
     states: [END_PORTAL_EYE_BIT, MINECRAFT_CARDINAL_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 3600000.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 3600000.0 },
         MapColorComponent { r: 102, g: 127, b: 51, a: 255 },
         LightEmissionComponent { emission: 1 },
         LightDampeningComponent { dampening: 0 },

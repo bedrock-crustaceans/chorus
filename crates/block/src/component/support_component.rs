@@ -17,20 +17,51 @@ impl SupportFace {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SupportKind(CowArc<'static, str>);
+#[derive(Clone, Debug)]
+pub struct SupportKind {
+    id: CowArc<'static, str>,
+    refines: CowArc<'static, [SupportKind]>,
+}
 
 impl SupportKind {
     pub const fn new(id: &'static str) -> Self {
-        Self(CowArc::Static(id))
+        Self::refining(id, &[])
     }
 
-    pub fn owned(id: impl AsRef<str>) -> Self {
-        Self(CowArc::Owned(Arc::from(id.as_ref())))
+    pub const fn refining(id: &'static str, refines: &'static [SupportKind]) -> Self {
+        Self {
+            id: CowArc::Static(id),
+            refines: CowArc::Static(refines),
+        }
+    }
+
+    pub fn owned(id: impl AsRef<str>, refines: impl Into<Arc<[SupportKind]>>) -> Self {
+        Self {
+            id: CowArc::Owned(Arc::from(id.as_ref())),
+            refines: CowArc::Owned(refines.into()),
+        }
     }
 
     pub fn id(&self) -> &str {
-        &self.0
+        &self.id
+    }
+
+    pub fn refines(&self) -> &[SupportKind] {
+        &self.refines
+    }
+}
+
+impl PartialEq for SupportKind {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for SupportKind {}
+
+impl std::hash::Hash for SupportKind {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id().hash(state);
     }
 }
 
@@ -61,8 +92,7 @@ impl SupportFaces {
 #[derive(Clone, Debug)]
 pub struct SupportComponent {
     pub faces: SupportFaces,
-    pub accepts: CowArc<'static, [SupportKind]>,
-    pub rejects: CowArc<'static, [SupportKind]>,
+    pub kinds: CowArc<'static, [(SupportKind, SupportFaces)]>,
 }
 
 impl BlockComponent for SupportComponent {}
@@ -75,15 +105,11 @@ impl SupportComponent {
     pub const POST: Self = Self::of(SupportFaces::POST);
 
     pub const fn of(faces: SupportFaces) -> Self {
-        Self::new(faces, &[], &[])
+        Self::new(faces, &[])
     }
 
-    pub const fn new(faces: SupportFaces, accepts: &'static [SupportKind], rejects: &'static [SupportKind]) -> Self {
-        Self {
-            faces,
-            accepts: CowArc::Static(accepts),
-            rejects: CowArc::Static(rejects),
-        }
+    pub const fn new(faces: SupportFaces, kinds: &'static [(SupportKind, SupportFaces)]) -> Self {
+        Self { faces, kinds: CowArc::Static(kinds) }
     }
 
     pub const fn with(mut self, face: BlockFace, support: SupportFace) -> Self {
@@ -99,11 +125,7 @@ impl SupportComponent {
         self.faces.holds(face, need)
     }
 
-    pub fn accepts(&self, kind: &SupportKind) -> bool {
-        self.accepts.contains(kind)
-    }
-
-    pub fn rejects(&self, kind: &SupportKind) -> bool {
-        self.rejects.contains(kind)
+    pub fn faces_for(&self, kind: &SupportKind) -> Option<SupportFaces> {
+        self.kinds.iter().find(|(own, _)| own == kind).map(|(_, faces)| *faces)
     }
 }

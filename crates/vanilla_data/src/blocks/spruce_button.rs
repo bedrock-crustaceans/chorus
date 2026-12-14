@@ -1,7 +1,7 @@
-use crate::attachment;
 use crate::block_id;
 use crate::neighbor;
 use crate::signal;
+use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -11,8 +11,9 @@ use chorus_block::component::internal_friction_component::InternalFrictionCompon
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::solid_component::SolidComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::SurvivalComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -22,13 +23,13 @@ pub static SPRUCE_BUTTON: BlockDefinition = const_block! {
     identifier: block_id::SPRUCE_BUTTON,
     states: [BUTTON_PRESSED_BIT, FACING_DIRECTION],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::WOODEN_BUTTON,
-        attachment::BUTTON,
+        SurvivalComponent::new(survival::BUTTON),
         neighbor::NEEDS_SUPPORT,
         InteractableComponent::always(),
-        SolidComponent { solid: false },
-        TransparentComponent { transparent: true },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.5),

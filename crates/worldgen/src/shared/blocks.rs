@@ -3,24 +3,25 @@ use std::collections::HashMap;
 use atomicow::CowArc;
 use tracing::debug;
 
-use super::survival::Support;
 use super::tags::Tag;
 use chorus_block::BlockId as RuntimeId;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::component::attachment_component::{Attachment, AttachmentComponent};
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch};
-use chorus_block::component::placement_filter_component::{PlacementFace, PlacementFilterComponent, PlacementRule};
+use chorus_block::component::obstacle_component::{Obstacle, ObstacleComponent};
 use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::solid_component::SolidComponent;
-use chorus_block::component::support_component::{SupportComponent, SupportFace, SupportFaces};
+use chorus_block::component::support_component::{SupportComponent, SupportFace, SupportFaces, SupportKind};
+use chorus_block::component::survival_component::{Rule, SurvivalComponent};
 use chorus_block::component::tags_component::TagsComponent;
+use chorus_block::orientation::Orientation;
 use chorus_block::state::block_state::{BlockState, BlockStateDefinition};
-use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT};
+use chorus_block::state::common::{SEA_GRASS_TYPE, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
+use chorus_core::math::enums::block_face::BlockFace;
 use chorus_vanilla_data::block_id::*;
 use chorus_vanilla_data::tick::liquid as vanilla_liquid;
+use glam::IVec3;
 
 pub type BlockId = u16;
 
@@ -59,17 +60,13 @@ pub struct Entry {
     tags: u128,
     pub block_tags: Vec<CowArc<'static, str>>,
     pub solid: bool,
+    pub obstacle: Obstacle,
     pub transparent: bool,
-    pub full: bool,
-    pub cube: bool,
     pub vine_support: bool,
-    pub placement: &'static [PlacementRule],
-    pub placement_denied: &'static [&'static str],
     pub face_support: SupportFaces,
-    pub bds_solid: bool,
+    pub support_kinds: CowArc<'static, [(SupportKind, SupportFaces)]>,
     pub collision_cube: bool,
     pub top_centre: bool,
-    pub raised_top: bool,
     pub holds_snow: bool,
     pub falls: bool,
     pub replaceable: bool,
@@ -80,7 +77,7 @@ pub struct Entry {
     pub lava_touch: LiquidTouch,
     pub flooded: bool,
     pub upper: Option<bool>,
-    pub support: Support,
+    pub survival: Option<Rule>,
     pub map_color: (u8, u8, u8, u8),
     flooded_id: BlockId,
     variants: Vec<(CowArc<'static, str>, BlockState, BlockId)>,
@@ -233,16 +230,12 @@ impl<'a> BlockTable<'a> {
         let next_kind = self.kinds.len() as u16;
         let kind = *self.kinds.entry(name.clone()).or_insert(next_kind);
         let components = self.registry.get_components(RuntimeId(runtime));
-        let face_support = components
+        let face_support = chorus_block::support::anchor_faces(self.registry, RuntimeId(runtime));
+        let support_kinds = components
             .and_then(|components| components.get::<SupportComponent>())
-            .map_or(SupportFaces::NONE, |support| support.faces);
-        let full_faces = face_support == SupportFaces::ALL;
-        let cube_shaped = components.is_some_and(|components| components.get::<CubeShapedComponent>().is_some());
-        let bds_solid = components.is_none_or(|components| components.get::<SolidComponent>().is_none_or(|component| component.solid));
-        let filter = components.and_then(|components| components.get::<PlacementFilterComponent>());
-        let placement = filter.map_or(&[][..], |filter| filter.conditions);
-        let placement_denied = filter.map_or(&[][..], |filter| filter.denied);
-        let solid = bds_solid;
+            .map_or(CowArc::Static(&[][..]), |support| support.kinds.clone());
+        let solid = components.is_none_or(|components| components.get::<SolidComponent>().is_none_or(|component| component.solid));
+        let obstacle = components.and_then(|components| components.get::<ObstacleComponent>()).copied().unwrap_or_default().0;
         let map_color = components
             .and_then(|components| components.get::<chorus_block::component::map_color_component::MapColorComponent>())
             .map(|color| (color.r, color.g, color.b, color.a))
@@ -252,16 +245,7 @@ impl<'a> BlockTable<'a> {
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
                 .map_or(LiquidTouch::Blocking, |rules| rules.touches(liquid))
         };
-        let vine_support = self.registry.get_block_id(VINE).is_some_and(|vine| {
-            self.registry.component::<AttachmentComponent>(vine).is_some_and(|attachment| {
-                let Attachment::Faces { faces, .. } = attachment.attachment else {
-                    return false;
-                };
-                faces
-                    .iter()
-                    .all(|face| chorus_block::support::anchor_holds(self.registry, attachment.need, attachment.kind.as_ref(), RuntimeId(runtime), face.get_opposite()))
-            })
-        });
+        let vine_support = self.supports_on_every_side(VINE, &VINE_DIRECTION_BITS, RuntimeId(runtime));
         let collision_cube = components.is_none_or(|components| {
             components.get::<SolidComponent>().is_none_or(|component| component.solid)
                 && components
@@ -271,12 +255,8 @@ impl<'a> BlockTable<'a> {
         let transparent = components
             .and_then(|components| components.get::<chorus_block::component::transparent_component::TransparentComponent>())
             .is_some_and(|component| component.transparent);
-        let holds_snow = self.registry.get_block_id(SNOW_LAYER).is_some_and(|snow| {
-            self.registry
-                .component::<PlacementFilterComponent>(snow)
-                .is_none_or(|filter| chorus_block::support::supports(self.registry, filter, SNOW_LAYER, PlacementFace::Up, RuntimeId(runtime)))
-        });
-        let support = Support::of(&name, |tag| tags & (1 << tag as u32) != 0, !placement.is_empty());
+        let holds_snow = self.supports_from_below(SNOW_LAYER, RuntimeId(runtime));
+        let survival = components.and_then(|components| components.get::<SurvivalComponent>()).map(|survival| survival.rule.clone());
         self.entries.push(Entry {
             kind,
             runtime,
@@ -286,17 +266,13 @@ impl<'a> BlockTable<'a> {
             tags,
             block_tags,
             solid,
+            obstacle,
             transparent,
-            full: cube_shaped,
-            cube: cube_shaped,
             vine_support,
-            placement,
-            placement_denied,
             face_support,
-            bds_solid,
+            support_kinds,
             collision_cube,
-            top_centre: face_support.holds(PlacementFace::Up.block_face(), SupportFace::Inner),
-            raised_top: !full_faces && face_support.face(PlacementFace::Up.block_face()) == Some(SupportFace::All),
+            top_centre: face_support.holds(BlockFace::Up, SupportFace::Inner),
             holds_snow,
             replaceable: components
                 .and_then(|components| components.get::<ReplaceableComponent>())
@@ -311,7 +287,7 @@ impl<'a> BlockTable<'a> {
             lava_touch: touch(vanilla_liquid::LAVA),
             flooded,
             upper: upper_half(states),
-            support,
+            survival,
             flooded_id: 0,
             variants: Vec::new(),
             map_color,
@@ -319,6 +295,26 @@ impl<'a> BlockTable<'a> {
         let id = (self.entries.len() - 1) as BlockId;
         self.index.insert(index_key, id);
         id
+    }
+
+    fn supports_from_below(&self, name: &str, anchor: RuntimeId) -> bool {
+        let Some(block) = self.registry.get_block_id(name) else {
+            return false;
+        };
+        let air = self.registry.air();
+        chorus_block::support::is_supported(self.registry, block, IVec3::ZERO, |at| Some(if at == IVec3::NEG_Y { anchor } else { air }))
+    }
+
+    fn supports_on_every_side(&self, name: &str, bits: &BlockStateDefinition, anchor: RuntimeId) -> bool {
+        let BlockStateDefinition::Int { max, .. } = bits else {
+            return false;
+        };
+        let Some(block) = self.registry.get_block_id_with_states(name, &[(bits.identifier().as_ref(), BlockState::Int(*max))]) else {
+            return false;
+        };
+        let air = self.registry.air();
+        let held = chorus_block::support::held_faces(self.registry, block, IVec3::ZERO, |at| Some(if at.y == 0 && at != IVec3::ZERO { anchor } else { air }));
+        held.is_some_and(|(_, held)| held == *max)
     }
 
     pub fn kind(&mut self, name: impl Into<CowArc<'static, str>>) -> u16 {
@@ -373,17 +369,18 @@ impl Blocks {
         self.entries.iter().find(|entry| entry.runtime == runtime).map(|entry| entry.name.as_ref())
     }
 
-    pub fn placed_on(&self, block: BlockId, neighbour: BlockId, face: PlacementFace) -> bool {
-        let name = &self.entries[neighbour as usize].name;
-        self.entries[block as usize]
-            .placement
-            .iter()
-            .any(|rule| rule.allowed_faces.contains(&face) && rule.block_filter.iter().any(|block| *block == name.as_ref()))
+    pub fn holds(&self, anchor: BlockId, face: BlockFace, need: Option<SupportFace>, kind: Option<&SupportKind>) -> bool {
+        let entry = &self.entries[anchor as usize];
+        chorus_block::support::faces_hold(entry.face_support, &entry.support_kinds, face, need, kind)
     }
 
-    pub fn denied_on(&self, block: BlockId, neighbour: BlockId) -> bool {
-        let name = &self.entries[neighbour as usize].name;
-        self.entries[block as usize].placement_denied.iter().any(|block| *block == name.as_ref())
+    pub fn buildable(&self, block: BlockId) -> bool {
+        self.holds(block, BlockFace::Up, Some(SupportFace::All), Some(&chorus_vanilla_data::support_kind::BUILDABLE))
+    }
+
+    pub fn facing(&self, id: BlockId, orientation: Orientation) -> Option<BlockFace> {
+        let state = self.entries[id as usize].states.iter().find(|(name, _)| name.as_ref() == orientation.state()).map(|(_, value)| value)?;
+        orientation.face_of(state)
     }
 
     pub fn is(&self, id: BlockId, tag: Tag) -> bool {

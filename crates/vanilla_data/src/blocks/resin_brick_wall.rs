@@ -7,6 +7,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -18,13 +19,14 @@ pub static RESIN_BRICK_WALL: BlockDefinition = const_block! {
     identifier: block_id::RESIN_BRICK_WALL,
     states: [WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT],
     components: [
-        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 159, g: 82, b: 36, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.0),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),
-        SupportComponent::new(SupportFaces::POST, &[], support_kind::ONLY_SETTLE),
+        SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

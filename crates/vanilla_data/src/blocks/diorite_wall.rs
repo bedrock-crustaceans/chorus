@@ -8,6 +8,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -19,14 +20,15 @@ pub static DIORITE_WALL: BlockDefinition = const_block! {
     identifier: block_id::DIORITE_WALL,
     states: [WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT],
     components: [
-        ExplosionResistanceComponent { resistance: 6.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 255, g: 252, b: 245, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(1.5),
         liquid::CONTAINS_WATER,
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible"), CowArc::Static("stone")]),
-        SupportComponent::new(SupportFaces::POST, &[], support_kind::ONLY_SETTLE),
+        SupportComponent::new(SupportFaces::POST, support_kind::REFUSES_SETTLE),
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

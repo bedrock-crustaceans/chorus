@@ -8,6 +8,8 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
+use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,9 +20,11 @@ pub static COLORED_TORCH_GREEN: BlockDefinition = const_block! {
     identifier: block_id::COLORED_TORCH_GREEN,
     states: [TORCH_FACING_DIRECTION],
     components: [
-        ExplosionResistanceComponent { resistance: 0.0 },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PASSABLE,
+        PorousComponent,
+        ExplosionResistanceComponent { resistance: 0.0 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 14 },
         LightDampeningComponent { dampening: 0 },

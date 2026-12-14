@@ -1,7 +1,6 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -18,7 +17,6 @@ pub static PALE_MOSS_BLOCK: BlockDefinition = const_block! {
         MineableComponent::hardness(0.1),
         TagsComponent::new(&[CowArc::Static("dirt"), CowArc::Static("fertilize_area"), CowArc::Static("minecraft:is_hoe_item_destructible")]),
         SupportComponent::ALL,
-        CubeShapedComponent,
     ],
     permutations: [],
 };

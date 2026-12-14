@@ -7,6 +7,7 @@ use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -17,8 +18,9 @@ pub static CHERRY_SLAB: BlockDefinition = const_block! {
     identifier: block_id::CHERRY_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
-        ExplosionResistanceComponent { resistance: 3.0 },
         TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
+        ExplosionResistanceComponent { resistance: 3.0 },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },
         LightDampeningComponent { dampening: 15 },
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },

@@ -8,6 +8,7 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -18,9 +19,10 @@ pub static DEEPSLATE_TILE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::DEEPSLATE_TILE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        TransparentComponent { transparent: true },
+        ObstacleComponent::PARTIAL,
         shape::STAIRCASE,
         ExplosionResistanceComponent { resistance: 6.0 },
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 100, g: 100, b: 100, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(3.5),

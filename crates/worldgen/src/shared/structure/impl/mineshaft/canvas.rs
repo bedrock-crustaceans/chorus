@@ -120,6 +120,10 @@ impl<'a> Canvas<'a> {
         self.blocks.entry(block).liquid
     }
 
+    pub fn solid(&self, block: BlockId) -> bool {
+        !self.is_air(block) && !self.blocks.entry(block).transparent
+    }
+
     pub fn full_solid(&self, block: BlockId) -> bool {
         let entry = self.blocks.entry(block);
         entry.collision_cube && entry.name.as_ref() != "minecraft:mob_spawner"

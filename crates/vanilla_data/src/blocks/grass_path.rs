@@ -3,7 +3,6 @@ use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
-use chorus_block::component::cube_shaped_component::CubeShapedComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -19,15 +18,14 @@ pub static GRASS_PATH: BlockDefinition = const_block! {
     identifier: block_id::GRASS_PATH,
     states: [],
     components: [
+        TransparentComponent { transparent: true },
         ExplosionResistanceComponent { resistance: 0.65 },
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.9375, 1.0)),
-        TransparentComponent { transparent: true },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(0.65),
         TagsComponent::new(&[CowArc::Static("grass"), CowArc::Static("minecraft:is_shovel_item_destructible")]),
-        SupportComponent::new(SupportFaces::BOTTOM, support_kind::ONLY_CLING, &[]),
-        CubeShapedComponent,
+        SupportComponent::new(SupportFaces::BOTTOM, support_kind::HOLDS_CLING),
     ],
     permutations: [],
 };
