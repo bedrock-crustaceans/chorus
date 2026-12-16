@@ -9,6 +9,7 @@ use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
 use crate::actor::ticking::{Persistent, Ticking};
+use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::BlockId;
@@ -991,13 +992,13 @@ pub fn launch_projectiles(
     }
 }
 
-type Target = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
+type Target = (Entity, ActorView, &'static DimensionId, Presence);
 type TargetFilter = (With<Health>, Without<Dead>, Without<Projectile>);
 
 fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimension: DimensionId, from: Vec3, to: Vec3) -> Option<(f32, Entity)> {
     targets
         .iter()
-        .filter(|(entity, _, target_dimension, gamemode)| Some(*entity) != owner && **target_dimension == dimension && gamemode.is_none_or(|mode| mode.visible()))
+        .filter(|(entity, _, target_dimension, presence)| Some(*entity) != owner && **target_dimension == dimension && presence.is_present())
         .filter_map(|(entity, actor, _, _)| {
             let area = actor.aabb()?;
             segment_aabb(from, to, area.min, area.max).map(|t| (t, entity))
@@ -1164,7 +1165,7 @@ pub fn damage_on_hit(
     }
 }
 
-type Pushed = (Actor, &'static DimensionId, Option<&'static Gamemode>, Option<&'static mut FallTracker>);
+type Pushed = (Actor, &'static DimensionId, Presence, Option<&'static mut FallTracker>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn burst_on_hit(
@@ -1199,8 +1200,8 @@ pub fn burst_on_hit(
             ));
         }
         let center = hit.position;
-        for (mut body, dimension, gamemode, fall) in &mut pushed {
-            if *dimension != hit.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
+        for (mut body, dimension, presence, fall) in &mut pushed {
+            if *dimension != hit.dimension || !presence.is_present() {
                 continue;
             }
             let position = body.view().position();
@@ -1648,6 +1649,21 @@ mod tests {
         assert_eq!(requests, vec![(owner, 5.0, DamageSource::Fall)]);
         let events: Vec<(i32, Vec3)> = world.resource_mut::<Messages<LevelEventRequest>>().drain().map(|event| (event.event_id, event.position)).collect();
         assert_eq!(events, vec![(2013, impact), (1032, Vec3::ZERO), (1032, impact)]);
+    }
+
+    #[test]
+    fn projectiles_pass_through_hidden_actors_and_spectators() {
+        use crate::actor::locomotion::MobMovement;
+        use crate::actor::viewers::Hidden;
+        let mut world = bevy_ecs::world::World::new();
+        let body = |z: f32| (Transform::at(Vec3::new(0.5, 64.0, z)), MobMovement::new(0.6, 1.8, 0.2, 0.0), Health::default(), DimensionId(0));
+        world.spawn((body(2.0), Hidden));
+        world.spawn((body(4.0), Gamemode::Spectator));
+        let target = world.spawn(body(6.0)).id();
+        let hit = world
+            .run_system_once(|targets: Query<Target, TargetFilter>| actor_hit(&targets, None, DimensionId(0), Vec3::new(0.5, 65.0, 0.0), Vec3::new(0.5, 65.0, 10.0)))
+            .unwrap();
+        assert_eq!(hit.map(|(_, entity)| entity), Some(target));
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
 use crate::actor::ticking::{Persistent, Ticking};
 use crate::actor::viewers::Despawn;
+use crate::actor::viewers::Presence;
 use crate::block::BlockId;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::{Difficulty, WorldState};
@@ -12,7 +13,6 @@ use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
-use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::message::MessageWriter;
@@ -149,14 +149,14 @@ pub fn should_despawn(nearest_player: f32, rng: &mut AiRng) -> bool {
     nearest_player > DESPAWN_INSTANT_DISTANCE || (nearest_player > DESPAWN_IDLE_DISTANCE && rng.chance(DESPAWN_IDLE_CHANCE))
 }
 
-pub type Observer = (&'static ChunkView, ActorView, &'static Gamemode);
+pub type Observer = (&'static ChunkView, ActorView, Presence);
 
 pub type ObserverFilter = (With<Player>, With<Session>, Without<Dead>);
 
 pub fn observers(views: &Query<Observer, ObserverFilter>) -> Vec<(DimensionId, Vec3, (i32, i32))> {
     views
         .iter()
-        .filter(|(_, _, gamemode)| gamemode.visible())
+        .filter(|(_, _, presence)| presence.is_present())
         .filter_map(|(view, actor, _)| Some((view.dimension(), actor.feet(), view.center?)))
         .collect()
 }

@@ -1,6 +1,7 @@
 use crate::actor::locomotion::MobMovement;
 use crate::actor::query::Actor;
 use crate::actor::storage::ActorIdentifier;
+use crate::actor::viewers::Presence;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::level::Level;
@@ -8,7 +9,6 @@ use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
 use crate::math::Aabb;
 use crate::player::combat::{FIST_DAMAGE, MeleeAttack, MeleeBonus, MeleeDamageComponent, MeleeModifiers};
 use crate::player::fall::{FallProtection, FallTracker};
-use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealt, DamageSource, DamageStage, Dead, Health};
 use crate::player::movement::AuthoritativeMovement;
 use crate::player::{Player, PlayerFlags};
@@ -121,7 +121,7 @@ pub fn push_direction(offset: Vec3) -> Vec3 {
     if distance < MIN_DIRECTION_LENGTH { Vec3::ZERO } else { offset / distance }
 }
 
-type Target = (Actor, &'static DimensionId, Option<&'static ActorIdentifier>, Option<&'static Gamemode>);
+type Target = (Actor, &'static DimensionId, Option<&'static ActorIdentifier>, Presence);
 
 type Smasher = (&'static FallTracker, &'static PlayerInventory, &'static PlayerFlags, Option<&'static FallProtection>);
 
@@ -194,12 +194,12 @@ pub fn smash_effects(
         }
 
         let area = victim_bounds.grow(KNOCKBACK_RADIUS);
-        for (mut body, other_dimension, identifier, gamemode) in &mut bodies {
+        for (mut body, other_dimension, identifier, presence) in &mut bodies {
             let entity = body.entity;
             if entity == attacker || entity == message.entity || *other_dimension != dimension {
                 continue;
             }
-            if gamemode.is_some_and(|gamemode| !gamemode.visible()) || identifier.is_some_and(|identifier| SPARED_KINDS.contains(&identifier.0)) {
+            if !presence.is_present() || identifier.is_some_and(|identifier| SPARED_KINDS.contains(&identifier.0)) {
                 continue;
             }
             let Some(bounds) = body.view().aabb() else {

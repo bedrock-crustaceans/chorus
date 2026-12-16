@@ -1,7 +1,7 @@
 use crate::actor::ai::AiRng;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::query::{Actor, ActorView};
-use crate::actor::viewers::Despawn;
+use crate::actor::viewers::{Despawn, Presence};
 use crate::block::BlockId;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,7 +14,6 @@ use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::level::{BlockUpdated, DimensionId, Level, LevelEventRequest, LevelSoundRequest};
 use crate::math::Aabb;
-use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageId, DamageIds, DamageRequest, DamageSource, Health};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
@@ -422,7 +421,7 @@ pub fn seen_percent(level: &Level, blocks: &BlockRegistry, dimension: DimensionI
     if total == 0 { 0.0 } else { seen as f32 / total as f32 }
 }
 
-type Target<'a> = (ActorView, &'a DimensionId, Option<&'a Gamemode>, Has<crate::world::tnt::PrimedTnt>);
+type Target<'a> = (ActorView, &'a DimensionId, Presence, Has<crate::world::tnt::PrimedTnt>);
 
 pub fn gather_explosion_resistances(world: &mut World, requests: &mut SystemState<MessageReader<ExplosionRequest>>) {
     let Ok(mut reader) = requests.get_mut(world) else {
@@ -477,8 +476,8 @@ pub fn plan_explosions(level: Option<Res<Level>>, blocks: Res<BlockRegistry>, mu
         let bounds = Aabb::new((center - Vec3::splat(reach)).floor(), (center + Vec3::splat(reach)).floor());
         let origin = request.source.map_or(center, |source| source.eye);
         let mut victims = Vec::new();
-        for (view, target_dimension, gamemode, is_tnt) in &targets {
-            if *target_dimension != dimension || request.source.is_some_and(|source| source.entity == view.entity) || gamemode.is_some_and(|mode| *mode == Gamemode::Spectator) {
+        for (view, target_dimension, presence, is_tnt) in &targets {
+            if *target_dimension != dimension || request.source.is_some_and(|source| source.entity == view.entity) || !presence.is_present() {
                 continue;
             }
             let feet = view.feet();

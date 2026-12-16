@@ -3,6 +3,7 @@ use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
+use crate::actor::viewers::Presence;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
@@ -11,7 +12,6 @@ use crate::level::{DimensionId, Level};
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
-use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
@@ -370,7 +370,7 @@ type Mob = (
     Option<&'static mut Target>,
     Option<&'static AttackDamage>,
 );
-type Observer = (&'static ChunkView, ActorView, &'static DimensionId, &'static Gamemode, Entity, Has<Dead>);
+type Observer = (&'static ChunkView, ActorView, &'static DimensionId, Presence, Entity, Has<Dead>);
 type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
 #[derive(SystemParam)]
@@ -409,12 +409,12 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
     }
     let players: Vec<(i32, Vec3)> = views
         .iter()
-        .filter(|(_, _, _, gamemode, ..)| gamemode.visible())
+        .filter(|(_, _, _, presence, ..)| presence.is_present())
         .map(|(_, actor, dimension, ..)| (dimension.0, actor.position()))
         .collect();
     let mut candidates: HashMap<i32, Vec<TargetCandidate>> = HashMap::new();
-    for (_, actor, dimension, gamemode, entity, dead) in &views {
-        if !dead && !gamemode.invulnerable() {
+    for (_, actor, dimension, presence, entity, dead) in &views {
+        if !dead && presence.is_present() && presence.gamemode.is_none_or(|gamemode| !gamemode.invulnerable()) {
             candidates.entry(dimension.0).or_default().push(TargetCandidate { entity, position: actor.feet() });
         }
     }
@@ -523,6 +523,7 @@ fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
 mod tests {
     use super::*;
     use crate::math::BlockPos;
+    use crate::player::gamemode::Gamemode;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
 

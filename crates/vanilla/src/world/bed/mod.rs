@@ -1,6 +1,7 @@
 pub mod sync;
 
 use crate::actor::query::ActorView;
+use crate::actor::viewers::Presence;
 use crate::block_edit::{BlockEditStage, BlockPlaced, placement_free, resync_block};
 use crate::chat::PlayerTranslatedRequest;
 use crate::entity::components::transform::Transform;
@@ -282,7 +283,7 @@ type Resting = (
     Entity,
     &'static Session,
     &'static DimensionId,
-    &'static Gamemode,
+    Presence,
     &'static mut PlayerFlags,
     Option<&'static mut Sleeper>,
     Has<Dead>,
@@ -320,7 +321,7 @@ pub fn update_sleepers(
     let sleeps_here = |dimension: DimensionId| level.dimension(dimension).is_some_and(|dimension| dimension.definition().bed_respawn);
     let overworld: Vec<Option<u32>> = players
         .iter()
-        .filter(|(_, session, dimension, gamemode, _, _, dead)| sleeps_here(**dimension) && **gamemode != Gamemode::Spectator && !dead && session.get_state() == SessionState::Play)
+        .filter(|(_, session, dimension, presence, _, _, dead)| sleeps_here(**dimension) && presence.is_present() && !dead && session.get_state() == SessionState::Play)
         .map(|(.., sleeper, _)| sleeper.map(|sleeper| sleeper.ticks))
         .collect();
     if !night_skip_ready(&overworld) {

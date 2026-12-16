@@ -10,6 +10,7 @@ use crate::world::chunks::DimensionSwitched;
 use crate::world::chunks::net::ClientWorldState;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, With, Without};
+use bevy_ecs::query::QueryData;
 use std::collections::HashSet;
 
 #[derive(Component, Default, Debug)]
@@ -20,6 +21,18 @@ pub struct Hidden;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SeesHidden;
+
+#[derive(QueryData)]
+pub struct Presence {
+    pub gamemode: Option<&'static Gamemode>,
+    pub hidden: Has<Hidden>,
+}
+
+impl PresenceItem<'_, '_> {
+    pub fn is_present(&self) -> bool {
+        !self.hidden && self.gamemode.is_none_or(Gamemode::visible)
+    }
+}
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct NetworkOffset(pub f32);
@@ -164,6 +177,22 @@ mod tests {
     use bevy_ecs::message::Messages;
     use bevy_ecs::system::RunSystemOnce;
     use glam::Vec3;
+
+    #[test]
+    fn hidden_actors_and_spectators_are_not_present() {
+        let mut world = bevy_ecs::world::World::new();
+        let cases = [
+            (world.spawn_empty().id(), true),
+            (world.spawn(Gamemode::Adventure).id(), true),
+            (world.spawn(Gamemode::Spectator).id(), false),
+            (world.spawn((Gamemode::Adventure, Hidden)).id(), false),
+            (world.spawn(Hidden).id(), false),
+        ];
+        for (entity, present) in cases {
+            let seen = world.run_system_once(move |actors: Query<Presence>| actors.get(entity).unwrap().is_present()).unwrap();
+            assert_eq!(seen, present);
+        }
+    }
 
     #[test]
     fn a_player_who_switches_dimension_is_told_to_remove_every_actor_it_saw() {

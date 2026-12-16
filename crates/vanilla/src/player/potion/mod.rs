@@ -4,6 +4,7 @@ use crate::actor::item::spawn_item;
 use crate::actor::projectile::{ProjectileHit, ProjectileTarget};
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
+use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -322,7 +323,7 @@ pub fn tick_drinking(
     }
 }
 
-type Splashed = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>, &'static mut Effects);
+type Splashed = (Entity, ActorView, &'static DimensionId, Presence, &'static mut Effects);
 type SplashedFilter = (Without<Dead>, Without<PotionCloud>);
 
 #[allow(clippy::too_many_arguments)]
@@ -375,8 +376,8 @@ pub fn shatter_potions(
             ProjectileTarget::Actor(entity) => Some(entity),
             _ => None,
         };
-        for (entity, target, dimension, gamemode, mut effects) in &mut targets {
-            if *dimension != hit.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
+        for (entity, target, dimension, presence, mut effects) in &mut targets {
+            if *dimension != hit.dimension || !presence.is_present() {
                 continue;
             }
             let Some(area) = target.aabb() else { continue };
@@ -420,8 +421,8 @@ pub fn tick_potion_clouds(
             divisor: cloud.rules.duration_divisor,
         };
         let centre = transform.position;
-        for (entity, target, target_dimension, gamemode, mut effects) in &mut targets {
-            if target_dimension.0 != dimension.0 || gamemode.is_some_and(|mode| !mode.visible()) {
+        for (entity, target, target_dimension, presence, mut effects) in &mut targets {
+            if target_dimension.0 != dimension.0 || !presence.is_present() {
                 continue;
             }
             if target.dimensions().is_none() || target.position().distance(centre) > cloud.radius || !cloud.may_affect(entity) {

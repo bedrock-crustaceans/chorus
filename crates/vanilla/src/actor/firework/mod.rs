@@ -5,6 +5,7 @@ use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
+use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -254,7 +255,7 @@ pub fn tick_rockets(
     }
 }
 
-type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
+type Victim = (Entity, ActorView, &'static DimensionId, Presence);
 
 #[allow(clippy::too_many_arguments)]
 pub fn burst_rockets(
@@ -277,8 +278,8 @@ pub fn burst_rockets(
                 DamageSource::Fireworks(burst.rocket),
             ));
         }
-        for (entity, actor, dimension, gamemode) in &victims {
-            if Some(entity) == burst.attached || *dimension != burst.dimension || gamemode.is_some_and(|mode| !mode.visible()) {
+        for (entity, actor, dimension, presence) in &victims {
+            if Some(entity) == burst.attached || *dimension != burst.dimension || !presence.is_present() {
                 continue;
             }
             let Some(dimensions) = actor.dimensions() else { continue };

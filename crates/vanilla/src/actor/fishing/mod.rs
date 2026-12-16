@@ -12,6 +12,7 @@ use crate::actor::projectile::{
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
 use crate::actor::ticking::Ticking;
+use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::tick::liquid_of;
@@ -494,7 +495,7 @@ impl Sea<'_> {
     }
 }
 
-type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>, Has<Dead>);
+type Victim = (Entity, ActorView, &'static DimensionId, Presence, Has<Dead>);
 type VictimFilter = (With<Health>, Without<Projectile>);
 type OwnerState = (ActorView, &'static DimensionId, &'static PlayerInventory, Has<Dead>);
 type PlayerCast = (ActorView, &'static DimensionId, &'static Gamemode, &'static PlayerInventory, Option<&'static ActiveHook>, Has<Dead>);
@@ -649,12 +650,12 @@ pub fn tick_hooks(
         if hook.target.is_some() && targeted.is_none() {
             hook.target = None;
         }
-        if let Some((_, target, _, gamemode, dead)) = targeted.take() {
+        if let Some((_, target, _, presence, dead)) = targeted.take() {
             let Some(dimensions) = target.dimensions() else {
                 commands.entity(entity).insert(Despawn);
                 continue;
             };
-            if dead || gamemode.is_some_and(|mode| !mode.visible()) {
+            if dead || !presence.is_present() {
                 commands.entity(entity).insert(Despawn);
                 continue;
             }
@@ -677,9 +678,7 @@ pub fn tick_hooks(
                 let block = raycast_blocks(&collision, from, to);
                 let actor = victims
                     .iter()
-                    .filter(|(candidate, _, target_dimension, gamemode, dead)| {
-                        Some(*candidate) != projectile.owner && target_dimension.0 == dimension.0 && !dead && gamemode.is_none_or(|mode| mode.visible())
-                    })
+                    .filter(|(candidate, _, target_dimension, presence, dead)| Some(*candidate) != projectile.owner && target_dimension.0 == dimension.0 && !dead && presence.is_present())
                     .filter_map(|(candidate, target, _, _, _)| {
                         let area = target.aabb()?;
                         segment_aabb(from, to, area.min - Vec3::splat(bobber.hit_margin), area.max + Vec3::splat(bobber.hit_margin)).map(|t| (t, candidate))

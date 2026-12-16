@@ -1,6 +1,7 @@
 use crate::actor::projectile::{Projectiles, SoundName, look_direction};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
+use crate::actor::viewers::Presence;
 use crate::actor::wetness::Climate;
 use crate::inventory::PlayerInventory;
 use crate::level::{DimensionId, LevelSoundRequest};
@@ -129,7 +130,7 @@ pub fn start_spin(
     }
 }
 
-type Victim = (Entity, ActorView, &'static DimensionId, Option<&'static Gamemode>);
+type Victim = (Entity, ActorView, &'static DimensionId, Presence);
 
 type Spinning = (
     Entity,
@@ -169,8 +170,8 @@ pub fn tick_spin(
         };
         let (low, high) = (area.min - Vec3::splat(riptide.reach), area.max + Vec3::splat(riptide.reach));
         let mut hits = 0;
-        for (victim, victim_actor, victim_dimension, gamemode) in &queries.p0() {
-            if victim == entity || victim_dimension.0 != dimension || gamemode.is_some_and(|mode| !mode.visible()) {
+        for (victim, victim_actor, victim_dimension, presence) in &queries.p0() {
+            if victim == entity || victim_dimension.0 != dimension || !presence.is_present() {
                 continue;
             }
             let Some(victim_area) = victim_actor.aabb() else { continue };
