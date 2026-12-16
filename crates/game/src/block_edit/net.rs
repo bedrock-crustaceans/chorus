@@ -256,10 +256,9 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
 pub fn broadcast_block_updates(mut reader: MessageReader<BlockUpdated>, mut query: Query<(&mut Session, &ChunkView)>) {
     for msg in reader.read() {
         for (mut session, view) in &mut query {
-            if view.dimension != msg.dimension {
-                continue;
+            if view.may_hold(msg.dimension, msg.pos.into()) {
+                session.send(update_block_packet(msg, BROADCAST_FLAGS));
             }
-            session.send(update_block_packet(msg, BROADCAST_FLAGS));
         }
     }
 }
