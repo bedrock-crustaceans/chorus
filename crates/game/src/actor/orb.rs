@@ -1,3 +1,4 @@
+use crate::actor::item::NoBlockDrops;
 use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
@@ -306,15 +307,15 @@ pub fn handle_orb_pickup(
 
 pub fn spawn_block_experience(
     mut reader: MessageReader<BlockBroken>,
-    players: Query<(&Gamemode, &PlayerInventory)>,
+    players: Query<(&Gamemode, Has<NoBlockDrops>, &PlayerInventory)>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
 ) {
     for msg in reader.read() {
-        let Ok((gamemode, inventory)) = players.get(msg.entity) else { continue };
-        if *gamemode == Gamemode::Creative {
+        let Ok((gamemode, no_drops, inventory)) = players.get(msg.entity) else { continue };
+        if *gamemode == Gamemode::Creative || no_drops {
             continue;
         }
         let identifier = blocks.get_permutation(msg.block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
@@ -398,9 +399,11 @@ pub fn lose_experience_on_death(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item::item_stack::ItemStack;
     use crate::player::health::DamageSource;
     use bevy_ecs::schedule::IntoScheduleConfigs;
     use chorus_vanilla_data::VanillaBlocks;
+    use glam::IVec3;
 
     #[test]
     fn ore_rewards_follow_the_vanilla_ranges() {
@@ -485,6 +488,48 @@ mod tests {
         world.run_system_once(tick_orbs).unwrap();
         assert!(world.get::<Despawn>(expiring).is_some());
         assert!(world.get::<Despawn>(kept).is_none());
+    }
+
+    #[test]
+    fn players_without_block_drops_mine_ore_without_experience() {
+        let mut world = World::new();
+        world.insert_resource(ServerState::new());
+        world.init_resource::<bevy_ecs::message::Messages<BlockBroken>>();
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let ore = blocks.get_block_id("minecraft:diamond_ore").unwrap();
+        let items = ItemRegistry::vanilla();
+        let pickaxe = items.get("minecraft:iron_pickaxe").unwrap();
+        world.insert_resource(blocks);
+        world.insert_resource(items);
+        let miner = |world: &mut World| {
+            let mut inventory = PlayerInventory::new();
+            inventory.main_mut().set(
+                0,
+                ItemStack {
+                    id: pickaxe,
+                    count: 1,
+                    ..ItemStack::default()
+                },
+            );
+            world.spawn((Gamemode::Survival, inventory)).id()
+        };
+        let free = miner(&mut world);
+        let barred = miner(&mut world);
+        world.entity_mut(barred).insert(NoBlockDrops);
+        let orbs = |world: &mut World| world.query::<&ExperienceOrb>().iter(world).count();
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(spawn_block_experience);
+        for (entity, expected) in [(barred, 0), (free, 1)] {
+            world.write_message(BlockBroken {
+                entity,
+                dimension: DimensionId(0),
+                position: IVec3::ZERO,
+                block_id: ore,
+            });
+            schedule.run(&mut world);
+            assert_eq!(orbs(&mut world) > 0, expected > 0);
+        }
     }
 
     #[test]
