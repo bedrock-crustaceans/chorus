@@ -9,7 +9,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::level::DimensionId;
 use crate::level::dimension_type::DimensionType;
-use crate::level::level::Level;
+use crate::level::{Dimensions, Levels};
 use crate::player::combat::{armor_of, reduce_for_armor, reduce_for_enchantments};
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
@@ -852,7 +852,8 @@ pub fn apply_damage(params: ApplyDamageParams) {
 pub fn find_respawn_points(
     mut requests: MessageReader<RespawnPointRequest>,
     players: Query<Option<&SpawnPoint>, (With<Player>, With<Dead>)>,
-    level: Res<Level>,
+    levels: Levels,
+    dimensions: Dimensions,
     registry: Res<BlockRegistry>,
     mut found: MessageWriter<RespawnPointFound>,
 ) {
@@ -860,7 +861,7 @@ pub fn find_respawn_points(
         let Ok(spawn) = players.get(request.entity) else {
             continue;
         };
-        let target = respawn_target(spawn, &level, &registry);
+        let target = respawn_target(spawn, levels.default(), &dimensions, &registry);
         found.write(RespawnPointFound {
             entity: request.entity,
             dimension: target.dimension,
@@ -872,7 +873,8 @@ pub fn find_respawn_points(
 pub fn handle_respawn(
     mut requests: MessageReader<RespawnRequest>,
     mut players: Query<Respawning, With<Dead>>,
-    level: Res<Level>,
+    levels: Levels,
+    dimensions: Dimensions,
     registry: Res<BlockRegistry>,
     mut respawned: MessageWriter<PlayerRespawned>,
     mut commands: Commands,
@@ -888,7 +890,7 @@ pub fn handle_respawn(
             flags.invisible = false;
         }
 
-        let target = respawn_target(spawn, &level, &registry);
+        let target = respawn_target(spawn, levels.default(), &dimensions, &registry);
         *dimension = target.dimension;
         actor.teleport(target.feet, TeleportOptions::default());
         if target.bed_missing {
@@ -1047,9 +1049,11 @@ pub fn review_damage(world: &mut World, mut cursor: Local<bevy_ecs::message::Mes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::{DefaultLevel, Dimensions, Level, Levels};
     use crate::player::PendingTeleport;
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::On;
+    use bevy_ecs::system::RunSystemOnce;
 
     fn veto_generic(mut requests: MessageReader<DamageRequest>, mut cancel: MessageWriter<CancelDamage>) {
         for request in requests.read().filter(|request| request.source == DamageSource::Generic) {
@@ -1068,8 +1072,9 @@ mod tests {
 
     fn test_app() -> App {
         let mut app = App::new();
+        let level = app.world_mut().spawn(Level::in_memory("test", 0)).id();
+        app.world_mut().insert_resource(DefaultLevel(level));
         app.insert_resource(ServerState::new())
-            .insert_resource(Level::in_memory("test", 0))
             .insert_resource(BlockRegistry::new())
             .insert_resource(ItemRegistry::default())
             .add_plugins(HealthPlugin);
@@ -1497,8 +1502,10 @@ mod tests {
         app.world_mut().write_message(RespawnPointRequest { entity: dead });
         app.world_mut().run_schedule(Actors);
 
-        let level = app.world().resource::<Level>();
-        let expected = respawn_target(None, level, app.world().resource::<BlockRegistry>());
+        let expected = app
+            .world_mut()
+            .run_system_once(|levels: Levels, dimensions: Dimensions, registry: Res<BlockRegistry>| respawn_target(None, levels.default(), &dimensions, &registry))
+            .unwrap();
         let found: Vec<RespawnPointFound> = app.world_mut().resource_mut::<Messages<RespawnPointFound>>().drain().collect();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].entity, dead);

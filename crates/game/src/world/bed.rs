@@ -3,8 +3,8 @@ use crate::block::component::bed_component::BedComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block_edit::placement_free;
 use crate::item::item_stack::ItemStack;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use bevy_ecs::message::Message;
@@ -28,14 +28,14 @@ pub fn placeable_block(stack: &ItemStack, registry: &BlockRegistry, items: &Item
     items.identifier(stack.id).and_then(|identifier| registry.block_for_item(identifier))
 }
 
-pub fn bed_placeable(level: &Level, registry: &BlockRegistry, dimension: DimensionId, foot: IVec3, yaw: f32) -> bool {
+pub fn bed_placeable(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, foot: IVec3, yaw: f32) -> bool {
     let (_, head) = placed_halves(foot, yaw);
     [foot, head]
         .into_iter()
         .all(|half| placement_free(level, registry, dimension, half) && is_support(level, registry, dimension, half - IVec3::Y))
 }
 
-pub fn bed_spawn_feet(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Vec3> {
+pub fn bed_spawn_feet(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Vec3> {
     let block = level.get_block(dimension, position.into(), 0)?;
     let (foot, head) = BedState::read(registry, block)?.halves(position);
     let standable = |cell: IVec3| is_passable(level, registry, dimension, cell) && is_passable(level, registry, dimension, cell + IVec3::Y) && is_support(level, registry, dimension, cell - IVec3::Y);
@@ -103,11 +103,11 @@ pub fn placed_halves(foot: IVec3, yaw: f32) -> (i32, IVec3) {
     (direction, foot + head_offset(direction))
 }
 
-pub fn is_passable(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+pub fn is_passable(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     placement_free(level, registry, dimension, position)
 }
 
-fn is_support(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+fn is_support(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     level.get_block(dimension, position.into(), 0).is_some() && !is_passable(level, registry, dimension, position)
 }
 

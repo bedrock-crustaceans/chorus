@@ -13,8 +13,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::{InventoryActivity, PlayerInventory};
 use crate::item::ItemTaken;
 use crate::item::item_data::enchantment;
-use crate::level::DimensionId;
-use crate::level::world_state::WorldState;
+use crate::level::{DimensionId, LevelStates};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -378,7 +377,7 @@ pub fn spawn_death_experience(owed: Query<(Entity, Rewarding), (With<ExperienceO
 
 pub fn lose_experience_on_death(
     mut deaths: MessageReader<PlayerDied>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     mut players: Query<(&Transform, &ChunkView, &Gamemode, &mut Experience)>,
     mut server_state: ResMut<ServerState>,
     mut commands: Commands,
@@ -387,7 +386,7 @@ pub fn lose_experience_on_death(
         let Ok((transform, view, gamemode, mut experience)) = players.get_mut(death.entity) else {
             continue;
         };
-        if !crate::actor::item::drops_on_death(*gamemode, world_state.rules.keep_inventory) {
+        if !crate::actor::item::drops_on_death(*gamemode, states.state_or_default(view.dimension).rules.keep_inventory) {
             continue;
         }
         let position = transform.position - Vec3::new(0.0, DEATH_DROP_BELOW_EYES, 0.0);
@@ -574,8 +573,8 @@ mod tests {
     #[test]
     fn orbs_round_trip_through_storage() {
         use crate::actor::kind::ActorRegistry;
-        use crate::level::Level;
         use crate::level::dimension_type::DimensionType;
+        use crate::level::{DefaultLevel, Level};
         use bevy_ecs::system::RunSystemOnce;
 
         let directory = std::env::temp_dir().join(format!("chorus_orb_storage_{}", std::process::id()));
@@ -585,9 +584,10 @@ mod tests {
         let mut kinds = ActorRegistry::default();
         kinds.register(ORB_KIND);
         world.insert_resource(kinds);
-        let level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let storage = level.storage().cloned().expect("storage opens");
-        world.insert_resource(level);
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
 
         let position = Vec3::new(20.5, 64.0, -3.25);
         let context = SpawnContext {

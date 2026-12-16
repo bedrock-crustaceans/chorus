@@ -8,7 +8,7 @@ use crate::inventory::window::{Window, WindowBehaviors, WindowOf};
 use crate::inventory::{CraftOffers, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, PlayerInventory};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{DefaultLevel, Level};
 use crate::loot::vanilla::vanilla_loot_tables;
 use crate::network::session::Session;
 use crate::network::session::login::LoginConfig;
@@ -40,7 +40,8 @@ fn anvil(levels: i32, gamemode: Gamemode, base: (&str, u16, i32), material: Opti
     world.run_system_once(ItemRegistry::init).unwrap();
     world.run_system_once(RecipeRegistry::init).unwrap();
     world.insert_resource(BlockRegistry::new());
-    world.insert_resource(Level::in_memory("anvil", 0));
+    let level = world.spawn(Level::in_memory("anvil", 0)).id();
+    world.insert_resource(DefaultLevel(level));
     world.insert_resource(vanilla_loot_tables());
     world.init_resource::<ActiveBlockEntities>();
     world.init_resource::<InteractionRules>();

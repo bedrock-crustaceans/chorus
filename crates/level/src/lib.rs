@@ -8,6 +8,7 @@ pub mod generator;
 pub mod generators;
 pub mod heightmap;
 pub mod level;
+pub mod levels;
 pub mod light;
 pub mod palette;
 pub mod player_data;
@@ -25,7 +26,11 @@ pub mod world_state;
 mod test_util;
 
 pub use chorus_core::DimensionId;
+pub use generator::dimension::Dimension;
 pub use level::Level;
+pub use levels::{
+    DefaultLevel, DimensionAccess, DimensionAccessMut, DimensionIndex, Dimensions, DimensionsMut, InLevel, LevelDimensions, LevelOf, LevelStates, LevelStatesMut, Levels, LevelsMut, OpenStorages,
+};
 pub use plugin::LevelPlugin;
 pub use world_state::WorldState;
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionId, levels};
 use crate::player::health::Health;
 use crate::world::explosion::{Explosion, ExplosionRequest};
 use bevy_ecs::prelude::On;
@@ -21,7 +21,7 @@ fn explode(client: &mut Client, request: ExplosionRequest) -> u64 {
 }
 
 fn is_block(client: &Client, cell: IVec3, name: &str) -> bool {
-    let block = client.app.world().resource::<Level>().get_block(DIMENSION, cell.into(), 0);
+    let block = levels::dimension(client.app.world(), DIMENSION).and_then(|dimension| dimension.get_block(cell.into(), 0));
     block == client.app.world().resource::<crate::registry::block_registry::BlockRegistry>().get_block_id(name)
 }
 
@@ -30,7 +30,7 @@ fn health(client: &Client) -> f32 {
 }
 
 fn near_player(client: &Client) -> Vec3 {
-    let spawn = client.app.world().resource::<Level>().spawn;
+    let spawn = levels::default_level(client.app.world()).spawn;
     Vec3::new(spawn.x as f32 + 2.5, FLOOR_HEIGHT as f32, spawn.z as f32 + 0.5)
 }
 
@@ -100,7 +100,7 @@ mod tnt {
     fn set_block(client: &mut Client, cell: IVec3, name: &str) {
         let world = client.app.app.world_mut();
         let block = world.resource::<crate::registry::block_registry::BlockRegistry>().get_block_id(name).expect(name);
-        world.resource_mut::<Level>().dimension_mut(DIMENSION).expect("overworld").set_block(cell.into(), 0, block);
+        levels::dimension_mut(world, DIMENSION).expect("overworld").set_block(cell.into(), 0, block);
     }
 
     fn give(client: &mut Client, name: &str) {
@@ -223,7 +223,7 @@ mod fireball {
     #[test]
     fn a_fireball_flies_straight_and_explodes_on_impact() {
         let mut client = survival();
-        let spawn = client.app.world().resource::<Level>().spawn;
+        let spawn = levels::default_level(client.app.world()).spawn;
         let floor = FLOOR_HEIGHT as i32 - 1;
         let target = IVec3::new(spawn.x + 6, floor, spawn.z);
         let dirt = client
@@ -233,8 +233,7 @@ mod fireball {
             .get_block_id("minecraft:dirt")
             .expect("dirt");
         {
-            let mut level = client.app.app.world_mut().resource_mut::<Level>();
-            let dimension = level.dimension_mut(DIMENSION).expect("overworld");
+            let mut dimension = levels::dimension_mut(client.app.app.world_mut(), DIMENSION).expect("overworld");
             for x in -1..=1 {
                 for z in -1..=1 {
                     dimension.set_block((target + IVec3::new(x, 0, z)).into(), 0, dirt);

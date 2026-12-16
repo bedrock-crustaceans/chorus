@@ -58,8 +58,19 @@ impl<'a> TickContext<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TickKind {
+    Fluid,
+    Falling,
+    Other,
+}
+
 pub trait TickBehavior: Any + Debug + Send + Sync {
     fn tick(&self, _context: &mut TickContext) {}
+
+    fn kind(&self) -> TickKind {
+        TickKind::Other
+    }
 
     fn updates_neighbours(&self) -> bool {
         true

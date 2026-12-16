@@ -2,9 +2,9 @@ use crate::core::config::{Config, ConfigPlugin, LevelConfig, NetworkLimitsConfig
 use crate::core::permission::PermissionLevel;
 use crate::core::schedule::{Scheduler, Tick, TickClock, run_tasks};
 use crate::entity::components::actor_id::ActorId;
-use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
 use crate::level::light::LightTable;
+use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
 use crate::network::handler::RawPacketReceived;
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
@@ -92,20 +92,26 @@ fn flat_generator(blocks: &BlockRegistry, dimension: DimensionType, floor: &str)
     }
 }
 
-fn flat_level() -> Level {
+fn spawn_flat_level(world: &mut World) {
     let mut blocks = BlockRegistry::new();
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
     let mut level = Level::in_memory("test", 0);
     level.set_light_table(Arc::new(LightTable::from_registry(&blocks)));
     level.spawn = IVec3::new(0, FLOOR_HEIGHT as i32, 0);
+    world.insert_resource(RandomTickRng::new(level.seed as u64));
+    let level = {
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
+        level
+    };
     for (dimension, floor) in [
         (DimensionType::Overworld, "minecraft:stone"),
         (DimensionType::Nether, "minecraft:netherrack"),
         (DimensionType::End, "minecraft:end_stone"),
     ] {
-        level.insert_dimension(dimension, flat_generator(&blocks, dimension, floor)).set_keep_loaded(true);
+        let dimension = world.spawn((Dimension::new(dimension, flat_generator(&blocks, dimension, floor)), InLevel(level))).id();
+        world.get_mut::<Dimension>(dimension).expect("the dimension was just spawned").set_keep_loaded(true);
     }
-    level
 }
 
 fn run_requested_tick(world: &mut World) {
@@ -133,10 +139,9 @@ fn run_tasks_until_idle(world: &mut World) {
 }
 
 fn is_generating(world: &World) -> bool {
-    let level = world.resource::<Level>();
     [DimensionType::Overworld, DimensionType::Nether, DimensionType::End]
         .into_iter()
-        .any(|dimension| level.dimension(dimension.into()).is_some_and(|dimension| dimension.has_pending_generation()))
+        .any(|dimension| levels::dimension(world, dimension.into()).is_some_and(|dimension| dimension.has_pending_generation()))
 }
 
 fn settle(world: &mut World) {
@@ -182,11 +187,8 @@ impl TestApp {
                 .disable::<chorus_nethernet::NetherNetPlugin>()
                 .disable::<crate::logger::LogPlugin>(),
         );
-        let level = flat_level();
-        app.insert_resource(*level.world_state())
-            .insert_resource(RandomTickRng::new(level.seed as u64))
-            .insert_resource(level)
-            .init_resource::<TickRequested>()
+        spawn_flat_level(app.world_mut());
+        app.init_resource::<TickRequested>()
             .init_resource::<Outgoing>()
             .add_systems(RunFixedMainLoop, run_requested_tick)
             .add_systems(bevy_app::Last, capture_outgoing);
@@ -251,16 +253,12 @@ impl TestApp {
 }
 
 fn pregenerate(world: &mut World) {
-    let spawn = world.resource::<Level>().spawn;
+    let spawn = levels::default_level(world).spawn;
     let (cx, cz) = (spawn.x >> 4, spawn.z >> 4);
     let columns: Vec<(i32, i32)> = (-PREGENERATED_RADIUS..=PREGENERATED_RADIUS)
         .flat_map(|x| (-PREGENERATED_RADIUS..=PREGENERATED_RADIUS).map(move |z| (cx + x, cz + z)))
         .collect();
-    world
-        .resource_mut::<Level>()
-        .dimension_mut(DimensionType::Overworld.into())
-        .expect("overworld")
-        .request_chunks(&columns);
+    levels::dimension_mut(world, DimensionType::Overworld.into()).expect("overworld").request_chunks(&columns);
     world.resource_mut::<Scheduler>().wake::<crate::level::level::PollGenerationTask>();
     settle(world);
 }

@@ -3,7 +3,7 @@ use crate::actor::spawning::{Cell, Terrain};
 use crate::actor::ticking::Ticking;
 use crate::actor::viewers::ActorBurningChanged;
 use crate::inventory::PlayerInventory;
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionAccess, DimensionId, Dimensions};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, Dead};
 use crate::player::{Player, PlayerFlags};
@@ -68,7 +68,7 @@ pub fn burn_step(ticks: u32, in_water: bool) -> BurnStep {
 
 type Ignitable = (ActorView, &'static DimensionId, Option<&'static Burning>, Option<&'static PlayerInventory>, Option<&'static Gamemode>);
 
-fn in_water<'a>(terrains: &mut HashMap<DimensionId, Terrain<'a>>, level: Option<&'a Level>, blocks: &'a BlockRegistry, dimension: DimensionId, feet: IVec3) -> bool {
+fn in_water<'a>(terrains: &mut HashMap<DimensionId, Terrain<'a>>, level: Option<&'a dyn DimensionAccess>, blocks: &'a BlockRegistry, dimension: DimensionId, feet: IVec3) -> bool {
     let Some(level) = level else { return false };
     let air = Some(blocks.air());
     let terrain = terrains.entry(dimension).or_insert_with(|| Terrain::new(level, blocks, dimension, air));
@@ -78,7 +78,7 @@ fn in_water<'a>(terrains: &mut HashMap<DimensionId, Terrain<'a>>, level: Option<
 pub fn ignite(
     mut messages: MessageReader<SetOnFireRequest>,
     rules: Res<FireRules>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     targets: Query<Ignitable, Without<Dead>>,
     mut changes: MessageWriter<ActorBurningChanged>,
@@ -92,7 +92,13 @@ pub fn ignite(
         if gamemode.is_some_and(|gamemode| *gamemode == Gamemode::Creative) {
             continue;
         }
-        if in_water(&mut terrains, level.as_deref(), &blocks, *dimension, actor.feet().floor().as_ivec3()) {
+        if in_water(
+            &mut terrains,
+            level.as_ref().map(|level| level as &dyn DimensionAccess),
+            &blocks,
+            *dimension,
+            actor.feet().floor().as_ivec3(),
+        ) {
             continue;
         }
         let ticks = rules.scaled_ticks(message.ticks, inventory.map_or(0, |inventory| rules.protection_levels(inventory)));
@@ -108,7 +114,7 @@ pub fn ignite(
 }
 
 pub fn tick_burning(
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
@@ -123,7 +129,13 @@ pub fn tick_burning(
     }
     let mut terrains = HashMap::new();
     for (entity, actor, dimension, burning) in &burning {
-        let wet = in_water(&mut terrains, level.as_deref(), &blocks, *dimension, actor.feet().floor().as_ivec3());
+        let wet = in_water(
+            &mut terrains,
+            level.as_ref().map(|level| level as &dyn DimensionAccess),
+            &blocks,
+            *dimension,
+            actor.feet().floor().as_ivec3(),
+        );
         let step = burn_step(burning.0, wet);
         if step.damage {
             requests.write(DamageRequest::new(ids.allocate(), entity, BURN_DAMAGE, DamageSource::Fire));

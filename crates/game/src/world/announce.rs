@@ -1,6 +1,5 @@
-use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::level::world_state::{Difficulty, RuleValue, WorldState};
+use crate::level::{DimensionAccess, DimensionId, LevelOf, LevelStates, levels};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
@@ -16,9 +15,10 @@ use bedrock::protocol::v844::types::GameRulesChangedPacketData;
 use bedrock::protocol::v844::types::Type;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bevy_ecs::change_detection::DetectChanges;
-use bevy_ecs::prelude::{Local, Query, Res};
+use bevy_ecs::prelude::{Changed, Component, Entity, Local, Query, Ref};
 use bevy_ecs::world::World;
 use glam::IVec3;
+use std::collections::HashMap;
 
 pub fn broadcast(world: &mut World, packet: BedrockProtocol) {
     for mut session in world.query::<&mut Session>().iter_mut(world) {
@@ -61,21 +61,59 @@ pub fn changed_rules(before: &[(&'static str, RuleValue)], after: &[(&'static st
     after.iter().filter(|rule| !before.contains(rule)).copied().collect()
 }
 
-pub fn broadcast_rule_changes(state: Res<WorldState>, mut known: Local<Option<Vec<(&'static str, RuleValue)>>>, mut sessions: Query<&mut Session>) {
-    if !state.is_changed() && known.is_some() {
-        return;
-    }
-    let rules = state.rule_list();
-    let changed = known.as_deref().map_or_else(Vec::new, |before| changed_rules(before, &rules));
-    *known = Some(rules);
-    if changed.is_empty() {
-        return;
-    }
-    let packet = game_rules_changed(&changed);
-    for mut session in &mut sessions {
-        if session.get_state() == SessionState::Play {
+pub fn broadcast_in_level(world: &mut World, level: Entity, packet: BedrockProtocol) {
+    let members: Vec<Entity> = world
+        .query::<(Entity, &DimensionId)>()
+        .iter(world)
+        .filter(|(_, dimension)| levels::level_of(world, **dimension) == Some(level))
+        .map(|(entity, _)| entity)
+        .collect();
+    for entity in members {
+        if let Some(mut session) = world.get_mut::<Session>(entity)
+            && session.get_state() == SessionState::Play
+        {
             session.send(packet.clone());
         }
+    }
+}
+
+type KnownRules = HashMap<Entity, Vec<(&'static str, RuleValue)>>;
+
+pub fn broadcast_rule_changes(levels: Query<(Entity, Ref<WorldState>)>, level_of: LevelOf, mut known: Local<KnownRules>, mut sessions: Query<(&mut Session, &DimensionId)>) {
+    known.retain(|level, _| levels.contains(*level));
+    for (level, state) in &levels {
+        if !state.is_changed() && known.contains_key(&level) {
+            continue;
+        }
+        let rules = state.rule_list();
+        let changed = known.get(&level).map_or_else(Vec::new, |before| changed_rules(before, &rules));
+        known.insert(level, rules);
+        if changed.is_empty() {
+            continue;
+        }
+        let packet = game_rules_changed(&changed);
+        for (mut session, dimension) in &mut sessions {
+            if session.get_state() == SessionState::Play && level_of.get(*dimension) == Some(level) {
+                session.send(packet.clone());
+            }
+        }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SentLevel(pub Entity);
+
+pub fn resend_level_state(mut players: Query<(&mut Session, &DimensionId, &mut SentLevel), Changed<DimensionId>>, states: LevelStates) {
+    for (mut session, dimension, mut sent) in &mut players {
+        let Some(level) = states.level_of(*dimension) else { continue };
+        let Some(state) = states.of_level(level) else { continue };
+        if sent.0 == level {
+            continue;
+        }
+        sent.0 = level;
+        crate::world::time::send_time(state, &mut session);
+        crate::world::weather::replace_weather(state, &mut session);
+        session.send(game_rules_changed(&state.rule_list()));
     }
 }
 
@@ -92,7 +130,7 @@ pub fn default_gamemode_changed(gamemode: Gamemode) -> BedrockProtocol {
     )
 }
 
-fn spawn_position(level: &Level, spawn_position_type: SpawnPositionType, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+fn spawn_position(level: &dyn DimensionAccess, spawn_position_type: SpawnPositionType, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     let block = || NetworkBlockPosition {
         x: position.x,
         y: position.y,
@@ -109,11 +147,11 @@ fn spawn_position(level: &Level, spawn_position_type: SpawnPositionType, positio
     )
 }
 
-pub fn world_spawn_changed(level: &Level, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+pub fn world_spawn_changed(level: &dyn DimensionAccess, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     spawn_position(level, SpawnPositionType::WorldSpawn, position, dimension)
 }
 
-pub fn player_spawn_changed(level: &Level, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
+pub fn player_spawn_changed(level: &dyn DimensionAccess, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     spawn_position(level, SpawnPositionType::PlayerRespawn, position, dimension)
 }
 
@@ -128,5 +166,36 @@ mod tests {
         state.rules.show_tags = false;
         assert_eq!(changed_rules(&before, &state.rule_list()), vec![("showtags", RuleValue::Bool(false))]);
         assert!(changed_rules(&before, &before).is_empty());
+    }
+
+    #[test]
+    fn a_player_entering_another_level_is_sent_that_levels_time_and_rules() {
+        use crate::world::test_levels::{FIRST, SECOND, play_session, spawn_dimension, two_levels};
+        use bevy_ecs::system::RunSystemOnce;
+
+        let (mut world, first, second) = two_levels();
+        let sibling = DimensionId(1001);
+        spawn_dimension(&mut world, sibling, second);
+        {
+            let mut state = world.get_mut::<WorldState>(second).unwrap();
+            state.time = 4321;
+            state.rules.keep_inventory = true;
+        }
+        let player = play_session(&mut world, FIRST);
+        world.entity_mut(player).insert(SentLevel(first));
+        world.run_system_once(resend_level_state).unwrap();
+        assert!(world.get::<Session>(player).unwrap().queued().is_empty());
+
+        world.entity_mut(player).insert(SECOND);
+        world.run_system_once(resend_level_state).unwrap();
+        let queued = world.get::<Session>(player).unwrap().queued();
+        assert!(queued.iter().any(|packet| matches!(packet, BedrockProtocol::SetTimePacket(time) if time.time == 4321)));
+        assert!(queued.iter().any(|packet| matches!(packet, BedrockProtocol::GameRulesChangedPacket(_))));
+        assert_eq!(world.get::<SentLevel>(player), Some(&SentLevel(second)));
+
+        world.get_mut::<Session>(player).unwrap().take_outgoing();
+        world.entity_mut(player).insert(sibling);
+        world.run_system_once(resend_level_state).unwrap();
+        assert!(world.get::<Session>(player).unwrap().queued().is_empty());
     }
 }

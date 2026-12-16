@@ -4,6 +4,8 @@ use crate::command::permission::CommandPermission;
 use crate::command::report::Report;
 use crate::command::style::CommandStyle;
 use crate::console::{self, Console};
+use crate::level::world_state::WorldState;
+use crate::level::{DefaultLevel, DimensionId, levels};
 use crate::network::session::Session;
 use crate::player::identity::PlayerIdentity;
 use crate::registry::command_registry::CommandRegistry;
@@ -87,6 +89,21 @@ impl<'w> CommandContext<'w> {
 
     pub fn components_mut<Q: ReleaseStateQueryData + SingleEntityQueryData>(&mut self) -> Option<Q::Item<'_, 'static>> {
         self.world.get_entity_mut(self.sender).ok()?.into_components_mut::<Q>().ok()
+    }
+
+    pub fn level(&self) -> Entity {
+        self.get::<DimensionId>()
+            .and_then(|dimension| levels::level_of(self.world, *dimension))
+            .unwrap_or_else(|| self.world.resource::<DefaultLevel>().0)
+    }
+
+    pub fn state(&self) -> &WorldState {
+        self.world.get::<WorldState>(self.level()).expect("a level has a state")
+    }
+
+    pub fn state_mut(&mut self) -> Mut<'_, WorldState> {
+        let level = self.level();
+        self.world.get_mut::<WorldState>(level).expect("a level has a state")
     }
 
     pub fn is_console(&self) -> bool {

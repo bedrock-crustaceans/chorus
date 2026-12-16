@@ -2,7 +2,7 @@ use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{ArgumentType, CommandParameter};
 use crate::entity::components::transform::Transform;
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionId, levels};
 use crate::server::pregen::{MAX_CHUNKS, Pregen};
 use chorus_core::permission::PermissionLevel;
 
@@ -40,7 +40,7 @@ pub static GENERATE_COMMAND: CommandDefinition = CommandDefinition::new("generat
     if context.world().get_resource::<Pregen>().is_some() {
         return Err("already pregenerating, use /generate stop first".into());
     }
-    if context.world().get_resource::<Level>().and_then(|level| level.dimension(dimension)).is_none() {
+    if levels::dimension(context.world(), dimension).is_none() {
         return Err(format!("dimension {dimension} does not exist").into());
     }
 
@@ -69,6 +69,6 @@ fn origin(context: &CommandContext) -> ((i32, i32), DimensionId) {
     if let Some(transform) = context.get::<Transform>() {
         return ((transform.position.x.floor() as i32, transform.position.z.floor() as i32), dimension);
     }
-    let spawn = context.world().get_resource::<Level>().map_or_else(Default::default, |level| level.spawn);
+    let spawn = levels::default_level(context.world()).spawn;
     ((spawn.x, spawn.z), dimension)
 }

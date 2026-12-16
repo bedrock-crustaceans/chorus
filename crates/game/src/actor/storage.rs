@@ -3,9 +3,9 @@ use crate::actor::viewers::Despawn;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::Dimension;
+use crate::level::{Dimensions, levels};
 use crate::player::health::Dead;
 use bevy_ecs::prelude::{Component, Entity, IntoScheduleConfigs, Local, QueryState, Res, Resource, Without, World};
 use bevy_ecs::schedule::ScheduleConfigs;
@@ -70,22 +70,22 @@ impl ActorLoadQueue {
     }
 }
 
-pub fn has_available_chunks(level: Option<Res<Level>>, queue: Option<Res<ActorLoadQueue>>) -> bool {
-    queue.is_some_and(|queue| !queue.is_empty()) || level.is_some_and(|level| level.dimensions().any(Dimension::has_available))
+pub fn has_available_chunks(level: Option<Dimensions>, queue: Option<Res<ActorLoadQueue>>) -> bool {
+    queue.is_some_and(|queue| !queue.is_empty()) || level.is_some_and(|level| level.iter().any(Dimension::has_available))
 }
 
-pub fn has_unloaded_chunks(level: Option<Res<Level>>) -> bool {
-    level.is_some_and(|level| level.dimensions().any(Dimension::has_unloaded))
+pub fn has_unloaded_chunks(level: Option<Dimensions>) -> bool {
+    level.is_some_and(|level| level.iter().any(Dimension::has_unloaded))
 }
 
 pub fn load_chunk_actors(world: &mut World) {
     world.init_resource::<StoredActorChunks>();
     world.init_resource::<ActorLoadQueue>();
-    let Some(mut level) = world.get_resource_mut::<Level>() else { return };
-    let Some(storage) = level.storage().cloned() else { return };
-    let available: Vec<ActorChunk> = level
-        .dimensions_mut()
-        .flat_map(|dimension| {
+    let Some(storage) = levels::default_level(world).storage().cloned() else { return };
+    let available: Vec<ActorChunk> = world
+        .query::<&mut Dimension>()
+        .iter_mut(world)
+        .flat_map(|mut dimension| {
             let id = dimension.id();
             dimension.take_available().into_iter().map(move |(x, z)| (id, x, z))
         })
@@ -99,7 +99,7 @@ pub fn load_chunk_actors(world: &mut World) {
 
     for (dimension_id, x, z) in batch {
         let Some(dimension) = DimensionType::from_id(dimension_id.0) else { continue };
-        let still_loaded = world.resource::<Level>().dimension(dimension_id).is_some_and(|dimension| dimension.get_chunk(x, z).is_some());
+        let still_loaded = levels::dimension(world, dimension_id).is_some_and(|dimension| dimension.get_chunk(x, z).is_some());
         if !still_loaded {
             continue;
         }
@@ -125,7 +125,7 @@ pub fn load_chunk_actors(world: &mut World) {
 
 fn save_actors(world: &mut World, scan: &mut ActorScan, only: Option<&HashSet<ActorChunk>>, despawn: bool) {
     world.init_resource::<StoredActorChunks>();
-    let Some(storage) = world.get_resource::<Level>().and_then(|level| level.storage().cloned()) else {
+    let Some(storage) = levels::default_level(world).storage().cloned() else {
         return;
     };
 
@@ -183,10 +183,10 @@ fn save_actors(world: &mut World, scan: &mut ActorScan, only: Option<&HashSet<Ac
 }
 
 pub fn save_unloaded_chunk_actors(world: &mut World, mut scan: Local<Option<ActorScan>>) {
-    let Some(mut level) = world.get_resource_mut::<Level>() else { return };
-    let unloaded: HashSet<ActorChunk> = level
-        .dimensions_mut()
-        .flat_map(|dimension| {
+    let unloaded: HashSet<ActorChunk> = world
+        .query::<&mut Dimension>()
+        .iter_mut(world)
+        .flat_map(|mut dimension| {
             let id = dimension.id();
             dimension.take_unloaded().into_iter().map(move |(x, z)| (id, x, z))
         })
@@ -213,6 +213,7 @@ mod tests {
     use crate::actor::kind::ActorKind;
     use crate::actor::kind::SpawnContext;
     use crate::level::storage::LevelStorage;
+    use crate::level::{DefaultLevel, InLevel, Level, levels};
     use crate::registry::block_registry::BlockRegistry;
     use crate::server::ServerState;
     use crate::worldgen::void::VoidGenerator;
@@ -258,20 +259,27 @@ mod tests {
         let mut kinds = ActorRegistry::default();
         kinds.register(MOB);
         world.insert_resource(kinds);
-        let mut level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let air_id = world.resource::<BlockRegistry>().air().raw();
-        level.insert_dimension(
-            DimensionType::Overworld,
-            VoidGenerator {
-                biome: 1,
-                air_id,
-                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
-                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
-            },
-        );
-        load(level.overworld_mut(), 1, -1);
         let storage = level.storage().cloned().expect("storage opens");
-        world.insert_resource(level);
+        let level = {
+            let level = world.spawn(level).id();
+            world.insert_resource(DefaultLevel(level));
+            level
+        };
+        world.spawn((
+            Dimension::new(
+                DimensionType::Overworld,
+                VoidGenerator {
+                    biome: 1,
+                    air_id,
+                    min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                    sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+                },
+            ),
+            InLevel(level),
+        ));
+        load(&mut levels::dimension_mut(&mut world, DimensionId(0)).expect("overworld dimension not initialised"), 1, -1);
         (world, storage, directory)
     }
 
@@ -294,10 +302,9 @@ mod tests {
         pig(&mut world, 7);
         save_all_actors(&mut world);
 
-        let mut level = world.resource_mut::<Level>();
-        let dimension = level.overworld_mut();
+        let mut dimension = levels::dimension_mut(&mut world, DimensionId(0)).expect("overworld dimension not initialised");
         dimension.unload_candidates(&mut HashSet::from([(1, -1)]), |_, _| false, 8);
-        load(dimension, 1, -1);
+        load(&mut dimension, 1, -1);
         assert!(dimension.has_available() && dimension.has_unloaded());
 
         let mut schedule = Schedule::default();

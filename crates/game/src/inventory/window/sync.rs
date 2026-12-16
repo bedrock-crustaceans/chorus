@@ -6,7 +6,7 @@ use crate::inventory::window::{
     BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseCause, WindowClosed, WindowOpened, WindowRefreshRequest, behavior_of, large_grid_of,
     read_messages, window_behavior,
 };
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionAccess, DimensionId, Dimensions};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -113,7 +113,7 @@ pub fn send_block_events(mut reader: MessageReader<BlockEventRequest>, mut sessi
     }
 }
 
-pub fn block_actor_data_packet(level: &Level, dimension: DimensionId, position: IVec3) -> Option<BedrockProtocol> {
+pub fn block_actor_data_packet(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<BedrockProtocol> {
     let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) else {
         return None;
     };
@@ -131,7 +131,7 @@ pub fn block_actor_data_packet(level: &Level, dimension: DimensionId, position: 
     ))
 }
 
-pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChanged>, level: Res<Level>, mut sessions: Query<(&mut Session, &ChunkView)>) {
+pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChanged>, level: Dimensions, mut sessions: Query<(&mut Session, &ChunkView)>) {
     for message in reader.read() {
         let Some(packet) = block_actor_data_packet(&level, message.dimension_id, message.position) else {
             continue;

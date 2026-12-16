@@ -20,7 +20,7 @@ impl Contacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Environment {
     pub day_progress: f32,
     pub raining: bool,

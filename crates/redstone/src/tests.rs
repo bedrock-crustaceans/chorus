@@ -8,8 +8,8 @@ use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::core::math::enums::block_face::BlockFace;
+use crate::level::Dimension;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -17,12 +17,13 @@ use crate::registry::recipe_registry::RecipeRegistry;
 use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use chorus_vanilla_data::block_id;
 use glam::IVec3;
+use rustc_hash::FxHashMap;
 
 const DIMENSION: DimensionId = DimensionId(0);
 const FLOOR: i32 = 4;
 
 pub struct Sim {
-    pub level: Level,
+    pub level: Dimension,
     pub registry: BlockRegistry,
     pub items: ItemRegistry,
     pub recipes: RecipeRegistry,
@@ -36,6 +37,7 @@ pub struct Sim {
     pub shoves: Vec<super::engine::Shove>,
     pub collections: Vec<super::engine::Collection>,
     pub ignitions: Vec<crate::world::tnt::Ignition>,
+    pub still_pistons: bool,
 }
 
 fn load_surroundings(dimension: &mut crate::level::generator::dimension::Dimension) {
@@ -93,8 +95,8 @@ impl Sim {
     pub fn new() -> Self {
         let mut registry = BlockRegistry::new();
         registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = flat_level(&registry);
-        load_surroundings(level.dimension_mut(DIMENSION).unwrap());
+        let mut level = flat_dimension(&registry);
+        load_surroundings(&mut level);
         let blocks = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
         let items = ItemRegistry::vanilla();
         let recipes = RecipeRegistry::vanilla(&items);
@@ -113,6 +115,7 @@ impl Sim {
             shoves: Vec::new(),
             collections: Vec::new(),
             ignitions: Vec::new(),
+            still_pistons: false,
         }
     }
 
@@ -127,9 +130,10 @@ impl Sim {
             },
             &mut self.state,
             self.now,
-            daytime(),
+            FxHashMap::from_iter([(DimensionId(0), daytime())]),
             Limits::default(),
-        );
+        )
+        .without_pistons(self.still_pistons.then_some(DimensionId(0)));
         let result = act(&mut engine);
         for sound in engine.sounds.drain(..) {
             self.sounds.push(sound.name.to_string());
@@ -144,7 +148,7 @@ impl Sim {
     }
 
     pub fn place_block(&mut self, position: IVec3, block: BlockId) {
-        self.level.dimension_mut(DIMENSION).unwrap().set_block(position.into(), 0, block);
+        self.level.set_block(position.into(), 0, block);
         self.with_engine(|engine| engine.block_changed(DIMENSION, position));
     }
 
@@ -192,7 +196,7 @@ impl Sim {
     }
 
     pub fn block_at(&self, position: IVec3) -> Option<BlockId> {
-        self.level.get_block(DIMENSION, position.into(), 0)
+        self.level.get_block(position.into(), 0)
     }
 
     pub fn signal(&self, position: IVec3) -> Signal {
@@ -224,7 +228,7 @@ impl Sim {
     }
 
     pub fn tick(&mut self) {
-        let dimension = self.level.dimension_mut(DIMENSION).unwrap();
+        let dimension = &mut self.level;
         dimension.tick_scheduled(&self.registry, &mut 0);
         let due: Vec<IVec3> = dimension.due_ticks().map(|tick| tick.pos).collect();
         self.with_engine(|engine| {
@@ -238,7 +242,7 @@ impl Sim {
 
     pub fn tick_sensing(&mut self, sensed: &[(IVec3, Contacts)]) {
         self.state.clear_contacts();
-        let dimension = self.level.dimension_mut(DIMENSION).unwrap();
+        let dimension = &mut self.level;
         dimension.tick_scheduled(&self.registry, &mut 0);
         let due = dimension.due_ticks().map(|tick| (DIMENSION, tick.pos)).collect();
         let contacts = sensed.iter().map(|&(position, contacts)| ((DIMENSION, position), contacts)).collect();
@@ -270,13 +274,13 @@ impl Sim {
             tag: None,
         };
         tag.insert("Items".into(), slots_to_nbt(&[StoredSlot { slot: 0, item }]));
-        self.level.set_block_entity(DIMENSION, position.into(), nbtx::Value::Compound(tag));
+        self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
     }
 
     pub fn fill_slots(&mut self, position: IVec3, name: &str, slots: u8) {
         use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
-        let block = self.level.get_block(DIMENSION, position.into(), 0).expect("a block");
-        let mut tag = match self.level.get_block_entity(DIMENSION, position.into()) {
+        let block = self.level.get_block(position.into(), 0).expect("a block");
+        let mut tag = match self.level.get_block_entity(position.into()) {
             Some(nbtx::Value::Compound(tag)) => tag.clone(),
             _ => self.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z),
         };
@@ -293,22 +297,22 @@ impl Sim {
             })
             .collect();
         tag.insert("Items".into(), slots_to_nbt(&stored));
-        self.level.set_block_entity(DIMENSION, position.into(), nbtx::Value::Compound(tag));
+        self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
     }
 
     pub fn pair(&mut self, lead: IVec3, follower: IVec3) {
         for (position, partner, is_lead) in [(lead, follower, 1), (follower, lead, 0)] {
-            let block = self.level.get_block(DIMENSION, position.into(), 0).expect("a block");
+            let block = self.level.get_block(position.into(), 0).expect("a block");
             let mut tag = self.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z);
             tag.insert("pairlead".into(), nbtx::Value::Byte(is_lead));
             tag.insert("pairx".into(), nbtx::Value::Int(partner.x));
             tag.insert("pairz".into(), nbtx::Value::Int(partner.z));
-            self.level.set_block_entity(DIMENSION, position.into(), nbtx::Value::Compound(tag));
+            self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
         }
     }
 
     pub fn stored(&self, position: IVec3) -> Vec<crate::level::player_data::StoredSlot> {
-        match self.level.get_block_entity(DIMENSION, position.into()) {
+        match self.level.get_block_entity(position.into()) {
             Some(nbtx::Value::Compound(tag)) => crate::level::player_data::slots_from_nbt(tag, "Items"),
             _ => Vec::new(),
         }
@@ -756,7 +760,7 @@ fn is_arm(sim: &Sim, position: IVec3) -> bool {
 }
 
 fn is_block(sim: &Sim, position: IVec3, identifier: &str) -> bool {
-    sim.level.get_block(DIMENSION, position.into(), 0) == sim.registry.get_block_id(identifier)
+    sim.level.get_block(position.into(), 0) == sim.registry.get_block_id(identifier)
 }
 
 #[test]
@@ -813,7 +817,7 @@ fn a_sticky_piston_pulls_the_block_in_front_of_its_head() {
     sim.clear(at(2, 1));
     sim.run(4);
     assert!(is_block(&sim, at(3, 0), block_id::STONE));
-    assert!(sim.level.get_block(DIMENSION, BlockPos::new(4, FLOOR, 0), 0) == Some(sim.blocks.air()));
+    assert!(sim.level.get_block(BlockPos::new(4, FLOOR, 0), 0) == Some(sim.blocks.air()));
 }
 
 #[test]
@@ -828,7 +832,7 @@ fn a_piston_pushes_a_chest_with_its_contents() {
     assert!(is_arm(&sim, at(3, 0)));
     assert!(is_block(&sim, at(4, 0), block_id::CHEST));
     assert_eq!(sim.count(at(4, 0), "minecraft:stone"), 5);
-    let moved = sim.level.get_block_entity(DIMENSION, BlockPos::new(4, FLOOR, 0));
+    let moved = sim.level.get_block_entity(BlockPos::new(4, FLOOR, 0));
     assert!(matches!(moved, Some(nbtx::Value::Compound(tag)) if tag.get("x".as_bytes()) == Some(&nbtx::Value::Int(4))));
 }
 
@@ -1204,7 +1208,7 @@ fn a_comparator_reads_the_disc_in_a_jukebox() {
     tag.insert("y".into(), nbtx::Value::Int(4));
     tag.insert("z".into(), nbtx::Value::Int(0));
     tag.insert("RecordItem".into(), nbtx::Value::Compound(record));
-    sim.level.set_block_entity(DimensionId(0), BlockPos::new(0, 4, 0), nbtx::Value::Compound(tag));
+    sim.level.set_block_entity(BlockPos::new(0, 4, 0), nbtx::Value::Compound(tag));
     sim.place_device(at(1, 0), comparator(BlockFace::West, false, false));
     sim.place_device(at(2, 0), wire(0));
     sim.run(6);
@@ -1255,7 +1259,7 @@ fn a_dispenser_places_primed_tnt_and_lights_tnt_with_flint() {
 }
 
 fn piston_state(sim: &Sim, position: IVec3) -> i8 {
-    match sim.level.get_block_entity(DimensionId(0), position.into()) {
+    match sim.level.get_block_entity(position.into()) {
         Some(nbtx::Value::Compound(tag)) => match tag.get("State".as_bytes()) {
             Some(nbtx::Value::Byte(state)) => *state,
             _ => 0,
@@ -1288,7 +1292,7 @@ fn a_pushed_block_travels_as_a_moving_block_before_it_settles() {
 }
 
 fn attached_blocks(sim: &Sim, position: IVec3) -> Vec<IVec3> {
-    match sim.level.get_block_entity(DimensionId(0), position.into()) {
+    match sim.level.get_block_entity(position.into()) {
         Some(nbtx::Value::Compound(tag)) => match tag.get("AttachedBlocks".as_bytes()) {
             Some(nbtx::Value::List(nbtx::ValueList::Int(cells))) => cells.as_chunks::<3>().0.iter().map(|cell| IVec3::new(cell[0], cell[1], cell[2])).collect(),
             _ => Vec::new(),
@@ -1375,7 +1379,7 @@ fn a_hopper_overflows_into_the_second_half_of_a_double_chest() {
 
 fn store_slots(sim: &mut Sim, position: IVec3, items: &[(u8, &str, u8)]) {
     use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
-    let block = sim.level.get_block(DIMENSION, position.into(), 0).expect("a block");
+    let block = sim.level.get_block(position.into(), 0).expect("a block");
     let mut tag = sim.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z);
     let stored: Vec<StoredSlot> = items
         .iter()
@@ -1391,7 +1395,7 @@ fn store_slots(sim: &mut Sim, position: IVec3, items: &[(u8, &str, u8)]) {
         })
         .collect();
     tag.insert("Items".into(), slots_to_nbt(&stored));
-    sim.level.set_block_entity(DIMENSION, position.into(), nbtx::Value::Compound(tag));
+    sim.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
 }
 
 #[test]
@@ -1443,7 +1447,7 @@ fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     assert_eq!(sim.stored(furnace).iter().filter(|slot| slot.slot < 2).map(|slot| slot.item.count as u32).sum::<u32>(), 128);
 
     let left = sim.stored(furnace).iter().filter(|slot| slot.slot == 2).map(|slot| slot.item.count as i32).sum::<i32>();
-    let banked = match sim.level.get_block_entity(DIMENSION, furnace.into()) {
+    let banked = match sim.level.get_block_entity(furnace.into()) {
         Some(nbtx::Value::Compound(tag)) => tag.get("StoredXPInt".as_bytes()).cloned(),
         _ => None,
     };
@@ -1490,13 +1494,26 @@ fn an_open_container_takes_over_what_redstone_wrote() {
 }
 
 #[test]
+fn a_powered_piston_stays_retracted_in_a_dimension_without_pistons() {
+    let mut sim = Sim::new();
+    sim.still_pistons = true;
+    let origin = IVec3::new(3, 8, 3);
+    sim.place_device(origin, piston(BlockFace::Up, false));
+    sim.settle();
+    sim.place(BlockFace::Down.step(origin), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert!(!is_arm(&sim, BlockFace::Up.step(origin)));
+    assert_eq!(piston_state(&sim, origin), 0);
+}
+
+#[test]
 fn a_piston_extends_toward_the_head_side_of_its_stored_facing_direction() {
     for facing in BlockFace::ALL {
         let mut sim = Sim::new();
         let origin = IVec3::new(3, 8, 3);
         sim.place_device(origin, piston(facing, false));
         sim.settle();
-        let block = sim.level.get_block(DIMENSION, origin.into(), 0).unwrap();
+        let block = sim.level.get_block(origin.into(), 0).unwrap();
         let stored = match sim.registry.get_permutation(block).unwrap().get_state_value("facing_direction") {
             Some(crate::block::state::block_state::BlockState::Int(value)) => *value as usize,
             other => panic!("unexpected state {other:?}"),
@@ -1632,13 +1649,12 @@ fn a_lever_whose_support_is_in_an_unloaded_chunk_stays_supported() {
     panic!("no wall lever at the edge has its support outside the loaded chunks");
 }
 
-pub(crate) fn flat_level(blocks: &BlockRegistry) -> crate::level::level::Level {
+pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
     use crate::level::dimension_type::DimensionType;
     use chorus_worldgen::flat::{FlatGenerator, FlatLayer};
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     let id = |name: &str| blocks.get_block_id(name).expect(name);
-    let mut level = crate::level::level::Level::in_memory("test", 0);
-    let dimension = level.insert_dimension(
+    let mut dimension = Dimension::new(
         DimensionType::Overworld,
         FlatGenerator {
             layers: vec![FlatLayer {
@@ -1655,5 +1671,5 @@ pub(crate) fn flat_level(blocks: &BlockRegistry) -> crate::level::level::Level {
     while dimension.tick().is_empty() {
         std::thread::yield_now();
     }
-    level
+    dimension
 }

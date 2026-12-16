@@ -6,7 +6,7 @@ use crate::inventory::stack_request::{Container, SlotAddress};
 use crate::inventory::window::{OpenWindows, Window};
 use crate::inventory::{CraftOffer, CraftOffers, InventoryActivity, OfferCost, PlayerInventory};
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
+use crate::level::Dimensions;
 use crate::loot::LootTables;
 use crate::loot::enchanting::Enchantments;
 use crate::network::session::Session;
@@ -175,7 +175,7 @@ type Enchanter = (
 );
 
 pub fn refresh_enchant_options(
-    level: Res<Level>,
+    level: Dimensions,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     tables: Res<LootTables>,
@@ -237,6 +237,7 @@ mod tests {
     use super::*;
     use crate::inventory::window::WindowOf;
     use crate::level::DimensionId;
+    use crate::level::{DefaultLevel, Level};
     use crate::loot::vanilla::vanilla_loot_tables;
     use crate::registry::recipe_registry::RecipeRegistry;
     use crate::world::block_entity::BlockEntityKey;
@@ -368,7 +369,8 @@ mod tests {
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(RecipeRegistry::init).unwrap();
         world.insert_resource(BlockRegistry::new());
-        world.insert_resource(Level::in_memory("enchanting_table", 0));
+        let level = world.spawn(Level::in_memory("enchanting_table", 0)).id();
+        world.insert_resource(DefaultLevel(level));
         world.insert_resource(vanilla_loot_tables());
         let session = Session::new(
             Entity::PLACEHOLDER,

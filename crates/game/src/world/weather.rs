@@ -1,13 +1,15 @@
 use crate::level::world_state::WorldState;
+use crate::level::{DimensionId, LevelOf};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::protocol::BedrockProtocol;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v766::enums::LevelEvent;
-use bevy_ecs::prelude::{Local, Query, Resource};
+use bevy_ecs::prelude::{Entity, Local, Query, Resource};
 use bevy_ecs::system::ResMut;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use std::collections::HashMap;
 
 const INTENSITY_STEPS: f32 = 20.0;
 const MAX_INTENSITY: f32 = 65535.0;
@@ -64,24 +66,45 @@ pub fn send_weather(state: &WorldState, session: &mut Session) {
     }
 }
 
-pub fn advance_weather(mut state: ResMut<WorldState>, mut rng: ResMut<WeatherRng>, mut sent: Local<BroadcastSteps>, mut sessions: Query<&mut Session>) {
-    state.tick_weather(&mut rng.0);
-
-    let rain = step_of(state.weather.rain_level);
-    let thunder = step_of(state.weather.lightning_level);
-    let packets: Vec<BedrockProtocol> = [
-        changes(sent.rain, rain, LevelEvent::StartRaining, LevelEvent::StopRaining),
-        changes(sent.thunder, thunder, LevelEvent::StartThunderstorm, LevelEvent::StopThunderstorm),
+pub fn replace_weather(state: &WorldState, session: &mut Session) {
+    let weather = &state.weather;
+    for packet in [
+        changes(u8::MAX, step_of(weather.rain_level), LevelEvent::StartRaining, LevelEvent::StopRaining),
+        changes(u8::MAX, step_of(weather.lightning_level), LevelEvent::StartThunderstorm, LevelEvent::StopThunderstorm),
     ]
     .into_iter()
     .flatten()
-    .collect();
-    sent.rain = rain;
-    sent.thunder = thunder;
+    {
+        session.send(packet);
+    }
+}
 
-    for packet in packets {
-        for mut session in &mut sessions {
-            if session.get_state() == SessionState::Play {
+pub fn advance_weather(
+    mut levels: Query<(Entity, &mut WorldState)>,
+    mut rng: ResMut<WeatherRng>,
+    mut sent: Local<HashMap<Entity, BroadcastSteps>>,
+    level_of: LevelOf,
+    mut sessions: Query<(&mut Session, &DimensionId)>,
+) {
+    sent.retain(|level, _| levels.contains(*level));
+    let mut packets: Vec<(Entity, BedrockProtocol)> = Vec::new();
+    for (level, mut state) in &mut levels {
+        state.tick_weather(&mut rng.0);
+        let rain = step_of(state.weather.rain_level);
+        let thunder = step_of(state.weather.lightning_level);
+        let steps = sent.entry(level).or_default();
+        let changed = [
+            changes(steps.rain, rain, LevelEvent::StartRaining, LevelEvent::StopRaining),
+            changes(steps.thunder, thunder, LevelEvent::StartThunderstorm, LevelEvent::StopThunderstorm),
+        ];
+        packets.extend(changed.into_iter().flatten().map(|packet| (level, packet)));
+        steps.rain = rain;
+        steps.thunder = thunder;
+    }
+
+    for (level, packet) in packets {
+        for (mut session, dimension) in &mut sessions {
+            if session.get_state() == SessionState::Play && level_of.get(*dimension) == Some(level) {
                 session.send(packet.clone());
             }
         }

@@ -13,8 +13,7 @@ use crate::item::component::ItemComponent;
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
-use crate::level::world_state::WorldState;
+use crate::level::{Dimensions, LevelStates};
 use crate::math::Aabb;
 use crate::movement::ActorSize;
 use crate::player::Player;
@@ -342,10 +341,10 @@ pub fn update_armor_knockback_resistance(mut players: Query<(&PlayerInventory, &
 pub struct ResolveAttacksParams<'w, 's> {
     attacks: MessageReader<'w, 's, PlayerAttacked>,
     state: Res<'w, ServerState>,
-    world_state: Res<'w, WorldState>,
+    states: LevelStates<'w, 's>,
     items: Res<'w, ItemRegistry>,
     blocks: Res<'w, BlockRegistry>,
-    level: Res<'w, Level>,
+    level: Dimensions<'w, 's>,
     magic: Res<'w, MagicCriticalEnchantments>,
     projectiles: Option<Res<'w, Projectiles>>,
     melee: Res<'w, MeleeEnchantments>,
@@ -366,7 +365,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
     let ResolveAttacksParams {
         mut attacks,
         state,
-        world_state,
+        states,
         items,
         blocks,
         level,
@@ -404,10 +403,11 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             continue;
         };
         let is_player = victim.is_player();
-        if target_dimension.0 != dimension.0 || (is_player && !world_state.rules.pvp) {
+        let pvp = states.state_or_default(*dimension).rules.pvp;
+        if target_dimension.0 != dimension.0 || (is_player && !pvp) {
             debug!(
                 "attack ignored: attacker={:?} target={:?} dimensions {}/{} pvp={} target_is_player={}",
-                attack.attacker, target, dimension.0, target_dimension.0, world_state.rules.pvp, is_player
+                attack.attacker, target, dimension.0, target_dimension.0, pvp, is_player
             );
             continue;
         }

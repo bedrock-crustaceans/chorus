@@ -1,6 +1,6 @@
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
-use crate::level::world_state::{TICKS_PER_DAY, WorldState};
+use crate::level::world_state::TICKS_PER_DAY;
 use crate::values;
 use chorus_core::permission::PermissionLevel;
 
@@ -20,7 +20,7 @@ fn named_time(name: &str) -> Option<i64> {
 }
 
 pub const TIME_COMMAND: CommandDefinition = CommandDefinition::new("time", "Changes or queries the world's game time", |context, args| {
-    let mut state = context.world_mut().resource_mut::<WorldState>();
+    let mut state = context.state_mut();
     let message = match args.overload() {
         0 => {
             let time = args.string("time").and_then(named_time).ok_or("Unknown time.")?;

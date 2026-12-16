@@ -11,8 +11,8 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, DimensionId, LevelEventRequest};
+use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut};
 use crate::math::Aabb;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::DamageStage;
@@ -206,7 +206,7 @@ pub fn tnt_step(collision: &BlockCollision, physics: &mut Physics, position: &mu
 
 pub fn move_primed_tnt(
     mut primed: Query<(&mut Transform, &mut Physics, &DimensionId), (With<PrimedTnt>, With<Ticking>)>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,
 ) {
@@ -263,7 +263,7 @@ pub fn burn_fuses(mut primed: Query<Fused, With<Ticking>>, mut explosions: Messa
     }
 }
 
-pub(crate) fn seen_fraction(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, feet: Vec3, width: f32, height: f32) -> f32 {
+pub(crate) fn seen_fraction(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, feet: Vec3, width: f32, height: f32) -> f32 {
     seen_percent(level, blocks, dimension, center, Aabb::from_feet(feet, width * 0.5, height))
 }
 
@@ -292,7 +292,7 @@ pub struct LightWithItemsParams<'w, 's> {
     uses: MessageReader<'w, 's, BlockUsed>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
-    level: ResMut<'w, Level>,
+    level: DimensionsMut<'w, 's>,
     players: Query<'w, 's, (&'static mut PlayerInventory, &'static Gamemode)>,
     changes: MessageWriter<'w, BlockUpdated>,
     wear: MessageWriter<'w, ItemWearRequest>,
@@ -348,7 +348,7 @@ pub fn light_with_items(params: LightWithItemsParams) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::flat_level;
+    use crate::tests::flat_dimension;
 
     #[test]
     fn primed_tnt_hops_straight_up_with_a_small_sideways_drift() {
@@ -371,7 +371,7 @@ mod tests {
     fn primed_tnt_falls_lands_and_slows_on_the_ground() {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let level = flat_level(&blocks);
+        let level = flat_dimension(&blocks);
         let collision = BlockCollision {
             level: &level,
             blocks: &blocks,

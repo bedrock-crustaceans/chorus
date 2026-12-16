@@ -2,8 +2,8 @@ use super::message::{ClientResyncRequest, MovementCorrection, MovementKickReques
 use super::{AuthoritativeMovement, Frozen};
 use crate::actor::physics::MovingShapes;
 use crate::entity::components::transform::Transform;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::Level;
 use crate::movement::{InputFlags, MovementInput, MovementSimulator};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::effect::Effects;
@@ -70,7 +70,7 @@ pub struct StepEnvironment<'a> {
     pub limits: &'a LimitConfig,
     pub tick: i64,
     pub simulator: &'a dyn MovementSimulator,
-    pub world: Option<(&'a Level, &'a BlockRegistry)>,
+    pub world: Option<(&'a dyn DimensionAccess, &'a BlockRegistry)>,
     pub moving: Option<&'a MovingShapes>,
     pub collidables: &'a [super::world::CollidableBox],
 }

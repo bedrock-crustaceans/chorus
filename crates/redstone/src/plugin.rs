@@ -19,9 +19,9 @@ use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::recipe_registry::RecipeRegistry;
-use crate::level::level::Level;
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
+use crate::level::{Dimension, DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, LevelStates};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
 use crate::player::persistence::item_stack;
@@ -34,13 +34,14 @@ use crate::world::tnt::Ignition;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
-use bevy_ecs::prelude::{Commands, DetectChanges, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut};
+use bevy_ecs::prelude::{Commands, Component, DetectChanges, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With};
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
 use chorus_game::inventory::container::BlockContainerChanged;
 use chorus_game::inventory::container::BlockEntityChanged;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
 
 #[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Circuits;
@@ -55,7 +56,9 @@ impl Plugin for RedstonePlugin {
         if !app.world().contains_resource::<SignalReactions>() {
             app.insert_resource(super::vanilla::reactions());
         }
-        app.init_resource::<RedstoneState>()
+        app.register_required_components::<Dimension, Redstone>()
+            .register_required_components::<Dimension, Pistons>()
+            .init_resource::<RedstoneState>()
             .init_resource::<RedstoneBlocks>()
             .init_resource::<super::push::ActivePistons>()
             .init_resource::<crate::actor::physics::MovingShapes>()
@@ -229,7 +232,7 @@ fn overlaps(cell: IVec3, feet: Vec3, half_width: f32, area: ContactArea) -> bool
     feet.x + half_width > low.x && feet.x - half_width < high.x && feet.z + half_width > low.z && feet.z - half_width < high.z && feet.y < high.y && feet.y + 0.01 > low.y
 }
 
-fn sense_contacts(mut state: ResMut<RedstoneState>, level: Res<Level>, sources: Sources, entities: Query<Sensed>) {
+fn sense_contacts(mut state: ResMut<RedstoneState>, level: Dimensions, sources: Sources, entities: Query<Sensed>) {
     state.clear_contacts();
     let mut found: FxHashMap<Cell, Contacts> = FxHashMap::default();
     for (actor, dimension, living) in &entities {
@@ -255,9 +258,11 @@ fn sense_contacts(mut state: ResMut<RedstoneState>, level: Res<Level>, sources: 
     state.set_sensed(found);
 }
 
-fn due_ticks(level: &Level, blocks: &RedstoneBlocks) -> Vec<Cell> {
-    level
-        .dimensions()
+fn due_ticks(level: &DimensionsMut, blocks: &RedstoneBlocks) -> Vec<Cell> {
+    let mut dimensions: Vec<_> = level.iter().collect();
+    dimensions.sort_by_key(|dimension| dimension.id());
+    dimensions
+        .into_iter()
         .flat_map(|dimension| {
             dimension
                 .due_ticks()
@@ -276,11 +281,18 @@ fn environment(world_state: &WorldState) -> Environment {
     }
 }
 
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Redstone;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Pistons;
+
 pub(crate) fn run_redstone(
     config: Res<RedstoneConfig>,
     sources: Sources,
-    world_state: Res<WorldState>,
-    mut level: ResMut<Level>,
+    states: LevelStates,
+    mut level: DimensionsMut,
+    switches: Query<(Has<Redstone>, Has<Pistons>), With<Dimension>>,
     mut state: ResMut<RedstoneState>,
     mut changes: ParamSet<(MessageReader<BlockUpdated>, MessageWriter<BlockUpdated>)>,
     mut inputs: Inputs,
@@ -289,7 +301,18 @@ pub(crate) fn run_redstone(
 ) {
     let blocks = &sources.signals;
     let own = state.take_own_changes();
-    let inbox = Inbox {
+    let mut powered = FxHashSet::default();
+    let mut still = Vec::new();
+    for dimension in level.iter() {
+        let (redstone, pistons) = level.entity(dimension.id()).and_then(|entity| switches.get(entity).ok()).unwrap_or_default();
+        if redstone {
+            powered.insert(dimension.id());
+        }
+        if !pistons {
+            still.push(dimension.id());
+        }
+    }
+    let mut inbox = Inbox {
         changes: changes
             .p0()
             .read()
@@ -301,11 +324,17 @@ pub(crate) fn run_redstone(
         contacts: state.take_sensed(),
         containers: inputs.containers.read().map(|message| (message.dimension_id, message.position)).collect(),
     };
+    inbox.changes.retain(|(dimension, _)| powered.contains(dimension));
+    inbox.due.retain(|(dimension, _)| powered.contains(dimension));
+    inbox.uses.retain(|message| powered.contains(&message.dimension));
+    inbox.contacts.retain(|((dimension, _), _)| powered.contains(dimension));
+    inbox.containers.retain(|(dimension, _)| powered.contains(dimension));
     let limits = Limits {
         updates: config.updates_per_tick,
         wires: config.wires_per_tick,
     };
-    let mut engine = Engine::new(&mut level, sources.registries(), &mut state, world_state.world_ticks, environment(&world_state), limits);
+    let environments = level.iter().filter_map(|dimension| Some((dimension.id(), environment(states.state(dimension.id())?)))).collect();
+    let mut engine = Engine::new(&mut level, sources.registries(), &mut state, states.default().world_ticks, environments, limits).without_pistons(still);
     engine.process(inbox);
     engine.run();
     let Engine {
@@ -356,7 +385,7 @@ pub(crate) fn break_piston_base(
     mut broken: MessageReader<BlockBroken>,
     players: Query<&Gamemode>,
     sources: Sources,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     mut changes: MessageWriter<BlockUpdated>,
     mut storage: Storage,
 ) {
@@ -382,9 +411,9 @@ pub(crate) fn break_piston_base(
 const EJECT_OFFSET: f32 = 0.7;
 const EJECT_SPEED: f32 = 0.3;
 
-fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegistry>, level: Res<Level>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegistry>, level: Dimensions, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for ejection in ejections.read() {
-        let Some(stack) = item_stack(&ejection.item, &items, &level) else {
+        let Some(stack) = item_stack(&ejection.item, &items, &|tag| level.resolve_block_tag(ejection.dimension, tag)) else {
             continue;
         };
         let direction = ejection.facing.offset().as_vec3();

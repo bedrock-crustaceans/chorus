@@ -199,8 +199,9 @@ mod stand {
     use crate::inventory::block_window::BlockWindow;
     use crate::inventory::window::{Window, WindowBehavior, WindowOf};
     use crate::item::item_stack::ItemStack;
+    use crate::level::Dimension;
     use crate::level::DimensionId;
-    use crate::level::level::Level;
+    use crate::level::level::resolve_block_tag;
     use crate::player::potion::sync::vanilla_potions;
     use crate::protocol::BedrockProtocol;
     use crate::registry::block_registry::BlockRegistry;
@@ -434,9 +435,9 @@ mod stand {
     fn the_client_sees_the_brew_time_and_the_fuel() {
         let fixture = Fixture::new();
         let at = IVec3::new(4, 10, 4);
-        let mut level: Level = crate::tests::flat_level(&fixture.blocks);
+        let mut level: Dimension = crate::tests::flat_dimension(&fixture.blocks);
         let stand = fixture.blocks.get_block_id("minecraft:brewing_stand").unwrap();
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(at.into(), 0, stand));
+        assert!(level.set_block(at.into(), 0, stand));
         let mut behaviors = BlockEntityBehaviors::default();
         behaviors.register(BREWING_STAND_ID, Arc::new(BrewingBehavior));
 
@@ -444,7 +445,7 @@ mod stand {
         world.insert_resource(ItemRegistry::vanilla());
         world.insert_resource(Fixture::new().blocks);
         world.insert_resource(vanilla_recipes(&fixture.items));
-        world.insert_resource(level);
+        crate::tests::spawn_level(&mut world, level);
         world.insert_resource(behaviors);
         world.init_resource::<ActiveBlockEntities>();
         let viewer = world.spawn_empty().id();
@@ -484,7 +485,7 @@ mod stand {
     fn finishing_a_brew_plays_the_sound_once_and_updates_the_block_to_match_the_bottles() {
         let fixture = Fixture::new();
         let recipes = vanilla_recipes(&fixture.items);
-        let level: Level = crate::tests::flat_level(&fixture.blocks);
+        let level: Dimension = crate::tests::flat_dimension(&fixture.blocks);
         let block_id = fixture.blocks.get_block_id("minecraft:brewing_stand").unwrap();
         let context = BlockEntityContext {
             blocks: &fixture.blocks,
@@ -573,7 +574,7 @@ mod stand {
         let nbt = brewing_to_nbt(BlockEntityComponent::movable(BREWING_STAND_ID).base_tag(4, 70, -2), &state, &fixture.items, &fixture.blocks);
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
-        let restored = brewing_from_nbt(&decoded, &fixture.items, &Level::in_memory("test", 0));
+        let restored = brewing_from_nbt(&decoded, &fixture.items, &|tag| resolve_block_tag(None, tag));
 
         assert_eq!(restored.slots.slots(), state.slots.slots());
         assert_eq!((restored.brew_time, restored.fuel_amount, restored.fuel_total), (123, 11, 20));
@@ -587,7 +588,7 @@ mod stand {
     #[test]
     fn missing_nbt_gives_an_empty_idle_stand() {
         let fixture = Fixture::new();
-        let restored = brewing_from_nbt(&nbtx::Value::Compound(nbtx::Compound::new()), &fixture.items, &Level::in_memory("test", 0));
+        let restored = brewing_from_nbt(&nbtx::Value::Compound(nbtx::Compound::new()), &fixture.items, &|tag| resolve_block_tag(None, tag));
 
         assert!(restored.slots.slots().iter().all(ItemStack::is_empty));
         assert!(!restored.wants_tick(fixture.recipes.brewing()));

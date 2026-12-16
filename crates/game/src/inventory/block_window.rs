@@ -4,7 +4,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
 use crate::inventory::window::{Window, WindowOf, WindowRefreshRequest, open_window};
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{Dimensions, levels};
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
@@ -17,7 +17,8 @@ use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_ecs::message::{Message, MessageCursor, MessageReader, MessageWriter, Messages};
-use bevy_ecs::prelude::{Component, Entity, Local, Mut, Query, ResMut, World};
+use bevy_ecs::prelude::{Component, Entity, Local, Query, Res, ResMut, World};
+use bevy_ecs::system::In;
 use glam::{IVec3, Vec3};
 use std::collections::HashMap;
 
@@ -42,9 +43,9 @@ pub struct BlockWindowRequest {
     pub position: IVec3,
 }
 
-pub fn window_kind_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<WindowKind> {
-    let block = level.get_block(dimension, position.into(), 0)?;
-    blocks.component::<WindowComponent>(block).map(|component| component.window.clone())
+pub fn window_kind_at(world: &World, dimension: DimensionId, position: IVec3) -> Option<WindowKind> {
+    let block = levels::dimension(world, dimension)?.get_block(position.into(), 0)?;
+    world.resource::<BlockRegistry>().component::<WindowComponent>(block).map(|component| component.window.clone())
 }
 
 pub fn has_window(blocks: &BlockRegistry, block_id: BlockId) -> bool {
@@ -76,7 +77,7 @@ pub fn open_block_windows(world: &mut World, mut cursor: Local<MessageCursor<Blo
         if !reachable {
             continue;
         }
-        let Some(kind) = window_kind_at(world.resource::<Level>(), world.resource::<BlockRegistry>(), request.dimension, request.position) else {
+        let Some(kind) = window_kind_at(world, request.dimension, request.position) else {
             continue;
         };
         let key = BlockEntityKey::new(request.dimension, request.position);
@@ -93,28 +94,36 @@ pub fn is_valid(world: &World, window: Entity) -> bool {
     let (Some(transform), Some(view)) = (world.get::<Transform>(viewer.0), world.get::<ChunkView>(viewer.0)) else {
         return false;
     };
-    view.dimension() == key.dimension
-        && within_reach(transform, key.position)
-        && window_kind_at(world.resource::<Level>(), world.resource::<BlockRegistry>(), key.dimension, key.position) == Some(open.kind.clone())
+    view.dimension() == key.dimension && within_reach(transform, key.position) && window_kind_at(world, key.dimension, key.position) == Some(open.kind.clone())
 }
 
 pub fn open_stored(world: &mut World, window: Entity) -> bool {
     let keys = keys(world, window);
-    let activated = world.resource_scope(|world, mut store: Mut<ActiveBlockEntities>| {
-        let env = BlockEntityEnv {
-            blocks: world.resource::<BlockRegistry>(),
-            items: world.resource::<ItemRegistry>(),
-            recipes: world.resource::<RecipeRegistry>(),
-            level: world.resource::<Level>(),
-            behaviors: world.resource::<BlockEntityBehaviors>(),
-        };
-        if !keys.iter().all(|key| store.activate(env, *key)) {
-            return false;
-        }
-        keys.iter().for_each(|key| store.pin(*key));
-        true
-    });
+    let activated = world.run_system_cached_with(activate_pinned, keys).unwrap_or(false);
     activated && stored_inventory(world, window).is_some()
+}
+
+fn activate_pinned(
+    In(keys): In<Vec<BlockEntityKey>>,
+    mut store: ResMut<ActiveBlockEntities>,
+    level: Dimensions,
+    blocks: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
+    recipes: Res<RecipeRegistry>,
+    behaviors: Res<BlockEntityBehaviors>,
+) -> bool {
+    let env = BlockEntityEnv {
+        blocks: &blocks,
+        items: &items,
+        recipes: &recipes,
+        level: &level,
+        behaviors: &behaviors,
+    };
+    if !keys.iter().all(|key| store.activate(env, *key)) {
+        return false;
+    }
+    keys.iter().for_each(|key| store.pin(*key));
+    true
 }
 
 pub fn stored_inventory(world: &World, window: Entity) -> Option<Inventory> {

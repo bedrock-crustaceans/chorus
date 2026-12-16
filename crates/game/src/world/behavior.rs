@@ -4,19 +4,18 @@ use crate::block::component::neighbor_reaction_component::{BREAK_WHEN_UNSUPPORTE
 use crate::block::shape;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
-use crate::block::tick::TickComponent;
+use crate::block::tick::{TickComponent, TickKind};
 use crate::block_edit::BlockDestroyed;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
 use crate::level::generator::dimension::Dimension;
-use crate::level::level::Level;
 use crate::level::tick_world::TickChange;
-use crate::level::world_state::WorldState;
+use crate::level::{DimensionAccessMut, DimensionsMut, LevelStates};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Res, ResMut, Resource};
+use bevy_ecs::prelude::{Component, Has, Query, Res, ResMut, Resource, With};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::IVec3;
@@ -203,7 +202,7 @@ impl BlockUpdates {
 }
 
 struct Runner<'a> {
-    level: &'a mut Level,
+    level: &'a mut dyn DimensionAccessMut,
     registry: &'a BlockRegistry,
     reactions: &'a NeighborReactions,
     updates: &'a mut BlockUpdates,
@@ -295,7 +294,7 @@ fn publish(dimension: DimensionId, changes: &[TickChange], updates: &mut BlockUp
     }));
 }
 
-pub fn process_block_behaviors(level: &mut Level, registry: &BlockRegistry, reactions: &NeighborReactions, updates: &mut BlockUpdates) -> BlockBehaviorOutput {
+pub fn process_block_behaviors(level: &mut dyn DimensionAccessMut, registry: &BlockRegistry, reactions: &NeighborReactions, updates: &mut BlockUpdates) -> BlockBehaviorOutput {
     Runner {
         level,
         registry,
@@ -313,34 +312,54 @@ pub struct BlockUpdateParams<'w> {
     updates: ResMut<'w, BlockUpdates>,
 }
 
-pub fn run_scheduled_ticks(mut level: ResMut<Level>, registry: Res<BlockRegistry>, mut updates: ResMut<BlockUpdates>, mut rng: ResMut<RandomTickRng>, mut writer: MessageWriter<BlockUpdated>) {
-    for dimension in level.dimensions_mut() {
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct FluidFlow;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct FallingBlocks;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct RandomTicks;
+
+pub fn run_scheduled_ticks(
+    mut dimensions: Query<(&mut Dimension, Has<FluidFlow>, Has<FallingBlocks>)>,
+    registry: Res<BlockRegistry>,
+    mut updates: ResMut<BlockUpdates>,
+    mut rng: ResMut<RandomTickRng>,
+    mut writer: MessageWriter<BlockUpdated>,
+) {
+    let mut dimensions: Vec<_> = dimensions.iter_mut().collect();
+    dimensions.sort_by_key(|(dimension, ..)| dimension.id());
+    for (mut dimension, flows, falls) in dimensions {
+        let skipped: Vec<TickKind> = [(!flows).then_some(TickKind::Fluid), (!falls).then_some(TickKind::Falling)].into_iter().flatten().collect();
         let id = dimension.id();
-        let changes = dimension.tick_scheduled(&registry, rng.state_mut());
+        let changes = dimension.tick_scheduled_except(&registry, rng.state_mut(), &skipped);
         publish(id, changes, &mut updates, &mut writer);
     }
 }
 
 pub fn run_random_ticks(
-    mut level: ResMut<Level>,
+    mut dimensions: Query<&mut Dimension, With<RandomTicks>>,
     registry: Res<BlockRegistry>,
     mut updates: ResMut<BlockUpdates>,
     mut rng: ResMut<RandomTickRng>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     mut writer: MessageWriter<BlockUpdated>,
 ) {
-    let speed = world_state.rules.random_tick_speed;
-    if speed <= 0 {
-        return;
-    }
-    for dimension in level.dimensions_mut() {
+    let mut dimensions: Vec<_> = dimensions.iter_mut().collect();
+    dimensions.sort_by_key(|dimension| dimension.id());
+    for mut dimension in dimensions {
         let id = dimension.id();
+        let speed = states.state_or_default(id).rules.random_tick_speed;
+        if speed <= 0 {
+            continue;
+        }
         let changes = dimension.random_ticks(&registry, speed, MAX_RANDOM_TICKS_PER_TICK, rng.state_mut());
         publish(id, changes, &mut updates, &mut writer);
     }
 }
 
-pub fn run_block_behaviors(mut level: ResMut<Level>, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdated>, mut destroyed: MessageWriter<BlockDestroyed>) {
+pub fn run_block_behaviors(mut level: DimensionsMut, params: BlockUpdateParams, mut writer: MessageWriter<BlockUpdated>, mut destroyed: MessageWriter<BlockDestroyed>) {
     let BlockUpdateParams { registry, reactions, mut updates } = params;
     let output = process_block_behaviors(&mut level, &registry, &reactions, &mut updates);
     writer.write_batch(output.changes);
@@ -354,10 +373,37 @@ pub struct BlockBehaviorPlugin;
 
 impl Plugin for BlockBehaviorPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<BlockUpdates>()
+        app.register_required_components::<Dimension, FluidFlow>()
+            .register_required_components::<Dimension, FallingBlocks>()
+            .register_required_components::<Dimension, RandomTicks>()
+            .init_resource::<BlockUpdates>()
             .init_resource::<RandomTickRng>()
             .init_resource::<NeighborReactions>()
             .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).in_set(BlockTickSystems).before(run_scheduled_ticks))
             .add_systems(Players, run_block_behaviors.in_set(PlayerStage::Move).before(crate::player::movement::MovementStage::Simulate));
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+    use crate::level::dimension_type::DimensionType;
+    use crate::level::generator::stock::void::VoidGenerator;
+    use crate::level::{InLevel, Level};
+
+    #[test]
+    fn every_dimension_starts_with_its_block_behaviour_switched_on() {
+        let mut app = App::new();
+        app.add_plugins(BlockBehaviorPlugin);
+        let level = app.world_mut().spawn(Level::in_memory("test", 0)).id();
+        let generator = VoidGenerator {
+            biome: 1,
+            air_id: 0,
+            min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+            sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+        };
+        let dimension = app.world_mut().spawn((Dimension::new(DimensionType::Overworld, generator), InLevel(level))).id();
+        let dimension = app.world().entity(dimension);
+        assert!(dimension.contains::<FluidFlow>() && dimension.contains::<FallingBlocks>() && dimension.contains::<RandomTicks>());
     }
 }

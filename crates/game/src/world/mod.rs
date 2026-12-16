@@ -22,6 +22,8 @@ pub mod instances;
 pub mod jukebox;
 pub mod presentation;
 pub mod scoreboard;
+#[cfg(test)]
+pub(crate) mod test_levels;
 pub mod tick_area;
 pub mod time;
 pub mod tnt;
@@ -51,6 +53,7 @@ impl Plugin for WorldPlugin {
             .add_systems(Dimensions, chunks::net::handle_sub_chunk_request.in_set(chunks::ChunkStage::Respond));
         app.init_resource::<scoreboard::Scoreboard>()
             .init_resource::<instances::WorldInstances>()
+            .init_resource::<crate::level::OpenStorages>()
             .init_resource::<dimensions::DimensionRegistry>()
             .init_resource::<weather::WeatherRng>()
             .add_message::<block_edit::BlockActionRequest>()
@@ -138,7 +141,7 @@ impl Plugin for WorldPlugin {
                         .in_set(block_edit::BlockEditStage::Done),
                 ),
             )
-            .add_systems(Dimensions, announce::broadcast_rule_changes.in_set(DimensionStage::World))
+            .add_systems(Dimensions, (announce::broadcast_rule_changes, announce::resend_level_state).in_set(DimensionStage::World))
             .add_systems(
                 Finish,
                 (

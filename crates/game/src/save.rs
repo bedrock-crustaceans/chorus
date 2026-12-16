@@ -1,5 +1,5 @@
-use crate::level::Level;
 use crate::level::storage::{HoldState, LevelStorage};
+use crate::level::{DefaultLevel, levels};
 use bevy_ecs::prelude::{Event, Resource, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,11 +13,11 @@ pub enum SaveMode {
 pub fn save_world(world: &mut World, mode: SaveMode) -> Option<usize> {
     crate::actor::storage::save_all_actors(world);
     world.trigger(LevelSaving);
-    let mut level = world.get_resource_mut::<Level>()?;
+    world.get_resource::<DefaultLevel>()?;
     match mode {
-        SaveMode::Background if level.unsaved_count() == 0 => None,
-        SaveMode::Background => Some(level.save()),
-        SaveMode::Blocking => Some(level.save_blocking()),
+        SaveMode::Background if levels::unsaved_chunks(world) == 0 => None,
+        SaveMode::Background => Some(levels::save_levels(world)),
+        SaveMode::Blocking => Some(levels::save_levels_blocking(world)),
     }
 }
 
@@ -135,13 +135,8 @@ pub fn hold_saves(world: &mut World) -> bool {
     }
     crate::actor::storage::save_all_actors(world);
     world.trigger(LevelSaving);
-    let storages: Vec<Arc<LevelStorage>> = match world.get_resource_mut::<Level>() {
-        Some(mut level) => {
-            level.save();
-            level.storages().into_iter().cloned().collect()
-        }
-        None => Vec::new(),
-    };
+    levels::save_levels(world);
+    let storages = levels::level_storages(world);
     for storage in &storages {
         storage.hold();
     }
@@ -166,6 +161,7 @@ pub fn resume_saves(world: &mut World) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::Level;
     use crate::level::chunk::Chunk;
     use crate::level::dimension_type::DimensionType;
     use crate::registry::block_registry::BlockRegistry;
@@ -191,12 +187,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         let mut world = World::new();
         world.insert_resource(BlockRegistry::vanilla());
-        let level = Level::open(&folder, "held", 0, world.resource::<BlockRegistry>(), 1);
-        world.insert_resource(level);
+        let (level, _) = Level::open(&folder, "held", 0, world.resource::<BlockRegistry>(), 1);
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
         world.init_resource::<SaveHold>();
         world.init_resource::<Deferred>();
         world.add_observer(|_: On<SaveHeld>, mut hold: ResMut<SaveHold>, mut deferred: ResMut<Deferred>| deferred.0 = hold.defer());
-        let storage = world.resource::<Level>().storage().cloned().unwrap();
+        let storage = levels::default_level(&world).storage().cloned().unwrap();
         let air = world.resource::<BlockRegistry>().air().raw();
 
         assert_eq!(world.resource::<SaveHold>().query(), SaveQuery::NotHeld);
@@ -210,7 +207,7 @@ mod tests {
         storage.schedule_flush();
         assert!(storage.schedule_compaction());
         storage.step_compaction();
-        world.resource::<Level>().save_level_data();
+        levels::default_level(&world).save_level_data(levels::default_state(&world));
 
         let ticket = world.resource::<Deferred>().0.expect("the observer deferred the query");
         world.resource_mut::<SaveHold>().complete(ticket, vec![(PathBuf::from("plugin.db"), 7)]);

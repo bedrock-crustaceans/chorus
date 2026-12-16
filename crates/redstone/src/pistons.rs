@@ -8,7 +8,7 @@ use crate::block::component::moveable_component::MoveableComponent;
 use crate::block::component::moveable_component::Movement;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, DimensionAccessMut};
 use glam::IVec3;
 use nbtx::{Compound, Value, ValueList};
 use std::collections::VecDeque;
@@ -120,7 +120,7 @@ pub fn moving_entity(position: IVec3, block: BlockId, block_nbt: Option<Value>, 
     Value::Compound(tag)
 }
 
-pub fn carry_entity(level: &mut Level, dimension: DimensionId, position: IVec3, carried: Value) {
+pub fn carry_entity(level: &mut dyn DimensionAccessMut, dimension: DimensionId, position: IVec3, carried: Value) {
     if let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) {
         let mut tag = tag.clone();
         tag.insert(MOVING_ENTITY_KEY.into(), carried);
@@ -128,7 +128,7 @@ pub fn carry_entity(level: &mut Level, dimension: DimensionId, position: IVec3, 
     }
 }
 
-pub fn carried_entity(level: &Level, dimension: DimensionId, position: IVec3) -> Option<Value> {
+pub fn carried_entity(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<Value> {
     let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) else {
         return None;
     };
@@ -142,7 +142,7 @@ pub fn carried_entity(level: &Level, dimension: DimensionId, position: IVec3) ->
     Some(Value::Compound(carried))
 }
 
-pub fn moving_block_id(level: &Level, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
+pub fn moving_block_id(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
     match level.get_block_entity(dimension, position.into()) {
         Some(Value::Compound(tag)) => match tag.get("movingBlockId".as_bytes()) {
             Some(Value::Int(block)) => Some(BlockId(*block)),

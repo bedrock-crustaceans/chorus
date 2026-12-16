@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::Resource;
+use bevy_ecs::prelude::Component;
 use rand::{Rng, RngExt};
 use std::ops::Range;
 
@@ -218,7 +218,7 @@ impl Weather {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct WorldState {
     pub time: i64,
     pub world_ticks: i64,

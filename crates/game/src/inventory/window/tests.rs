@@ -1,14 +1,16 @@
 use super::test_support::{Harness, LargeGridWindow, SPOT};
 use super::*;
 use crate::block::component::block_entity_component::BlockEntityComponent;
-use crate::block_edit::tests::flat_level;
+use crate::block_edit::tests::flat_dimension;
 use crate::entity::components::transform::Transform;
 use crate::inventory::block_window::{BlockWindow, WatchedWindow, pin_open_windows, relay_refreshes};
 use crate::inventory::{UI_CRAFTING, UI_LARGE_GRID};
+use crate::level::levels;
 use crate::registry::block_registry::BlockRegistry;
 use crate::world::block_entity::ActiveBlockEntities;
 use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState, BlockEntityUpdated};
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
+use bevy_ecs::prelude::ResMut;
 use bevy_ecs::system::RunSystemOnce;
 use chorus_vanilla_data::window_kind;
 use glam::{IVec3, Vec3};
@@ -147,9 +149,9 @@ fn dummy(register_window: bool) -> Harness {
     behaviors.register("Furnace", Arc::new(DummyEntity));
     Harness::new(
         |blocks| {
-            let mut level = flat_level(blocks);
+            let mut level = flat_dimension(blocks);
             let furnace = blocks.get_block_id("minecraft:furnace").unwrap();
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, furnace));
+            assert!(level.set_block(SPOT.into(), 0, furnace));
             level
         },
         windows,
@@ -195,7 +197,7 @@ fn opening_is_refused_when_out_of_reach_without_a_window_component_or_without_a_
 
     let stone = IVec3::new(6, 10, 6);
     let id = harness.world.resource::<BlockRegistry>().get_block_id("minecraft:stone").unwrap();
-    assert!(harness.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(stone.into(), 0, id));
+    assert!(levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap().set_block(stone.into(), 0, id));
     let viewer = harness.viewer_near(stone);
     assert!(harness.open(viewer, stone).is_none());
     assert!(harness.world.resource::<ActiveBlockEntities>().is_empty());
@@ -349,7 +351,7 @@ fn a_window_closes_when_its_block_is_gone() {
     let viewer = harness.viewer_near(SPOT);
     harness.open(viewer, SPOT).unwrap();
     let air = harness.world.resource::<BlockRegistry>().air();
-    assert!(harness.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, air));
+    assert!(levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap().set_block(SPOT.into(), 0, air));
     closes_with(&mut harness, viewer, WindowCloseCause::Unreachable);
 }
 
@@ -526,10 +528,10 @@ fn table() -> Harness {
     windows.register(window_kind::CRAFTING_TABLE, Arc::new(LargeGridWindow));
     Harness::new(
         |blocks| {
-            let mut level = flat_level(blocks);
+            let mut level = flat_dimension(blocks);
             let table = blocks.get_block_id("minecraft:crafting_table").unwrap();
             for at in [SPOT, SECOND_TABLE] {
-                assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(at.into(), 0, table));
+                assert!(level.set_block(at.into(), 0, table));
             }
             level
         },

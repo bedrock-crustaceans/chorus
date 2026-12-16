@@ -6,7 +6,7 @@ use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::prelude::{Component, Query, Res, Resource, With, Without};
 use glam::{IVec3, Vec3};
@@ -79,7 +79,7 @@ impl Physics {
 }
 
 pub struct BlockCollision<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a BlockRegistry,
     pub dimension: DimensionId,
     pub air: Option<BlockId>,
@@ -259,7 +259,7 @@ impl BlockCollision<'_> {
 
 pub fn apply_physics(
     mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, Without<OwnMotion>, With<Ticking>)>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,
 ) {
@@ -292,15 +292,15 @@ pub fn apply_physics(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::level::Dimension;
     use crate::level::dimension_type::DimensionType;
     use crate::math::BlockPos;
     use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 
-    pub(crate) fn flat_level(blocks: &BlockRegistry, top: &str) -> Level {
+    pub(crate) fn flat_dimension(blocks: &BlockRegistry, top: &str) -> Dimension {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
         let id = |name: &str| blocks.get_block_id(name).expect(name);
-        let mut level = Level::in_memory("test", 0);
-        let dimension = level.insert_dimension(
+        let mut dimension = Dimension::new(
             DimensionType::Overworld,
             FlatGenerator {
                 layers: vec![
@@ -320,15 +320,15 @@ pub(crate) mod tests {
         while dimension.tick().is_empty() {
             std::thread::yield_now();
         }
-        level
+        dimension
     }
 
     fn drop_item(top: &str, start: Vec3, velocity: Vec3) -> (Vec3, Vec3, bool, usize) {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let level = flat_level(&blocks, top);
+        let dimension = flat_dimension(&blocks, top);
         let collision = BlockCollision {
-            level: &level,
+            level: &dimension,
             blocks: &blocks,
             dimension: DimensionId(0),
             air: Some(blocks.air()),
@@ -366,14 +366,13 @@ pub(crate) mod tests {
     fn walking_steps_up_one_block_but_not_two() {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = flat_level(&blocks, "minecraft:grass_block");
+        let mut dimension = flat_dimension(&blocks, "minecraft:grass_block");
         let stone = blocks.get_block_id("minecraft:stone").unwrap();
-        let dimension = level.dimension_mut(DimensionId(0)).unwrap();
         dimension.set_block(BlockPos::new(10, 4, 8), 0, stone);
         dimension.set_block(BlockPos::new(5, 4, 8), 0, stone);
         dimension.set_block(BlockPos::new(5, 5, 8), 0, stone);
         let collision = BlockCollision {
-            level: &level,
+            level: &dimension,
             blocks: &blocks,
             dimension: DimensionId(0),
             air: Some(blocks.air()),

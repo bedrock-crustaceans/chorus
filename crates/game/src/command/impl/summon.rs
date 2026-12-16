@@ -2,7 +2,7 @@ use crate::actor::kind::{ActorRegistry, SUMMON_ENUM, SpawnContext};
 use crate::actor::query::ActorView;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
-use crate::level::level::Level;
+use crate::level::levels;
 use crate::player::chunk_view::ChunkView;
 use crate::server::ServerState;
 use chorus_core::permission::PermissionLevel;
@@ -23,7 +23,7 @@ pub const SUMMON_COMMAND: CommandDefinition = CommandDefinition::new("summon", "
     };
     let dimension = context.get::<ChunkView>().map(|view| view.dimension).unwrap_or_default();
     let block = position.floor().as_ivec3();
-    let loaded = context.resource::<Level>().dimension(dimension).is_some_and(|loaded| loaded.get_chunk(block.x >> 4, block.z >> 4).is_some());
+    let loaded = levels::dimension(context.world(), dimension).is_some_and(|loaded| loaded.get_chunk(block.x >> 4, block.z >> 4).is_some());
     if !loaded {
         return Err("Unable to summon object".into());
     }

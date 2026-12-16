@@ -4,7 +4,7 @@ use crate::actor::storage::ActorIdentifier;
 use crate::actor::viewers::Presence;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
 use crate::math::Aabb;
 use crate::player::combat::{FIST_DAMAGE, MeleeAttack, MeleeBonus, MeleeDamageComponent, MeleeModifiers};
@@ -133,7 +133,7 @@ fn grounded(movement: Option<&AuthoritativeMovement>, mob: Option<&MobMovement>)
 pub fn smash_effects(
     mut dealt: MessageReader<DamageDealt>,
     items: Res<ItemRegistry>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     smashers: Query<Smasher, With<Player>>,
     mut bodies: Query<Target, (With<Health>, Without<Dead>)>,
@@ -184,7 +184,7 @@ pub fn smash_effects(
             data: NO_SOUND_DATA,
             source: None,
         });
-        if victim_grounded || submerged_or_dusty(level.as_deref(), &blocks, dimension, victim_feet, &GROUND_DUST_BLOCKS) {
+        if victim_grounded || submerged_or_dusty(level.as_ref().map(|level| level as &dyn DimensionAccess), &blocks, dimension, victim_feet, &GROUND_DUST_BLOCKS) {
             events.write(LevelEventRequest {
                 dimension,
                 event_id: GROUND_DUST_EVENT,
@@ -217,7 +217,7 @@ pub fn smash_effects(
     }
 }
 
-fn submerged_or_dusty(level: Option<&Level>, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3, dust_blocks: &[&str]) -> bool {
+fn submerged_or_dusty(level: Option<&dyn DimensionAccess>, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3, dust_blocks: &[&str]) -> bool {
     let Some(level) = level else { return false };
     let cell = feet.floor().as_ivec3();
     let Some(id) = level.get_block(dimension, cell.into(), 0) else { return false };

@@ -14,8 +14,8 @@ use crate::inventory::block_window::{BlockWindowRequest, has_window};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelSoundRequest};
+use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, levels};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -165,7 +165,7 @@ fn reject(writer: &mut MessageWriter<BlockEditRejected>, entity: Entity, positio
 }
 
 struct EditTrace<'a> {
-    level: &'a Level,
+    level: &'a dyn DimensionAccess,
     registry: &'a BlockRegistry,
     dimension: DimensionId,
     entity: Entity,
@@ -204,7 +204,7 @@ impl EditTrace<'_> {
     }
 }
 
-fn block_name<'a>(level: &Level, registry: &'a BlockRegistry, dimension: DimensionId, position: IVec3) -> &'a str {
+fn block_name<'a>(level: &dyn DimensionAccess, registry: &'a BlockRegistry, dimension: DimensionId, position: IVec3) -> &'a str {
     level
         .get_block(dimension, position.into(), 0)
         .and_then(|block| registry.get_permutation(block))
@@ -259,7 +259,7 @@ fn responds_to_use(registry: &BlockRegistry, block: BlockId, held: Option<&str>)
     registry.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.responds_to(held))
 }
 
-pub fn placement_free(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+pub fn placement_free(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     let air_id = registry.air();
     level
         .get_block(dimension, position.into(), 0)
@@ -268,7 +268,7 @@ pub fn placement_free(level: &Level, registry: &BlockRegistry, dimension: Dimens
 
 pub const LAYERS: usize = 2;
 
-pub fn resync_block(level: &Level, dimension: DimensionId, position: IVec3, writer: &mut MessageWriter<BlockUpdated>) {
+pub fn resync_block(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3, writer: &mut MessageWriter<BlockUpdated>) {
     for layer in 0..LAYERS {
         if let Some(block_id) = level.get_block(dimension, position.into(), layer) {
             writer.write(BlockUpdated {
@@ -364,8 +364,8 @@ impl BlockEdit {
 }
 
 #[derive(SystemParam)]
-struct EditParams<'w> {
-    level: ResMut<'w, Level>,
+struct EditParams<'w, 's> {
+    level: DimensionsMut<'w, 's>,
     registry: Res<'w, BlockRegistry>,
     events: MessageWriter<'w, BlockEffectRequest>,
     sounds: MessageWriter<'w, LevelSoundRequest>,
@@ -377,7 +377,7 @@ struct EditParams<'w> {
 }
 
 #[derive(Resource)]
-struct BlockEditState(SystemState<EditParams<'static>>);
+struct BlockEditState(SystemState<EditParams<'static, 'static>>);
 
 impl FromWorld for BlockEditState {
     fn from_world(world: &mut World) -> Self {
@@ -442,7 +442,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
         updates,
     } = params;
     let position = edit.position;
-    let refuse = |rejected: &mut MessageWriter<BlockEditRejected>, level: &Level, reason: RejectReason| {
+    let refuse = |rejected: &mut MessageWriter<BlockEditRejected>, level: &dyn DimensionAccess, reason: RejectReason| {
         debug!(
             "block {:?} rejected ({:?}) while applying: player={:?} target={} cell={} face={} block={} server_cell={}",
             edit.kind,
@@ -560,7 +560,7 @@ type Obstacles<'w, 's> = Query<'w, 's, Obstacle, Or<(With<Player>, With<BlocksBu
 struct QueuedBlocks(HashMap<(DimensionId, IVec3), BlockId>);
 
 impl QueuedBlocks {
-    fn block(&self, level: &Level, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
+    fn block(&self, level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
         self.0.get(&(dimension, position)).copied().or_else(|| level.get_block(dimension, position.into(), 0))
     }
 
@@ -577,7 +577,7 @@ pub struct BlockActionParams<'w, 's> {
     obstacles: Obstacles<'w, 's>,
     reserved: Local<'s, HashMap<(Entity, u8), u16>>,
     queued: Local<'s, QueuedBlocks>,
-    level: Res<'w, Level>,
+    level: Dimensions<'w, 's>,
     registry: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     rules: Res<'w, InteractionRules>,
@@ -762,14 +762,14 @@ pub fn handle_block_actions(params: BlockActionParams) {
     }
 }
 
-fn target_matches(action: &BlockActionRequest, queued: &QueuedBlocks, level: &Level, dimension: DimensionId) -> bool {
+fn target_matches(action: &BlockActionRequest, queued: &QueuedBlocks, level: &dyn DimensionAccess, dimension: DimensionId) -> bool {
     let Some(claimed) = action.target_block else {
         return true;
     };
     queued.block(level, dimension, action.position) == Some(claimed) || level.get_block(dimension, action.position.into(), 1) == Some(claimed)
 }
 
-fn placement_position(level: &Level, queued: &QueuedBlocks, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
+fn placement_position(level: &dyn DimensionAccess, queued: &QueuedBlocks, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
     let replaces_clicked = queued.block(level, dimension, clicked).is_some_and(|block| is_replaceable(registry, block));
     if replaces_clicked { clicked } else { clicked + face.get_unit_vec().as_ivec3() }
 }
@@ -782,7 +782,7 @@ fn place_block(
     inventory: &PlayerInventory,
     gamemode: Gamemode,
     dimension: DimensionId,
-    level: &Level,
+    level: &dyn DimensionAccess,
     registry: &BlockRegistry,
     items: &ItemRegistry,
     obstacles: &Obstacles,
@@ -904,7 +904,7 @@ fn attack_block(
     effects: &Effects,
     breaking: &mut BlockBreaking,
     dimension: DimensionId,
-    level: &Level,
+    level: &dyn DimensionAccess,
     registry: &BlockRegistry,
     items: &ItemRegistry,
     event_writer: &mut MessageWriter<BlockEffectRequest>,
@@ -991,7 +991,7 @@ fn break_block(
     reach: &Reach,
     breaking: &mut BlockBreaking,
     dimension: DimensionId,
-    level: &Level,
+    level: &dyn DimensionAccess,
     registry: &BlockRegistry,
     event_writer: &mut MessageWriter<BlockEffectRequest>,
     queued: &mut QueuedBlocks,
@@ -1181,7 +1181,7 @@ pub fn review_block_actions(world: &mut World, mut cursor: Local<bevy_ecs::messa
     let mut vetoed = Vec::new();
     for action in pending {
         let dimension = world.get::<DimensionId>(action.entity).copied().unwrap_or_default();
-        let block = world.get_resource::<Level>().and_then(|level| level.get_block(dimension, action.position.into(), 0));
+        let block = levels::dimension(world, dimension).and_then(|level| level.get_block(action.position.into(), 0));
         let mut attempt = BlockActionAttempt {
             entity: action.entity,
             action: action.action,
@@ -1230,6 +1230,7 @@ pub fn review_block_actions(world: &mut World, mut cursor: Local<bevy_ecs::messa
 pub(crate) mod tests {
     use super::*;
     use crate::level::dimension_type::DimensionType;
+    use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
     use crate::worldgen::flat::{FlatGenerator, FlatLayer};
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
@@ -1275,11 +1276,10 @@ pub(crate) mod tests {
         assert_eq!(world.resource::<Messages<BlockEditRejected>>().len(), 2);
     }
 
-    pub(crate) fn flat_level(blocks: &BlockRegistry) -> Level {
+    pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
         let id = |name: &str| blocks.get_block_id(name).expect(name);
-        let mut level = Level::in_memory("test", 0);
-        let dimension = level.insert_dimension(
+        let mut dimension = Dimension::new(
             DimensionType::Overworld,
             FlatGenerator {
                 layers: vec![FlatLayer {
@@ -1296,6 +1296,16 @@ pub(crate) mod tests {
         while dimension.tick().is_empty() {
             std::thread::yield_now();
         }
+        dimension
+    }
+
+    pub(crate) fn spawn_level(world: &mut World, dimension: Dimension) -> Entity {
+        let level = {
+            let level = world.spawn(Level::in_memory("test", 0)).id();
+            world.insert_resource(DefaultLevel(level));
+            level
+        };
+        world.spawn((dimension, InLevel(level)));
         level
     }
 
@@ -1303,9 +1313,9 @@ pub(crate) mod tests {
     fn block_names_in_diagnostics_fall_back_for_unloaded_cells() {
         let mut registry = BlockRegistry::new();
         registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let level = flat_level(&registry);
-        assert_eq!(block_name(&level, &registry, DimensionId(0), IVec3::new(8, 3, 8)), "minecraft:stone");
-        assert_eq!(block_name(&level, &registry, DimensionId(0), IVec3::new(5000, 4, 5000)), "unloaded");
+        let dimension = flat_dimension(&registry);
+        assert_eq!(block_name(&dimension, &registry, DimensionId(0), IVec3::new(8, 3, 8)), "minecraft:stone");
+        assert_eq!(block_name(&dimension, &registry, DimensionId(0), IVec3::new(5000, 4, 5000)), "unloaded");
     }
 
     struct Setup {
@@ -1323,8 +1333,7 @@ pub(crate) mod tests {
         let air = blocks.air();
         let stone = blocks.get_block_id("minecraft:stone").expect("stone");
 
-        let mut level = Level::in_memory("block_edit_test", 0);
-        let dimension = level.insert_dimension(
+        let mut dimension = Dimension::new(
             DimensionType::Overworld,
             FlatGenerator {
                 layers: vec![FlatLayer { block_id: stone.raw(), height: 4 }],
@@ -1341,7 +1350,12 @@ pub(crate) mod tests {
 
         let mut world = World::new();
         world.insert_resource(blocks);
-        world.insert_resource(level);
+        let level = {
+            let level = world.spawn(Level::in_memory("block_edit_test", 0)).id();
+            world.insert_resource(DefaultLevel(level));
+            level
+        };
+        world.spawn((dimension, InLevel(level)));
         world.insert_resource(Messages::<BlockEffectRequest>::default());
         world.insert_resource(Messages::<LevelSoundRequest>::default());
         world.insert_resource(Messages::<BlockUpdated>::default());
@@ -1360,7 +1374,7 @@ pub(crate) mod tests {
     }
 
     fn block_at(setup: &Setup, position: IVec3) -> Option<BlockId> {
-        setup.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0)
+        levels::dimension(&setup.world, DimensionId(0)).and_then(|dimension| dimension.get_block(position.into(), 0))
     }
 
     fn rejections(setup: &mut Setup) -> Vec<RejectReason> {
@@ -1465,7 +1479,7 @@ pub(crate) mod tests {
     #[test]
     fn queued_edits_are_seen_before_they_reach_the_level() {
         let setup = setup();
-        let level = setup.world.resource::<Level>();
+        let level = levels::dimension(&setup.world, DimensionId(0)).expect("overworld");
         let mut queued = QueuedBlocks::default();
         let position = IVec3::new(8, 4, 8);
         assert_eq!(queued.block(level, DimensionId(0), position), Some(setup.air));

@@ -8,7 +8,6 @@ use crate::inventory::block_window::{self, BlockWindow};
 use crate::inventory::window::{Window, WindowBehavior, WindowBehaviors, WindowOf};
 use crate::item::item_stack::ItemStack;
 use crate::item::smelting::{SmeltGroup, SmeltingTable};
-use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::protocol::BedrockProtocol;
@@ -304,10 +303,10 @@ fn stored_experience_of(tag: &nbtx::Compound) -> i32 {
     }
 }
 
-pub fn furnace_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> FurnaceState {
+pub fn furnace_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) -> FurnaceState {
     let mut state = FurnaceState::new();
     if let nbtx::Value::Compound(tag) = nbt {
-        restore_slots(&slots_from_nbt(tag, "Items"), &mut state.slots, items, level);
+        restore_slots(&slots_from_nbt(tag, "Items"), &mut state.slots, items, resolve);
         state.burn_time = short_of(tag, "BurnTime");
         state.burn_duration = short_of(tag, "BurnDuration").max(state.burn_time);
         state.cook_time = short_of(tag, "CookTime");
@@ -392,7 +391,7 @@ impl BlockEntityBehavior for FurnaceBehavior {
     }
 
     fn create(&self, nbt: Option<&nbtx::Value>, ctx: &BlockEntityContext) -> Box<dyn BlockEntityState> {
-        Box::new(nbt.map_or_else(FurnaceState::new, |nbt| furnace_from_nbt(nbt, ctx.items, ctx.level)))
+        Box::new(nbt.map_or_else(FurnaceState::new, |nbt| furnace_from_nbt(nbt, ctx.items, &|tag| ctx.level.resolve_block_tag(ctx.dimension, tag))))
     }
 
     fn nbt_is_active(&self, nbt: &nbtx::Value, ctx: &BlockEntityContext) -> bool {
@@ -400,7 +399,9 @@ impl BlockEntityBehavior for FurnaceBehavior {
         if short_of(tag, "BurnTime") > 0 {
             return true;
         }
-        furnace_block(ctx.blocks, ctx.block_id).is_some_and(|(kind, _)| furnace_from_nbt(nbt, ctx.items, ctx.level).can_ignite(kind, ctx.recipes.smelting(), &|id| ctx.items.max_stack_size(id)))
+        furnace_block(ctx.blocks, ctx.block_id).is_some_and(|(kind, _)| {
+            furnace_from_nbt(nbt, ctx.items, &|tag| ctx.level.resolve_block_tag(ctx.dimension, tag)).can_ignite(kind, ctx.recipes.smelting(), &|id| ctx.items.max_stack_size(id))
+        })
     }
 }
 
@@ -550,6 +551,7 @@ impl Plugin for FurnacePlugin {
 mod tests {
     use super::*;
     use crate::item::smelting::{Fuel, SmeltingRecipe};
+    use crate::level::level::resolve_block_tag;
 
     const IRON_ORE: i16 = 1;
     const IRON: i16 = 2;
@@ -815,7 +817,7 @@ mod tests {
         let nbt = furnace_to_nbt(BlockEntityComponent::movable("Smoker").base_tag(4, 70, -2), &state, &items, &blocks);
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
-        let restored = furnace_from_nbt(&decoded, &items, &Level::in_memory("test", 0));
+        let restored = furnace_from_nbt(&decoded, &items, &|tag| resolve_block_tag(None, tag));
 
         assert_eq!(restored.slots.slots(), state.slots.slots());
         assert_eq!((restored.burn_time, restored.burn_duration, restored.cook_time), (900, 1600, 42));
@@ -857,7 +859,7 @@ mod tests {
         let (items, _) = registries();
         let mut tag = nbtx::Compound::new();
         tag.insert("StoredXP".into(), nbtx::Value::Short(12));
-        assert_eq!(furnace_from_nbt(&nbtx::Value::Compound(tag), &items, &Level::in_memory("test", 0)).stored_experience, 12);
+        assert_eq!(furnace_from_nbt(&nbtx::Value::Compound(tag), &items, &|tag| resolve_block_tag(None, tag)).stored_experience, 12);
     }
 
     #[test]
@@ -887,9 +889,9 @@ mod tests {
         let (items, blocks) = registries();
         let recipes = RecipeRegistry::vanilla(&items);
         let at = IVec3::new(4, 10, 4);
-        let mut level = crate::tests::flat_level(&blocks);
+        let mut level = crate::tests::flat_dimension(&blocks);
         let furnace = blocks.get_block_id("minecraft:furnace").unwrap();
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(at.into(), 0, furnace));
+        assert!(level.set_block(at.into(), 0, furnace));
         let ingot = ItemStack {
             id: items.get("minecraft:iron_ingot").unwrap(),
             count: 4,
@@ -902,7 +904,7 @@ mod tests {
         world.insert_resource(items);
         world.insert_resource(blocks);
         world.insert_resource(recipes);
-        world.insert_resource(level);
+        crate::tests::spawn_level(&mut world, level);
         world.insert_resource(behaviors);
         world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<Messages<InventoryActivity>>();

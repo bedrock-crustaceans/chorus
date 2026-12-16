@@ -2,13 +2,13 @@ use crate::block::BlockId;
 use crate::inventory::InventoryActivity;
 use crate::inventory::block_window::BlockWindow;
 use crate::inventory::window::OpenWindows;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelEventRequest};
+use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut};
 use crate::player::gamemode::Gamemode;
 use crate::registry::block_registry::BlockRegistry;
 use bedrock::protocol::v766::enums::LevelEvent;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Query, Res, ResMut};
+use bevy_ecs::prelude::{Query, Res};
 use chorus_vanilla_data::window_kind;
 
 const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
@@ -60,7 +60,7 @@ pub fn wear_anvils(
     mut activity: MessageReader<InventoryActivity>,
     players: Query<(&OpenWindows, &Gamemode)>,
     windows: Query<&BlockWindow>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     blocks: Res<BlockRegistry>,
     mut updated: MessageWriter<BlockUpdated>,
     mut events: MessageWriter<LevelEventRequest>,

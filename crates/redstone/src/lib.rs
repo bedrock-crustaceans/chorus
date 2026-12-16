@@ -22,7 +22,7 @@ pub mod vanilla;
 pub mod wire;
 
 pub use config::RedstoneConfig;
-pub use plugin::RedstonePlugin;
+pub use plugin::{Pistons, Redstone, RedstonePlugin};
 pub use reaction::{SignalContext, SignalReaction, SignalReactions};
 
 #[cfg(test)]

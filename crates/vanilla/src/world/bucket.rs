@@ -11,8 +11,8 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelSoundRequest};
+use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut};
 use crate::player::chunk_view::ChunkView;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
@@ -134,16 +134,16 @@ pub struct BucketRequest {
 
 const LIQUID_LAYER: usize = 1;
 
-fn liquid_layer(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> usize {
+fn liquid_layer(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> usize {
     let held = level.get_block(dimension, position.into(), LIQUID_LAYER).is_some_and(|block| block != registry.air());
     usize::from(held)
 }
 
-fn liquid_block(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
+fn liquid_block(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
     level.get_block(dimension, position.into(), liquid_layer(level, registry, dimension, position))
 }
 
-fn cell_at(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Cell {
+fn cell_at(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Cell {
     let Some(block) = level.get_block(dimension, position.into(), 0) else {
         return Cell::Solid;
     };
@@ -167,15 +167,15 @@ fn is_solid_block(registry: &BlockRegistry, block: BlockId) -> bool {
     registry.component::<SolidComponent>(block).is_none_or(|component| component.solid)
 }
 
-fn is_still(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
+fn is_still(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
     matches!(cell_at(level, registry, dimension, position), Cell::Liquid { kind: held, depth: 0 } if held == *kind)
 }
 
-fn is_solid_cell(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+fn is_solid_cell(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     level.get_block(dimension, position.into(), 0).is_some_and(|block| is_solid_block(registry, block))
 }
 
-fn walled_or_still(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
+fn walled_or_still(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
     let Some(block) = liquid_block(level, registry, dimension, position) else {
         return false;
     };
@@ -185,7 +185,7 @@ fn walled_or_still(level: &Level, registry: &BlockRegistry, dimension: Dimension
     }
 }
 
-fn is_enclosed(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
+fn is_enclosed(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
     let above = position + IVec3::Y;
     (is_still(level, registry, dimension, above, kind) || is_solid_cell(level, registry, dimension, above))
         && BELOW_AND_BESIDE.iter().all(|offset| walled_or_still(level, registry, dimension, position + *offset, kind))
@@ -198,7 +198,7 @@ struct Scoop {
     layer: usize,
 }
 
-fn scoop_at(level: &Level, registry: &BlockRegistry, buckets: &Buckets, dimension: DimensionId, position: IVec3) -> Option<Scoop> {
+fn scoop_at(level: &dyn DimensionAccess, registry: &BlockRegistry, buckets: &Buckets, dimension: DimensionId, position: IVec3) -> Option<Scoop> {
     if let Cell::Liquid { kind, depth: 0 } = cell_at(level, registry, dimension, position) {
         let fluid = buckets.fluid(&kind)?;
         let retained = fluid.rules.keeps_enclosed_source && is_enclosed(level, registry, dimension, position, &kind);
@@ -219,13 +219,13 @@ fn scoop_at(level: &Level, registry: &BlockRegistry, buckets: &Buckets, dimensio
     })
 }
 
-fn waterlogs(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
+fn waterlogs(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
     level
         .get_block(dimension, position.into(), 0)
         .is_some_and(|block| liquid_of(registry, block).is_none() && registry.component::<LiquidDetectionComponent>(block).is_some_and(|detection| detection.can_contain(kind)))
 }
 
-fn can_hold(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
+fn can_hold(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, kind: &LiquidType) -> bool {
     placement_free(level, registry, dimension, position) && !matches!(cell_at(level, registry, dimension, position), Cell::Liquid { kind: held, .. } if held != *kind)
 }
 
@@ -241,7 +241,7 @@ type BucketUser = (
 pub fn request_bucket_use(
     mut actions: MessageReader<BlockActionRequest>,
     players: Query<BucketUser>,
-    level: Res<Level>,
+    level: Dimensions,
     registry: Res<BlockRegistry>,
     buckets: Res<Buckets>,
     rules: Res<InteractionRules>,
@@ -323,7 +323,7 @@ fn exchange_held(inventory: &mut PlayerInventory, replacement: ItemStack, items:
 pub struct ApplyBucketRequestsParams<'w, 's> {
     requests: MessageReader<'w, 's, BucketRequest>,
     players: Query<'w, 's, (&'static mut PlayerInventory, &'static Gamemode)>,
-    level: ResMut<'w, Level>,
+    level: DimensionsMut<'w, 's>,
     registry: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     buckets: Res<'w, Buckets>,
@@ -439,6 +439,7 @@ impl Plugin for BucketPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::levels;
 
     #[test]
     fn buckets_come_from_the_fluid_blocks() {
@@ -468,7 +469,7 @@ mod tests {
         use super::*;
         use crate::block::state::block_state::BlockState;
         use crate::block_edit::{BlockEditRejected, RejectReason};
-        use crate::tests::flat_level;
+        use crate::tests::flat_dimension;
         use bevy_ecs::message::Messages;
         use bevy_ecs::observer::On;
         use bevy_ecs::prelude::World;
@@ -488,14 +489,14 @@ mod tests {
         fn harness() -> Harness {
             let mut blocks = BlockRegistry::new();
             blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-            let mut level = flat_level(&blocks);
-            level.dimension_mut(DimensionId(0)).unwrap().set_block(FLOOR.into(), 0, blocks.get_block_id("minecraft:stone").unwrap());
+            let mut level = flat_dimension(&blocks);
+            level.set_block(FLOOR.into(), 0, blocks.get_block_id("minecraft:stone").unwrap());
             let mut world = World::new();
             world.run_system_once(ItemRegistry::init).expect("item registry loads");
             let buckets = Buckets::from_registries(&blocks, world.resource::<ItemRegistry>());
             world.insert_resource(buckets);
             world.insert_resource(blocks);
-            world.insert_resource(level);
+            crate::tests::spawn_level(&mut world, level);
             world.insert_resource(InteractionRules::default());
             world.init_resource::<BlockUpdates>();
             world.init_resource::<Seen>();
@@ -534,11 +535,13 @@ mod tests {
 
             fn set(&mut self, position: IVec3, name: &str) {
                 let block = self.block(name);
-                self.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, block);
+                levels::dimension_mut(&mut self.world, DimensionId(0)).unwrap().set_block(position.into(), 0, block);
             }
 
             fn at(&self, position: IVec3) -> BlockId {
-                self.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0).expect("loaded")
+                levels::dimension(&self.world, DimensionId(0))
+                    .and_then(|dimension| dimension.get_block(position.into(), 0))
+                    .expect("loaded")
             }
 
             fn click(&mut self, position: IVec3) {
@@ -683,12 +686,7 @@ mod tests {
                 .resource::<BlockRegistry>()
                 .get_block_id_with_states("minecraft:flowing_water", &[("liquid_depth", BlockState::Int(3))])
                 .unwrap();
-            harness
-                .world
-                .resource_mut::<Level>()
-                .dimension_mut(DimensionId(0))
-                .unwrap()
-                .set_block((CELL + IVec3::X).into(), 0, flowing);
+            levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap().set_block((CELL + IVec3::X).into(), 0, flowing);
             harness.hold("minecraft:bucket");
             harness.click(CELL);
             assert_eq!(harness.at(CELL), harness.world.resource::<BlockRegistry>().air());
@@ -715,12 +713,14 @@ mod tests {
         }
 
         fn layer_at(harness: &Harness, position: IVec3, layer: usize) -> BlockId {
-            harness.world.resource::<Level>().get_block(DimensionId(0), position.into(), layer).expect("loaded")
+            crate::level::levels::dimension(&harness.world, DimensionId(0))
+                .and_then(|dimension| dimension.get_block(position.into(), layer))
+                .expect("loaded")
         }
 
         fn set_layer(harness: &mut Harness, position: IVec3, layer: usize, name: &str) {
             let block = harness.block(name);
-            harness.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), layer, block);
+            levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap().set_block(position.into(), layer, block);
         }
 
         #[test]

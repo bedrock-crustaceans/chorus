@@ -12,7 +12,7 @@ use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
-use crate::level::{BlockUpdated, DimensionId, Level, LevelEventRequest, LevelSoundRequest};
+use crate::level::{BlockUpdated, DimensionAccess, DimensionAccessMut, DimensionId, Dimensions, DimensionsMut, LevelEventRequest, LevelSoundRequest};
 use crate::math::Aabb;
 use crate::player::health::{DamageId, DamageIds, DamageRequest, DamageSource, Health};
 use crate::registry::block_registry::BlockRegistry;
@@ -258,23 +258,23 @@ pub fn is_water(blocks: &BlockRegistry, block: BlockId) -> bool {
     liquid_of(blocks, block).is_some_and(|found| found.flow.liquid == LiquidType::WATER)
 }
 
-pub fn water_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+pub fn water_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
     (0..2).any(|layer| level.get_block(dimension, cell.into(), layer).is_some_and(|block| is_water(blocks, block)))
 }
 
-fn solid_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+fn solid_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
     level
         .get_block(dimension, cell.into(), 0)
         .is_some_and(|block| block != blocks.air() && blocks.component::<TransparentComponent>(block).is_none_or(|component| !component.transparent))
 }
 
-fn blocked_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+fn blocked_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
     level.get_block(dimension, cell.into(), 0).is_some_and(|block| {
         block != blocks.air() && blocks.component::<CollisionBoxComponent>(block).is_none_or(|collision| collision.shape(cell, None).is_some()) && liquid_of(blocks, block).is_none()
     })
 }
 
-pub fn step_back(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, velocity: Vec3) -> Vec3 {
+pub fn step_back(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, velocity: Vec3) -> Vec3 {
     if !solid_at(level, blocks, dimension, center.floor().as_ivec3()) {
         return center;
     }
@@ -295,7 +295,7 @@ pub fn step_back(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, 
 }
 
 pub struct RayCast<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a BlockRegistry,
     pub dimension: DimensionId,
     pub fire: bool,
@@ -341,7 +341,7 @@ impl RayCast<'_> {
     }
 }
 
-pub fn reached_blocks(level: &Level, blocks: &BlockRegistry, _air: BlockId, dimension: DimensionId, center: Vec3, radius: f32) -> Vec<IVec3> {
+pub fn reached_blocks(level: &dyn DimensionAccess, blocks: &BlockRegistry, _air: BlockId, dimension: DimensionId, center: Vec3, radius: f32) -> Vec<IVec3> {
     let cast = RayCast {
         level,
         blocks,
@@ -354,7 +354,7 @@ pub fn reached_blocks(level: &Level, blocks: &BlockRegistry, _air: BlockId, dime
     cast.reached(center, radius, rand::random::<f32>)
 }
 
-pub fn segment_blocked(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, from: Vec3, to: Vec3) -> bool {
+pub fn segment_blocked(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, from: Vec3, to: Vec3) -> bool {
     let delta = to - from;
     let mut cell = from.floor().as_ivec3();
     let end = to.floor().as_ivec3();
@@ -392,7 +392,7 @@ pub fn segment_blocked(level: &Level, blocks: &BlockRegistry, dimension: Dimensi
     false
 }
 
-pub fn seen_percent(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, area: Aabb) -> f32 {
+pub fn seen_percent(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, center: Vec3, area: Aabb) -> f32 {
     if center.cmpge(area.min).all() && center.cmple(area.max).all() {
         return 1.0;
     }
@@ -435,7 +435,7 @@ pub fn gather_explosion_resistances(world: &mut World, requests: &mut SystemStat
     }
 }
 
-pub fn plan_explosions(level: Option<Res<Level>>, blocks: Res<BlockRegistry>, mut rng: ResMut<AiRng>, targets: Query<Target, With<ActorId>>, mut queue: ResMut<ExplosionQueue>) {
+pub fn plan_explosions(level: Option<Dimensions>, blocks: Res<BlockRegistry>, mut rng: ResMut<AiRng>, targets: Query<Target, With<ActorId>>, mut queue: ResMut<ExplosionQueue>) {
     let requested = std::mem::take(&mut queue.requested);
     let Some(level) = level else {
         return;
@@ -541,8 +541,8 @@ pub struct ExplosionOutput<'w> {
 }
 
 #[derive(SystemParam)]
-pub struct ExplosionWorld<'w> {
-    level: ResMut<'w, Level>,
+pub struct ExplosionWorld<'w, 's> {
+    level: DimensionsMut<'w, 's>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     rules: Res<'w, ExplosionRules>,
@@ -661,7 +661,7 @@ pub fn block_particles(center: Vec3, radius: f32, cells: &[IVec3]) -> nbtx::Valu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::physics::tests::flat_level;
+    use crate::actor::physics::tests::flat_dimension;
     use crate::math::BlockPos;
     use crate::player::health::cause;
 
@@ -671,7 +671,7 @@ mod tests {
         blocks
     }
 
-    fn cast<'a>(level: &'a Level, blocks: &'a BlockRegistry) -> RayCast<'a> {
+    fn cast<'a>(level: &'a dyn DimensionAccess, blocks: &'a BlockRegistry) -> RayCast<'a> {
         RayCast {
             level,
             blocks,
@@ -790,34 +790,33 @@ mod tests {
     #[test]
     fn a_full_strength_blast_carves_stone_but_not_obsidian_or_bedrock() {
         let blocks = registry();
-        let mut level = flat_level(&blocks, "minecraft:stone");
+        let mut level = flat_dimension(&blocks, "minecraft:stone");
         let obsidian = blocks.get_block_id("minecraft:obsidian").unwrap();
-        level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(8, 3, 9), 0, obsidian);
+        level.set_block(BlockPos::new(8, 3, 9), 0, obsidian);
         let reached = cast(&level, &blocks).reached(Vec3::new(8.5, 4.5, 8.5), 4.0, || 1.0);
         assert!(reached.contains(&IVec3::new(8, 3, 8)));
         assert!(!reached.contains(&IVec3::new(8, 3, 9)));
-        assert!(reached.iter().all(|cell| level.get_block(DimensionId(0), (*cell).into(), 0) != Some(blocks.air())));
+        assert!(reached.iter().all(|cell| level.get_block((*cell).into(), 0) != Some(blocks.air())));
     }
 
     fn walled_blast(glass_resistance: Option<f32>) -> (Vec<IVec3>, Vec<IVec3>) {
         use bevy_ecs::system::RunSystemOnce;
         let blocks = registry();
-        let mut level = flat_level(&blocks, "minecraft:stone");
+        let mut level = flat_dimension(&blocks, "minecraft:stone");
         let glass = blocks.get_block_id("minecraft:glass").unwrap();
         let wool = blocks.get_block_id("minecraft:white_wool").unwrap();
-        let dimension = level.dimension_mut(DimensionId(0)).unwrap();
         for y in 4..9 {
             for z in 4..14 {
-                dimension.set_block(BlockPos::new(6, y, z), 0, glass);
+                level.set_block(BlockPos::new(6, y, z), 0, glass);
             }
         }
         let behind: Vec<IVec3> = (4..6).flat_map(|y| (7..11).map(move |z| IVec3::new(7, y, z))).collect();
         for cell in &behind {
-            dimension.set_block((*cell).into(), 0, wool);
+            level.set_block((*cell).into(), 0, wool);
         }
         let mut world = World::new();
         world.insert_resource(blocks);
-        world.insert_resource(level);
+        crate::block_edit::tests::spawn_level(&mut world, level);
         world.insert_resource(AiRng::new(7));
         world.init_resource::<ExplosionQueue>();
         world.init_resource::<bevy_ecs::message::Messages<ExplosionRequest>>();
@@ -845,7 +844,7 @@ mod tests {
     #[test]
     fn fire_explosions_also_collect_the_air_they_cross() {
         let blocks = registry();
-        let level = flat_level(&blocks, "minecraft:stone");
+        let level = flat_dimension(&blocks, "minecraft:stone");
         let mut fiery = cast(&level, &blocks);
         fiery.fire = true;
         let reached = fiery.reached(Vec3::new(8.5, 6.5, 8.5), 1.0, || 0.5);
@@ -855,7 +854,7 @@ mod tests {
     #[test]
     fn water_stops_rays_unless_underwater_blasts_are_allowed() {
         let blocks = registry();
-        let level = flat_level(&blocks, "minecraft:water");
+        let level = flat_dimension(&blocks, "minecraft:water");
         let center = Vec3::new(8.5, 3.5, 8.5);
         assert!(cast(&level, &blocks).reached(center, 4.0, || 1.0).is_empty());
         let mut underwater = cast(&level, &blocks);
@@ -867,15 +866,14 @@ mod tests {
     #[test]
     fn seen_percent_is_full_in_the_open_and_zero_behind_a_wall() {
         let blocks = registry();
-        let mut level = flat_level(&blocks, "minecraft:stone");
+        let mut level = flat_dimension(&blocks, "minecraft:stone");
         let center = Vec3::new(4.5, 4.5, 8.5);
         let area = Aabb::from_feet(Vec3::new(8.5, 4.0, 8.5), 0.3, 1.8);
         assert_eq!(seen_percent(&level, &blocks, DimensionId(0), center, area), 1.0);
         let stone = blocks.get_block_id("minecraft:stone").unwrap();
-        let dimension = level.dimension_mut(DimensionId(0)).unwrap();
         for y in 4..8 {
             for z in 6..12 {
-                dimension.set_block(BlockPos::new(6, y, z), 0, stone);
+                level.set_block(BlockPos::new(6, y, z), 0, stone);
             }
         }
         assert_eq!(seen_percent(&level, &blocks, DimensionId(0), center, area), 0.0);
@@ -885,7 +883,7 @@ mod tests {
     #[test]
     fn a_centre_inside_a_block_steps_back_along_the_source_velocity() {
         let blocks = registry();
-        let level = flat_level(&blocks, "minecraft:stone");
+        let level = flat_dimension(&blocks, "minecraft:stone");
         let inside = Vec3::new(8.5, 3.5, 8.5);
         let stepped = step_back(&level, &blocks, DimensionId(0), inside, Vec3::new(0.0, -1.5, 0.0));
         assert!((stepped - Vec3::new(8.5, 4.5, 8.5)).length() < 1e-5);

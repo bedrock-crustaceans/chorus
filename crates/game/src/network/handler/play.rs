@@ -7,7 +7,7 @@ use crate::entity::components::actor_id::ActorId;
 use crate::form::decode::handle_modal_form_response;
 use crate::form::{FormResponded, PendingForms};
 use crate::inventory::PlayerInventory;
-use crate::level::world_state::WorldState;
+use crate::level::{DimensionId, LevelStates};
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::PlayerFlags;
@@ -57,13 +57,14 @@ type Entering = (
     &'static Experience,
     &'static RecipeBook,
     Option<&'static MayFly>,
+    &'static DimensionId,
 );
 
 pub fn on_enter_play(
     mut sessions: Query<Entering>,
     commands: Res<CommandRegistry>,
     permissions: Res<PermissionConfig>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     recipes: Res<RecipeRegistry>,
     mut entities: Commands,
     mut state_reader: MessageReader<SessionStateChanged>,
@@ -73,7 +74,7 @@ pub fn on_enter_play(
         if ev.to != SessionState::Play {
             continue;
         }
-        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience, recipe_book, may_fly)) = sessions.get_mut(ev.entity) else {
+        let Ok((mut session, actor, identity, gamemode, fly_speed, health, hunger, experience, recipe_book, may_fly, dimension)) = sessions.get_mut(ev.entity) else {
             continue;
         };
 
@@ -90,7 +91,7 @@ pub fn on_enter_play(
         });
 
         session.send(BedrockProtocol::AvailableCommandsPacket(crate::command::sync::available_commands(&commands).into()));
-        crate::world::weather::send_weather(&world_state, &mut session);
+        crate::world::weather::send_weather(states.state_or_default(*dimension), &mut session);
 
         entities.entity(ev.entity).insert(crate::player::gamemode::sync::SentGamemode(*gamemode));
         session.send(gamemode.actor_data_packet(actor));

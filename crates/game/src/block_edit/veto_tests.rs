@@ -32,11 +32,11 @@ struct Seen(Vec<(BlockActionKind, BlockId, i16, i32)>);
 fn harness(gamemode: Gamemode) -> Harness {
     let mut blocks = BlockRegistry::new();
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-    let level = tests::flat_level(&blocks);
+    let dimension = tests::flat_dimension(&blocks);
     let mut world = World::new();
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.insert_resource(blocks);
-    world.insert_resource(level);
+    tests::spawn_level(&mut world, dimension);
     world.insert_resource(InteractionRules::default());
     world.init_resource::<BlockUpdates>();
     world.init_resource::<Seen>();
@@ -110,7 +110,7 @@ impl Harness {
 
     fn set(&mut self, position: IVec3, name: &str) {
         let block = self.block(name);
-        self.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, block);
+        crate::level::levels::dimension_mut(&mut self.world, DimensionId(0)).unwrap().set_block(position.into(), 0, block);
     }
 
     fn act(&mut self, action: BlockAction, position: IVec3) {
@@ -145,7 +145,9 @@ impl Harness {
     }
 
     fn at(&self, position: IVec3) -> BlockId {
-        self.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0).expect("loaded")
+        crate::level::levels::dimension(&self.world, DimensionId(0))
+            .and_then(|dimension| dimension.get_block(position.into(), 0))
+            .expect("loaded")
     }
 
     fn rejections(&mut self) -> Vec<(IVec3, BlockActionKind, RejectReason)> {
@@ -238,10 +240,7 @@ fn a_vetoed_break_resends_the_block_entity_of_the_block() {
     for (key, value) in [("x", TARGET.x), ("y", TARGET.y), ("z", TARGET.z)] {
         tag.insert(key.into(), nbtx::Value::Int(value));
     }
-    harness
-        .world
-        .resource_mut::<Level>()
-        .dimension_mut(DimensionId(0))
+    crate::level::levels::dimension_mut(&mut harness.world, DimensionId(0))
         .unwrap()
         .set_block_entity(TARGET.into(), nbtx::Value::Compound(tag));
     harness.world.add_observer(cancel_edits);

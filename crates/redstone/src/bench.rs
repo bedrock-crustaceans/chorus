@@ -1,7 +1,6 @@
 use super::tests::{Sim, at, floor_torch, lever_on_floor, observer, wire};
 use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::level::DimensionId;
 use crate::math::BlockPos;
 use chorus_vanilla_data::block_id;
 use std::time::Instant;
@@ -67,20 +66,20 @@ fn primitives() {
     let mut sum = 0i64;
     for i in 0..n {
         let x = (i % 16) as i32;
-        sum += sim.level.get_block(DimensionId(0), BlockPos::new(x, 4, 3), 0).map_or(0, BlockId::raw) as i64;
+        sum += sim.level.get_block(BlockPos::new(x, 4, 3), 0).map_or(0, BlockId::raw) as i64;
     }
     println!("get_block {:.1} ns ({sum})", started.elapsed().as_nanos() as f64 / n as f64);
-    sim.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(5, 6, 5), 0, a);
-    sim.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(6, 6, 5), 0, BlockId(b.raw() + 1));
+    sim.level.set_block(BlockPos::new(5, 6, 5), 0, a);
+    sim.level.set_block(BlockPos::new(6, 6, 5), 0, BlockId(b.raw() + 1));
     let started = Instant::now();
     for i in 0..n {
         let block = if i % 2 == 0 { a } else { b };
-        sim.level.dimension_mut(DimensionId(0)).unwrap().set_block(BlockPos::new(2, 6, 2), 0, block);
+        sim.level.set_block(BlockPos::new(2, 6, 2), 0, block);
     }
     println!("set_block {:.1} ns", started.elapsed().as_nanos() as f64 / n as f64);
     let started = Instant::now();
     for _ in 0..n {
-        sim.level.get_block_entity(DimensionId(0), BlockPos::new(3, 4, 3));
+        sim.level.get_block_entity(BlockPos::new(3, 4, 3));
     }
     println!("get_block_entity {:.1} ns", started.elapsed().as_nanos() as f64 / n as f64);
 }

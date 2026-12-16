@@ -12,8 +12,8 @@ use crate::block::BlockId;
 use crate::block::support;
 use crate::block_edit::block_use::BlockUsed;
 use crate::core::math::enums::block_face::BlockFace;
+use crate::level::DimensionAccessMut;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::level::player_data::StoredItem;
 use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::world::tnt::{self, Ignition};
@@ -133,12 +133,12 @@ impl RedstoneState {
 }
 
 pub struct Engine<'a> {
-    pub level: &'a mut Level,
+    pub level: &'a mut dyn DimensionAccessMut,
     pub blocks: &'a RedstoneBlocks,
     pub registries: Registries<'a>,
     pub state: &'a mut RedstoneState,
     pub now: i64,
-    pub environment: Environment,
+    pub environments: FxHashMap<DimensionId, Environment>,
     pub limits: Limits,
     pub changes: Vec<BlockUpdated>,
     pub sounds: Vec<LevelSoundRequest>,
@@ -153,17 +153,18 @@ pub struct Engine<'a> {
     effects: Effects,
     settled: FxHashSet<Cell>,
     scratch: Vec<IVec3>,
+    still_pistons: FxHashSet<DimensionId>,
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(level: &'a mut Level, registries: Registries<'a>, state: &'a mut RedstoneState, now: i64, environment: Environment, limits: Limits) -> Self {
+    pub fn new(level: &'a mut dyn DimensionAccessMut, registries: Registries<'a>, state: &'a mut RedstoneState, now: i64, environments: FxHashMap<DimensionId, Environment>, limits: Limits) -> Self {
         Self {
             level,
             blocks: registries.signals,
             registries,
             state,
             now,
-            environment,
+            environments,
             limits,
             changes: Vec::new(),
             sounds: Vec::new(),
@@ -178,7 +179,17 @@ impl<'a> Engine<'a> {
             effects: Effects::default(),
             settled: FxHashSet::default(),
             scratch: Vec::new(),
+            still_pistons: FxHashSet::default(),
         }
+    }
+
+    pub fn without_pistons(mut self, dimensions: impl IntoIterator<Item = DimensionId>) -> Self {
+        self.still_pistons.extend(dimensions);
+        self
+    }
+
+    fn pistons_move(&self, dimension: DimensionId) -> bool {
+        !self.still_pistons.contains(&dimension)
     }
 
     fn enqueue(&mut self, cell: Cell, refresh: bool) {
@@ -273,7 +284,7 @@ impl<'a> Engine<'a> {
             block,
             signal,
             now: self.now,
-            environment: self.environment,
+            environment: self.environments.get(&dimension).copied().unwrap_or_default(),
             contacts: self.state.contacts.get(&cell).copied().unwrap_or_default(),
             recent_toggles: self.state.recent_toggles(cell, self.now, signal.toggle_window),
             fx: &mut self.effects,
@@ -293,7 +304,7 @@ impl<'a> Engine<'a> {
             return;
         }
         let grid = Grid::new(self.level, self.registries, dimension);
-        if grid.signal(position).kind == Kind::Piston {
+        if grid.signal(position).kind == Kind::Piston && self.pistons_move(dimension) {
             pistons::tick(&grid, position, self.now, &mut self.effects);
             self.apply(dimension);
         }
@@ -383,8 +394,8 @@ impl<'a> Engine<'a> {
             });
         } else {
             match signal.kind {
-                Kind::Piston => pistons::evaluate(&grid, position, &mut self.effects),
-                Kind::PistonArm => pistons::evaluate_arm(&grid, position, &mut self.effects),
+                Kind::Piston if self.pistons_move(dimension) => pistons::evaluate(&grid, position, &mut self.effects),
+                Kind::PistonArm if self.pistons_move(dimension) => pistons::evaluate_arm(&grid, position, &mut self.effects),
                 _ => {}
             }
         }

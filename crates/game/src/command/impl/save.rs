@@ -2,7 +2,7 @@ use crate::command::command_message::CommandMessage;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{CommandEnum, CommandParameter};
-use crate::level::Level;
+use crate::level::levels;
 use crate::registry::WORLDS_DIRECTORY;
 use crate::save::{SaveHold, SaveQuery, SavedFile, hold_saves, resume_saves};
 use crate::values;
@@ -27,11 +27,10 @@ pub static SAVE_COMMAND: CommandDefinition = CommandDefinition::new("save", "Sav
 fn save(context: &mut CommandContext) -> Result<(), CommandMessage> {
     crate::actor::storage::save_all_actors(context.world_mut());
     context.world_mut().trigger(crate::save::LevelSaving);
-    let mut level = context.world_mut().get_resource_mut::<Level>().ok_or("the level is not loaded yet")?;
-    if level.storage().is_none() {
+    if levels::default_level(context.world()).storage().is_none() {
         return Err("this level is not saved to disk".into());
     }
-    let saved = level.save();
+    let saved = levels::save_levels(context.world_mut());
     context.reply(format!("Saved {saved} chunks"));
     Ok(())
 }

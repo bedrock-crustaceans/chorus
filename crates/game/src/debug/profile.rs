@@ -2,7 +2,7 @@ use crate::Scheduler;
 use crate::command::args::ParsedArgs;
 use crate::command::command_message::CommandMessage;
 use crate::command::context::CommandContext;
-use crate::level::level::Level;
+use crate::level::levels;
 use crate::server::ServerState;
 use crate::server::profile::{DEFAULT_PROFILE_SECONDS, Snapshot, TickProfile, finish_session, profile_seconds};
 
@@ -22,7 +22,7 @@ pub fn run(context: &mut CommandContext, args: &ParsedArgs) -> Result<(), Comman
     let seconds = args.int("seconds").map_or(DEFAULT_PROFILE_SECONDS, |seconds| profile_seconds(seconds.max(1) as u32));
     let requester = context.sender();
     let tick = context.resource::<ServerState>().tick();
-    let snapshot = Snapshot::take(context.resource::<Level>(), context.resource::<Scheduler>());
+    let snapshot = Snapshot::take(&levels::dimensions(context.world()), context.resource::<Scheduler>());
     context.world_mut().resource_mut::<TickProfile>().start(requester, seconds, snapshot, tick);
     context.reply(format!("Profiling for {seconds} s, the report follows"));
     Ok(())

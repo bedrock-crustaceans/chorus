@@ -5,7 +5,7 @@ use crate::actor::physics::MovingShapes;
 use crate::actor::query::{Actor, ActorView};
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::movement::Driver;
 use crate::movement::vehicle::{STEERING, Seat, VehicleInputIntent, dismount_by_look, eject_position, passenger_position, ridden_travel, seat_for};
 use crate::player::movement::AuthoritativeMovement;
@@ -130,7 +130,7 @@ type VehicleBody = (ActorView, Option<&'static Rideable>);
 #[allow(clippy::too_many_arguments)]
 pub fn dismount(
     mut requests: MessageReader<DismountRequest>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,
     mut riders: Query<Dismounting, Without<Passengers>>,
@@ -155,7 +155,7 @@ pub fn dismount(
         });
         let bounds = actor.view().dimensions().unwrap_or_default().bounds();
         let feet = actor.view().feet();
-        let destination = match (level.as_deref(), vehicles.get(vehicle)) {
+        let destination = match (level.as_ref().map(|level| level as &dyn DimensionAccess), vehicles.get(vehicle)) {
             (Some(level), Ok((vehicle, rideable))) => {
                 let world = LevelCollision {
                     level,

@@ -5,10 +5,10 @@ use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::recipe_registry::RecipeRegistry;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::Dimension;
-use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use glam::IVec3;
 use std::cell::Cell;
@@ -30,7 +30,7 @@ pub struct Registries<'a> {
 }
 
 pub struct Grid<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a RedstoneBlocks,
     pub registries: Registries<'a>,
     pub dimension: DimensionId,
@@ -39,7 +39,7 @@ pub struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    pub fn new(level: &'a Level, registries: Registries<'a>, dimension: DimensionId) -> Self {
+    pub fn new(level: &'a dyn DimensionAccess, registries: Registries<'a>, dimension: DimensionId) -> Self {
         Self {
             level,
             blocks: registries.signals,

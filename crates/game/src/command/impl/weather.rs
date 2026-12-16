@@ -20,7 +20,10 @@ pub const WEATHER_COMMAND: CommandDefinition = CommandDefinition::new("weather",
         return Err(format!("The duration must be between 1 and {MAX_WEATHER_DURATION} ticks.").into());
     }
 
-    context.world_mut().resource_scope(|world, mut rng: Mut<WeatherRng>| world.resource_mut::<WorldState>().weather.set(kind, duration, &mut rng.0));
+    let level = context.level();
+    context
+        .world_mut()
+        .resource_scope(|world, mut rng: Mut<WeatherRng>| world.get_mut::<WorldState>(level).expect("a level has a state").weather.set(kind, duration, &mut rng.0));
     context.reply(format!("Changed the weather to {label}"));
     Ok(())
 })

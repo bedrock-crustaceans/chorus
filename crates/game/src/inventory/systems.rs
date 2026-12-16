@@ -12,7 +12,7 @@ use crate::inventory::Inventory;
 use crate::inventory::window::{ContainerChanged, Window, WindowBehavior, current_window, window_behavior};
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{Dimension, levels};
 use crate::math::BlockPos;
 use crate::player::chunk_view::ChunkView;
 use crate::player::combat::armor_slot;
@@ -95,8 +95,8 @@ fn resolve_request(world: &mut World, message: &InventoryRequested) -> (Inventor
             (InventoryOutcome::Rejected, Vec::new())
         }
         InventoryRequest::PickBlock { position } => {
-            let (level, blocks, items) = (world.resource::<Level>(), world.resource::<BlockRegistry>(), world.resource::<ItemRegistry>());
-            (pick_block(&mut actor.inventory, actor.gamemode, actor.dimension, level, blocks, items, position.to_array()), Vec::new())
+            let (level, blocks, items) = (levels::dimension(world, actor.dimension), world.resource::<BlockRegistry>(), world.resource::<ItemRegistry>());
+            (pick_block(&mut actor.inventory, actor.gamemode, level, blocks, items, position.to_array()), Vec::new())
         }
         InventoryRequest::Drop { slot, amount, randomly } => {
             let source = SlotRef {
@@ -151,12 +151,12 @@ fn select_slot(entity: Entity, inventory: &mut PlayerInventory, slot: u8, activi
     InventoryOutcome::Applied(Applied::default())
 }
 
-fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, dimension: DimensionId, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, position: [i32; 3]) -> InventoryOutcome {
+fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, level: Option<&Dimension>, blocks: &BlockRegistry, items: &ItemRegistry, position: [i32; 3]) -> InventoryOutcome {
     if !gamemode.allows_interaction() {
         debug!("pick block at {:?} refused: gamemode {:?} cannot interact", position, gamemode);
         return InventoryOutcome::Rejected;
     }
-    let Some(block_id) = level.get_block(dimension, BlockPos::new(position[0], position[1], position[2]), 0) else {
+    let Some(block_id) = level.and_then(|level| level.get_block(BlockPos::new(position[0], position[1], position[2]), 0)) else {
         debug!("pick block at {:?} refused: chunk not loaded", position);
         return InventoryOutcome::Rejected;
     };
@@ -323,6 +323,7 @@ mod tests {
     use super::*;
     use crate::inventory::requests::RequestTag;
     use crate::inventory::window::WindowBehaviors;
+    use crate::level::{DefaultLevel, Level};
     use crate::world::block_entity::ActiveBlockEntities;
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::World;
@@ -334,7 +335,8 @@ mod tests {
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(RecipeRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
-        world.insert_resource(Level::in_memory("inventory_requests", 0));
+        let level = world.spawn(Level::in_memory("inventory_requests", 0)).id();
+        world.insert_resource(DefaultLevel(level));
         world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<WindowBehaviors>();
         world.init_resource::<InteractionRules>();
@@ -401,16 +403,17 @@ mod tests {
 
     fn pick_from(feet: Vec3, set: &[(IVec3, &str)], position: IVec3) -> InventoryOutcome {
         let (mut world, player) = world_with_player();
-        let level = {
+        let dimension = {
             let blocks = world.resource::<BlockRegistry>();
-            let mut level = crate::block_edit::tests::flat_level(blocks);
+            let mut dimension = crate::block_edit::tests::flat_dimension(blocks);
             for (cell, name) in set {
                 let id = blocks.get_block_id(name).expect(name);
-                level.dimension_mut(DimensionId(0)).unwrap().set_block((*cell).into(), 0, id);
+                dimension.set_block((*cell).into(), 0, id);
             }
-            level
+            dimension
         };
-        world.insert_resource(level);
+        let level = world.resource::<DefaultLevel>().0;
+        world.spawn((dimension, crate::level::InLevel(level)));
         *world.get_mut::<Gamemode>(player).unwrap() = Gamemode::Creative;
         world.get_mut::<Transform>(player).unwrap().position = feet + Vec3::Y * 1.62;
         world.write_message(InventoryRequested {

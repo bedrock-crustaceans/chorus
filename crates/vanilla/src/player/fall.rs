@@ -3,7 +3,7 @@ use crate::actor::query::ActorView;
 use crate::block::BlockId;
 use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::fall_damage_component::FallDamageComponent;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
@@ -122,7 +122,7 @@ impl FallTracker {
     }
 }
 
-pub fn on_climbable(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3) -> bool {
+pub fn on_climbable(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3) -> bool {
     let collision = BlockCollision {
         level,
         blocks,
@@ -211,7 +211,7 @@ pub fn tick_fall_protection(mut protected: Query<Protected, With<Player>>, mut c
 }
 
 pub fn track_falls(
-    level: Res<Level>,
+    level: Dimensions,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,
     mut players: Query<Falling, (With<Player>, Without<Dead>)>,

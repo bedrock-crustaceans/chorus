@@ -1,13 +1,13 @@
 use crate::block::tick::{Liquid, liquid_of};
 use crate::level::BlockUpdated;
 use crate::level::generator::dimension::Dimension;
-use crate::level::level::Level;
+use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{BlockStage, Blocks};
 use crate::world::behavior::{self, NEIGHBOR_OFFSETS, NeighborContext, NeighborReactions};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Res, ResMut};
+use bevy_ecs::prelude::Res;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::IVec3;
 
@@ -41,7 +41,7 @@ pub fn wake_fluid(dimension: &mut Dimension, registry: &BlockRegistry, pos: IVec
     dimension.schedule_block_tick(registry, pos, Some(delay));
 }
 
-pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdated>, mut level: ResMut<Level>, registry: Res<BlockRegistry>) {
+pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdated>, mut level: DimensionsMut, registry: Res<BlockRegistry>) {
     if reader.is_empty() {
         return;
     }

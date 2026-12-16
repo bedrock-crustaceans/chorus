@@ -11,15 +11,15 @@ use crate::block::component::solid_component::SolidComponent;
 use crate::block::component::velocity_scale_component::VelocityScaleComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block::tick::liquid_of;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::Level;
 use crate::math::Aabb;
 use crate::movement::{BlockProperties, BodyContext, BubbleColumn, CollisionWorld, Fluid, Liquid};
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};
 
 pub struct LevelCollision<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a BlockRegistry,
     pub dimension: DimensionId,
     pub air: Option<BlockId>,
@@ -194,13 +194,14 @@ impl CollisionWorld for LevelCollision<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::Dimension;
     use crate::movement::BodyMotion;
 
     #[test]
     fn unloaded_chunks_collide_but_heights_outside_the_world_do_not() {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let level = crate::block_edit::tests::flat_level(&blocks);
+        let level = crate::block_edit::tests::flat_dimension(&blocks);
         let world = LevelCollision {
             level: &level,
             blocks: &blocks,
@@ -219,7 +220,7 @@ mod tests {
     fn stairs_collide_as_a_slab_and_a_step_not_as_their_bounding_cube() {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let mut level = crate::block_edit::tests::flat_dimension(&blocks);
         let stairs = blocks
             .get_block_id_with_states(
                 "minecraft:polished_andesite_stairs",
@@ -227,7 +228,7 @@ mod tests {
             )
             .expect("stairs");
         let cell = IVec3::new(4, 4, 4);
-        assert!(level.dimension_mut(DimensionId(0)).expect("dimension").set_block(cell.into(), 0, stairs));
+        assert!(level.set_block(cell.into(), 0, stairs));
         let world = LevelCollision {
             level: &level,
             blocks: &blocks,
@@ -243,10 +244,10 @@ mod tests {
         assert_eq!(world.collision_box(cell), Some((cell.as_vec3(), cell.as_vec3() + Vec3::ONE)));
     }
 
-    fn scaffolding_world(stability: i32, bottom: bool) -> (Level, BlockRegistry, IVec3) {
+    fn scaffolding_world(stability: i32, bottom: bool) -> (Dimension, BlockRegistry, IVec3) {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let mut level = crate::block_edit::tests::flat_dimension(&blocks);
         let scaffolding = blocks
             .get_block_id_with_states(
                 "minecraft:scaffolding",
@@ -254,11 +255,11 @@ mod tests {
             )
             .expect("scaffolding");
         let cell = IVec3::new(4, 4, 4);
-        assert!(level.dimension_mut(DimensionId(0)).expect("dimension").set_block(cell.into(), 0, scaffolding));
+        assert!(level.set_block(cell.into(), 0, scaffolding));
         (level, blocks, cell)
     }
 
-    fn shapes_for(level: &Level, blocks: &BlockRegistry, cell: IVec3, feet: Vec3, descending: bool) -> Vec<(Vec3, Vec3)> {
+    fn shapes_for(level: &dyn DimensionAccess, blocks: &BlockRegistry, cell: IVec3, feet: Vec3, descending: bool) -> Vec<(Vec3, Vec3)> {
         let world = LevelCollision {
             level,
             blocks,
@@ -330,7 +331,7 @@ mod tests {
         };
         assert_eq!(world.collision_box(cell), None);
         let scaffolding = blocks
-            .get_components(level.get_block(DimensionId(0), cell.into(), 0).expect("block"))
+            .get_components(level.get_block(cell.into(), 0).expect("block"))
             .and_then(|components| components.get::<CollisionBoxComponent>())
             .expect("box");
         assert!(scaffolding.is_dynamic() && scaffolding.shape(cell, None).is_none());

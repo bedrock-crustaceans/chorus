@@ -6,7 +6,7 @@ use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::recipe_registry::RecipeRegistry;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::DimensionsMut;
 use crate::player::persistence::stored_item;
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::message::{MessageReader, MessageWriter};
@@ -20,7 +20,7 @@ use crate::world::block_entity::ActiveBlockEntities;
 
 pub fn collect_dropped_items(
     mut collections: MessageReader<Collection>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     block_registry: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     recipes: Res<RecipeRegistry>,

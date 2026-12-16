@@ -1,7 +1,7 @@
 pub mod sync;
 
 use crate::block_edit::BlockBroken;
-use crate::level::world_state::WorldState;
+use crate::level::{DimensionId, LevelStates};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
@@ -10,7 +10,7 @@ use crate::player::movement::locomotion::Locomotion;
 use crate::player::persistence::JoinData;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Add, Commands, Entity, Has, On, Query, RemovedComponents, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Add, Commands, Entity, Has, On, Query, RemovedComponents, ResMut, With, Without};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 
 pub use chorus_game::player::hunger::*;
@@ -78,18 +78,18 @@ pub fn exert_from_activity(
     }
 }
 
-type Feeding = (Entity, &'static mut Hunger, &'static mut Health, &'static Gamemode);
+type Feeding = (Entity, &'static mut Hunger, &'static mut Health, &'static Gamemode, &'static DimensionId);
 
 pub fn tick_hunger(
-    world: Res<WorldState>,
+    states: LevelStates,
     mut players: Query<Feeding, (With<Player>, Without<Dead>)>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut healed: MessageWriter<HealthChanged>,
     mut commands: Commands,
 ) {
-    let rules = HungerRules::of(&world);
-    for (entity, mut hunger, mut health, gamemode) in &mut players {
+    for (entity, mut hunger, mut health, gamemode, dimension) in &mut players {
+        let rules = HungerRules::of(states.state_or_default(*dimension));
         let before = hunger.levels();
         let effect = hunger.tick(health.current(), health.max(), *gamemode, rules);
         hunger.review_change(entity, before, &mut commands);

@@ -8,7 +8,7 @@ use crate::inventory::window::{
 };
 use crate::inventory::{EnderChest, Inventory, InventoryActivity, PlayerInventory, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
+use crate::level::Dimension;
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
@@ -109,13 +109,13 @@ fn init<T: Message>(world: &mut World) {
 }
 
 impl Harness {
-    pub fn new(level: impl FnOnce(&BlockRegistry) -> Level, windows: WindowBehaviors, behaviors: BlockEntityBehaviors) -> Self {
+    pub fn new(level: impl FnOnce(&BlockRegistry) -> Dimension, windows: WindowBehaviors, behaviors: BlockEntityBehaviors) -> Self {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).expect("item registry loads");
         let recipes = RecipeRegistry::vanilla(world.resource::<ItemRegistry>());
-        world.insert_resource(level(&blocks));
+        crate::block_edit::tests::spawn_level(&mut world, level(&blocks));
         world.insert_resource(blocks);
         world.insert_resource(recipes);
         world.insert_resource(windows);

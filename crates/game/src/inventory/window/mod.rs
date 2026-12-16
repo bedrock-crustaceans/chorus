@@ -11,8 +11,8 @@ use crate::chat::PlayerTextRequest;
 use crate::inventory::block_window;
 use crate::inventory::{CraftOffer, Inventory, InventoryActivity, InventoryStage, PlayerInventory, UI_CRAFTING, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
+use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -30,7 +30,7 @@ use bedrock::protocol::v2259::enums::ContainerEnumName;
 use bedrock::protocol::v2259::enums::ContainerType;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageCursor, MessageReader, MessageWriter, Messages};
-use bevy_ecs::prelude::{Component, Entity, EntityEvent, In, IntoScheduleConfigs, Local, Query, ResMut, Resource, SystemSet, With, Without, World};
+use bevy_ecs::prelude::{Component, Entity, EntityEvent, In, IntoScheduleConfigs, Local, Query, Resource, SystemSet, With, Without, World};
 use bevy_ecs::system::RunSystemOnce;
 use glam::Vec3;
 use std::collections::HashMap;
@@ -265,7 +265,7 @@ fn live_co_viewers(world: &World, behavior: &dyn WindowBehavior, window: Entity)
 
 fn apply_effects(
     In(effects): In<Vec<WindowEffect>>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     mut events: MessageWriter<BlockEventRequest>,
     mut updated: MessageWriter<BlockUpdated>,
     mut sounds: MessageWriter<LevelSoundRequest>,

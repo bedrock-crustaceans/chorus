@@ -4,7 +4,7 @@ use crate::tick::{ChunkPos, TickArea, TickGate, TickScheduler};
 use atomicow::CowArc;
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::tick::{DimensionInfo, RandomTickComponent, TickBehavior, TickComponent, TickContext, TickWorld, splitmix64};
+use chorus_block::tick::{DimensionInfo, RandomTickComponent, TickBehavior, TickComponent, TickContext, TickKind, TickWorld, splitmix64};
 use glam::IVec3;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -85,11 +85,13 @@ impl<'a> ChunkWorld<'a> {
         self
     }
 
-    pub fn run_due(&mut self, random: &mut u64) {
+    pub fn run_due(&mut self, random: &mut u64, skipped: &[TickKind]) {
         let mut index = 0;
         while let Some(tick) = self.ticks.due_at(index) {
             index += 1;
-            let Some((block, behavior)) = scheduled_block(self, tick.pos, tick.block) else { continue };
+            let Some((block, behavior)) = scheduled_block(self, tick.pos, tick.block).filter(|(_, behavior)| !skipped.contains(&behavior.kind())) else {
+                continue;
+            };
             self.notify = behavior.updates_neighbours();
             let mut seed = splitmix64(random);
             let dimension = self.dimension;

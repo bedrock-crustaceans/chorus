@@ -1,10 +1,10 @@
 use crate::actor::physics::BlockCollision;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use glam::{IVec3, Vec3};
 
-pub fn is_standing(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3) -> bool {
+pub fn is_standing(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, feet: Vec3) -> bool {
     let collision = BlockCollision {
         level,
         blocks,

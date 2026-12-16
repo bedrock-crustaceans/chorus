@@ -344,14 +344,13 @@ impl Plugin for VirtualContainerPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_edit::tests::flat_level;
+    use crate::block_edit::tests::flat_dimension;
     use crate::inventory::PlayerInventory;
     use crate::inventory::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved};
     use crate::inventory::stack_request::{Container, SlotAddress, SlotRef, StackAction};
     use crate::inventory::systems::handle_inventory_requests;
     use crate::inventory::window::test_support::{Harness, LargeGridWindow, SPOT};
     use crate::inventory::window::{ContainerChanged, OpenWindows, WindowCloseCause, WindowClosed, close_leaving_windows, despawn_closed_windows, settle_closed_ui};
-    use crate::level::DimensionId;
     use crate::world::block_entity::BlockEntityBehaviors;
     use bedrock::protocol::v662::enums::ContainerID;
     use bevy_ecs::message::Messages;
@@ -383,9 +382,9 @@ mod tests {
         windows.register(window_kind::CRAFTING_TABLE, Arc::new(LargeGridWindow));
         let mut harness = Harness::new(
             |blocks| {
-                let mut level = flat_level(blocks);
+                let mut level = flat_dimension(blocks);
                 let table = blocks.get_block_id("minecraft:crafting_table").unwrap();
-                assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, table));
+                assert!(level.set_block(SPOT.into(), 0, table));
                 level
             },
             windows,

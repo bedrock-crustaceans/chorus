@@ -1,7 +1,7 @@
 use crate::core::config::LevelConfig;
 use crate::level::DimensionId;
-use crate::level::level::Level;
-use crate::level::world_state::WorldState;
+use crate::level::light::{sky_darken, time_of_day};
+use crate::level::{DimensionsMut, LevelStates};
 use crate::player::chunk_view::ChunkView;
 use bevy_ecs::prelude::{Query, Res, ResMut, Resource};
 use std::collections::{HashMap, HashSet};
@@ -39,19 +39,29 @@ pub fn update_ticking_chunks(mut ticking: ResMut<TickingChunks>, config: Res<Lev
     ticking.distance = distance;
 }
 
-pub fn apply_light_changes(mut level: ResMut<Level>, world_state: Res<WorldState>) {
-    level.update_sky_darken(&world_state);
-    level.apply_light_changes();
+pub fn apply_light_changes(mut level: DimensionsMut, states: LevelStates) {
+    for dimension in level.iter_mut() {
+        let state = states.state_or_default(dimension.id());
+        let darken = if dimension.definition().day_night {
+            sky_darken(time_of_day(state.time), state.weather.rain_level, state.weather.lightning_level)
+        } else {
+            0
+        };
+        dimension.set_sky_darken(darken);
+        dimension.apply_light_changes();
+    }
 }
 
-pub fn update_tick_areas(mut level: ResMut<Level>, config: Res<LevelConfig>, views: Query<&ChunkView>) {
+pub fn update_tick_areas(mut level: DimensionsMut, config: Res<LevelConfig>, views: Query<&ChunkView>) {
     let mut centres: HashMap<DimensionId, Vec<(i32, i32)>> = HashMap::new();
     for view in &views {
         if let Some(center) = view.center {
             centres.entry(view.dimension).or_default().push(center);
         }
     }
-    level.set_tick_areas(&centres, config.tick_distance);
+    for dimension in level.iter_mut() {
+        dimension.set_tick_area(centres.get(&dimension.id()).map_or(&[], Vec::as_slice), config.tick_distance);
+    }
 }
 
 pub fn ticking_chunks(views: impl IntoIterator<Item = (DimensionId, (i32, i32))>, distance: i32) -> Vec<(DimensionId, (i32, i32))> {

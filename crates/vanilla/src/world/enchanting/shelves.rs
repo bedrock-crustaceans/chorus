@@ -1,8 +1,8 @@
 use crate::block::component::allows_runes_component::AllowsRunesComponent;
 use crate::block::component::block_component::BlockComponent;
 use crate::block::component::bookshelf_component::BookshelfComponent;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use glam::IVec3;
 
@@ -15,7 +15,7 @@ pub trait RuneView {
 }
 
 pub struct LevelRunes<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a BlockRegistry,
     pub dimension: DimensionId,
 }

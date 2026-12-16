@@ -8,9 +8,8 @@ use crate::engine::RedstoneState;
 use crate::entity::components::transform::Transform;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::level::Level;
-use crate::level::world_state::WorldState;
 use crate::level::{BlockUpdated, LevelSoundRequest};
+use crate::level::{DefaultLevel, InLevel, levels};
 use crate::network::session::Session;
 use crate::network::session::login::LoginConfig;
 use crate::network::session::state::SessionState;
@@ -26,7 +25,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::table::RedstoneBlocks;
-use crate::tests::flat_level;
+use crate::tests::flat_dimension;
 use crate::world::bed::SleepRequest;
 use crate::world::behavior::BlockUpdates;
 use crate::world::block_entity::ActiveBlockEntities;
@@ -60,7 +59,7 @@ pub(super) struct Harness {
 pub(super) fn harness() -> Harness {
     let mut blocks = BlockRegistry::new();
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-    let level = flat_level(&blocks);
+    let level = flat_dimension(&blocks);
     let mut world = World::new();
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");
@@ -68,10 +67,14 @@ pub(super) fn harness() -> Harness {
     world.insert_resource(table);
     world.add_observer(crate::plugin::orient_placement);
     world.insert_resource(blocks);
-    world.insert_resource(level);
+    let level_entity = {
+        let level = world.spawn(crate::level::Level::in_memory("test", 0)).id();
+        world.insert_resource(DefaultLevel(level));
+        level
+    };
+    world.spawn((level, InLevel(level_entity)));
     world.insert_resource(InteractionRules::default());
     world.insert_resource(RedstoneConfig::default());
-    world.insert_resource(WorldState::default());
     world.insert_resource(RedstoneState::default());
     world.insert_resource(ActiveBlockEntities::default());
     world.insert_resource(BlockUpdates::default());
@@ -183,7 +186,7 @@ impl Harness {
 
     pub(super) fn set(&mut self, position: IVec3, identifier: &str) {
         let block = self.world.resource::<BlockRegistry>().get_block_id(identifier).unwrap_or_else(|| panic!("no block {identifier}"));
-        self.world.resource_mut::<Level>().dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, block);
+        levels::dimension_mut(&mut self.world, DimensionId(0)).unwrap().set_block(position.into(), 0, block);
     }
 
     pub(super) fn click(&mut self, position: IVec3, face: i32) {
@@ -204,7 +207,9 @@ impl Harness {
     }
 
     pub(super) fn identifier_at(&self, position: IVec3) -> String {
-        let block = self.world.resource::<Level>().get_block(DimensionId(0), position.into(), 0).expect("loaded");
+        let block = levels::dimension(&self.world, DimensionId(0))
+            .and_then(|dimension| dimension.get_block(position.into(), 0))
+            .expect("loaded");
         self.world.resource::<BlockRegistry>().get_permutation(block).expect("known block").get_identifier().to_string()
     }
 
@@ -422,8 +427,7 @@ fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
                     (turned(piston), turned(arm))
                 };
                 {
-                    let mut level = harness.world.resource_mut::<Level>();
-                    let dimension = level.dimension_mut(DimensionId(0)).unwrap();
+                    let mut dimension = levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap();
                     dimension.set_block(base.into(), 0, base_id);
                     dimension.set_block(arm_cell.into(), 0, arm_id);
                 }

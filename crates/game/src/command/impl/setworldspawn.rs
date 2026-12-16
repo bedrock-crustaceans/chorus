@@ -2,7 +2,7 @@ use crate::actor::query::ActorView;
 use crate::command::command_definition::CommandDefinition;
 use crate::command::parameter::{ArgumentType, CommandParameter};
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::levels;
 use crate::world::announce::{broadcast, world_spawn_changed};
 use chorus_core::permission::PermissionLevel;
 use glam::{Vec2, Vec3};
@@ -22,8 +22,8 @@ pub const SETWORLDSPAWN_COMMAND: CommandDefinition = CommandDefinition::new("set
     if context.get::<DimensionId>().is_some_and(|dimension| *dimension != OVERWORLD) {
         return Err("The world spawn can not be set in this dimension.".into());
     }
-    context.world_mut().resource_mut::<Level>().spawn = spawn;
-    let announcement = world_spawn_changed(context.world_mut().resource::<Level>(), spawn, OVERWORLD);
+    levels::default_level_mut(context.world_mut()).spawn = spawn;
+    let announcement = world_spawn_changed(levels::dimension(context.world(), OVERWORLD).expect("overworld dimension not initialised"), spawn, OVERWORLD);
     broadcast(context.world_mut(), announcement);
     context.reply_translated(
         "commands.setworldspawn.success",

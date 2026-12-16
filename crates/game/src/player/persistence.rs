@@ -4,10 +4,9 @@ use crate::inventory::{EnderChest, Inventory, MAIN_SIZE, PlayerInventory, UI_CRA
 use crate::item::item_data::ItemData;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::level::Level;
 use crate::level::player_data::{PlayerData, StoredItem, StoredSlot, StoredSpawn, StoredVitals};
 use crate::level::storage::LevelStorage;
-use crate::level::world_state::WorldState;
+use crate::level::{DimensionAccess, Dimensions, Level, LevelStates, Levels};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::handler::setup::on_enter_setup;
 use crate::network::session::state::{SessionState, SessionStateChanged};
@@ -120,9 +119,11 @@ pub struct JoinState {
 }
 
 impl JoinState {
-    pub fn for_player(identity: &PlayerIdentity, level: &Level, items: &ItemRegistry, default_gamemode: Gamemode) -> Self {
+    pub fn for_player(identity: &PlayerIdentity, level: &Level, dimensions: &dyn DimensionAccess, items: &ItemRegistry, default_gamemode: Gamemode) -> Self {
         let stored = stored_data(level, identity);
-        let mut state = stored.as_ref().map_or_else(|| Self::fresh(level, default_gamemode), |data| Self::restore(data, items, level));
+        let mut state = stored
+            .as_ref()
+            .map_or_else(|| Self::fresh(level, default_gamemode), |data| Self::restore(data, items, level, dimensions));
         state.data = JoinData(stored);
         state
     }
@@ -147,16 +148,17 @@ impl JoinState {
         }
     }
 
-    fn restore(data: &PlayerData, items: &ItemRegistry, level: &Level) -> Self {
+    fn restore(data: &PlayerData, items: &ItemRegistry, level: &Level, dimensions: &dyn DimensionAccess) -> Self {
+        let resolve = |tag: &nbtx::Compound| level.resolve_block_tag(tag);
         let mut inventory = PlayerInventory::new();
-        restore_main(&data.inventory, &mut inventory, items, level);
-        restore_slots(&data.armor, inventory.armor_mut(), items, level);
-        restore_slots(&data.offhand, inventory.offhand_mut(), items, level);
+        restore_main(&data.inventory, &mut inventory, items, &resolve);
+        restore_slots(&data.armor, inventory.armor_mut(), items, &resolve);
+        restore_slots(&data.offhand, inventory.offhand_mut(), items, &resolve);
         inventory.set_held_slot(data.selected_slot);
         let mut ender_chest = EnderChest::new();
-        restore_slots(&data.ender_chest, &mut ender_chest.0, items, level);
+        restore_slots(&data.ender_chest, &mut ender_chest.0, items, &resolve);
         let (position, dimension) = match data.position {
-            Some(position) if level.has_dimension(DimensionId(data.dimension)) => (position, DimensionId(data.dimension)),
+            Some(position) if dimensions.has_dimension(DimensionId(data.dimension)) => (position, DimensionId(data.dimension)),
             _ => (Self::world_spawn(level), DimensionId(0)),
         };
         Self {
@@ -185,21 +187,21 @@ fn stored_data(level: &Level, identity: &PlayerIdentity) -> Option<PlayerData> {
     }
 }
 
-pub fn restore_slots(slots: &[StoredSlot], inventory: &mut Inventory, items: &ItemRegistry, level: &Level) {
+pub fn restore_slots(slots: &[StoredSlot], inventory: &mut Inventory, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) {
     for StoredSlot { slot, item } in slots {
-        if let Some(stack) = item_stack(item, items, level) {
+        if let Some(stack) = item_stack(item, items, resolve) {
             inventory.set(*slot as usize, stack);
         }
     }
 }
 
-pub fn item_stack(item: &StoredItem, items: &ItemRegistry, level: &Level) -> Option<ItemStack> {
+pub fn item_stack(item: &StoredItem, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) -> Option<ItemStack> {
     let Some(id) = items.get(&item.name) else {
         warn!("dropping {} x {}: the item is not registered", item.count, item.name);
         return None;
     };
     let block_runtime_id = match item.block.as_ref() {
-        Some(block) => level.resolve_block_tag(block).unwrap_or_else(|| {
+        Some(block) => resolve(block).unwrap_or_else(|| {
             warn!("the block state of a stored {} could not be resolved, using air", item.name);
             0
         }),
@@ -303,10 +305,10 @@ fn stored_main(inventory: &PlayerInventory, items: &ItemRegistry, blocks: &Block
     slots
 }
 
-fn restore_main(slots: &[StoredSlot], inventory: &mut PlayerInventory, items: &ItemRegistry, level: &Level) {
+fn restore_main(slots: &[StoredSlot], inventory: &mut PlayerInventory, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) {
     let (main, overflow): (Vec<StoredSlot>, Vec<StoredSlot>) = slots.iter().cloned().partition(|stored| (stored.slot as usize) < MAIN_SIZE);
-    restore_slots(&main, inventory.main_mut(), items, level);
-    let spilled: Vec<ItemStack> = overflow.iter().filter_map(|stored| item_stack(&stored.item, items, level)).collect();
+    restore_slots(&main, inventory.main_mut(), items, resolve);
+    let spilled: Vec<ItemStack> = overflow.iter().filter_map(|stored| item_stack(&stored.item, items, resolve)).collect();
     for stack in spilled {
         let max = items.max_stack_size(stack.id);
         if !inventory.main_mut().add(stack.clone(), max) {
@@ -320,15 +322,22 @@ struct Context<'a> {
     items: &'a ItemRegistry,
     blocks: &'a BlockRegistry,
     level: &'a Level,
+    dimensions: &'a dyn DimensionAccess,
     components: Option<&'a PersistentComponents>,
 }
 
 fn snapshot(entity: EntityRef, dead: bool, (transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn): Snapshotted, context: &Context) -> PlayerData {
-    let Context { items, blocks, level, components } = *context;
+    let Context {
+        items,
+        blocks,
+        level,
+        dimensions,
+        components,
+    } = *context;
     let respawned = Hunger::default();
     let hunger = if dead { Some(&respawned) } else { hunger };
     let (position, dimension) = if dead {
-        let target = respawn_target(spawn, level, blocks);
+        let target = respawn_target(spawn, level, dimensions, blocks);
         (target.feet + Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0), target.dimension)
     } else {
         (transform.position, *dimension)
@@ -362,12 +371,21 @@ fn store(storage: &LevelStorage, identity: &PlayerIdentity, data: &PlayerData) {
     }
 }
 
-pub fn save_players(_: On<LevelSaving>, players: Query<Persisted>, level: Res<Level>, items: Res<ItemRegistry>, blocks: Res<BlockRegistry>, components: Option<Res<PersistentComponents>>) {
-    let Some(storage) = level.storage() else { return };
+pub fn save_players(
+    _: On<LevelSaving>,
+    players: Query<Persisted>,
+    levels: Levels,
+    dimensions: Dimensions,
+    items: Res<ItemRegistry>,
+    blocks: Res<BlockRegistry>,
+    components: Option<Res<PersistentComponents>>,
+) {
+    let Some(storage) = levels.default().storage() else { return };
     let context = Context {
         items: &items,
         blocks: &blocks,
-        level: &level,
+        level: levels.default(),
+        dimensions: &dimensions,
         components: components.as_deref(),
     };
     for (entity, identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn) in &players {
@@ -399,18 +417,21 @@ impl Plugin for PlayerPersistencePlugin {
 fn restore_joining_players(
     mut changes: MessageReader<SessionStateChanged>,
     identities: Query<&PlayerIdentity>,
-    level: Res<Level>,
+    levels: Levels,
+    dimensions: Dimensions,
     items: Res<ItemRegistry>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     mut commands: Commands,
 ) {
-    let default_gamemode = Gamemode::from_id(world_state.default_gamemode).unwrap_or_default();
+    let default_gamemode = Gamemode::from_id(states.default().default_gamemode).unwrap_or_default();
     for change in changes.read() {
         if change.to != SessionState::Setup {
             continue;
         }
         if let Ok(identity) = identities.get(change.entity) {
-            commands.entity(change.entity).insert(JoinState::for_player(identity, &level, &items, default_gamemode));
+            commands
+                .entity(change.entity)
+                .insert(JoinState::for_player(identity, levels.default(), &dimensions, &items, default_gamemode));
         }
     }
 }
@@ -418,16 +439,18 @@ fn restore_joining_players(
 pub fn save_quitting_players(
     mut quits: MessageReader<PlayerConnectionChanged>,
     players: Query<Persisted>,
-    level: Res<Level>,
+    levels: Levels,
+    dimensions: Dimensions,
     items: Res<ItemRegistry>,
     blocks: Res<BlockRegistry>,
     components: Option<Res<PersistentComponents>>,
 ) {
-    let Some(storage) = level.storage() else { return };
+    let Some(storage) = levels.default().storage() else { return };
     let context = Context {
         items: &items,
         blocks: &blocks,
-        level: &level,
+        level: levels.default(),
+        dimensions: &dimensions,
         components: components.as_deref(),
     };
     let mut saved = false;
@@ -457,7 +480,9 @@ mod tests {
     use super::*;
     use crate::inventory::{UI_LARGE_GRID, UI_SMALL_GRID};
     use crate::level::dimension_type::DimensionType;
+    use crate::level::level::resolve_block_tag;
     use crate::level::player_data::StoredEffect;
+    use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
     use crate::player::Player;
     use crate::worldgen::void::VoidGenerator;
     use bevy_ecs::system::RunSystemOnce;
@@ -537,19 +562,26 @@ mod tests {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
-        let mut level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let air_id = world.resource::<BlockRegistry>().air().raw();
-        level.insert_dimension(
-            DimensionType::Overworld,
-            VoidGenerator {
-                biome: 1,
-                air_id,
-                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
-                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
-            },
-        );
         let storage = level.storage().cloned().expect("storage opens");
-        world.insert_resource(level);
+        let level = {
+            let level = world.spawn(level).id();
+            world.insert_resource(DefaultLevel(level));
+            level
+        };
+        world.spawn((
+            Dimension::new(
+                DimensionType::Overworld,
+                VoidGenerator {
+                    biome: 1,
+                    air_id,
+                    min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                    sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+                },
+            ),
+            InLevel(level),
+        ));
         world.add_observer(save_players);
 
         let identity = PlayerIdentity::new("Steve".into(), String::new(), None);
@@ -622,8 +654,8 @@ mod tests {
         world.trigger(LevelSaving);
         storage.flush_blocking().unwrap();
 
-        let level = world.resource::<Level>();
-        let joined = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        let (level, dimension) = (levels::default_level(&world), levels::dimension(&world, DimensionId(0)).unwrap());
+        let joined = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
         assert_eq!(joined.position, transform.position);
         assert_eq!(joined.rotation, transform.rotation);
         assert_eq!(joined.gamemode, Gamemode::Creative);
@@ -655,10 +687,10 @@ mod tests {
         assert_eq!((joined_hunger.food, joined_hunger.saturation, joined_hunger.exhaustion), (9.0, 2.5, 1.25));
 
         let other = PlayerIdentity::new("Alex".into(), String::new(), None);
-        let fresh = JoinState::for_player(&other, level, world.resource::<ItemRegistry>(), Gamemode::Adventure);
+        let fresh = JoinState::for_player(&other, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Adventure);
         assert_eq!(fresh.gamemode, Gamemode::Adventure);
         assert_eq!(fresh.spawn, None);
-        let returning = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Adventure);
+        let returning = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Adventure);
         assert_eq!(returning.gamemode, Gamemode::Creative);
         assert_eq!((fresh.health, Hunger::from_join(&fresh.data).food), (Health::default(), 20.0));
         assert!(fresh.inventory.main().slots().iter().all(ItemStack::is_empty));
@@ -669,8 +701,8 @@ mod tests {
         world.entity_mut(player).insert(crate::player::health::Dead);
         world.trigger(LevelSaving);
         storage.flush_blocking().unwrap();
-        let level = world.resource::<Level>();
-        let respawning = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        let (level, dimension) = (levels::default_level(&world), levels::dimension(&world, DimensionId(0)).unwrap());
+        let respawning = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
         assert_eq!(respawning.health.current(), respawning.health.max());
         let respawning_hunger = Hunger::from_join(&respawning.data);
         assert_eq!((respawning_hunger.food, respawning_hunger.saturation, respawning_hunger.exhaustion), (20.0, 5.0, 0.0));
@@ -679,7 +711,7 @@ mod tests {
         let mut stored = storage.load_player(&uuid).unwrap().unwrap();
         stored.dimension = 1;
         storage.save_player(&uuid, &stored).unwrap();
-        let displaced = JoinState::for_player(&identity, level, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        let displaced = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
         assert_eq!(displaced.dimension, DimensionId(0));
         assert_eq!(displaced.position, level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5));
         assert_eq!(displaced.inventory.main().get(2), Some(&stone_stack));
@@ -695,9 +727,10 @@ mod tests {
         let mut app = App::new();
         app.world_mut().run_system_once(ItemRegistry::init).unwrap();
         app.world_mut().run_system_once(BlockRegistry::init).unwrap();
-        let level = Level::open(&directory, "test", 0, app.world().resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, app.world().resource::<BlockRegistry>(), 1);
         let storage = level.storage().cloned().expect("storage opens");
-        app.insert_resource(level);
+        let level = app.world_mut().spawn(level).id();
+        app.world_mut().insert_resource(DefaultLevel(level));
         if plugin {
             app.add_plugins(PlayerPersistencePlugin);
         }
@@ -734,7 +767,7 @@ mod tests {
         let mut world = World::new();
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
-        let level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
 
         let mut block = nbtx::Compound::new();
         block.insert("name".into(), nbtx::Value::String("minecraft:wool".into()));
@@ -749,7 +782,7 @@ mod tests {
             block: Some(block),
             tag: None,
         };
-        let stack = item_stack(&item, world.resource::<ItemRegistry>(), &level).unwrap();
+        let stack = item_stack(&item, world.resource::<ItemRegistry>(), &|tag| level.resolve_block_tag(tag)).unwrap();
         assert_eq!(
             Some(stack.block_runtime_id),
             (world.resource::<BlockRegistry>().get_block_id("minecraft:light_gray_wool")).map(BlockId::raw)
@@ -779,7 +812,7 @@ mod tests {
             &[stored("minecraft:nonexistent_item", 0), stored("minecraft:apple", 99), stored("minecraft:apple", 1)],
             &mut inventory,
             items,
-            &Level::in_memory("test", 0),
+            &|tag| resolve_block_tag(None, tag),
         );
         assert!(inventory.get(0).unwrap().is_empty());
         assert!(!inventory.get(1).unwrap().is_empty());
@@ -792,7 +825,6 @@ mod tests {
         world.run_system_once(BlockRegistry::init).unwrap();
         let items = world.resource::<ItemRegistry>();
         let blocks = world.resource::<BlockRegistry>();
-        let level = Level::in_memory("overflow_test", 0);
         let stack = |name: &str, count: u16| ItemStack {
             id: items.get(name).unwrap(),
             count,
@@ -808,7 +840,7 @@ mod tests {
 
         let stored = stored_main(&inventory, items, blocks);
         let mut restored = PlayerInventory::new();
-        restore_main(&stored, &mut restored, items, &level);
+        restore_main(&stored, &mut restored, items, &|tag| resolve_block_tag(None, tag));
 
         let coal = items.get("minecraft:coal").unwrap();
         let held: u16 = restored.ui().slots().iter().filter(|slot| slot.id == coal && !slot.is_empty()).map(|slot| slot.count).sum();
@@ -825,10 +857,20 @@ mod tests {
         let items = world.resource::<ItemRegistry>();
         let blocks = world.resource::<BlockRegistry>();
         let level = Level::in_memory("dead_snapshot_test", 0);
+        let dimension = Dimension::new(
+            DimensionType::Overworld,
+            VoidGenerator {
+                biome: 1,
+                air_id: 0,
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
         let context = Context {
             items,
             blocks,
             level: &level,
+            dimensions: &dimension,
             components: None,
         };
         let transform = Transform {

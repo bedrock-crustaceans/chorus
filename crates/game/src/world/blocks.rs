@@ -1,5 +1,5 @@
 use crate::block::BlockId;
-use crate::level::{BlockUpdated, DimensionId, Level};
+use crate::level::{BlockUpdated, DimensionAccess, DimensionAccessMut, DimensionId, Dimensions, DimensionsMut};
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::world::behavior::BlockUpdates;
@@ -8,12 +8,12 @@ use bevy_ecs::prelude::{Res, ResMut};
 use bevy_ecs::system::SystemParam;
 
 #[derive(SystemParam)]
-pub struct WorldBlocks<'w> {
-    level: Res<'w, Level>,
+pub struct WorldBlocks<'w, 's> {
+    level: Dimensions<'w, 's>,
     registry: Res<'w, BlockRegistry>,
 }
 
-impl WorldBlocks<'_> {
+impl WorldBlocks<'_, '_> {
     pub fn get(&self, dimension: DimensionId, position: BlockPos) -> Option<BlockId> {
         self.level.get_block(dimension, position, 0)
     }
@@ -34,14 +34,14 @@ impl WorldBlocks<'_> {
 }
 
 #[derive(SystemParam)]
-pub struct WorldBlocksMut<'w> {
-    level: ResMut<'w, Level>,
+pub struct WorldBlocksMut<'w, 's> {
+    level: DimensionsMut<'w, 's>,
     registry: Res<'w, BlockRegistry>,
     updated: MessageWriter<'w, BlockUpdated>,
     updates: Option<ResMut<'w, BlockUpdates>>,
 }
 
-impl WorldBlocksMut<'_> {
+impl WorldBlocksMut<'_, '_> {
     pub fn get(&self, dimension: DimensionId, position: BlockPos) -> Option<BlockId> {
         self.level.get_block(dimension, position, 0)
     }

@@ -11,7 +11,7 @@ use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
-use crate::level::{DimensionId, Level, LevelSoundRequest};
+use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelSoundRequest};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUsed, ItemUsedOnBlock};
@@ -188,7 +188,7 @@ pub fn tick_rockets(
     mut rockets: Query<Flying, (Without<Despawn>, With<Ticking>)>,
     owners: Query<(&Transform, Option<&AuthoritativeMovement>), Without<Rocket>>,
     definitions: Res<Projectiles>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Option<Res<BlockRegistry>>,
     mut sounds: MessageWriter<LevelSoundRequest>,
     mut bursts: MessageWriter<RocketExploded>,
@@ -208,7 +208,7 @@ pub fn tick_rockets(
             }
             None => {
                 let mut velocity = definition.next_velocity(transform.velocity, rocket.direction);
-                match level.as_deref().zip(blocks.as_deref()) {
+                match level.as_ref().map(|level| level as &dyn DimensionAccess).zip(blocks.as_deref()) {
                     Some((level, blocks)) => {
                         let collision = BlockCollision {
                             level,
@@ -261,7 +261,7 @@ type Victim = (Entity, ActorView, &'static DimensionId, Presence);
 pub fn burst_rockets(
     mut bursts: MessageReader<RocketExploded>,
     victims: Query<Victim, (With<Health>, Without<Dead>, Without<Projectile>, Without<Rocket>)>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Option<Res<BlockRegistry>>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
@@ -587,7 +587,8 @@ mod tests {
             let (mut world, _) = world_with_items();
             let mut blocks = BlockRegistry::new();
             blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-            world.insert_resource(crate::tests::flat_level_on(&blocks, "minecraft:grass_block"));
+            let dimension = crate::tests::flat_dimension_on(&blocks, "minecraft:grass_block");
+            crate::tests::spawn_level(&mut world, dimension);
             world.insert_resource(blocks);
             let identifier = world.resource::<Projectiles>().rockets.keys().next().cloned().expect("a rocket definition");
             let rocket = world

@@ -9,8 +9,8 @@ use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::ChunkEvent;
-use crate::level::level::Level;
 use crate::level::{BlockUpdated, LevelSoundRequest};
+use crate::level::{Dimension, DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
@@ -79,7 +79,7 @@ pub struct BlockEntityContext<'a> {
     pub blocks: &'a BlockRegistry,
     pub items: &'a ItemRegistry,
     pub recipes: &'a RecipeRegistry,
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub dimension: DimensionId,
     pub position: IVec3,
     pub block_id: BlockId,
@@ -147,7 +147,7 @@ pub struct BlockEntityEnv<'a> {
     pub blocks: &'a BlockRegistry,
     pub items: &'a ItemRegistry,
     pub recipes: &'a RecipeRegistry,
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub behaviors: &'a BlockEntityBehaviors,
 }
 
@@ -178,7 +178,7 @@ impl<'a> BlockEntityEnv<'a> {
     }
 }
 
-fn context<'a>(blocks: &'a BlockRegistry, items: &'a ItemRegistry, recipes: &'a RecipeRegistry, level: &'a Level, key: BlockEntityKey, block_id: BlockId) -> BlockEntityContext<'a> {
+fn context<'a>(blocks: &'a BlockRegistry, items: &'a ItemRegistry, recipes: &'a RecipeRegistry, level: &'a dyn DimensionAccess, key: BlockEntityKey, block_id: BlockId) -> BlockEntityContext<'a> {
     BlockEntityContext {
         blocks,
         items,
@@ -255,7 +255,7 @@ impl ActiveBlockEntities {
         self.entries.remove(key).map(|entry| entry.state)
     }
 
-    pub fn take_as_nbt(&mut self, level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, recipes: &RecipeRegistry, key: BlockEntityKey, block_id: BlockId) -> Option<nbtx::Value> {
+    pub fn take_as_nbt(&mut self, level: &dyn DimensionAccess, blocks: &BlockRegistry, items: &ItemRegistry, recipes: &RecipeRegistry, key: BlockEntityKey, block_id: BlockId) -> Option<nbtx::Value> {
         let entry = self.entries.remove(&key)?;
         self.edited.retain(|(edited, _)| *edited != key);
         Some(entry.state.to_nbt(&context(blocks, items, recipes, level, key, block_id)))
@@ -326,13 +326,13 @@ pub fn group_by_key<K: std::hash::Hash + Eq, T>(entries: impl Iterator<Item = (K
     grouped
 }
 
-pub fn track_chunks(store: &mut ActiveBlockEntities, env: BlockEntityEnv) {
+pub fn track_chunks<'a>(store: &mut ActiveBlockEntities, env: BlockEntityEnv<'a>, dimensions: impl Iterator<Item = &'a Dimension>) {
     store.ticks = store.ticks.wrapping_add(1);
     let full_scan_due = store.ticks % SCAN_INTERVAL_TICKS == 1;
 
     let mut found: Vec<BlockEntityKey> = Vec::new();
     let mut unloaded: HashSet<(DimensionId, i32, i32)> = HashSet::new();
-    for dimension in env.level.dimensions() {
+    for dimension in dimensions {
         let id = dimension.id();
         let known_cursor = store.cursors.get(&id).copied();
         match dimension.chunk_events_since(known_cursor.unwrap_or(0)) {
@@ -368,40 +368,32 @@ pub fn track_chunks(store: &mut ActiveBlockEntities, env: BlockEntityEnv) {
     }
 }
 
-pub fn persist_leaving(
-    store: &ActiveBlockEntities,
-    level: &mut Level,
-    blocks: &BlockRegistry,
-    items: &ItemRegistry,
-    recipes: &RecipeRegistry,
-    dimension: DimensionId,
-    leaving: impl Fn(i32, i32) -> bool,
-) {
+pub fn persist_leaving(store: &ActiveBlockEntities, dimension: &mut Dimension, blocks: &BlockRegistry, items: &ItemRegistry, recipes: &RecipeRegistry, leaving: impl Fn(i32, i32) -> bool) {
     let mut written = Vec::new();
     for (key, entry) in &store.entries {
         let (chunk_x, chunk_z) = (key.position.x >> 4, key.position.z >> 4);
-        if key.dimension != dimension || !leaving(chunk_x, chunk_z) {
+        if key.dimension != dimension.id() || !leaving(chunk_x, chunk_z) {
             continue;
         }
-        let block_id = level
-            .get_block(key.dimension, key.position.into(), 0)
+        let block_id = dimension
+            .get_block(key.position.into(), 0)
             .filter(|block| blocks.component::<BlockEntityComponent>(*block).is_some_and(|component| component.id == entry.id));
         if let Some(block_id) = block_id {
-            written.push((*key, entry.state.to_nbt(&context(blocks, items, recipes, level, *key, block_id))));
+            written.push((*key, entry.state.to_nbt(&context(blocks, items, recipes, dimension, *key, block_id))));
         }
     }
     for (key, nbt) in written {
-        level.set_block_entity(key.dimension, key.position.into(), nbt);
+        dimension.set_block_entity(key.position.into(), nbt);
     }
 }
 
 pub fn tick_entries(
     store: &mut ActiveBlockEntities,
-    level: &mut Level,
+    level: &mut dyn DimensionAccessMut,
     blocks: &BlockRegistry,
     items: &ItemRegistry,
     recipes: &RecipeRegistry,
-    apply_block: &mut dyn FnMut(&mut Level, BlockEntityKey, BlockId),
+    apply_block: &mut dyn FnMut(&mut dyn DimensionAccessMut, BlockEntityKey, BlockId),
 ) -> Vec<BlockEntityUpdated> {
     let edits = std::mem::take(&mut store.edited);
     let persist_due = store.ticks.is_multiple_of(PERSIST_INTERVAL_TICKS);
@@ -451,8 +443,8 @@ pub fn tick_entries(
 }
 
 #[derive(SystemParam)]
-pub struct TrackBlockEntitiesParams<'w> {
-    level: Res<'w, Level>,
+pub struct TrackBlockEntitiesParams<'w, 's> {
+    level: Dimensions<'w, 's>,
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     recipes: Res<'w, RecipeRegistry>,
@@ -478,12 +470,13 @@ pub fn track_loaded_block_entities(params: TrackBlockEntitiesParams) {
             level: &level,
             behaviors: &behaviors,
         },
+        level.iter(),
     );
 }
 
 pub fn tick_block_entities(
     mut store: ResMut<ActiveBlockEntities>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     recipes: Res<RecipeRegistry>,
@@ -516,7 +509,7 @@ pub struct DropBrokenBlockEntitiesParams<'w, 's> {
     recipes: Res<'w, RecipeRegistry>,
     behaviors: Res<'w, BlockEntityBehaviors>,
     store: ResMut<'w, ActiveBlockEntities>,
-    level: ResMut<'w, Level>,
+    level: DimensionsMut<'w, 's>,
     server_state: ResMut<'w, ServerState>,
     commands: Commands<'w, 's>,
 }
@@ -588,7 +581,7 @@ impl Plugin for BlockEntityPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::block_edit::tests::flat_level;
+    use crate::block_edit::tests::flat_dimension;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
     use std::sync::Mutex;
@@ -676,7 +669,7 @@ mod tests {
     }
 
     struct Fixture {
-        level: Level,
+        level: Dimension,
         blocks: BlockRegistry,
         items: ItemRegistry,
         recipes: RecipeRegistry,
@@ -693,7 +686,7 @@ mod tests {
             world.run_system_once(ItemRegistry::init).expect("item registry loads");
             let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
             let recipes = RecipeRegistry::vanilla(&items);
-            let level = flat_level(&blocks);
+            let level = flat_dimension(&blocks);
             let order = Arc::new(Mutex::new(Vec::new()));
             let replacement = replacement.map(|identifier| blocks.get_block_id(identifier).expect(identifier));
             let mut behaviors = BlockEntityBehaviors::default();
@@ -719,7 +712,7 @@ mod tests {
 
         fn place(&mut self, position: IVec3, ticks: i32) {
             let furnace = self.blocks.get_block_id("minecraft:furnace").unwrap();
-            let dimension = self.level.dimension_mut(DimensionId(0)).unwrap();
+            let dimension = &mut self.level;
             assert!(dimension.set_block(position.into(), 0, furnace));
             let mut tag = self.blocks.component::<BlockEntityComponent>(furnace).unwrap().base_tag(position.x, position.y, position.z);
             tag.insert(MARKER.into(), nbtx::Value::Int(ticks));
@@ -734,7 +727,7 @@ mod tests {
                 level: &self.level,
                 behaviors: &self.behaviors,
             };
-            track_chunks(&mut self.store, env);
+            track_chunks(&mut self.store, env, std::iter::once(&self.level));
         }
 
         fn tick(&mut self) {
@@ -749,7 +742,7 @@ mod tests {
         }
 
         fn stored_ticks(&self, position: IVec3) -> Option<i32> {
-            match self.level.get_block_entity(DimensionId(0), position.into()) {
+            match self.level.get_block_entity(position.into()) {
                 Some(nbtx::Value::Compound(tag)) => int_of(tag, MARKER),
                 _ => None,
             }
@@ -852,14 +845,10 @@ mod tests {
         }
         let furnace = fixture.blocks.get_block_id("minecraft:furnace").unwrap();
         let stale = fixture.blocks.component::<BlockEntityComponent>(furnace).unwrap().base_tag(position.x, position.y, position.z);
-        fixture.level.dimension_mut(DimensionId(0)).unwrap().set_block_entity(position.into(), nbtx::Value::Compound(stale));
-        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, DimensionId(0), |x, z| {
-            (x, z) == (1, 1)
-        });
+        fixture.level.set_block_entity(position.into(), nbtx::Value::Compound(stale));
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, |x, z| (x, z) == (1, 1));
         assert_eq!(fixture.stored_ticks(position), None);
-        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, DimensionId(0), |x, z| {
-            (x, z) == (0, 0)
-        });
+        persist_leaving(&fixture.store, &mut fixture.level, &fixture.blocks, &fixture.items, &fixture.recipes, |x, z| (x, z) == (0, 0));
         assert_eq!(fixture.stored_ticks(position), Some(3));
     }
 
@@ -902,7 +891,7 @@ mod tests {
         fixture.place(position, 0);
         fixture.track();
         fixture.tick();
-        assert_eq!(fixture.level.get_block(DimensionId(0), position.into(), 0), Some(lit));
+        assert_eq!(fixture.level.get_block(position.into(), 0), Some(lit));
         assert!(fixture.store.contains(&Fixture::key(position)));
     }
 

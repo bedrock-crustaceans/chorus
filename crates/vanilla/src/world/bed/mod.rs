@@ -5,9 +5,9 @@ use crate::actor::viewers::Presence;
 use crate::block_edit::{BlockEditStage, BlockPlaced, placement_free, resync_block};
 use crate::chat::PlayerTranslatedRequest;
 use crate::entity::components::transform::Transform;
-use crate::level::level::Level;
-use crate::level::world_state::{WeatherKind, WorldState};
+use crate::level::world_state::WeatherKind;
 use crate::level::{BlockUpdated, DimensionId};
+use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut, LevelStates, LevelStatesMut};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::gamemode::Gamemode;
@@ -26,7 +26,7 @@ use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Wi
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemParam;
 use glam::{IVec3, Vec3};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 pub use chorus_game::world::bed::*;
 
@@ -112,7 +112,7 @@ pub fn install(reactions: &mut NeighborReactions) {
 pub fn complete_bed_placement(
     mut reader: MessageReader<BlockPlaced>,
     players: Query<(&Transform, &DimensionId)>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     registry: Res<BlockRegistry>,
     mut updates: ResMut<BlockUpdates>,
     mut block_writer: MessageWriter<BlockUpdated>,
@@ -156,7 +156,7 @@ pub struct Sleeper {
     pub ticks: u32,
 }
 
-fn set_occupied(level: &mut Level, registry: &BlockRegistry, sleeper: &Sleeper, occupied: bool, block_writer: &mut MessageWriter<BlockUpdated>) {
+fn set_occupied(level: &mut dyn DimensionAccessMut, registry: &BlockRegistry, sleeper: &Sleeper, occupied: bool, block_writer: &mut MessageWriter<BlockUpdated>) {
     for position in [sleeper.foot, sleeper.head] {
         let Some(block) = level.get_block(sleeper.dimension, position.into(), 0) else {
             continue;
@@ -168,7 +168,7 @@ fn set_occupied(level: &mut Level, registry: &BlockRegistry, sleeper: &Sleeper, 
     }
 }
 
-fn bed_intact(level: &Level, registry: &BlockRegistry, sleeper: &Sleeper) -> bool {
+fn bed_intact(level: &dyn DimensionAccess, registry: &BlockRegistry, sleeper: &Sleeper) -> bool {
     let half = |position: IVec3, head: bool| {
         level
             .get_block(sleeper.dimension, position.into(), 0)
@@ -185,9 +185,9 @@ pub struct StartSleepingParams<'w, 's> {
     requests: MessageReader<'w, 's, SleepRequest>,
     players: Query<'w, 's, Sleepable, With<Player>>,
     sleepers: Query<'w, 's, &'static Sleeper>,
-    level: ResMut<'w, Level>,
+    level: DimensionsMut<'w, 's>,
     registry: Res<'w, BlockRegistry>,
-    world_state: Res<'w, WorldState>,
+    states: LevelStates<'w, 's>,
     block_writer: MessageWriter<'w, BlockUpdated>,
     rejections: MessageWriter<'w, PlayerTranslatedRequest>,
     spawn_changes: MessageWriter<'w, SpawnPointChanged>,
@@ -203,7 +203,7 @@ pub fn start_sleeping(params: StartSleepingParams) {
         sleepers,
         mut level,
         registry,
-        world_state,
+        states,
         mut block_writer,
         mut rejections,
         mut spawn_changes,
@@ -244,6 +244,7 @@ pub fn start_sleeping(params: StartSleepingParams) {
             position: head,
             dimension: request.dimension,
         });
+        let world_state = states.state_or_default(request.dimension);
         let thundering = world_state.weather.lightning_level > THUNDER_SLEEP_LEVEL;
         if let Err(error) = night_check(world_state.time, thundering) {
             rejections.write(rejection(request.entity, error));
@@ -271,7 +272,7 @@ fn rejection(entity: Entity, error: SleepError) -> PlayerTranslatedRequest {
     }
 }
 
-fn explode_bed(level: &mut Level, registry: &BlockRegistry, dimension: DimensionId, foot: IVec3, head: IVec3, block_writer: &mut MessageWriter<BlockUpdated>) -> ExplosionRequest {
+fn explode_bed(level: &mut dyn DimensionAccessMut, registry: &BlockRegistry, dimension: DimensionId, foot: IVec3, head: IVec3, block_writer: &mut MessageWriter<BlockUpdated>) -> ExplosionRequest {
     let air = registry.air();
     for half in [foot, head] {
         level.set_block(dimension, half.into(), 0, air, block_writer);
@@ -292,9 +293,9 @@ type Resting = (
 pub fn update_sleepers(
     mut damage: MessageReader<DamageDealt>,
     mut players: Query<Resting, With<Player>>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     registry: Res<BlockRegistry>,
-    mut world_state: ResMut<WorldState>,
+    mut states: LevelStatesMut,
     mut weather_rng: ResMut<WeatherRng>,
     mut block_writer: MessageWriter<BlockUpdated>,
     mut sleep_changes: MessageWriter<SleepStateChanged>,
@@ -302,7 +303,7 @@ pub fn update_sleepers(
 ) {
     let hurt: HashSet<Entity> = damage.read().filter(|message| message.amount > 0.0).map(|message| message.entity).collect();
 
-    let mut wake = |entity: Entity, sleeper: Sleeper, flags: &mut PlayerFlags, level: &mut Level| {
+    let mut wake = |entity: Entity, sleeper: Sleeper, flags: &mut PlayerFlags, level: &mut dyn DimensionAccessMut| {
         commands.entity(entity).remove::<Sleeper>();
         flags.sleeping = None;
         set_occupied(level, &registry, &sleeper, false, &mut block_writer);
@@ -319,23 +320,35 @@ pub fn update_sleepers(
     }
 
     let sleeps_here = |dimension: DimensionId| level.dimension(dimension).is_some_and(|dimension| dimension.definition().bed_respawn);
-    let overworld: Vec<Option<u32>> = players
-        .iter()
-        .filter(|(_, session, dimension, presence, _, _, dead)| sleeps_here(**dimension) && presence.is_present() && !dead && session.get_state() == SessionState::Play)
-        .map(|(.., sleeper, _)| sleeper.map(|sleeper| sleeper.ticks))
-        .collect();
-    if !night_skip_ready(&overworld) {
+    let mut by_level: BTreeMap<Entity, Vec<Option<u32>>> = BTreeMap::new();
+    for (_, session, dimension, presence, _, sleeper, dead) in &players {
+        if sleeps_here(*dimension)
+            && presence.is_present()
+            && !dead
+            && session.get_state() == SessionState::Play
+            && let Some(level) = states.level_of(*dimension)
+        {
+            by_level.entry(level).or_default().push(sleeper.map(|sleeper| sleeper.ticks));
+        }
+    }
+    let skipping: Vec<Entity> = by_level.into_iter().filter(|(_, sleepers)| night_skip_ready(sleepers)).map(|(level, _)| level).collect();
+    if skipping.is_empty() {
         return;
     }
 
-    if world_state.daylight_cycle {
-        world_state.set_time(0);
+    for level in &skipping {
+        let Some(state) = states.of_level_mut(*level) else { continue };
+        if state.daylight_cycle {
+            state.set_time(0);
+        }
+        if state.weather.is_raining() || state.weather.is_thundering() {
+            state.weather.set(WeatherKind::Clear, None, &mut weather_rng.0);
+        }
     }
-    if world_state.weather.is_raining() || world_state.weather.is_thundering() {
-        world_state.weather.set(WeatherKind::Clear, None, &mut weather_rng.0);
-    }
-    for (entity, _, _, _, mut flags, sleeper, _) in &mut players {
-        if let Some(sleeper) = sleeper {
+    for (entity, _, dimension, _, mut flags, sleeper, _) in &mut players {
+        if let Some(sleeper) = sleeper
+            && states.level_of(*dimension).is_some_and(|level| skipping.contains(&level))
+        {
             wake(entity, *sleeper, &mut flags, &mut level);
         }
     }
@@ -372,6 +385,7 @@ impl Plugin for BedPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::levels;
 
     #[test]
     fn the_head_goes_where_the_player_faces() {
@@ -433,19 +447,19 @@ mod tests {
         use bevy_ecs::system::RunSystemOnce;
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = crate::tests::flat_level(&blocks);
+        let mut level = crate::tests::flat_dimension(&blocks);
         let stone = blocks.get_block_id("minecraft:stone").unwrap();
         let (foot, head) = (IVec3::new(2, 4, 2), IVec3::new(2, 4, 3));
         for half in [foot, head] {
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(half.into(), 0, stone));
+            assert!(level.set_block(half.into(), 0, stone));
         }
         let mut world = bevy_ecs::world::World::new();
         world.insert_resource(blocks);
-        world.insert_resource(level);
+        crate::tests::spawn_level(&mut world, level);
         world.init_resource::<bevy_ecs::message::Messages<BlockUpdated>>();
 
         let explosion = world
-            .run_system_once(move |mut level: ResMut<Level>, blocks: Res<BlockRegistry>, mut writer: MessageWriter<BlockUpdated>| {
+            .run_system_once(move |mut level: DimensionsMut, blocks: Res<BlockRegistry>, mut writer: MessageWriter<BlockUpdated>| {
                 explode_bed(&mut level, &blocks, DimensionId(0), foot, head, &mut writer)
             })
             .unwrap();
@@ -454,7 +468,7 @@ mod tests {
         assert_eq!(explosion.radius, BED_EXPLOSION_POWER);
         let air = world.resource::<BlockRegistry>().air();
         for half in [foot, head] {
-            assert_eq!(world.resource::<Level>().get_block(DimensionId(0), half.into(), 0), Some(air));
+            assert_eq!(levels::dimension(&world, DimensionId(0)).and_then(|dimension| dimension.get_block(half.into(), 0)), Some(air));
         }
     }
 }

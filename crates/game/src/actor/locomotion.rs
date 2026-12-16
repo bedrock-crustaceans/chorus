@@ -1,7 +1,7 @@
 use crate::actor::physics::{MovingShapes, Physics};
 use crate::actor::ticking::Ticking;
 use crate::entity::components::transform::Transform;
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionId, Dimensions};
 use crate::movement::parameters::ActorSize;
 use crate::movement::profile::vanilla::{MOB_AIR_SPEED, mob_parameters};
 use crate::movement::{Driver, MobControl, MovementState, ParametricSimulator, TravelType};
@@ -204,7 +204,7 @@ type MovingMob = (
     Option<&'static MovementAbilities>,
 );
 
-pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Res<Level>>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, (Without<Dead>, With<Ticking>)>) {
+pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Dimensions>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, (Without<Dead>, With<Ticking>)>) {
     let Some(level) = level else { return };
     let air = Some(blocks.air());
     for (mut mob, mut transform, dimension, physics, abilities) in &mut mobs {

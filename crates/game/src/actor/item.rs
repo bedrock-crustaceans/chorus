@@ -14,9 +14,8 @@ use crate::item::ItemTaken;
 use crate::item::item_data::ItemData;
 use crate::item::item_entity::{DESPAWN_TICKS, ItemEntity, within_pickup_reach};
 use crate::item::item_stack::ItemStack;
-use crate::level::DimensionId;
-use crate::level::level::Level;
-use crate::level::world_state::WorldState;
+use crate::level::levels;
+use crate::level::{DimensionId, LevelStates};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -147,7 +146,7 @@ pub fn load_item(world: &mut World, nbt: &nbtx::Value, dimension: DimensionId) -
         _ => 0,
     };
     let block_runtime_id = match item_tag.get("Block".as_bytes()) {
-        Some(nbtx::Value::Compound(block)) => world.resource::<Level>().resolve_block_tag(block).unwrap_or(0),
+        Some(nbtx::Value::Compound(block)) => levels::default_level(world).resolve_block_tag(block).unwrap_or(0),
         _ => 0,
     };
     let short = |key: &str| match tag.get(key.as_bytes()) {
@@ -274,12 +273,12 @@ pub fn drops_on_death(gamemode: Gamemode, keep_inventory: bool) -> bool {
 
 type Dying<'a> = (&'a Transform, &'a ChunkView, &'a Gamemode, &'a mut PlayerInventory);
 
-pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDied>, world_state: Res<WorldState>, mut players: Query<Dying>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+pub fn drop_inventory_on_death(mut deaths: MessageReader<PlayerDied>, states: LevelStates, mut players: Query<Dying>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for death in deaths.read() {
         let Ok((transform, view, gamemode, mut inventory)) = players.get_mut(death.entity) else {
             continue;
         };
-        if !drops_on_death(*gamemode, world_state.rules.keep_inventory) {
+        if !drops_on_death(*gamemode, states.state_or_default(view.dimension).rules.keep_inventory) {
             continue;
         }
 
@@ -497,8 +496,8 @@ mod tests {
     }
     use crate::actor::kind::ActorRegistry;
     use crate::actor::storage::save_all_actors;
-    use crate::level::Level;
     use crate::level::dimension_type::DimensionType;
+    use crate::level::{DefaultLevel, Level};
     use bevy_ecs::system::RunSystemOnce;
 
     #[test]
@@ -511,9 +510,10 @@ mod tests {
         let mut kinds = ActorRegistry::default();
         kinds.register(ITEM_KIND);
         world.insert_resource(kinds);
-        let level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let storage = level.storage().cloned().expect("storage opens");
-        world.insert_resource(level);
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
 
         let stone = world.resource::<BlockRegistry>().get_block_id("minecraft:stone").unwrap();
         let stack = ItemStack {

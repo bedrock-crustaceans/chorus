@@ -13,9 +13,9 @@ use crate::inventory::window::{WindowBehavior, WindowBehaviors, WindowEffect, Wi
 use crate::inventory::{EnderChest, Inventory};
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::level::{BlockUpdated, DimensionId};
+use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut, levels};
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
@@ -87,7 +87,7 @@ pub struct BlockEntityChanged {
     pub position: IVec3,
 }
 
-fn kind_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<ContainerKind> {
+fn kind_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<ContainerKind> {
     level.get_block(dimension, position.into(), 0).and_then(|block| ContainerKind::of(blocks, block))
 }
 
@@ -132,10 +132,10 @@ pub fn container_to_nbt(mut tag: nbtx::Compound, pair: Option<ChestPair>, invent
     nbtx::Value::Compound(tag)
 }
 
-pub fn container_from_nbt(nbt: &nbtx::Value, size: usize, items: &ItemRegistry, level: &Level) -> Inventory {
+pub fn container_from_nbt(nbt: &nbtx::Value, size: usize, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) -> Inventory {
     let mut inventory = Inventory::new(size);
     if let nbtx::Value::Compound(tag) = nbt {
-        restore_slots(&slots_from_nbt(tag, "Items"), &mut inventory, items, level);
+        restore_slots(&slots_from_nbt(tag, "Items"), &mut inventory, items, resolve);
     }
     inventory
 }
@@ -144,11 +144,11 @@ fn adjacent(a: IVec3, b: IVec3) -> bool {
     a.y == b.y && (a.x - b.x).abs() + (a.z - b.z).abs() == 1
 }
 
-fn pair_at(level: &Level, dimension: DimensionId, position: IVec3) -> Option<ChestPair> {
+fn pair_at(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<ChestPair> {
     level.get_block_entity(dimension, position.into()).and_then(chest_pair)
 }
 
-fn broken_pair(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
+fn broken_pair(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
     if !kind.pairs() {
         return None;
     }
@@ -161,13 +161,13 @@ fn broken_pair(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, ki
     })
 }
 
-fn valid_partner(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3, own: ChestPair) -> bool {
+fn valid_partner(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3, own: ChestPair) -> bool {
     adjacent(own.partner, position)
         && kind_at(level, blocks, dimension, own.partner) == Some(kind)
         && pair_at(level, dimension, own.partner).is_some_and(|other| other.partner == position && other.lead != own.lead)
 }
 
-fn valid_pair(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
+fn valid_pair(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3) -> Option<ChestPair> {
     if !kind.pairs() {
         return None;
     }
@@ -176,7 +176,7 @@ fn valid_pair(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, kin
 
 type ResolvedKeys = (BlockEntityKey, Option<BlockEntityKey>);
 
-fn resolve_keys(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<ResolvedKeys> {
+fn resolve_keys(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<ResolvedKeys> {
     let kind = kind_at(level, blocks, dimension, position)?;
     let key = |position| BlockEntityKey::new(dimension, position);
     let Some(own) = valid_pair(level, blocks, dimension, kind, position) else {
@@ -231,7 +231,7 @@ fn oriented_block(blocks: &BlockRegistry, block: BlockId, kind: ContainerKind, p
     }
 }
 
-fn barrel_effect(level: &Level, blocks: &BlockRegistry, at: BlockEntityKey, open: bool) -> Option<WindowEffect> {
+fn barrel_effect(level: &dyn DimensionAccess, blocks: &BlockRegistry, at: BlockEntityKey, open: bool) -> Option<WindowEffect> {
     let block = level.get_block(at.dimension, at.position.into(), 0)?;
     let permutation = blocks.get_permutation(block)?;
     let identifier = permutation.get_identifier().to_owned();
@@ -317,7 +317,7 @@ impl BlockEntityBehavior for ChestBehavior {
         let size = ctx.blocks.component::<InventoryComponent>(ctx.block_id).map_or(CHEST_SIZE, |component| component.slots as usize);
         let (slots, loot_table, loot_seed) = match nbt {
             Some(value @ nbtx::Value::Compound(tag)) => (
-                container_from_nbt(value, size, ctx.items, ctx.level),
+                container_from_nbt(value, size, ctx.items, &|tag| ctx.level.resolve_block_tag(ctx.dimension, tag)),
                 string_of(tag, "LootTable"),
                 int_of(tag, "LootTableSeed").unwrap_or(0),
             ),
@@ -325,6 +325,10 @@ impl BlockEntityBehavior for ChestBehavior {
         };
         Box::new(ChestState { slots, loot_table, loot_seed })
     }
+}
+
+fn resolve_world_keys(world: &World, dimension: DimensionId, position: IVec3) -> Option<ResolvedKeys> {
+    resolve_keys(levels::dimension(world, dimension)?, world.resource::<BlockRegistry>(), dimension, position)
 }
 
 fn container_anchor(world: &World, window: Entity) -> Option<BlockEntityKey> {
@@ -335,7 +339,7 @@ fn open_container(world: &mut World, window: Entity) -> bool {
     let Some(clicked) = container_anchor(world, window) else {
         return false;
     };
-    let Some((lead, follower)) = resolve_keys(world.resource::<Level>(), world.resource::<BlockRegistry>(), clicked.dimension, clicked.position) else {
+    let Some((lead, follower)) = resolve_world_keys(world, clicked.dimension, clicked.position) else {
         return false;
     };
     let mut entity = world.entity_mut(window);
@@ -351,18 +355,21 @@ fn container_is_valid(world: &World, window: Entity) -> bool {
         return false;
     };
     let paired = world.get::<PairedWith>(window).map(|paired| paired.0);
-    block_window::is_valid(world, window) && resolve_keys(world.resource::<Level>(), world.resource::<BlockRegistry>(), anchor.dimension, anchor.position) == Some((anchor, paired))
+    block_window::is_valid(world, window) && resolve_world_keys(world, anchor.dimension, anchor.position) == Some((anchor, paired))
 }
 
 fn container_feedback(world: &World, window: Entity, open: bool) -> Vec<WindowEffect> {
     let Some(anchor) = container_anchor(world, window) else {
         return Vec::new();
     };
-    let (level, blocks) = (world.resource::<Level>(), world.resource::<BlockRegistry>());
+    let blocks = world.resource::<BlockRegistry>();
+    let Some(level) = levels::dimension(world, anchor.dimension) else {
+        return Vec::new();
+    };
     let Some((lead, follower)) = resolve_keys(level, blocks, anchor.dimension, anchor.position) else {
         return Vec::new();
     };
-    let Some(block) = level.get_block(anchor.dimension, anchor.position.into(), 0) else {
+    let Some(block) = level.get_block(anchor.position.into(), 0) else {
         return Vec::new();
     };
     let Some(opening) = blocks.component::<WindowComponent>(block).and_then(|component| component.opening.clone()) else {
@@ -461,7 +468,7 @@ impl WindowBehavior for EnderChestWindow {
 
     fn open(&self, world: &mut World, window: Entity) -> bool {
         let owned = world.get::<WindowOf>(window).is_some_and(|viewer| world.get::<EnderChest>(viewer.0).is_some());
-        owned && container_anchor(world, window).is_some_and(|anchor| resolve_keys(world.resource::<Level>(), world.resource::<BlockRegistry>(), anchor.dimension, anchor.position).is_some())
+        owned && container_anchor(world, window).is_some_and(|anchor| resolve_world_keys(world, anchor.dimension, anchor.position).is_some())
     }
 
     fn is_valid(&self, world: &World, window: Entity) -> bool {
@@ -565,7 +572,7 @@ pub struct UnpairBrokenChestsParams<'w, 's> {
     blocks: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     store: ResMut<'w, ActiveBlockEntities>,
-    level: ResMut<'w, Level>,
+    level: DimensionsMut<'w, 's>,
     server_state: ResMut<'w, ServerState>,
     commands: Commands<'w, 's>,
     changed: MessageWriter<'w, BlockEntityChanged>,
@@ -594,7 +601,7 @@ pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
             Some(state) => state.drops(),
             None => level
                 .get_block_entity(dimension, position.into())
-                .map(|nbt| container_from_nbt(nbt, CHEST_SIZE, &items, &level))
+                .map(|nbt| container_from_nbt(nbt, CHEST_SIZE, &items, &|tag| level.resolve_block_tag(dimension, tag)))
                 .map(|inventory| inventory.slots().iter().filter(|stack| !stack.is_empty()).cloned().collect())
                 .unwrap_or_default(),
         };
@@ -619,13 +626,13 @@ pub fn unpair_broken_chests(params: UnpairBrokenChestsParams) {
 }
 
 #[cfg(test)]
-fn try_pair(level: &mut Level, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, placed_block: BlockId, position: IVec3, facing: &str) -> Option<IVec3> {
+fn try_pair(level: &mut dyn DimensionAccessMut, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, placed_block: BlockId, position: IVec3, facing: &str) -> Option<IVec3> {
     let neighbour = pair_partner(level, blocks, dimension, kind, position, facing)?;
     pair_with(level, blocks, dimension, placed_block, position, neighbour)?;
     Some(neighbour)
 }
 
-fn pair_partner(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3, facing: &str) -> Option<IVec3> {
+fn pair_partner(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, kind: ContainerKind, position: IVec3, facing: &str) -> Option<IVec3> {
     pair_sides(facing).into_iter().map(|side| position + side).find(|&candidate| {
         let same_facing = level
             .get_block(dimension, candidate.into(), 0)
@@ -634,7 +641,7 @@ fn pair_partner(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, k
     })
 }
 
-fn pair_with(level: &mut Level, blocks: &BlockRegistry, dimension: DimensionId, placed_block: BlockId, position: IVec3, neighbour: IVec3) -> Option<()> {
+fn pair_with(level: &mut dyn DimensionAccessMut, blocks: &BlockRegistry, dimension: DimensionId, placed_block: BlockId, position: IVec3, neighbour: IVec3) -> Option<()> {
     let neighbour_block = level.get_block(dimension, neighbour.into(), 0)?;
 
     let mut lead_tag = match level.get_block_entity(dimension, neighbour.into()) {
@@ -652,7 +659,7 @@ fn pair_with(level: &mut Level, blocks: &BlockRegistry, dimension: DimensionId, 
 pub fn orient_placed_containers(
     mut reader: MessageReader<BlockPlaced>,
     players: Query<(&Transform, &DimensionId)>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     blocks: Res<BlockRegistry>,
     mut block_writer: MessageWriter<BlockUpdated>,
 ) {
@@ -671,7 +678,7 @@ pub fn orient_placed_containers(
 pub fn pair_placed_containers(
     mut reader: MessageReader<BlockPlaced>,
     players: Query<(&Transform, &DimensionId)>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
     recipes: Res<RecipeRegistry>,
@@ -726,6 +733,8 @@ mod tests {
     use super::*;
     use crate::block::component::window_component::WindowComponent;
     use crate::inventory::window::test_support::Harness;
+    use crate::level::level::resolve_block_tag;
+    use crate::level::{Dimension, levels};
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
     use chorus_vanilla_data::window_kind;
@@ -735,8 +744,8 @@ mod tests {
         blocks.component::<BlockEntityComponent>(block).unwrap().base_tag(position.x, position.y, position.z)
     }
 
-    fn chest_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> Inventory {
-        container_from_nbt(nbt, CHEST_SIZE, items, level)
+    fn chest_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry) -> Inventory {
+        container_from_nbt(nbt, CHEST_SIZE, items, &|tag| resolve_block_tag(None, tag))
     }
 
     fn registries() -> (ItemRegistry, BlockRegistry) {
@@ -788,7 +797,7 @@ mod tests {
         assert_eq!(tag.get("z".as_bytes()), Some(&nbtx::Value::Int(-5)));
         assert!(tag.get("pairx".as_bytes()).is_none());
 
-        let restored = chest_from_nbt(&nbt, &items, &Level::in_memory("test", 0));
+        let restored = chest_from_nbt(&nbt, &items);
         assert_eq!(restored.size(), CHEST_SIZE);
         assert_eq!(restored.slots(), inventory.slots());
     }
@@ -803,7 +812,7 @@ mod tests {
         let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
         let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
 
-        assert_eq!(chest_from_nbt(&decoded, &items, &Level::in_memory("test", 0)).slots(), inventory.slots());
+        assert_eq!(chest_from_nbt(&decoded, &items).slots(), inventory.slots());
     }
 
     #[test]
@@ -816,7 +825,7 @@ mod tests {
         entry.insert("Count".into(), nbtx::Value::Byte(1));
         tag.insert("Items".into(), nbtx::Value::List(nbtx::ValueList::Compound(vec![entry])));
 
-        let restored = chest_from_nbt(&nbtx::Value::Compound(tag), &items, &Level::in_memory("test", 0));
+        let restored = chest_from_nbt(&nbtx::Value::Compound(tag), &items);
 
         assert!(restored.slots().iter().all(ItemStack::is_empty));
     }
@@ -883,9 +892,8 @@ mod tests {
         assert_eq!(tag.get("pairlead".as_bytes()), Some(&nbtx::Value::Byte(1)));
         assert_eq!(tag.get("pairx".as_bytes()), Some(&nbtx::Value::Int(1)));
         assert_eq!(tag.get("pairz".as_bytes()), Some(&nbtx::Value::Int(0)));
-        let level = Level::in_memory("test", 0);
-        assert_eq!(container_from_nbt(&lead, CHEST_SIZE, &items, &level).slots(), lead_inventory.slots());
-        assert_eq!(container_from_nbt(&follower, CHEST_SIZE, &items, &level).slots(), follower_inventory.slots());
+        assert_eq!(chest_from_nbt(&lead, &items).slots(), lead_inventory.slots());
+        assert_eq!(chest_from_nbt(&follower, &items).slots(), follower_inventory.slots());
     }
 
     #[test]
@@ -940,8 +948,8 @@ mod tests {
     const LEAD: IVec3 = IVec3::new(4, 10, 4);
     const FOLLOWER: IVec3 = IVec3::new(5, 10, 4);
 
-    fn paired_level(blocks: &BlockRegistry) -> Level {
-        let mut level = crate::block_edit::tests::flat_level(blocks);
+    fn paired_dimension(blocks: &BlockRegistry) -> Dimension {
+        let mut level = crate::block_edit::tests::flat_dimension(blocks);
         let chest = oriented_block(
             blocks,
             blocks.get_block_id("minecraft:chest").unwrap(),
@@ -951,12 +959,12 @@ mod tests {
         )
         .unwrap();
         for position in [LEAD, FOLLOWER] {
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, chest));
+            assert!(level.set_block(position.into(), 0, chest));
         }
         for (position, pair) in [(LEAD, ChestPair { lead: true, partner: FOLLOWER }), (FOLLOWER, ChestPair { lead: false, partner: LEAD })] {
             let mut tag = fresh_tag(blocks, chest, position).unwrap();
             insert_pair(&mut tag, pair);
-            level.set_block_entity(DimensionId(0), position.into(), nbtx::Value::Compound(tag));
+            level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
         }
         level
     }
@@ -964,12 +972,12 @@ mod tests {
     #[test]
     fn a_chest_left_with_a_stale_pair_pairs_again() {
         let (_, blocks) = registries();
-        let mut level = paired_level(&blocks);
-        let chest = level.get_block(DimensionId(0), FOLLOWER.into(), 0).unwrap();
+        let mut level = paired_dimension(&blocks);
+        let chest = level.get_block(FOLLOWER.into(), 0).unwrap();
         let air = blocks.air();
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(FOLLOWER.into(), 0, air));
-        level.remove_block_entity(DimensionId(0), FOLLOWER.into());
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(FOLLOWER.into(), 0, chest));
+        assert!(level.set_block(FOLLOWER.into(), 0, air));
+        level.remove_block_entity(FOLLOWER.into());
+        assert!(level.set_block(FOLLOWER.into(), 0, chest));
 
         let kind = ContainerKind::of(&blocks, chest).unwrap();
         let facing = facing_of(&blocks, chest).unwrap();
@@ -980,7 +988,7 @@ mod tests {
     #[test]
     fn a_pair_resolves_to_its_lead_and_follower_whichever_half_is_clicked() {
         let (_, blocks) = registries();
-        let level = paired_level(&blocks);
+        let level = paired_dimension(&blocks);
         let key = |position| BlockEntityKey::new(DimensionId(0), position);
 
         for clicked in [LEAD, FOLLOWER] {
@@ -990,7 +998,7 @@ mod tests {
         let ender = blocks.get_block_id("minecraft:ender_chest").unwrap();
         let mut level = level;
         let spot = IVec3::new(8, 10, 8);
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(spot.into(), 0, ender));
+        assert!(level.set_block(spot.into(), 0, ender));
         assert_eq!(resolve_keys(&level, &blocks, DimensionId(0), spot), Some((key(spot), None)));
     }
 
@@ -998,8 +1006,8 @@ mod tests {
     fn each_half_of_a_pair_owns_its_own_slots() {
         let (items, blocks) = registries();
         let recipes = RecipeRegistry::vanilla(&items);
-        let level = paired_level(&blocks);
-        let chest = level.get_block(DimensionId(0), LEAD.into(), 0).unwrap();
+        let level = paired_dimension(&blocks);
+        let chest = level.get_block(LEAD.into(), 0).unwrap();
         let size_at = |position: IVec3| {
             let ctx = BlockEntityContext {
                 blocks: &blocks,
@@ -1010,7 +1018,7 @@ mod tests {
                 position,
                 block_id: chest,
             };
-            ChestBehavior.create(level.get_block_entity(DimensionId(0), position.into()), &ctx).inventory().unwrap().size()
+            ChestBehavior.create(level.get_block_entity(position.into()), &ctx).inventory().unwrap().size()
         };
         assert_eq!(size_at(LEAD), CHEST_SIZE);
         assert_eq!(size_at(FOLLOWER), CHEST_SIZE);
@@ -1018,7 +1026,7 @@ mod tests {
 
     const SPOT: IVec3 = IVec3::new(8, 10, 8);
 
-    fn chest_harness(extra: impl FnOnce(&BlockRegistry, &mut Level)) -> Harness {
+    fn chest_harness(extra: impl FnOnce(&BlockRegistry, &mut Dimension)) -> Harness {
         let mut windows = WindowBehaviors::default();
         windows.register(window_kind::CHEST, Arc::new(ChestWindow));
         windows.register(window_kind::ENDER_CHEST, Arc::new(EnderChestWindow));
@@ -1027,9 +1035,9 @@ mod tests {
         behaviors.register("Barrel", Arc::new(ChestBehavior));
         let mut harness = Harness::new(
             |blocks| {
-                let mut level = paired_level(blocks);
-                extra(blocks, &mut level);
-                level
+                let mut dimension = paired_dimension(blocks);
+                extra(blocks, &mut dimension);
+                dimension
             },
             windows,
             behaviors,
@@ -1130,9 +1138,9 @@ mod tests {
         harness.open(second, FOLLOWER).unwrap();
         let air = harness.world.resource::<BlockRegistry>().air();
         {
-            let mut level = harness.world.resource_mut::<Level>();
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(FOLLOWER.into(), 0, air));
-            level.remove_block_entity(DimensionId(0), FOLLOWER.into());
+            let mut level = levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap();
+            assert!(level.set_block(FOLLOWER.into(), 0, air));
+            level.remove_block_entity(FOLLOWER.into());
         }
         harness.update();
         let closed = harness.closed();
@@ -1144,9 +1152,9 @@ mod tests {
 
     #[test]
     fn an_ender_chest_shows_each_viewer_its_own_inventory_and_never_marks_the_block_edited() {
-        let ender = |blocks: &BlockRegistry, level: &mut Level| {
+        let ender = |blocks: &BlockRegistry, level: &mut Dimension| {
             let id = blocks.get_block_id("minecraft:ender_chest").unwrap();
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, id));
+            assert!(level.set_block(SPOT.into(), 0, id));
         };
         let mut harness = chest_harness(ender);
         let (first, second) = (harness.viewer_near(SPOT), harness.viewer_near(SPOT));
@@ -1172,15 +1180,18 @@ mod tests {
         let barrel = blocks.get_block_id("minecraft:barrel").unwrap();
         let closed = oriented_block(&blocks, barrel, ContainerKind::of(&blocks, barrel).unwrap(), 0.0, 0.0).unwrap();
         let mut harness = chest_harness(|_, level| {
-            assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(SPOT.into(), 0, closed));
+            assert!(level.set_block(SPOT.into(), 0, closed));
         });
         let viewer = harness.viewer_near(SPOT);
         harness.open(viewer, SPOT).expect("opens");
-        let opened = harness.world.resource::<Level>().get_block(DimensionId(0), SPOT.into(), 0).unwrap();
+        let opened = levels::dimension(&harness.world, DimensionId(0)).and_then(|dimension| dimension.get_block(SPOT.into(), 0)).unwrap();
         assert_ne!(opened, closed);
         close_window_of(&mut harness, viewer);
         harness.tick();
-        assert_eq!(harness.world.resource::<Level>().get_block(DimensionId(0), SPOT.into(), 0).unwrap(), closed);
+        assert_eq!(
+            levels::dimension(&harness.world, DimensionId(0)).and_then(|dimension| dimension.get_block(SPOT.into(), 0)).unwrap(),
+            closed
+        );
         let sounds: Vec<String> = harness
             .world
             .resource::<bevy_ecs::message::Messages<crate::level::LevelSoundRequest>>()
@@ -1210,10 +1221,10 @@ mod tests {
     fn loot_table_and_seed_survive_a_chest_state_round_trip() {
         let (items, blocks) = registries();
         let recipes = RecipeRegistry::vanilla(&items);
-        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let mut level = crate::block_edit::tests::flat_dimension(&blocks);
         let chest = blocks.get_block_id("minecraft:chest").unwrap();
         let position = IVec3::new(4, 10, 4);
-        assert!(level.dimension_mut(DimensionId(0)).unwrap().set_block(position.into(), 0, chest));
+        assert!(level.set_block(position.into(), 0, chest));
 
         let mut tag = base_tag(&blocks, "minecraft:chest", position);
         tag.insert("LootTable".into(), nbtx::Value::String("minecraft:chests/igloo_chest".into()));

@@ -6,7 +6,7 @@ use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockE
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
-use crate::level::{BlockUpdated, DimensionId, Level, LevelEventRequest, LevelSoundRequest};
+use crate::level::{BlockUpdated, DimensionAccess, DimensionAccessMut, DimensionId, Dimensions, DimensionsMut, LevelEventRequest, LevelSoundRequest};
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
@@ -175,7 +175,7 @@ pub fn brush_blocks(
     interaction: Res<InteractionRules>,
     server: Res<ServerState>,
     blocks: Res<BlockRegistry>,
-    level: Option<ResMut<Level>>,
+    level: Option<DimensionsMut>,
     mut brushed: ResMut<BrushedBlocks>,
     mut players: Query<Brushing, With<Player>>,
     mut sounds: MessageWriter<LevelSoundRequest>,
@@ -266,7 +266,7 @@ pub fn finish_brushing(
     mut requests: MessageReader<BrushFinishRequest>,
     rules: Res<BrushRules>,
     blocks: Res<BlockRegistry>,
-    level: Option<ResMut<Level>>,
+    level: Option<DimensionsMut>,
     mut brushed: ResMut<BrushedBlocks>,
     players: Query<(&Gamemode, &PlayerInventory)>,
     mut sounds: MessageWriter<LevelSoundRequest>,
@@ -315,7 +315,7 @@ pub fn decay_brushed_blocks(
     server: Res<ServerState>,
     rules: Res<BrushRules>,
     blocks: Res<BlockRegistry>,
-    level: Option<ResMut<Level>>,
+    level: Option<DimensionsMut>,
     mut brushed: ResMut<BrushedBlocks>,
     mut updates: MessageWriter<BlockUpdated>,
 ) {
@@ -344,7 +344,7 @@ pub fn decay_brushed_blocks(
     }
 }
 
-pub fn forget_replaced_blocks(blocks: Res<BlockRegistry>, level: Option<Res<Level>>, mut brushed: ResMut<BrushedBlocks>) {
+pub fn forget_replaced_blocks(blocks: Res<BlockRegistry>, level: Option<Dimensions>, mut brushed: ResMut<BrushedBlocks>) {
     let Some(level) = level else { return };
     brushed
         .0
@@ -370,6 +370,7 @@ impl Plugin for BrushPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::levels;
 
     fn rules() -> BrushRules {
         BrushRules {
@@ -447,7 +448,7 @@ mod tests {
 
     fn brushing() -> Brushing {
         use crate::block_edit::BlockEditRejected;
-        use crate::tests::flat_level;
+        use crate::tests::flat_dimension;
         use bevy_ecs::message::Messages;
         use bevy_ecs::prelude::World;
         use bevy_ecs::system::RunSystemOnce;
@@ -458,7 +459,7 @@ mod tests {
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let (suspicious, sand) = (blocks.get_block_id("minecraft:suspicious_sand").unwrap(), blocks.get_block_id("minecraft:sand").unwrap());
         let brush = world.resource::<ItemRegistry>().get("minecraft:brush").unwrap();
-        let level = flat_level(&blocks);
+        let level = flat_dimension(&blocks);
         let target = IVec3::new(1, 10, 1);
         world.init_resource::<Messages<BlockUpdated>>();
         world.init_resource::<Messages<BlockActionRequest>>();
@@ -467,9 +468,9 @@ mod tests {
         world.init_resource::<Messages<ItemWearRequest>>();
         world.init_resource::<Messages<BrushFinishRequest>>();
         world.init_resource::<Messages<BlockEditRejected>>();
-        world.insert_resource(level);
+        crate::tests::spawn_level(&mut world, level);
         world
-            .run_system_once(move |mut level: ResMut<Level>, mut writer: MessageWriter<BlockUpdated>| {
+            .run_system_once(move |mut level: DimensionsMut, mut writer: MessageWriter<BlockUpdated>| {
                 level.set_block(DimensionId(0), target.into(), 0, suspicious, &mut writer);
             })
             .expect("block placed");
@@ -531,7 +532,7 @@ mod tests {
         }
 
         fn block(&self) -> Option<BlockId> {
-            self.world.resource::<Level>().get_block(DimensionId(0), self.target.into(), 0)
+            levels::dimension(&self.world, DimensionId(0)).and_then(|dimension| dimension.get_block(self.target.into(), 0))
         }
 
         fn drain<M: bevy_ecs::message::Message>(&mut self) -> Vec<M> {

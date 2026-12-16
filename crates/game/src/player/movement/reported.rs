@@ -382,7 +382,9 @@ mod tests {
         app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
         let mut blocks = crate::registry::block_registry::BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        app.insert_resource(blocks).insert_resource(crate::level::Level::in_memory("test", 0));
+        app.insert_resource(blocks);
+        let level = app.world_mut().spawn(crate::level::Level::in_memory("test", 0)).id();
+        app.insert_resource(crate::level::DefaultLevel(level));
         let start = Vec3::new(0.5, 65.62, 0.5);
         let entity = spawn_player(&mut app, start);
         app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);

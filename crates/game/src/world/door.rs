@@ -5,8 +5,8 @@ use crate::block::component::solid_component::SolidComponent;
 use crate::block::state::block_state::{BlockState, BlockStateDefinition};
 use crate::block::state::common::{CARDINAL_DIRECTIONS, DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT};
 use crate::block_edit::placement_free;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::registry::block_registry::BlockRegistry;
 use crate::world::bed::direction_from_yaw;
 use glam::IVec3;
@@ -68,25 +68,25 @@ pub fn direction_step(direction: i32) -> IVec3 {
     }
 }
 
-fn door_at(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+fn door_at(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     level.get_block(dimension, position.into(), 0).is_some_and(|block| is_door(registry, block))
 }
 
-fn blocks_solidly(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+fn blocks_solidly(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     level.get_block(dimension, position.into(), 0).is_some_and(|block| {
         registry.component::<ObstacleComponent>(block).copied().unwrap_or_default() == ObstacleComponent::FULL && registry.component::<SolidComponent>(block).is_none_or(|component| component.solid)
     })
 }
 
-fn door_in_column(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+fn door_in_column(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     door_at(level, registry, dimension, position) || door_at(level, registry, dimension, position + IVec3::Y)
 }
 
-fn solid_in_column(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> usize {
+fn solid_in_column(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> usize {
     usize::from(blocks_solidly(level, registry, dimension, position)) + usize::from(blocks_solidly(level, registry, dimension, position + IVec3::Y))
 }
 
-pub fn hinge_for(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, direction: i32) -> bool {
+pub fn hinge_for(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, direction: i32) -> bool {
     let step = direction_step(direction);
     let (left, right) = (position - step, position + step);
     let door_left = door_in_column(level, registry, dimension, left);
@@ -97,7 +97,7 @@ pub fn hinge_for(level: &Level, registry: &BlockRegistry, dimension: DimensionId
     solid_in_column(level, registry, dimension, left) < solid_in_column(level, registry, dimension, right)
 }
 
-pub fn door_placeable(level: &Level, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+pub fn door_placeable(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     let Some(definition) = level.dimension(dimension).map(|dimension| dimension.definition()) else {
         return false;
     };

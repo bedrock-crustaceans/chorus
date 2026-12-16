@@ -7,8 +7,8 @@ use crate::actor::viewers::Presence;
 use crate::block::component::fluid_component::FluidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
-use crate::level::world_state::{Difficulty, WorldState};
-use crate::level::{DimensionId, Level};
+use crate::level::world_state::Difficulty;
+use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelStates};
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -374,12 +374,12 @@ type Observer = (&'static ChunkView, ActorView, &'static DimensionId, Presence, 
 type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
 #[derive(SystemParam)]
-pub struct BrainEnvironment<'w> {
+pub struct BrainEnvironment<'w, 's> {
     budget: Res<'w, BrainBudget>,
-    level: Option<Res<'w, Level>>,
+    level: Option<Dimensions<'w, 's>>,
     blocks: Res<'w, BlockRegistry>,
     server: Res<'w, ServerState>,
-    world_state: Res<'w, WorldState>,
+    states: LevelStates<'w, 's>,
     rng: ResMut<'w, AiRng>,
     attacks: MessageWriter<'w, MobAttacked>,
 }
@@ -390,7 +390,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         level,
         blocks,
         server,
-        world_state,
+        states,
         mut rng,
         mut attacks,
     } = environment;
@@ -428,6 +428,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             continue;
         };
         let position = transform.position;
+        let Some(difficulty) = states.state(*dimension).map(|state| state.difficulty) else { continue };
 
         let collision = BlockCollision {
             level: &level,
@@ -445,7 +446,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             nearest_player: nearest_position(position, nearby),
             candidates: candidates.get(&dimension.0).map_or(&[], Vec::as_slice),
             target: target.as_ref().and_then(|target| target.0),
-            difficulty: world_state.difficulty,
+            difficulty,
             solid: &solid,
         };
         let steer = brain.update(goals.0, &input, &mut rng);
@@ -456,7 +457,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
             attacks.write(MobAttacked {
                 attacker: entity,
                 target: victim,
-                damage: damage.for_difficulty(world_state.difficulty),
+                damage: damage.for_difficulty(difficulty),
             });
         }
 
@@ -522,6 +523,7 @@ fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::levels;
     use crate::math::BlockPos;
     use crate::player::gamemode::Gamemode;
     use bevy_ecs::prelude::World;
@@ -646,16 +648,15 @@ mod tests {
     fn mobs_do_not_step_off_deep_drops_or_into_liquids() {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let mut dimension = crate::block_edit::tests::flat_dimension(&blocks);
         let air = blocks.air();
         let water = blocks.get_block_id("minecraft:water").unwrap();
-        let dimension = level.dimension_mut(DimensionId(0)).unwrap();
         for y in 0..=3 {
             dimension.set_block(BlockPos::new(9, y, 8), 0, air);
         }
         dimension.set_block(BlockPos::new(8, 4, 9), 0, water);
         let collision = BlockCollision {
-            level: &level,
+            level: &dimension,
             blocks: &blocks,
             dimension: DimensionId(0),
             air: Some(air),
@@ -679,14 +680,13 @@ mod tests {
 
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let level = crate::block_edit::tests::flat_level(&blocks);
+        let dimension = crate::block_edit::tests::flat_dimension(&blocks);
         let mut world = World::new();
         world.insert_resource(blocks);
-        world.insert_resource(level);
+        crate::block_edit::tests::spawn_level(&mut world, dimension);
         world.insert_resource(crate::core::config::LevelConfig::default());
         world.insert_resource(BrainBudget(1));
         world.insert_resource(ServerState::new());
-        world.insert_resource(WorldState::default());
         world.insert_resource(AiRng::new(1));
         world.init_resource::<Messages<MobAttacked>>();
         let session = Session::new(
@@ -731,13 +731,13 @@ mod tests {
     fn walking_world(step: Option<IVec3>) -> (World, Entity) {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = crate::block_edit::tests::flat_level(&blocks);
+        let mut dimension = crate::block_edit::tests::flat_dimension(&blocks);
         if let Some(step) = step {
             let stone = blocks.get_block_id("minecraft:stone").unwrap();
-            level.dimension_mut(DimensionId(0)).unwrap().set_block(step.into(), 0, stone);
+            dimension.set_block(step.into(), 0, stone);
         }
         let mut world = World::new();
-        world.insert_resource(level);
+        crate::block_edit::tests::spawn_level(&mut world, dimension);
         world.insert_resource(blocks);
         world.init_resource::<crate::actor::locomotion::MobSimulator>();
         let mob = world
@@ -751,7 +751,7 @@ mod tests {
         for _ in 0..ticks {
             world.run_system_once(crate::actor::locomotion::move_mobs).expect("mobs move");
             {
-                let level = world.resource::<Level>();
+                let level = levels::dimension(world, DimensionId(0)).expect("overworld");
                 let blocks = world.resource::<BlockRegistry>();
                 let collision = BlockCollision {
                     level,

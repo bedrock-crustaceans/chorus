@@ -3,8 +3,8 @@ use crate::actor::properties::{ActorPropertyRegistry, PLAYER_ENTITY_TYPE};
 use crate::core::config::LevelConfig;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
-use crate::level::level::Level;
 use crate::level::world_state::{RuleValue, WorldState};
+use crate::level::{DimensionAccess, Dimensions, LevelStates, Levels};
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::player::Player;
@@ -19,7 +19,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::server::ServerState;
-use crate::world::announce::{network_difficulty, player_spawn_changed};
+use crate::world::announce::{SentLevel, network_difficulty, player_spawn_changed};
 use crate::world::dimensions::DimensionRegistry;
 use bedrock::protocol::v662::enums::ChatRestrictionLevel;
 use bedrock::protocol::v662::enums::EditorWorldType;
@@ -67,11 +67,12 @@ pub struct SetupParams<'w, 's> {
     server_state: ResMut<'w, ServerState>,
     items: Res<'w, ItemRegistry>,
     blocks: Res<'w, BlockRegistry>,
-    level: Res<'w, Level>,
+    levels: Levels<'w, 's>,
+    level: Dimensions<'w, 's>,
     dimensions: Res<'w, DimensionRegistry>,
     properties: Option<Res<'w, ActorPropertyRegistry>>,
     actors: Option<Res<'w, ActorRegistry>>,
-    world_state: Res<'w, WorldState>,
+    states: LevelStates<'w, 's>,
     config: Res<'w, ServerAuthConfig>,
     state_reader: MessageReader<'w, 's, SessionStateChanged>,
     commands: Commands<'w, 's>,
@@ -83,11 +84,12 @@ pub fn on_enter_setup(params: SetupParams) {
         mut server_state,
         items,
         blocks,
+        levels,
         level,
         dimensions,
         properties,
         actors,
-        world_state,
+        states,
         config,
         mut state_reader,
         mut commands,
@@ -144,8 +146,8 @@ pub fn on_enter_setup(params: SetupParams) {
             experience,
             data,
         } = {
-            let default_gamemode = Gamemode::from_id(world_state.default_gamemode).unwrap_or_default();
-            let fresh = JoinState::fresh(&level, default_gamemode);
+            let default_gamemode = Gamemode::from_id(states.default().default_gamemode).unwrap_or_default();
+            let fresh = JoinState::fresh(levels.default(), default_gamemode);
             match stored {
                 Some(mut stored) => std::mem::replace(&mut *stored, fresh),
                 None => fresh,
@@ -159,15 +161,17 @@ pub fn on_enter_setup(params: SetupParams) {
                 .into(),
             ));
         }
+        let world_state = states.state_or_default(dimension);
+        let sent_level = states.level_of(dimension).unwrap_or(levels.default_entity());
         let enchant_seed = data.stored(ENCHANT_SEED_KEY).unwrap_or_else(EnchantSeed::random);
         send_start_game(
             &actor,
             gamemode,
-            &world_state,
+            world_state,
             position,
             rotation,
             level.network_id(dimension).unwrap_or(dimension.0),
-            level.spawn,
+            levels.default().spawn,
             player_properties,
             start_game_block_properties(&blocks),
             config.movement.rewind_history_size(),
@@ -177,7 +181,7 @@ pub fn on_enter_setup(params: SetupParams) {
         if let Some(actors) = &actors {
             session.send_immediate(actors.to_packet());
         }
-        crate::world::time::send_time(&world_state, &mut session);
+        crate::world::time::send_time(world_state, &mut session);
 
         if let Some(spawn) = &spawn {
             session.send_immediate(player_spawn_changed(&level, spawn.position, spawn.dimension));
@@ -190,6 +194,7 @@ pub fn on_enter_setup(params: SetupParams) {
             actor,
             Transform { rotation, ..Transform::at(position) },
             dimension,
+            SentLevel(sent_level),
             ChunkView { dimension, ..ChunkView::default() },
             gamemode,
             inventory,

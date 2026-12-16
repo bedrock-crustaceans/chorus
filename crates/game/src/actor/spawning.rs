@@ -8,8 +8,8 @@ use crate::actor::viewers::Despawn;
 use crate::actor::viewers::Presence;
 use crate::block::BlockId;
 use crate::entity::components::transform::Transform;
-use crate::level::world_state::{Difficulty, WorldState};
-use crate::level::{DimensionId, Level};
+use crate::level::world_state::Difficulty;
+use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelStates};
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -43,7 +43,7 @@ impl Cell {
 pub type Probe<'a> = &'a dyn Fn(IVec3) -> Cell;
 
 pub struct Terrain<'a> {
-    pub level: &'a Level,
+    pub level: &'a dyn DimensionAccess,
     pub blocks: &'a BlockRegistry,
     pub dimension: DimensionId,
     pub air: Option<BlockId>,
@@ -51,7 +51,7 @@ pub struct Terrain<'a> {
 }
 
 impl<'a> Terrain<'a> {
-    pub fn new(level: &'a Level, blocks: &'a BlockRegistry, dimension: DimensionId, air: Option<BlockId>) -> Self {
+    pub fn new(level: &'a dyn DimensionAccess, blocks: &'a BlockRegistry, dimension: DimensionId, air: Option<BlockId>) -> Self {
         Self {
             level,
             blocks,
@@ -170,7 +170,7 @@ pub fn advance(clock: &mut i64, interval: i64) -> bool {
 pub fn despawn_distant_hostiles(
     mut clock: Local<i64>,
     mut rng: ResMut<SpawnRng>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     views: Query<Observer, ObserverFilter>,
     hostiles: Query<(Entity, &Transform, &DimensionId), Removable>,
     mut commands: Commands,
@@ -178,14 +178,12 @@ pub fn despawn_distant_hostiles(
     if !advance(&mut clock, DESPAWN_INTERVAL) {
         return;
     }
-    if world_state.difficulty == Difficulty::Peaceful {
-        for (entity, ..) in &hostiles {
-            commands.entity(entity).insert(Despawn);
-        }
-        return;
-    }
     let players = observers(&views);
     for (entity, transform, dimension) in &hostiles {
+        if states.state_or_default(*dimension).difficulty == Difficulty::Peaceful {
+            commands.entity(entity).insert(Despawn);
+            continue;
+        }
         let nearest = players
             .iter()
             .filter(|(player_dimension, ..)| *player_dimension == *dimension)
@@ -203,8 +201,8 @@ pub type Burner = (Entity, &'static Transform, &'static DimensionId);
 
 pub fn burn_in_daylight(
     mut clock: Local<i64>,
-    world_state: Res<WorldState>,
-    level: Option<Res<Level>>,
+    states: LevelStates,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut ignitions: MessageWriter<SetOnFireRequest>,
     burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>, With<Ticking>)>,
@@ -213,7 +211,6 @@ pub fn burn_in_daylight(
         return;
     }
     let Some(level) = level else { return };
-    let daytime = !is_night(world_state.time) && !world_state.weather.is_raining();
     let air = Some(blocks.air());
     let mut terrains: HashMap<i32, Terrain> = HashMap::new();
     for (entity, transform, dimension) in &burners {
@@ -223,6 +220,8 @@ pub fn burn_in_daylight(
         if probe(feet) == Cell::Unloaded {
             continue;
         }
+        let state = states.state_or_default(*dimension);
+        let daytime = !is_night(state.time) && !state.weather.is_raining();
         let sunlit = daytime && *dimension == OVERWORLD && sky_open(&probe, feet + IVec3::new(0, 2, 0), SKY_SCAN_HEIGHT);
         if sunlit && probe(feet) != Cell::Water {
             ignitions.write(SetOnFireRequest { entity, ticks: BURN_TICKS });

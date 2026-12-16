@@ -5,8 +5,8 @@ use crate::block::component::inventory_component::{InsertFrom, InventoryComponen
 use crate::core::math::enums::block_face::BlockFace;
 use crate::item::stack_size::max_stack_size;
 use crate::level::DimensionId;
-use crate::level::level::Level;
 use crate::level::player_data::{StoredItem, StoredSlot, slots_from_nbt, slots_to_nbt};
+use crate::level::{DimensionAccess, DimensionAccessMut};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
@@ -52,14 +52,14 @@ fn pair_partner(tag: &Compound, position: IVec3) -> Option<(IVec3, bool)> {
     Some((IVec3::new(*x, position.y, *z), lead))
 }
 
-fn entity_tag(level: &Level, dimension: DimensionId, position: IVec3) -> Option<&Compound> {
+fn entity_tag(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<&Compound> {
     match level.get_block_entity(dimension, position.into()) {
         Some(Value::Compound(tag)) => Some(tag),
         _ => None,
     }
 }
 
-fn segment_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<(Segment, InventoryComponent)> {
+fn segment_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<(Segment, InventoryComponent)> {
     let block = level.get_block(dimension, position.into(), 0)?;
     let inventory = blocks.component::<InventoryComponent>(block)?.clone();
     let segment = Segment {
@@ -74,7 +74,7 @@ fn segment_at(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, pos
 }
 
 impl Contents {
-    pub fn read(level: &Level, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Contents> {
+    pub fn read(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Contents> {
         let (own, inventory) = segment_at(level, blocks, dimension, position)?;
         if inventory.sharing == InventorySharing::PerPlayer {
             return None;
@@ -115,7 +115,7 @@ impl Contents {
         self.segments.iter().map(|segment| segment.position)
     }
 
-    pub fn write(&self, level: &mut Level, dimension: DimensionId) {
+    pub fn write(&self, level: &mut dyn DimensionAccessMut, dimension: DimensionId) {
         for segment in &self.segments {
             let position = segment.position;
             let mut tag = entity_tag(level, dimension, position)
@@ -250,7 +250,7 @@ impl Contents {
 }
 
 pub fn move_one(
-    level: &mut Level,
+    level: &mut dyn DimensionAccessMut,
     blocks: &BlockRegistry,
     items: &ItemRegistry,
     recipes: &RecipeRegistry,
@@ -280,7 +280,7 @@ pub fn move_one(
     Some(source.positions().chain(target.positions()).collect())
 }
 
-pub fn sync_active_containers(level: &Level, blocks: &BlockRegistry, items: &ItemRegistry, active: &mut ActiveBlockEntities, changed: &[Cell]) {
+pub fn sync_active_containers(level: &dyn DimensionAccess, blocks: &BlockRegistry, items: &ItemRegistry, active: &mut ActiveBlockEntities, changed: &[Cell]) {
     for &(dimension, position) in changed {
         let key = BlockEntityKey::new(dimension, position);
         if !active.contains(&key) {
@@ -299,7 +299,7 @@ pub fn sync_active_containers(level: &Level, blocks: &BlockRegistry, items: &Ite
         if let Some(state) = active.state_of_mut(&key)
             && let Some(inventory) = state.inventory_mut()
         {
-            *inventory = container_from_nbt(nbt, size, items, level);
+            *inventory = container_from_nbt(nbt, size, items, &|tag| level.resolve_block_tag(key.dimension, tag));
             state.sync_from_nbt(nbt);
             active.mark_edited(key, Entity::PLACEHOLDER);
         }

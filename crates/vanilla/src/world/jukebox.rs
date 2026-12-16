@@ -10,7 +10,7 @@ use crate::item::item_registry::ItemRegistry;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::LevelSoundRequest;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut};
 use crate::player::gamemode::Gamemode;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{PlayerStage, Players};
@@ -51,7 +51,7 @@ fn jukebox_tag(position: IVec3, record: Option<&str>) -> Value {
     Value::Compound(tag)
 }
 
-fn stored_record(level: &Level, dimension: DimensionId, position: IVec3) -> Option<String> {
+fn stored_record(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<String> {
     match level.get_block_entity(dimension, position.into()) {
         Some(Value::Compound(tag)) => record_in(tag).map(str::to_owned),
         _ => None,
@@ -62,7 +62,7 @@ pub fn use_jukebox(
     mut uses: MessageReader<BlockUsed>,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     mut players: Query<(&mut PlayerInventory, &Gamemode)>,
     mut server_state: ResMut<ServerState>,
     mut sounds: MessageWriter<LevelSoundRequest>,

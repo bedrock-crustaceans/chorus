@@ -4,7 +4,7 @@ use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::generator::dimension::Dimension;
 use crate::level::heightmap::{self, Heights, SubChunkHeights};
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::network::session::{NetworkLoad, Session};
 use crate::player::chunk_view::ChunkView;
 use crate::player::movement::AuthoritativeMovement;
@@ -215,10 +215,14 @@ impl SubChunkRequest {
     }
 }
 
-pub fn track_world_state(trigger: On<Add<ChunkView>>, views: Query<&ChunkView>, level: Option<Res<Level>>, mut commands: Commands) {
-    let network_dimension = views
-        .get(trigger.entity)
-        .map_or(0, |view| level.as_deref().and_then(|level| level.network_id(view.dimension)).unwrap_or(view.dimension.0));
+pub fn track_world_state(trigger: On<Add<ChunkView>>, views: Query<&ChunkView>, level: Option<Dimensions>, mut commands: Commands) {
+    let network_dimension = views.get(trigger.entity).map_or(0, |view| {
+        level
+            .as_ref()
+            .map(|level| level as &dyn DimensionAccess)
+            .and_then(|level| level.network_id(view.dimension))
+            .unwrap_or(view.dimension.0)
+    });
     commands.entity(trigger.entity).insert((
         ClientWorldState {
             network_dimension,
@@ -263,7 +267,7 @@ fn enter_dimension(session: &mut Session, feet: Vec3, state: &mut ClientWorldSta
     ));
 }
 
-fn entry_network_id(level: &Level, world: DimensionId, current: i32) -> Option<i32> {
+fn entry_network_id(level: &dyn DimensionAccess, world: DimensionId, current: i32) -> Option<i32> {
     match level.network_ids(world) {
         Some(ids) => ids.iter().copied().find(|id| *id != current),
         None => Some(world.0).filter(|id| *id != current),
@@ -272,7 +276,7 @@ fn entry_network_id(level: &Level, world: DimensionId, current: i32) -> Option<i
 
 pub fn send_dimension_switches(
     server: Res<ServerState>,
-    level: Res<Level>,
+    level: Dimensions,
     mut reader: MessageReader<DimensionSwitched>,
     mut players: Query<(&mut Session, &Transform, Option<&AuthoritativeMovement>, &ActorId, &mut ClientWorldState, Option<&mut PendingTeleport>)>,
 ) {
@@ -332,7 +336,7 @@ pub fn transmit_pending_chunks(
     _budget: In<Budget>,
     network: Res<NetworkConfig>,
     server: Res<ServerState>,
-    level: Res<Level>,
+    level: Dimensions,
     mut pipeline: ResMut<ChunkPipeline>,
     mut players: Query<(&mut Session, &Transform, &mut ChunkView, Option<&mut ClientBlobCache>, &mut ChunkDelivery, &ClientWorldState)>,
 ) -> Wake {
@@ -547,6 +551,7 @@ fn sub_chunk_height_map(heights: Option<&Heights>, min_y: i32, sub_y: i8) -> Hei
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::{DefaultLevel, InLevel, Level};
     use crate::network::session::state::SessionState;
 
     fn small_chunk() -> Arc<Chunk> {
@@ -739,20 +744,25 @@ mod tests {
         let mut app = bevy_app::App::new();
         let mut blocks = crate::block::block_registry::BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = Level::in_memory("switching", 0);
+        let level = Level::in_memory("switching", 0);
+        let instance = level.derive("alternating", None).0;
         let generator = crate::level::generator::stock::void::VoidGenerator {
             biome: 1,
             air_id: blocks.air().raw(),
             min_sub_chunk_y: -4,
             sub_chunk_count: 24,
         };
-        level.insert_world_in(
-            ALTERNATING,
-            Dimension::new(crate::level::dimension_type::DimensionType::Overworld, generator).with_network_ids([1000, 1001]),
-            None,
-        );
+        let world = app.world_mut();
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
+        let instance = world.spawn(instance).id();
+        world.spawn((
+            Dimension::new(crate::level::dimension_type::DimensionType::Overworld, generator)
+                .with_network_ids([1000, 1001])
+                .with_world_id(ALTERNATING),
+            InLevel(instance),
+        ));
         app.insert_resource(ServerState::new())
-            .insert_resource(level)
             .insert_resource(blocks)
             .add_message::<DimensionSwitched>()
             .add_message::<crate::network::session::state::SessionStateChanged>();

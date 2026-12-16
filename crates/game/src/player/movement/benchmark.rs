@@ -1,6 +1,6 @@
 use super::{AuthoritativeMovement, MovementPlugin};
 use crate::Tick;
-use crate::level::Level;
+use crate::level::Dimension;
 use crate::level::dimension_type::DimensionType;
 use crate::movement::{InputFlags, MovementInput};
 use crate::network::handler::play::PlayerInputReceived;
@@ -20,11 +20,10 @@ const TICKS: u64 = 4000;
 const CLIENT_SPEED_FACTOR: f32 = 1.5;
 const FLY_STEP: f32 = 0.45;
 
-fn flat_level(blocks: &BlockRegistry) -> Level {
+fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
     let id = |name: &str| blocks.get_block_id(name).expect(name);
-    let mut level = Level::in_memory("bench", 0);
-    let dimension = level.insert_dimension(
+    let mut dimension = Dimension::new(
         DimensionType::Overworld,
         FlatGenerator {
             layers: vec![
@@ -53,7 +52,7 @@ fn flat_level(blocks: &BlockRegistry) -> Level {
         loaded += dimension.tick().len();
         std::thread::yield_now();
     }
-    level
+    dimension
 }
 
 struct EventCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -80,7 +79,7 @@ fn flying_player_under_constant_corrections() {
     };
     let mut blocks = BlockRegistry::new();
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-    let level = flat_level(&blocks);
+    let dimension = flat_dimension(&blocks);
 
     let mut app = bevy_app::App::new();
     let mut config = ServerAuthConfig::default();
@@ -89,7 +88,6 @@ fn flying_player_under_constant_corrections() {
         .insert_resource(crate::core::config::ServerConfig::default())
         .insert_resource(ServerState::default())
         .insert_resource(blocks)
-        .insert_resource(level)
         .init_resource::<crate::registry::item_registry::ItemRegistry>()
         .add_message::<PlayerInputReceived>()
         .add_message::<crate::player::wear::ItemWearRequest>();
@@ -100,6 +98,8 @@ fn flying_player_under_constant_corrections() {
             schedule.set_executor(SingleThreadedExecutor::new());
         });
     }
+
+    crate::block_edit::tests::spawn_level(app.world_mut(), dimension);
 
     let survival = std::env::var_os("BENCH_SURVIVAL").is_some();
     let start = Vec3::new(8.5, if survival { 4.0 } else { 20.0 }, 8.5);

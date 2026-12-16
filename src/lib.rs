@@ -1,6 +1,7 @@
 extern crate self as chorus;
 
 use crate::core::config::LevelConfig;
+use crate::level::levels;
 use bevy_app::{App, AppExit, Plugin};
 use tracing::{info, warn};
 
@@ -75,7 +76,7 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
     if let Some(saved) = save::save_world(world, save::SaveMode::Blocking) {
         info!("saved {saved} chunks before exiting");
         if compact {
-            for storage in world.resource::<level::Level>().storages() {
+            for storage in levels::level_storages(world) {
                 info!("compacting {} before exiting", storage.path().display());
                 if let Err(err) = storage.compact_blocking() {
                     warn!("failed to compact {}: {err}", storage.path().display());
@@ -505,7 +506,7 @@ mod startup_tests {
         let app = initialise_every_schedule(with_default_config(MinimalPlugins));
         assert!(app.world().contains_resource::<TickClock>());
         assert!(app.world().contains_resource::<Scheduler>());
-        assert!(!app.world().contains_resource::<level::Level>());
+        assert!(!app.world().contains_resource::<level::DefaultLevel>());
     }
 
     mod runner {
@@ -621,31 +622,38 @@ mod startup_tests {
         app.world_mut().run_system_once(BlockRegistry::init).unwrap();
         let registry = app.world().resource::<BlockRegistry>();
         let (air, stone) = (registry.air(), registry.get_block_id("minecraft:stone").unwrap());
-        let mut level = level::Level::open(&directory, "test", 0, registry, 1);
-        level.insert_dimension(
-            DimensionType::Overworld,
-            VoidGenerator {
-                biome: 1,
-                air_id: air.raw(),
-                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
-                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
-            },
-        );
-        let overworld = level.overworld_mut();
+        let (level, _) = level::Level::open(&directory, "test", 0, registry, 1);
+        let storage = level.storage().cloned().expect("storage opens");
+        let level = {
+            let level = app.world_mut().spawn(level).id();
+            app.world_mut().insert_resource(crate::level::DefaultLevel(level));
+            level
+        };
+        app.world_mut().spawn((
+            level::Dimension::new(
+                DimensionType::Overworld,
+                VoidGenerator {
+                    biome: 1,
+                    air_id: air.raw(),
+                    min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                    sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+                },
+            ),
+            crate::level::InLevel(level),
+        ));
+        let mut overworld = levels::dimension_mut(app.world_mut(), DimensionType::Overworld.into()).expect("overworld dimension not initialised");
         overworld.request_chunk(0, 0);
         while overworld.get_chunk(0, 0).is_none() {
             overworld.tick();
             std::thread::yield_now();
         }
         assert!(overworld.set_block(BlockPos::new(1, 64, 1), 0, stone));
-        let storage = level.storage().cloned().expect("storage opens");
-        app.insert_resource(level);
-        assert!(app.world().resource::<level::Level>().unsaved_count() > 0);
+        assert!(levels::unsaved_chunks(app.world_mut()) > 0);
 
         app.world_mut().write_message(AppExit::Success);
         app.update();
 
-        assert_eq!(app.world().resource::<level::Level>().unsaved_count(), 0);
+        assert_eq!(levels::unsaved_chunks(app.world_mut()), 0);
         let saved = storage
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
             .unwrap()

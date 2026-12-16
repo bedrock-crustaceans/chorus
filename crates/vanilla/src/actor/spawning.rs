@@ -7,8 +7,8 @@ use crate::actor::vanilla::{PIG_IDENTIFIER, ZOMBIE_IDENTIFIER};
 use crate::actor::viewers::Despawn;
 use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
-use crate::level::world_state::{Difficulty, WorldState};
-use crate::level::{DimensionId, Level};
+use crate::level::world_state::Difficulty;
+use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelStates};
 use crate::player::health::Dead;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{BlockStage, Blocks};
@@ -102,11 +102,11 @@ fn random_below(rng: &mut AiRng, count: i64) -> i32 {
 }
 
 #[derive(SystemParam)]
-pub struct SpawnEnvironment<'w> {
+pub struct SpawnEnvironment<'w, 's> {
     config: Res<'w, LevelConfig>,
-    level: Option<Res<'w, Level>>,
+    level: Option<Dimensions<'w, 's>>,
     blocks: Res<'w, BlockRegistry>,
-    world_state: Res<'w, WorldState>,
+    states: LevelStates<'w, 's>,
     server: ResMut<'w, ServerState>,
     kinds: Res<'w, ActorRegistry>,
     rng: ResMut<'w, SpawnRng>,
@@ -130,12 +130,13 @@ pub fn spawn_hostiles(
         config,
         level,
         blocks,
-        world_state,
+        states,
         mut server,
         kinds,
         mut rng,
     } = environment;
     let due = advance(&mut clock, HOSTILE_INTERVAL);
+    let Some(world_state) = states.state(OVERWORLD) else { return };
     if !due || !world_state.rules.do_mob_spawning || world_state.difficulty == Difficulty::Peaceful {
         return;
     }
@@ -213,7 +214,7 @@ pub fn spawn_passives(
         config,
         level,
         blocks,
-        world_state,
+        states,
         mut server,
         kinds,
         mut rng,
@@ -224,6 +225,7 @@ pub fn spawn_passives(
             .0
             .retain(|(dimension, (x, z))| level.dimension(*dimension).and_then(|dimension| dimension.get_chunk(*x, *z)).is_some());
     }
+    let Some(world_state) = states.state(OVERWORLD) else { return };
     if !world_state.rules.do_mob_spawning || world_state.difficulty == Difficulty::Peaceful {
         return;
     }
@@ -288,6 +290,8 @@ type LivePassive = (With<Passive>, Without<Despawn>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::world_state::WorldState;
+    use crate::level::{DefaultLevel, Level};
 
     #[test]
     fn night_covers_dusk_to_dawn_and_wraps() {
@@ -349,10 +353,16 @@ mod tests {
         use bevy_ecs::system::RunSystemOnce;
         let mut world = bevy_ecs::world::World::new();
         world.insert_resource(SpawnRng(AiRng::new(1)));
-        world.insert_resource(WorldState {
-            difficulty: Difficulty::Peaceful,
-            ..WorldState::default()
-        });
+        let level = world
+            .spawn((
+                Level::in_memory("test", 0),
+                WorldState {
+                    difficulty: Difficulty::Peaceful,
+                    ..WorldState::default()
+                },
+            ))
+            .id();
+        world.insert_resource(DefaultLevel(level));
         let zombie = world.spawn((Hostile, Transform::at(Vec3::ZERO), DimensionId(0))).id();
         world.run_system_once(despawn_distant_hostiles).unwrap();
         assert!(world.get::<Despawn>(zombie).is_some());
@@ -364,10 +374,16 @@ mod tests {
         use bevy_ecs::system::RunSystemOnce;
         let mut world = bevy_ecs::world::World::new();
         world.insert_resource(SpawnRng(AiRng::new(1)));
-        world.insert_resource(WorldState {
-            difficulty: Difficulty::Peaceful,
-            ..WorldState::default()
-        });
+        let level = world
+            .spawn((
+                Level::in_memory("test", 0),
+                WorldState {
+                    difficulty: Difficulty::Peaceful,
+                    ..WorldState::default()
+                },
+            ))
+            .id();
+        world.insert_resource(DefaultLevel(level));
         let zombie = world.spawn((Hostile, Persistent, Transform::at(Vec3::ZERO), DimensionId(0))).id();
         world.run_system_once(despawn_distant_hostiles).unwrap();
         assert!(world.get::<Despawn>(zombie).is_none());

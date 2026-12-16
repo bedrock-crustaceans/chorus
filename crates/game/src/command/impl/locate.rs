@@ -2,7 +2,7 @@ use crate::command::command_definition::CommandDefinition;
 use crate::command::context::CommandContext;
 use crate::command::parameter::{CommandEnum, CommandParameter};
 use crate::entity::components::transform::Transform;
-use crate::level::{DimensionId, Level};
+use crate::level::{Dimension, DimensionId, levels};
 use crate::values;
 use bevy_ecs::prelude::{Entity, Resource, World};
 use chorus_core::permission::PermissionLevel;
@@ -112,10 +112,8 @@ pub static LOCATE_COMMAND: CommandDefinition = CommandDefinition::new("locate", 
     let from = if biome { origin } else { (origin.0 >> 4, origin.1 >> 4) };
     let sender = context.sender();
     let world = context.world_mut();
-    let job = world
-        .resource_mut::<Level>()
-        .dimension_mut(dimension_id)
-        .and_then(|dimension| dimension.start_locate(&name, from, radius))
+    let job = crate::level::levels::dimension_mut(world, dimension_id)
+        .and_then(|mut dimension| dimension.start_locate(&name, from, radius))
         .ok_or("this dimension cannot locate that name")?;
     world.get_resource_or_insert_with(PendingLocates::default).0.push(PendingLocate {
         dimension: dimension_id,
@@ -139,7 +137,7 @@ fn origin(context: &CommandContext) -> ((i32, i32), DimensionId) {
     if let Some(transform) = context.get::<Transform>() {
         return ((transform.position.x.floor() as i32, transform.position.z.floor() as i32), dimension);
     }
-    let spawn = context.world().get_resource::<Level>().map_or_else(Default::default, |level| level.spawn);
+    let spawn = levels::default_level(context.world()).spawn;
     ((spawn.x, spawn.z), dimension)
 }
 
@@ -163,13 +161,11 @@ pub fn has_pending_locates(pending: Option<bevy_ecs::prelude::Res<PendingLocates
 pub fn deliver_locates(world: &mut World) {
     let mut finished = Vec::new();
     {
-        let mut level = world.resource_mut::<Level>();
-        let ids: Vec<DimensionId> = level.dimensions().map(|dimension| dimension.id()).collect();
-        for id in ids {
-            if let Some(dimension) = level.dimension_mut(id) {
-                finished.extend(dimension.take_located().into_iter().map(|(job, located)| (id, job, located)));
-            }
+        for mut dimension in world.query::<&mut Dimension>().iter_mut(world) {
+            let id = dimension.id();
+            finished.extend(dimension.take_located().into_iter().map(|(job, located)| (id, job, located)));
         }
+        finished.sort_by_key(|(id, _, _)| *id);
     }
     if finished.is_empty() {
         return;

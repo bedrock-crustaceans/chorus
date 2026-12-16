@@ -20,7 +20,7 @@ use crate::inventory::PlayerInventory;
 use crate::item::durability::{Wear, wear};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
-use crate::level::{DimensionId, Level};
+use crate::level::{DimensionAccess, DimensionId, Dimensions};
 use crate::level::{LevelEventRequest, LevelSoundRequest, SoundSource};
 use crate::math::BlockPos;
 use crate::player::fall::FallTracker;
@@ -688,7 +688,7 @@ fn take_launcher_ammunition(inventory: &mut PlayerInventory, id: i16) -> Option<
 #[derive(SystemParam)]
 pub struct Launching<'w, 's> {
     pub projectiles: Res<'w, Projectiles>,
-    level: Option<Res<'w, Level>>,
+    level: Option<Dimensions<'w, 's>>,
     blocks: Res<'w, BlockRegistry>,
     rng: ResMut<'w, AiRng>,
     pub server_state: ResMut<'w, ServerState>,
@@ -1014,7 +1014,7 @@ pub fn tick_projectiles(
     shields: Query<&Shield>,
     shield_rules: Res<ShieldRules>,
     definitions: Res<Projectiles>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut hits: MessageWriter<ProjectileHit>,
     mut commands: Commands,
@@ -1171,7 +1171,7 @@ type Pushed = (Actor, &'static DimensionId, Presence, Option<&'static mut FallTr
 pub fn burst_on_hit(
     mut hits: MessageReader<ProjectileHit>,
     definitions: Res<Projectiles>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut pushed: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
     mut events: MessageWriter<LevelEventRequest>,

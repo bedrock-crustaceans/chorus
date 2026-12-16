@@ -5,7 +5,7 @@ use crate::core::utils::process::process_stats;
 use crate::format::{Tone, decimal, megabytes_parts, percent, thousands, usage_tone};
 use crate::level::DimensionId;
 use crate::level::generator::dimension::GenerationStats;
-use crate::level::level::Level;
+use crate::level::{Dimension, levels};
 use crate::schedule::{Receive, ReceiveStage, TickTimes};
 use crate::server::{Server, ServerState};
 use crate::{Scheduler, TickClock};
@@ -50,13 +50,13 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn take(level: &Level, scheduler: &Scheduler) -> Self {
+    pub fn take(dimensions: &[&Dimension], scheduler: &Scheduler) -> Self {
         Self {
             tasks: scheduler.tasks(),
-            generation: generation_stats(level),
+            generation: generation_stats(dimensions),
             memory: process_stats().map(|stats| (stats.resident_bytes, stats.virtual_bytes)),
-            loaded_chunks: level.dimensions().map(|dimension| dimension.chunk_count()).sum(),
-            cached_chunks: level.dimensions().map(|dimension| dimension.cached_count()).sum(),
+            loaded_chunks: dimensions.iter().map(|dimension| dimension.chunk_count()).sum(),
+            cached_chunks: dimensions.iter().map(|dimension| dimension.cached_count()).sum(),
         }
     }
 }
@@ -116,7 +116,7 @@ pub fn finish_session(world: &mut World) {
         return;
     };
     let interval = world.resource::<TickClock>().interval;
-    let after = Snapshot::take(world.resource::<Level>(), world.resource::<Scheduler>());
+    let after = Snapshot::take(&levels::dimensions(world), world.resource::<Scheduler>());
 
     let mut context = CommandContext::new(world, session.requester);
     context.set_style(CommandStyle::Chorus);
@@ -196,8 +196,8 @@ fn write_task_deltas(report: &mut Report, before: &[TaskInfo], after: &[TaskInfo
     });
 }
 
-fn generation_stats(level: &Level) -> Vec<(DimensionId, &'static str, GenerationStats)> {
-    let mut stats: Vec<(DimensionId, &'static str, GenerationStats)> = level.dimensions().map(|dimension| (dimension.id(), dimension.name(), dimension.generation_stats())).collect();
+fn generation_stats(dimensions: &[&Dimension]) -> Vec<(DimensionId, &'static str, GenerationStats)> {
+    let mut stats: Vec<(DimensionId, &'static str, GenerationStats)> = dimensions.iter().map(|dimension| (dimension.id(), dimension.name(), dimension.generation_stats())).collect();
     stats.sort_by_key(|(id, name, _)| (*name, id.0));
     stats
 }

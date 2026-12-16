@@ -27,7 +27,7 @@ use crate::actor::physics::{Collidable, MovingShapes};
 use crate::core::config::AppConfigExt;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::player::server_auth::{MovementMode, ServerAuthConfig};
 use crate::player::{PLAYER_EYE_HEIGHT, Player};
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
@@ -262,7 +262,7 @@ fn simulate_movement(
     config: Res<ServerAuthConfig>,
     limits: Res<limits::MovementLimitsConfig>,
     server_state: Res<ServerState>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Option<Res<BlockRegistry>>,
     moving: Option<Res<MovingShapes>>,
     collidables: Query<(&Transform, &Collidable, &DimensionId), Without<AuthoritativeMovement>>,
@@ -282,7 +282,7 @@ fn simulate_movement(
         limits: &limits,
         tick: server_state.tick(),
         simulator: &**simulator,
-        world: level.as_deref().zip(blocks.as_deref()),
+        world: level.as_ref().map(|level| level as &dyn DimensionAccess).zip(blocks.as_deref()),
         moving: moving.as_deref(),
         collidables: &collidables,
     };

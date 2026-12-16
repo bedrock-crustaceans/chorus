@@ -6,7 +6,7 @@ use crate::actor::physics::{MovingShapes, Physics, collision_box_of};
 use crate::block::component::movement_component::MovementComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::math::Aabb;
 use crate::movement::push::{Ignoring, PISTON_STEP, PushRequest, axis_inside, carry_layer, is_carried, launch_velocity, push_move};
 use crate::movement::{Bounds, CollisionParameters, CollisionWorld};
@@ -181,7 +181,7 @@ pub fn push_entities(
     mut shoves: MessageReader<Shove>,
     mut forced_moves: MessageWriter<ForcedMoveRequest>,
     mut active: ResMut<ActivePistons>,
-    level: Res<Level>,
+    level: Dimensions,
     blocks: Res<BlockRegistry>,
     redstone_blocks: Res<RedstoneBlocks>,
     mut moving: ResMut<MovingShapes>,

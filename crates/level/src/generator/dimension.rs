@@ -10,15 +10,21 @@ use crate::dimension_type::DimensionType;
 use crate::generator::engine::{Engine, Immediate, LocateJob, Located};
 use crate::generator::error::PhaseFailure;
 use crate::generator::phase::Phase;
+use crate::level::Level;
+use crate::levels::{DimensionIndex, InLevel};
 use crate::light::{Light, LightEngine, LightTable};
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
 use crate::tick::{PendingTick, TickArea, TickScheduler};
 use crate::tick_probe::TickProbe;
 use crate::tick_world::{ChunkWorld, Gate, TickChange, chunk_is_tickable};
+use crate::world_state::WorldState;
+use bevy_ecs::lifecycle::HookContext;
+use bevy_ecs::prelude::Component;
+use bevy_ecs::world::DeferredWorld;
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::tick::DimensionInfo;
-use chorus_block::tick::TickComponent;
+use chorus_block::tick::{TickComponent, TickKind};
 use chorus_core::config::ChunkSaving;
 use chorus_core::math::BlockPos;
 use crossbeam_channel::{Receiver, Sender};
@@ -94,6 +100,8 @@ pub trait WorldGenerator: Send + Sync {
     }
 }
 
+#[derive(Component)]
+#[component(on_insert = join_level, on_discard = unindex_dimension, on_despawn = save_in_background)]
 pub struct Dimension {
     pub dimension_type: DimensionType,
     definition: DimensionDefinition,
@@ -130,6 +138,42 @@ pub struct Dimension {
 }
 
 type LoadResult = (i32, i32, StorageResult<Option<Chunk>>);
+
+fn join_level(mut world: DeferredWorld, context: HookContext) {
+    let entity = context.entity;
+    let settings = world
+        .get::<InLevel>(entity)
+        .and_then(|in_level| Some(world.get::<Level>(in_level.0)?.dimension_settings(world.get::<WorldState>(in_level.0)?)));
+    let Some(mut dimension) = world.get_mut::<Dimension>(entity) else { return };
+    if let Some(settings) = settings {
+        settings.apply(&mut dimension);
+    }
+    let id = dimension.id();
+    let replaced = match world.get_resource_mut::<DimensionIndex>() {
+        Some(mut index) => index.insert(id, entity),
+        None => {
+            world.commands().queue(move |world: &mut bevy_ecs::world::World| {
+                world.get_resource_or_init::<DimensionIndex>().insert(id, entity);
+            });
+            None
+        }
+    };
+    if let Some(replaced) = replaced {
+        warn!("dimension {id} was spawned again, replacing the one before it");
+        world.commands().entity(replaced).despawn();
+    }
+}
+
+fn save_in_background(world: DeferredWorld, context: HookContext) {
+    if let Some(dimension) = world.get::<Dimension>(context.entity) {
+        dimension.save_in_background();
+    }
+}
+
+fn unindex_dimension(mut world: DeferredWorld, context: HookContext) {
+    let Some(id) = world.get::<Dimension>(context.entity).map(Dimension::id) else { return };
+    world.resource_mut::<DimensionIndex>().remove(id, context.entity);
+}
 
 impl Dimension {
     pub fn new<G: Generator>(dimension_type: DimensionType, generator: G) -> Self {
@@ -272,8 +316,16 @@ impl Dimension {
         self
     }
 
+    pub fn set_storage(&mut self, storage: Arc<LevelStorage>) {
+        self.storage = Some(storage);
+    }
+
     pub fn storage(&self) -> Option<&Arc<LevelStorage>> {
         self.storage.as_ref()
+    }
+
+    pub fn resolve_block_tag(&self, tag: &nbtx::Compound) -> Option<i32> {
+        crate::level::resolve_block_tag(self.storage.as_deref(), tag)
     }
 
     pub fn set_current_tick(&mut self, tick: i64) {
@@ -377,6 +429,25 @@ impl Dimension {
             storage.schedule_flush();
         }
         saved
+    }
+
+    pub fn save_in_background(&self) {
+        let Some(storage) = self.storage.clone() else { return };
+        let dirty: Vec<(Arc<Chunk>, Vec<PendingTick>)> = self
+            .chunks
+            .iter()
+            .filter(|(_, chunk)| chunk.is_dirty())
+            .map(|(&position, chunk)| (chunk.clone(), self.ticks.snapshot_chunk(position)))
+            .collect();
+        let (dimension_type, current_tick) = (self.dimension_type, self.current_tick);
+        spawn_io(move || {
+            for (chunk, ticks) in &dirty {
+                if let Err(err) = storage.save_chunk_with_ticks(dimension_type, chunk, ticks, current_tick) {
+                    error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, dimension_type.name());
+                }
+            }
+            storage.schedule_flush();
+        });
     }
 
     pub fn write_dirty_chunks(&mut self) -> usize {
@@ -627,6 +698,10 @@ impl Dimension {
     }
 
     pub fn tick_scheduled(&mut self, registry: &BlockRegistry, random: &mut u64) -> &[TickChange] {
+        self.tick_scheduled_except(registry, random, &[])
+    }
+
+    pub fn tick_scheduled_except(&mut self, registry: &BlockRegistry, random: &mut u64, skipped: &[TickKind]) -> &[TickChange] {
         self.tick_changes.clear();
         self.prune_generated(registry);
         let Self {
@@ -640,7 +715,9 @@ impl Dimension {
             ..
         } = self;
         ticks.advance(&Gate { chunks, area });
-        ChunkWorld::new(chunks, ticks, registry, info, tick_changes).with_light(light.as_ref(), *sky_darken).run_due(random);
+        ChunkWorld::new(chunks, ticks, registry, info, tick_changes)
+            .with_light(light.as_ref(), *sky_darken)
+            .run_due(random, skipped);
         self.persist_tick_changes();
         self.record_light_changes();
         &self.tick_changes

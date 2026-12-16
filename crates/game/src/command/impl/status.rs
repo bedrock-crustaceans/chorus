@@ -7,8 +7,7 @@ use crate::command::report::{Report, Value, duration_text};
 use crate::command::style::CommandStyle;
 use crate::format::{decimal, percent, thousands, tps_tone, usage_tone};
 use crate::level::DimensionId;
-use crate::level::generator::dimension::Dimension;
-use crate::level::level::Level;
+use crate::level::levels;
 use crate::network::bandwidth::BandwidthTracker;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -81,7 +80,7 @@ impl Section {
 
 fn summary(context: &CommandContext, report: &mut Report) {
     let metrics = context.resource::<ServerMetrics>();
-    let level = context.resource::<Level>();
+    let dimensions = levels::dimensions(context.world());
     report.section("Server status", |report| {
         report.row("Uptime", Value::duration(context.resource::<ServerState>().uptime()));
         report.row("TPS", tps_value(metrics.tps()).note(format!("{} avg, {}% of the tick", decimal(metrics.tps_average(), 1), decimal(metrics.tick_usage(), 1))));
@@ -89,8 +88,9 @@ fn summary(context: &CommandContext, report: &mut Report) {
         if let Some(stats) = process_stats() {
             report.row("Memory", Value::bytes(stats.resident_bytes));
         }
-        let loaded: usize = level.dimensions().map(Dimension::chunk_count).sum();
-        report.row("Chunks", Value::count(loaded).unit("loaded").note(format!("{} unsaved", level.unsaved_count())));
+        let loaded: usize = dimensions.iter().map(|dimension| dimension.chunk_count()).sum();
+        let unsaved: usize = dimensions.iter().map(|dimension| dimension.unsaved_count()).sum();
+        report.row("Chunks", Value::count(loaded).unit("loaded").note(format!("{unsaved} unsaved")));
         if let Some(pregen) = context.world().get_resource::<Pregen>() {
             report.row("Pregenerating", pregen.progress());
         }
@@ -143,8 +143,7 @@ fn memory(report: &mut Report) {
 }
 
 fn worlds(context: &CommandContext, report: &mut Report) {
-    let level = context.resource::<Level>();
-    let mut dimensions: Vec<&Dimension> = level.dimensions().collect();
+    let mut dimensions = levels::dimensions(context.world());
     dimensions.sort_by_key(|dimension| dimension.id());
 
     report.section("Worlds", |report| {
@@ -168,14 +167,13 @@ fn worlds(context: &CommandContext, report: &mut Report) {
 }
 
 fn chunks(context: &CommandContext, report: &mut Report) {
-    let level = context.resource::<Level>();
     let serializer = context.resource::<ChunkPipeline>();
     report.section("Chunks", |report| {
         let Some(view) = context.get::<ChunkView>() else {
             report.hint("run this as a player to see the chunk view");
             return;
         };
-        let stats = serializer.view_stats(view, level.dimension(view.dimension));
+        let stats = serializer.view_stats(view, levels::dimension(context.world(), view.dimension));
         report.row("View", Value::new(view.radius).unit("radius").note(format!("{} chunks", thousands(stats.wanted))));
         report.row(
             "Generated",
@@ -205,10 +203,11 @@ fn tasks(context: &CommandContext, report: &mut Report) {
 }
 
 fn storage(context: &CommandContext, report: &mut Report) {
-    let level = context.resource::<Level>();
+    let level = levels::default_level(context.world());
+    let unsaved: usize = levels::dimensions(context.world()).iter().map(|dimension| dimension.unsaved_count()).sum();
     report.section("Storage", |report| {
         report.row("Level", Value::new(&level.name).note(format!("seed {}", level.seed)));
-        report.row("Unsaved chunks", Value::count(level.unsaved_count()));
+        report.row("Unsaved chunks", Value::count(unsaved));
         match level.storage() {
             Some(storage) => {
                 report.row("Path", storage.path().display().to_string());

@@ -181,6 +181,10 @@ pub fn liquid_of(registry: &BlockRegistry, block: BlockId) -> Option<Liquid> {
 }
 
 impl TickBehavior for FlowTick {
+    fn kind(&self) -> super::TickKind {
+        super::TickKind::Fluid
+    }
+
     fn tick(&self, context: &mut TickContext) {
         let pos = context.pos;
         let block = context.block;

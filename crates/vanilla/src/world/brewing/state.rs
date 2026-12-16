@@ -4,7 +4,6 @@ use crate::block::state::block_state::BlockState;
 use crate::inventory::Inventory;
 use crate::item::brewing::BrewingTable;
 use crate::item::item_stack::ItemStack;
-use crate::level::level::Level;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::registry::block_registry::BlockRegistry;
@@ -178,10 +177,10 @@ fn short_of(tag: &nbtx::Compound, key: &str) -> i16 {
     }
 }
 
-pub fn brewing_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, level: &Level) -> BrewingStandState {
+pub fn brewing_from_nbt(nbt: &nbtx::Value, items: &ItemRegistry, resolve: &dyn Fn(&nbtx::Compound) -> Option<i32>) -> BrewingStandState {
     let mut state = BrewingStandState::new();
     if let nbtx::Value::Compound(tag) = nbt {
-        restore_slots(&slots_from_nbt(tag, "Items"), &mut state.slots, items, level);
+        restore_slots(&slots_from_nbt(tag, "Items"), &mut state.slots, items, resolve);
         state.brew_time = short_of(tag, "CookTime");
         state.fuel_amount = short_of(tag, "FuelAmount");
         state.fuel_total = short_of(tag, "FuelTotal").max(state.fuel_amount);
@@ -249,10 +248,10 @@ impl BlockEntityBehavior for BrewingBehavior {
     }
 
     fn create(&self, nbt: Option<&nbtx::Value>, ctx: &BlockEntityContext) -> Box<dyn BlockEntityState> {
-        Box::new(nbt.map_or_else(BrewingStandState::new, |nbt| brewing_from_nbt(nbt, ctx.items, ctx.level)))
+        Box::new(nbt.map_or_else(BrewingStandState::new, |nbt| brewing_from_nbt(nbt, ctx.items, &|tag| ctx.level.resolve_block_tag(ctx.dimension, tag))))
     }
 
     fn nbt_is_active(&self, nbt: &nbtx::Value, ctx: &BlockEntityContext) -> bool {
-        brewing_from_nbt(nbt, ctx.items, ctx.level).wants_tick(ctx.recipes.brewing())
+        brewing_from_nbt(nbt, ctx.items, &|tag| ctx.level.resolve_block_tag(ctx.dimension, tag)).wants_tick(ctx.recipes.brewing())
     }
 }

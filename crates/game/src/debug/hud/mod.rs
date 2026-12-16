@@ -5,7 +5,7 @@ use crate::debug::hud::sample::{Memory, PlayerSample, Sample, ServerSample};
 use crate::debug::hud::widget::{Widget, render_line};
 use crate::entity::components::actor_id::ActorId;
 use crate::level::generator::dimension::Dimension;
-use crate::level::level::Level;
+use crate::level::{DimensionAccess, Dimensions};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::Player;
@@ -182,7 +182,7 @@ impl MemoryCache {
 fn update_huds(
     state: Res<ServerState>,
     metrics: Res<ServerMetrics>,
-    level: Res<Level>,
+    level: Dimensions,
     serializer: Res<ChunkPipeline>,
     players: Query<(), With<Player>>,
     mut huds: Query<(&mut DebugHud, &mut Session, ActorView, &ChunkView, &ActorId)>,

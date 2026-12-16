@@ -5,8 +5,9 @@ use crate::level::dimension_definition::DimensionDefinition;
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::{Dimension, Generator};
 use crate::level::generator::stock::void::VoidGenerator;
-use crate::level::level::Level;
 use crate::level::storage::{LevelStorage, StorageResult};
+use crate::level::world_state::WorldState;
+use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, LevelDimensions, LevelStates, Levels, OpenStorages};
 use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
@@ -14,7 +15,8 @@ use crate::registry::recipe_registry::RecipeRegistry;
 use crate::save::SaveHold;
 use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use crate::world::dimensions::RegisteredDimension;
-use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
+use bevy_ecs::prelude::{Commands, Entity, Has, In, Query, Res, ResMut, Resource, World};
+use bevy_ecs::related;
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
 use std::path::{Path, PathBuf};
@@ -124,24 +126,28 @@ impl WorldBuilder<VoidGenerator> {
 #[derive(Resource, Default)]
 pub struct WorldInstances {
     next: i32,
-    live: Vec<DimensionId>,
+    live: Vec<(DimensionId, Entity)>,
 }
 
 impl WorldInstances {
     pub fn iter(&self) -> impl Iterator<Item = DimensionId> + '_ {
-        self.live.iter().copied()
+        self.live.iter().map(|(id, _)| *id)
+    }
+
+    pub fn level(&self, id: DimensionId) -> Option<Entity> {
+        self.live.iter().find(|(live, _)| *live == id).map(|(_, level)| *level)
     }
 }
 
 #[derive(SystemParam)]
 pub struct Worlds<'w, 's> {
-    level: ResMut<'w, Level>,
+    levels: Levels<'w, 's>,
+    states: LevelStates<'w, 's>,
+    dimensions: Dimensions<'w, 's>,
     blocks: Res<'w, BlockRegistry>,
     instances: ResMut<'w, WorldInstances>,
-    block_entities: Option<ResMut<'w, ActiveBlockEntities>>,
-    items: Option<Res<'w, ItemRegistry>>,
-    recipes: Option<Res<'w, RecipeRegistry>>,
     hold: Option<ResMut<'w, SaveHold>>,
+    open: ResMut<'w, OpenStorages>,
     occupants: Query<'w, 's, (Entity, &'static DimensionId, Has<Player>)>,
     commands: Commands<'w, 's>,
 }
@@ -155,39 +161,57 @@ impl Worlds<'_, '_> {
         let storage = builder.folder.as_deref().map(|folder| self.open_storage(folder)).transpose()?;
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
-        self.instances.live.push(id);
-        let dimension = match builder.registered.first() {
+        let name = builder
+            .folder
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| format!("world {}", id.raw()), |name| name.to_string_lossy().into_owned());
+        let (level, stored) = self.levels.default().derive(name, storage);
+        let default = *self.states.default();
+        let state = match level.is_new() {
+            true => default,
+            false => WorldState {
+                world_ticks: default.world_ticks,
+                ..stored
+            },
+        };
+        level.save_level_data(&state);
+        let mut dimension = match builder.registered.first() {
             Some(first) => {
                 Dimension::with_definition(builder.dimension_type, first.definition(), builder.generator).with_network_ids(builder.registered.iter().map(|registered| registered.network_id()))
             }
             None => Dimension::new(builder.dimension_type, builder.generator),
-        };
-        let dimension = self.level.insert_world_in(id, dimension, storage);
-        if let Some(template) = builder.template {
-            for (x, z, chunk) in template.chunks {
-                dimension.insert_chunk(x, z, chunk);
-            }
         }
+        .with_world_id(id);
+        for (x, z, chunk) in builder.template.into_iter().flat_map(|template| template.chunks) {
+            dimension.insert_chunk(x, z, chunk);
+        }
+        let level = self.commands.spawn((level, state, related!(LevelDimensions[dimension]))).id();
+        self.instances.live.push((id, level));
         Ok(id)
     }
 
     fn open_storage(&mut self, folder: &Path) -> StorageResult<Arc<LevelStorage>> {
+        if let Some(storage) = self.open.get(folder) {
+            return Ok(storage);
+        }
         if let Some(storage) = self.hold.as_deref().and_then(|hold| hold.storage_at(folder)) {
             return Ok(storage);
         }
-        let storage = self.level.open_world_storage(folder, &self.blocks)?;
+        let storage = self.levels.default().open_storage(folder, &self.blocks)?;
         if let Some(hold) = self.hold.as_deref_mut() {
             hold.include(&storage);
         }
+        self.open.insert(&storage);
         Ok(storage)
     }
 
     pub fn unload(&mut self, id: DimensionId) -> bool {
-        let Some(index) = self.instances.live.iter().position(|live| *live == id) else {
+        let Some(index) = self.instances.live.iter().position(|(live, _)| *live == id) else {
             return false;
         };
-        self.instances.live.swap_remove(index);
-        let spawn = self.level.spawn.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let (_, level) = self.instances.live.swap_remove(index);
+        let spawn = self.levels.default().spawn.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
         let overworld = DimensionId::from(DimensionType::Overworld);
         for (entity, dimension, player) in &self.occupants {
             if *dimension != id {
@@ -199,15 +223,12 @@ impl Worlds<'_, '_> {
                 self.commands.entity(entity).insert(Despawn);
             }
         }
-        if let Some(block_entities) = self.block_entities.as_deref_mut() {
-            if let (Some(items), Some(recipes)) = (self.items.as_deref(), self.recipes.as_deref())
-                && self.level.dimension(id).is_some_and(|dimension| dimension.is_persistent())
-            {
-                persist_leaving(block_entities, &mut self.level, &self.blocks, items, recipes, id, |_, _| true);
+        self.commands.queue(move |world: &mut World| {
+            if let Err(err) = world.run_system_cached_with(persist_leaving_world, id) {
+                warn!("could not keep the block entities of world {id}: {err}");
             }
-            block_entities.remove_dimension(id);
-        }
-        self.level.remove_dimension(id);
+        });
+        self.commands.entity(level).despawn();
         true
     }
 
@@ -216,14 +237,31 @@ impl Worlds<'_, '_> {
     }
 
     pub fn exists(&self, id: DimensionId) -> bool {
-        self.level.has_dimension(id)
+        self.dimensions.has_dimension(id) || self.instances.level(id).is_some()
     }
+}
+
+fn persist_leaving_world(
+    In(id): In<DimensionId>,
+    block_entities: Option<ResMut<ActiveBlockEntities>>,
+    mut dimensions: DimensionsMut,
+    blocks: Res<BlockRegistry>,
+    items: Option<Res<ItemRegistry>>,
+    recipes: Option<Res<RecipeRegistry>>,
+) {
+    let Some(mut block_entities) = block_entities else { return };
+    if let (Some(items), Some(recipes), Some(dimension)) = (items, recipes, dimensions.dimension_mut(id).filter(|dimension| dimension.is_persistent())) {
+        persist_leaving(&block_entities, dimension, &blocks, &items, &recipes, |_, _| true);
+    }
+    block_entities.remove_dimension(id);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::entity::components::transform::Transform;
+    use crate::level::level::Level;
+    use crate::level::levels;
     use crate::math::BlockPos;
     use crate::player::PendingTeleport;
     use bevy_ecs::system::RunSystemOnce;
@@ -251,8 +289,10 @@ mod tests {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
         let mut world = World::new();
         world.insert_resource(BlockRegistry::vanilla());
-        world.insert_resource(Level::in_memory("test", 0));
+        let level = world.spawn(Level::in_memory("test", 0)).id();
+        world.insert_resource(crate::level::DefaultLevel(level));
         world.init_resource::<WorldInstances>();
+        world.init_resource::<OpenStorages>();
         world
     }
 
@@ -282,9 +322,8 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let level = world.resource::<Level>();
-        assert_eq!(level.network_ids(id), Some([1000, 1001].as_slice()));
-        let dimension = level.dimension(id).unwrap();
+        let dimension = levels::dimension(&world, id).unwrap();
+        assert_eq!(dimension.network_ids(), [1000, 1001].as_slice());
         assert_eq!(dimension.definition().height, 512);
         assert_eq!(dimension.dimension_type, DimensionType::Overworld);
     }
@@ -294,14 +333,28 @@ mod tests {
         let folder = TempFolder::new("new");
         let mut world = level_world();
         let id = create_stored(&mut world, &folder.0);
-        assert!(world.resource::<Level>().dimension(id).unwrap().is_persistent());
+        assert!(levels::dimension(&world, id).unwrap().is_persistent());
         assert!(folder.0.join("db").is_dir());
-        let data = world.resource::<Level>().dimension(id).unwrap().storage().unwrap().read_level_data().unwrap().expect("a level.dat");
+        let data = levels::dimension(&world, id).unwrap().storage().unwrap().read_level_data().unwrap().expect("a level.dat");
         assert_eq!(data.name, folder.0.file_name().unwrap().to_string_lossy());
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         let reopened = create_stored(&mut world, &folder.0);
         assert_ne!(reopened, id);
-        assert!(world.resource::<Level>().dimension(reopened).unwrap().is_persistent());
+        assert!(levels::dimension(&world, reopened).unwrap().is_persistent());
+    }
+
+    #[test]
+    fn an_unloaded_world_closes_its_storage_once_its_writes_finish() {
+        let folder = TempFolder::new("closes");
+        let mut world = level_world();
+        let id = create_stored(&mut world, &folder.0);
+        assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+        assert!(levels::dimension(&world, id).is_none());
+        let started = std::time::Instant::now();
+        while world.resource_mut::<OpenStorages>().get(&folder.0).is_some() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "the storage stays open");
+            std::thread::yield_now();
+        }
     }
 
     #[test]
@@ -313,8 +366,7 @@ mod tests {
         let id = create_stored(&mut world, &folder.0);
         let position = BlockPos::new(3, 70, -5);
         {
-            let mut level = world.resource_mut::<Level>();
-            let dimension = level.dimension_mut(id).unwrap();
+            let mut dimension = levels::dimension_mut(&mut world, id).unwrap();
             let chunk = Chunk::new(0, -1, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
             dimension.insert_chunk(0, -1, Arc::new(chunk));
             assert!(dimension.set_block(position, 0, stone));
@@ -322,8 +374,7 @@ mod tests {
         }
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         let reopened = create_stored(&mut world, &folder.0);
-        let level = world.resource::<Level>();
-        let storage = level.dimension(reopened).unwrap().storage().unwrap();
+        let storage = levels::dimension(&world, reopened).unwrap().storage().unwrap();
         let chunk = storage
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, -1)
             .unwrap()
@@ -339,7 +390,7 @@ mod tests {
         let blocks = world.resource::<BlockRegistry>();
         let (air, stone) = (blocks.air(), blocks.get_block_id("minecraft:stone").unwrap());
         let id = create_stored(&mut world, &folder.0);
-        let storage = world.resource::<Level>().dimension(id).unwrap().storage().cloned().unwrap();
+        let storage = levels::dimension(&world, id).unwrap().storage().cloned().unwrap();
         assert!(crate::save::hold_saves(&mut world));
         let started = std::time::Instant::now();
         while !matches!(world.resource::<SaveHold>().query(), crate::save::SaveQuery::Ready(_)) {
@@ -348,17 +399,17 @@ mod tests {
         }
         let files = storage.files().unwrap();
         {
-            let mut level = world.resource_mut::<Level>();
+            let mut dimension = levels::dimension_mut(&mut world, id).unwrap();
             let chunk = Chunk::new(2, 2, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
-            level.dimension_mut(id).unwrap().insert_chunk(2, 2, Arc::new(chunk));
-            level.dimension_mut(id).unwrap().set_block(BlockPos::new(33, 70, 33), 0, stone);
+            dimension.insert_chunk(2, 2, Arc::new(chunk));
+            dimension.set_block(BlockPos::new(33, 70, 33), 0, stone);
         }
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         assert!(storage.pending_writes() > 0);
         assert_eq!(storage.files().unwrap(), files);
 
         let reopened = create_stored(&mut world, &folder.0);
-        assert!(Arc::ptr_eq(world.resource::<Level>().dimension(reopened).unwrap().storage().unwrap(), &storage));
+        assert!(Arc::ptr_eq(levels::dimension(&world, reopened).unwrap().storage().unwrap(), &storage));
         assert!(crate::save::resume_saves(&mut world));
         let started = std::time::Instant::now();
         while storage.pending_writes() > 0 {
@@ -373,8 +424,10 @@ mod tests {
         bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
         let mut world = World::new();
         world.insert_resource(BlockRegistry::vanilla());
-        world.insert_resource(Level::in_memory("test", 0));
+        let level = world.spawn(Level::in_memory("test", 0)).id();
+        world.insert_resource(crate::level::DefaultLevel(level));
         world.init_resource::<WorldInstances>();
+        world.init_resource::<OpenStorages>();
         let id = world
             .run_system_once(|mut worlds: Worlds| {
                 let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks());
@@ -383,13 +436,58 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(id, FIRST_INSTANCE_ID);
-        assert!(world.resource::<Level>().has_dimension(id));
+        assert!(levels::dimension(&world, id).is_some());
         let player = world.spawn((Player, id, Transform::default(), PendingTeleport::default())).id();
         let mob = world.spawn((id, Transform::default())).id();
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         assert_eq!(world.get::<DimensionId>(player).unwrap().0, 0);
         assert!(world.get::<Despawn>(mob).is_some());
-        assert!(!world.resource::<Level>().has_dimension(id));
+        assert!(!levels::dimension(&world, id).is_some());
         assert!(!world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+    }
+
+    #[test]
+    fn a_created_world_starts_with_the_rules_and_ticks_of_the_default_level_then_evolves_alone() {
+        let mut world = level_world();
+        {
+            let mut state = levels::default_state_mut(&mut world);
+            state.rules.keep_inventory = true;
+            state.rules.random_tick_speed = 7;
+            state.world_ticks = 123;
+        }
+        let id = world
+            .run_system_once(|mut worlds: Worlds| {
+                let builder = WorldBuilder::void(DimensionType::Overworld, 1, worlds.blocks());
+                worlds.create(builder)
+            })
+            .unwrap()
+            .unwrap();
+        world.flush();
+        let copied = *levels::state(&world, id).expect("the new world has a state");
+        assert!(copied.rules.keep_inventory);
+        assert_eq!(copied.rules.random_tick_speed, 7);
+        assert_eq!(copied.world_ticks, 123);
+
+        levels::default_state_mut(&mut world).rules.keep_inventory = false;
+        assert!(levels::state(&world, id).unwrap().rules.keep_inventory);
+    }
+
+    #[test]
+    fn a_reopened_world_keeps_the_rules_it_was_saved_with() {
+        let folder = TempFolder::new("rules");
+        let mut world = level_world();
+        let id = create_stored(&mut world, &folder.0);
+        world.flush();
+        levels::state_mut(&mut world, id).expect("the world has a state").daylight_cycle = false;
+        assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
+        let started = std::time::Instant::now();
+        while world.resource_mut::<OpenStorages>().get(&folder.0).is_some() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(10), "the storage stays open");
+            std::thread::yield_now();
+        }
+        let reopened = create_stored(&mut world, &folder.0);
+        world.flush();
+        assert!(!levels::state(&world, reopened).unwrap().daylight_cycle);
+        assert!(levels::default_state(&world).daylight_cycle);
     }
 }

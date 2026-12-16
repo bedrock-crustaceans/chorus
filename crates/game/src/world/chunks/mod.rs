@@ -6,7 +6,7 @@ use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
-use crate::level::level::Level;
+use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::version::CANONICAL_PALETTE_VERSION;
 use crate::registry::block_registry::BlockRegistry;
@@ -223,7 +223,7 @@ impl ChunkPipeline {
 
 pub fn update_chunk_order(
     mut query: Query<(Entity, &Transform, &mut ChunkView, &mut BlockBreaking, &DimensionId)>,
-    mut level: ResMut<Level>,
+    mut level: DimensionsMut,
     mut switched: MessageWriter<DimensionSwitched>,
     mut changed: MessageWriter<ViewChanged>,
 ) {
@@ -329,10 +329,11 @@ pub struct LeavingBlockEntities<'w> {
     recipes: Option<Res<'w, RecipeRegistry>>,
 }
 
-pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>, block_entities: LeavingBlockEntities, mut state: Local<UnloadState>) {
+pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: DimensionsMut, block_entities: LeavingBlockEntities, mut state: Local<UnloadState>) {
     state.ticks = state.ticks.wrapping_add(1);
     let ticks = state.ticks;
-    let ids: Vec<DimensionId> = level.dimensions().map(Dimension::id).collect();
+    let mut ids: Vec<DimensionId> = level.iter().map(Dimension::id).collect();
+    ids.sort();
     for id in ids {
         let Some(dimension) = level.dimension_mut(id) else { continue };
         let tracked = state.dimensions.entry(id).or_default();
@@ -387,7 +388,9 @@ pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>,
         } = &block_entities
         {
             let candidates = &tracked.candidates;
-            persist_leaving(store, &mut level, blocks, items, recipes, id, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
+            if let Some(dimension) = level.dimension_mut(id) {
+                persist_leaving(store, dimension, blocks, items, recipes, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
+            }
         }
         let Some(dimension) = level.dimension_mut(id) else {
             tracked.regions = regions;
@@ -402,7 +405,7 @@ pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: ResMut<Level>,
     }
 }
 
-pub fn request_view_chunks(mut query: Query<&mut ChunkView>, mut level: ResMut<Level>, mut pipeline: ResMut<ChunkPipeline>, mut scheduler: ResMut<Scheduler>) {
+pub fn request_view_chunks(mut query: Query<&mut ChunkView>, mut level: DimensionsMut, mut pipeline: ResMut<ChunkPipeline>, mut scheduler: ResMut<Scheduler>) {
     let mut focus: HashMap<DimensionId, (Vec<(i32, i32)>, i32)> = HashMap::new();
     let mut to_request: HashMap<DimensionId, Vec<(i32, i32)>> = HashMap::new();
 
@@ -472,6 +475,7 @@ pub fn take_ready(pending: &VecDeque<(i32, i32)>, limit: usize, is_ready: impl F
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
 
     use bevy_tasks::TaskPool;
     use std::time::{Duration, Instant};
@@ -631,8 +635,7 @@ mod tests {
         use crate::worldgen::flat::{FlatGenerator, FlatLayer};
         use bevy_ecs::world::World;
 
-        let mut level = Level::in_memory("unload_test", 0);
-        let dimension = level.insert_dimension(
+        let mut dimension = Dimension::new(
             DimensionType::Overworld,
             FlatGenerator {
                 layers: vec![FlatLayer { block_id: 1, height: 4 }],
@@ -647,7 +650,12 @@ mod tests {
             dimension.insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
         }
         let mut world = World::new();
-        world.insert_resource(level);
+        let level = {
+            let level = world.spawn(Level::in_memory("unload_test", 0)).id();
+            world.insert_resource(DefaultLevel(level));
+            level
+        };
+        world.spawn((dimension, InLevel(level)));
         let view = world
             .spawn(ChunkView {
                 dimension: dimension_id,
@@ -658,7 +666,7 @@ mod tests {
             .id();
         let system = world.register_system(unload_distant_chunks);
         let loaded = |world: &World| -> Vec<i32> {
-            let mut loaded: Vec<i32> = world.resource::<Level>().dimension(dimension_id).unwrap().loaded_chunks().map(|((x, _), _)| x).collect();
+            let mut loaded: Vec<i32> = levels::dimension(world, dimension_id).unwrap().loaded_chunks().map(|((x, _), _)| x).collect();
             loaded.sort_unstable();
             loaded
         };
@@ -672,11 +680,7 @@ mod tests {
         assert_eq!(loaded(&world), vec![0, 1, 2, 3]);
 
         for x in 0..12 {
-            world
-                .resource_mut::<Level>()
-                .dimension_mut(dimension_id)
-                .unwrap()
-                .insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
+            levels::dimension_mut(&mut world, dimension_id).unwrap().insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
         }
         world.get_mut::<ChunkView>(view).unwrap().center = Some((8, 0));
         run_interval(&mut world);
@@ -689,8 +693,7 @@ mod tests {
         use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 
         AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        let mut level = Level::in_memory("chunk_delivery_test", 0);
-        let dimension = level.insert_dimension(
+        let mut dimension = Dimension::new(
             DimensionType::Overworld,
             FlatGenerator {
                 layers: vec![FlatLayer { block_id: 1, height: 4 }],
@@ -705,7 +708,6 @@ mod tests {
             std::thread::yield_now();
         }
         let dimension_id = dimension.id();
-        let dimension = level.dimension(dimension_id).expect("the dimension exists");
 
         let mut view = ChunkView {
             dimension: dimension_id,
@@ -715,9 +717,9 @@ mod tests {
             ..Default::default()
         };
         let mut pipeline = pipeline();
-        assert!(pipeline.plan_delivery(&view, dimension, 4).is_empty());
+        assert!(pipeline.plan_delivery(&view, &dimension, 4).is_empty());
         wait_for_ready(&mut pipeline, (dimension_id, 0, 0));
-        let planned = pipeline.plan_delivery(&view, dimension, 4);
+        let planned = pipeline.plan_delivery(&view, &dimension, 4);
         assert_eq!(planned, vec![(0, 0)]);
         view.commit_sent(&planned);
         assert!(view.pending.is_empty());

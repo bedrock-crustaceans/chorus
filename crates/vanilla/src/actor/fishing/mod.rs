@@ -21,8 +21,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
-use crate::level::world_state::WorldState;
-use crate::level::{DimensionId, Level, LevelSoundRequest, SoundSource};
+use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelSoundRequest, LevelStates, SoundSource};
 use crate::loot::enchanting::ThreadRandom;
 use crate::loot::{LootDrop, LootTables};
 use crate::player::Player;
@@ -435,7 +434,7 @@ const LIQUID_LAYER: usize = 1;
 const SOLID_LAYER: usize = 0;
 
 struct Sea<'a> {
-    level: &'a Level,
+    level: &'a dyn DimensionAccess,
     blocks: &'a BlockRegistry,
     dimension: DimensionId,
 }
@@ -615,8 +614,8 @@ pub fn tick_hooks(
     registry: Res<ActorRegistry>,
     definitions: Res<Projectiles>,
     items: Res<ItemRegistry>,
-    world_state: Res<WorldState>,
-    level: Option<Res<Level>>,
+    states: LevelStates,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut rng: ResMut<AiRng>,
     mut hits: MessageWriter<ProjectileHit>,
@@ -734,7 +733,7 @@ pub fn tick_hooks(
                         bobber.speed.roll(
                             &mut *rng,
                             sea.biome_has_tag(moved, &bobber.speed.fast_biome_tag),
-                            world_state.weather.is_raining() && sea.sees_sky(above, bobber.speed.sky_light),
+                            states.state_or_default(*dimension).weather.is_raining() && sea.sees_sky(above, bobber.speed.sky_light),
                             sea.sees_sky(above, bobber.speed.sky_light),
                         )
                     };
@@ -833,9 +832,9 @@ pub fn retrieve_hooks(
     definitions: Res<Projectiles>,
     items: Res<ItemRegistry>,
     tables: Res<LootTables>,
-    level: Option<Res<Level>>,
+    level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
-    world_state: Res<WorldState>,
+    states: LevelStates,
     mut rng: ResMut<AiRng>,
     mut server_state: ResMut<ServerState>,
     mut wear: MessageWriter<ItemWearRequest>,
@@ -879,8 +878,8 @@ pub fn retrieve_hooks(
             body.knockback(velocity);
         }
 
-        if let (Some((_, head, rotation, held, luck, body_center)), Some(level)) = (owner.as_ref(), level.as_deref()) {
-            let mob_loot = world_state.rules.do_mob_loot;
+        if let (Some((_, head, rotation, held, luck, body_center)), Some(level)) = (owner.as_ref(), level.as_ref().map(|level| level as &dyn DimensionAccess)) {
+            let mob_loot = states.state_or_default(*dimension).rules.do_mob_loot;
             let caught = hook.bite.nibble >= 1 && !target_alive;
             if caught {
                 let sea = Sea {

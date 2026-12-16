@@ -1,15 +1,14 @@
 use crate::core::config::Interval;
 use crate::core::config::LevelConfig;
-use crate::level::Level;
 use crate::level::dimension_type::DimensionType;
 use crate::level::generators::{DimensionGenerators, GeneratorContext, SeedParser, SpawnFinder, SpawnStep};
 use crate::level::level::{LightTask, PollGenerationTask, ReleaseGenerationTask};
 use crate::level::world_state::WorldState;
+use crate::level::{DefaultLevel, Dimension, DimensionAccessMut, DimensionsMut, InLevel, Level, LevelDimensions, LevelsMut, levels};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, AppExit, Plugin, Startup, Update};
-use bevy_ecs::change_detection::DetectChanges;
-use bevy_ecs::prelude::{Commands, In, IntoScheduleConfigs, Local, Mut, Res, ResMut, Resource, SystemSet, World, not, resource_exists};
+use bevy_ecs::prelude::{Changed, Commands, In, IntoScheduleConfigs, Local, Query, Res, ResMut, Resource, SystemSet, World, not, resource_exists};
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};
 use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake, run_tasks};
 use chorus_level::storage::UNSET_SPAWN_Y;
@@ -106,14 +105,14 @@ impl Plugin for Registry {
             Startup,
             (
                 crate::command::permission::init_permissions,
-                open_level.run_if(not(resource_exists::<Level>)).in_set(StartupStage::Open),
+                open_level.run_if(not(resource_exists::<DefaultLevel>)).in_set(StartupStage::Open),
                 add_default_dimensions.in_set(StartupStage::Defaults),
             ),
         )
         .configure_sets(Startup, (StartupStage::Open, StartupStage::Dimensions, StartupStage::Defaults).chain())
         .add_systems(Update, Level::queue_poll_generation)
         .add_systems(Receive, crate::server::pregen::Pregen::run.after(crate::server::Server::start_tick).in_set(ReceiveStage::Start))
-        .add_systems(Finish, (sync_world_state, autosave, compact_level).chain().in_set(FinishStage::End));
+        .add_systems(Finish, (sync_current_tick, autosave, compact_level).chain().in_set(FinishStage::End));
     }
 }
 
@@ -128,9 +127,8 @@ fn interval_elapsed(last: &mut Option<Instant>, interval: Interval) -> bool {
     true
 }
 
-fn compact_level(level: Option<Res<Level>>, settings: Res<LevelConfig>, mut last: Local<Option<Instant>>) {
-    let Some(level) = level else { return };
-    let storages = level.storages();
+fn compact_level(levels: Query<&Level>, settings: Res<LevelConfig>, mut last: Local<Option<Instant>>) {
+    let storages: Vec<_> = levels.iter().filter_map(Level::storage).collect();
     for storage in &storages {
         storage.step_compaction();
     }
@@ -153,33 +151,42 @@ fn autosave(world: &mut World, mut last: Local<Option<Instant>>) {
 
 pub fn open_level(mut commands: Commands, registry: Res<BlockRegistry>, settings: Res<LevelConfig>, seed_parser: Res<SeedParser>) {
     let path = Path::new(WORLDS_DIRECTORY).join(&settings.name);
-    let mut level = Level::open(path, &settings.name, settings.seed.parse_with(seed_parser.0), &registry, settings.database.compression);
+    let (mut level, state) = Level::open(path, &settings.name, settings.seed.parse_with(seed_parser.0), &registry, settings.database.compression);
     level.set_chunk_saving(settings.chunk_saving);
     level.set_retention_budget(settings.retention_budget);
     level.set_lookahead(settings.lookahead);
     level.set_chunk_cache(settings.chunk_cache);
-    commands.insert_resource(*level.world_state());
     commands.insert_resource(crate::world::behavior::RandomTickRng::new(level.seed as u64));
-    commands.insert_resource(level);
+    let level = commands.spawn((level, state)).id();
+    commands.insert_resource(DefaultLevel(level));
 }
 
-fn sync_world_state(state: Res<WorldState>, mut level: ResMut<Level>) {
-    if state.is_changed() {
-        level.set_world_state(*state);
+fn sync_current_tick(levels: Query<(&WorldState, &LevelDimensions), Changed<WorldState>>, mut dimensions: Query<&mut Dimension>) {
+    for (state, level_dimensions) in &levels {
+        for entity in level_dimensions.entities() {
+            if let Ok(mut dimension) = dimensions.get_mut(*entity) {
+                dimension.set_current_tick(state.world_ticks);
+            }
+        }
     }
 }
 
 pub fn add_default_dimensions(world: &mut World) {
-    let start_count = world.resource::<Level>().start_count;
+    let entity = world.resource::<DefaultLevel>().0;
+    let start_count = levels::default_level(world).start_count;
     world.resource_mut::<crate::server::ServerState>().set_unique_id_base(start_count);
-    let search = world.resource_scope(|world, mut level: Mut<Level>| {
+    let mut level = world.entity_mut(entity).take::<Level>().expect("the default level exists");
+    let missing: Vec<DimensionType> = DimensionType::ALL
+        .into_iter()
+        .filter(|dimension_type| levels::dimension(world, (*dimension_type).into()).is_none())
+        .collect();
+    let built = {
         let generators = world.resource::<DimensionGenerators>();
         let blocks = world.resource::<BlockRegistry>();
         let mut search = None;
-        for dimension_type in DimensionType::ALL {
-            if level.has_dimension(dimension_type.into()) {
-                continue;
-            }
+        let mut dimensions = Vec::new();
+        let mut failed = false;
+        for dimension_type in missing {
             let unresolved = level.is_new() || level.spawn.y == UNSET_SPAWN_Y;
             let seed = level.seed;
             let mut context = GeneratorContext {
@@ -188,40 +195,43 @@ pub fn add_default_dimensions(world: &mut World) {
                 blocks,
                 level: &mut level,
             };
-            let dimension = match generators.build(&mut context) {
-                Ok(dimension) => dimension,
+            match generators.build(&mut context) {
+                Ok(dimension) => {
+                    if dimension_type == DimensionType::Overworld && unresolved {
+                        search = generators.spawn_finder(&context).map(|finder| SpawnSearch {
+                            finder,
+                            started: Instant::now(),
+                            found: None,
+                        });
+                    }
+                    dimensions.push(dimension);
+                }
                 Err(err) => {
                     error!("cannot build the {}: {err}", dimension_type.name());
-                    return Err(());
+                    failed = true;
+                    break;
                 }
-            };
-            if dimension_type == DimensionType::Overworld && unresolved {
-                search = generators.spawn_finder(&context).map(|finder| SpawnSearch {
-                    finder,
-                    started: Instant::now(),
-                    found: None,
-                });
             }
-            level.add_dimension(dimension);
         }
-        Ok(search)
-    });
-    match search {
-        Ok(Some(search)) => {
-            world.insert_resource(search);
-            world.resource_mut::<Scheduler>().wake::<SpawnSearchTask>();
-            await_spawn_search(world);
-        }
-        Ok(None) => {}
-        Err(()) => {
-            world.write_message(AppExit::error());
-            return;
-        }
+        (!failed).then_some((dimensions, search))
+    };
+    world.entity_mut(entity).insert(level);
+    let Some((dimensions, search)) = built else {
+        world.write_message(AppExit::error());
+        return;
+    };
+    for dimension in dimensions {
+        world.spawn((dimension, InLevel(entity)));
     }
-    let level = world.resource::<Level>();
+    if let Some(search) = search {
+        world.insert_resource(search);
+        world.resource_mut::<Scheduler>().wake::<SpawnSearchTask>();
+        await_spawn_search(world);
+    }
+    let level = levels::default_level(world);
     let _tag = tracing::info_span!("level").entered();
     info!("\"{}\" spawn at {}", level.name, level.spawn);
-    level.save_level_data();
+    level.save_level_data(levels::default_state(world));
 }
 
 struct SpawnSearchTask;
@@ -233,9 +243,9 @@ struct SpawnSearch {
     found: Option<SpawnStep>,
 }
 
-fn search_spawn(budget: In<Budget>, mut level: ResMut<Level>, search: Option<ResMut<SpawnSearch>>) -> Wake {
+fn search_spawn(budget: In<Budget>, mut levels: LevelsMut, mut dimensions: DimensionsMut, search: Option<ResMut<SpawnSearch>>) -> Wake {
     let Some(mut search) = search else { return Wake::Done };
-    let Some(dimension) = level.dimension_mut(DimensionType::Overworld.into()) else {
+    let Some(dimension) = dimensions.dimension_mut(DimensionType::Overworld.into()) else {
         search.found = Some(SpawnStep::NotFound);
         return Wake::Done;
     };
@@ -248,7 +258,7 @@ fn search_spawn(budget: In<Budget>, mut level: ResMut<Level>, search: Option<Res
             Wake::Done
         }
         SpawnStep::Found(spawn) => {
-            level.spawn = spawn;
+            levels.default_mut().spawn = spawn;
             search.found = Some(step);
             Wake::Done
         }
@@ -299,8 +309,9 @@ mod tests {
         app.add_plugins(SchedulerPlugin)
             .init_resource::<DimensionGenerators>()
             .init_resource::<crate::server::ServerState>()
-            .insert_resource(BlockRegistry::new())
-            .insert_resource(Level::in_memory("generators", 7));
+            .insert_resource(BlockRegistry::new());
+        let level = app.world_mut().spawn(Level::in_memory("generators", 7)).id();
+        app.world_mut().insert_resource(DefaultLevel(level));
         Scheduler::register::<SpawnSearchTask, _>(app.world_mut(), Priority::Background, search_spawn);
         app
     }
@@ -317,9 +328,8 @@ mod tests {
         });
         add_default_dimensions(app.world_mut());
 
-        let level = app.world().resource::<Level>();
-        assert!(DimensionType::ALL.iter().all(|dimension| level.has_dimension((*dimension).into())));
-        assert_eq!(level.spawn, IVec3::new(4, 70, -2));
+        assert!(DimensionType::ALL.iter().all(|dimension| levels::dimension(app.world(), (*dimension).into()).is_some()));
+        assert_eq!(levels::default_level(app.world()).spawn, IVec3::new(4, 70, -2));
         assert_eq!(app.world().resource::<Scheduler>().stats::<SpawnSearchTask>().runs, 7);
         assert!(!app.world().contains_resource::<SpawnSearch>());
     }
@@ -332,6 +342,6 @@ mod tests {
 
         let exits: Vec<AppExit> = app.world_mut().resource_mut::<Messages<AppExit>>().drain().collect();
         assert_eq!(exits, [AppExit::error()]);
-        assert!(!app.world().resource::<Level>().has_dimension(DimensionType::Nether.into()));
+        assert!(levels::dimension(app.world(), DimensionType::Nether.into()).is_none());
     }
 }

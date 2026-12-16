@@ -5,6 +5,10 @@ use glam::IVec3;
 pub struct FallingTick;
 
 impl TickBehavior for FallingTick {
+    fn kind(&self) -> crate::tick::TickKind {
+        crate::tick::TickKind::Falling
+    }
+
     fn tick(&self, context: &mut TickContext) {
         let air = context.world.registry().air();
         let is_air = |context: &TickContext, pos: IVec3| context.world.get_block(pos, 0) == Some(air.raw());

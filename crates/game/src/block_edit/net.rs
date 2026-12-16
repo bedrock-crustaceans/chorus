@@ -5,7 +5,7 @@ use crate::inventory::PlayerInventory;
 use crate::inventory::net::send_held_item;
 use crate::inventory::window::sync::block_actor_data_packet;
 use crate::level::DimensionId;
-use crate::level::{BlockUpdated, Level, LevelEventRequest, LevelSoundRequest};
+use crate::level::{BlockUpdated, DimensionAccess, Dimensions, LevelEventRequest, LevelSoundRequest};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -190,7 +190,7 @@ pub fn resync_cells(rejection: &BlockEditRejected) -> Vec<IVec3> {
     cells
 }
 
-pub fn authoritative_blocks(level: &Level, dimension: DimensionId, cells: &[IVec3]) -> Vec<BlockUpdated> {
+pub fn authoritative_blocks(level: &dyn DimensionAccess, dimension: DimensionId, cells: &[IVec3]) -> Vec<BlockUpdated> {
     cells
         .iter()
         .flat_map(|cell| {
@@ -223,7 +223,7 @@ fn update_block_packet(message: &BlockUpdated, flags: u32) -> BedrockProtocol {
     )
 }
 
-pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level: Res<Level>, mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>) {
+pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level: Dimensions, mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>) {
     let mut held_resynced = Vec::new();
     for rejection in reader.read().filter(|rejection| rejection.predicted) {
         let Ok((mut session, view, inventory)) = players.get_mut(rejection.entity) else {
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn the_authoritative_blocks_cover_both_layers_of_every_loaded_cell() {
         let registry = registry();
-        let level = crate::block_edit::tests::flat_level(&registry);
+        let level = crate::block_edit::tests::flat_dimension(&registry);
         let cells = resync_cells(&rejection(IVec3::new(9, 4, 8), IVec3::new(8, 3, 8)));
         let blocks = authoritative_blocks(&level, DimensionId(0), &cells);
         let stone = registry.get_block_id("minecraft:stone").unwrap();
@@ -460,7 +460,7 @@ mod tests {
     #[test]
     fn cells_in_unloaded_chunks_are_skipped() {
         let registry = registry();
-        let level = crate::block_edit::tests::flat_level(&registry);
+        let level = crate::block_edit::tests::flat_dimension(&registry);
         let blocks = authoritative_blocks(&level, DimensionId(0), &[IVec3::new(4000, 4, 4000)]);
         assert!(blocks.is_empty());
     }

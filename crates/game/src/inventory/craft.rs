@@ -121,7 +121,7 @@ mod tests {
     use crate::inventory::{InventoryActivity, RequestTag};
     use crate::item::item_registry::ItemRegistry;
     use crate::item::recipe::{self, Ingredient, Recipe, RecipeShape};
-    use crate::level::level::Level;
+    use crate::level::{DefaultLevel, Level};
     use crate::player::chunk_view::ChunkView;
     use crate::player::gamemode::Gamemode;
     use crate::player::interaction::InteractionRules;
@@ -155,7 +155,8 @@ mod tests {
         world.run_system_once(ItemRegistry::init).unwrap();
         world.run_system_once(RecipeRegistry::init).unwrap();
         world.run_system_once(BlockRegistry::init).unwrap();
-        world.insert_resource(Level::in_memory("craft_attempts", 0));
+        let level = world.spawn(Level::in_memory("craft_attempts", 0)).id();
+        world.insert_resource(DefaultLevel(level));
         world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<WindowBehaviors>();
         world.init_resource::<InteractionRules>();

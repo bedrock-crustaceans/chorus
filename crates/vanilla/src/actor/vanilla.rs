@@ -136,8 +136,8 @@ mod tests {
     use crate::actor::storage::{ActorIdentifier, save_all_actors};
     use crate::entity::components::actor_id::ActorId;
     use crate::entity::components::transform::Transform;
-    use crate::level::Level;
     use crate::level::dimension_type::DimensionType;
+    use crate::level::{DefaultLevel, Level};
     use crate::player::health::Health;
     use crate::registry::block_registry::BlockRegistry;
     use crate::server::ServerState;
@@ -182,9 +182,10 @@ mod tests {
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(ServerState::new());
         world.insert_resource(vanilla_actors());
-        let level = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
         let storage = level.storage().cloned().expect("storage opens");
-        world.insert_resource(level);
+        let level = world.spawn(level).id();
+        world.insert_resource(DefaultLevel(level));
 
         let pig_position = Vec3::new(20.5, 64.0, -3.25);
         let stand_position = Vec3::new(21.5, 64.0, -4.5);

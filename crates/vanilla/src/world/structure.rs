@@ -1,10 +1,9 @@
 use crate::block::BlockId;
 use crate::level::DimensionId;
-use crate::level::{BlockUpdated, Level};
+use crate::level::{BlockUpdated, DimensionAccessMut, DimensionsMut};
 use crate::schedule::{PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::ResMut;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::IVec3;
 use nbtx::{Compound, Value, ValueList};
@@ -103,8 +102,8 @@ impl McStructure {
     }
 }
 
-pub fn paste_structure(level: &mut Level, dimension: DimensionId, origin: IVec3, structure: &McStructure, writer: &mut MessageWriter<BlockUpdated>) -> usize {
-    let ids: Vec<Option<i32>> = structure.palette.iter().map(|tag| level.resolve_block_tag(tag)).collect();
+pub fn paste_structure(level: &mut dyn DimensionAccessMut, dimension: DimensionId, origin: IVec3, structure: &McStructure, writer: &mut MessageWriter<BlockUpdated>) -> usize {
+    let ids: Vec<Option<i32>> = structure.palette.iter().map(|tag| level.resolve_block_tag(dimension, tag)).collect();
     let mut placed = 0;
     for (layer, indices) in structure.layers.iter().enumerate() {
         for (position, index) in indices.iter().enumerate() {
@@ -125,7 +124,7 @@ pub struct PasteStructureRequest {
     pub structure: Arc<McStructure>,
 }
 
-pub fn paste_requested_structures(mut requests: MessageReader<PasteStructureRequest>, level: Option<ResMut<Level>>, mut writer: MessageWriter<BlockUpdated>) {
+pub fn paste_requested_structures(mut requests: MessageReader<PasteStructureRequest>, level: Option<DimensionsMut>, mut writer: MessageWriter<BlockUpdated>) {
     let Some(mut level) = level else { return };
     for request in requests.read() {
         paste_structure(&mut level, request.dimension, request.origin, &request.structure, &mut writer);
