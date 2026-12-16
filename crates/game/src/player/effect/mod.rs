@@ -8,9 +8,10 @@ use crate::player::hunger::Hunger;
 
 use crate::actor::ticking::Ticking;
 use bevy_app::{App, Plugin};
-use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::{Added, Commands, Component, Entity, Has, Query, ResMut, With, Without};
+use bevy_ecs::message::{Message, MessageCursor, MessageWriter, Messages};
+use bevy_ecs::prelude::{Added, Commands, Component, Entity, EntityEvent, Has, Local, Query, ResMut, With, Without, World};
 use bevy_ecs::schedule::IntoScheduleConfigs;
+use bevy_ecs::schedule::SystemSet;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
@@ -212,6 +213,29 @@ impl EffectKind {
 
     pub const fn is_instant(self) -> bool {
         matches!(self, Self::InstantHealth | Self::InstantDamage)
+    }
+
+    pub const fn is_harmful(self) -> bool {
+        matches!(
+            self,
+            Self::Slowness
+                | Self::MiningFatigue
+                | Self::InstantDamage
+                | Self::Nausea
+                | Self::Blindness
+                | Self::Hunger
+                | Self::Weakness
+                | Self::Poison
+                | Self::Wither
+                | Self::Levitation
+                | Self::FatalPoison
+                | Self::Darkness
+                | Self::WindCharged
+                | Self::Weaving
+                | Self::Oozing
+                | Self::Infested
+                | Self::Freezing
+        )
     }
 
     pub const fn pauses_movement_corrections(self) -> bool {
@@ -416,6 +440,15 @@ impl Effects {
         }
     }
 
+    pub fn give(&mut self, kind: EffectKind, dose: EffectDose, source: Option<Entity>) {
+        match dose {
+            EffectDose::Lasting(effect) => {
+                self.apply(kind, effect);
+            }
+            EffectDose::Instant { amplifier, scale } => self.apply_instant(kind, amplifier, scale, source),
+        }
+    }
+
     pub fn apply(&mut self, kind: EffectKind, effect: ActiveEffect) -> bool {
         let Some(current) = self.active.get(&kind).copied() else {
             self.set(kind, effect);
@@ -615,9 +648,95 @@ impl Effects {
 
 pub struct EffectPlugin;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectDose {
+    Lasting(ActiveEffect),
+    Instant { amplifier: u8, scale: f32 },
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct EffectRequest {
+    pub entity: Entity,
+    pub kind: EffectKind,
+    pub dose: EffectDose,
+    pub source: Option<Entity>,
+    pub carrier: Option<Entity>,
+}
+
+impl EffectRequest {
+    pub fn new(entity: Entity, kind: EffectKind, dose: EffectDose, source: Option<Entity>) -> Self {
+        Self {
+            entity,
+            kind,
+            dose,
+            source,
+            carrier: None,
+        }
+    }
+
+    pub fn carried_by(self, carrier: Entity) -> Self {
+        Self { carrier: Some(carrier), ..self }
+    }
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
+pub struct EffectGiven(pub EffectRequest);
+
+#[derive(EntityEvent, Clone, Debug)]
+pub struct EffectAttempt {
+    #[event_target]
+    pub entity: Entity,
+    pub kind: EffectKind,
+    pub dose: EffectDose,
+    pub source: Option<Entity>,
+    cancelled: Option<Option<String>>,
+}
+
+crate::request::attempt!(EffectAttempt);
+
+impl EffectAttempt {
+    pub fn new(entity: Entity, kind: EffectKind, dose: EffectDose, source: Option<Entity>) -> Self {
+        Self {
+            entity,
+            kind,
+            dose,
+            source,
+            cancelled: None,
+        }
+    }
+}
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EffectSystems {
+    Requests,
+}
+
+pub fn apply_effect_requests(world: &mut World, mut cursor: Local<MessageCursor<EffectRequest>>) {
+    let requests: Vec<EffectRequest> = cursor.read(world.resource::<Messages<EffectRequest>>()).copied().collect();
+    for request in requests {
+        let mut attempt = EffectAttempt::new(request.entity, request.kind, request.dose, request.source);
+        world.trigger_ref(&mut attempt);
+        if attempt.is_cancelled() {
+            continue;
+        }
+        if let Some(mut effects) = world.get_mut::<Effects>(request.entity) {
+            effects.give(attempt.kind, attempt.dose, attempt.source);
+            world.write_message(EffectGiven(EffectRequest {
+                kind: attempt.kind,
+                dose: attempt.dose,
+                source: attempt.source,
+                ..request
+            }));
+        }
+    }
+}
+
 impl Plugin for EffectPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<crate::player::Player, Effects>();
+        app.add_message::<EffectRequest>()
+            .add_message::<EffectGiven>()
+            .add_systems(crate::schedule::Actors, apply_effect_requests.in_set(EffectSystems::Requests).in_set(crate::schedule::ActorStage::Tick));
         app.add_systems(
             crate::schedule::Actors,
             (
@@ -800,6 +919,39 @@ impl EffectCommandsExt for bevy_ecs::prelude::EntityCommands<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_vanilla_harmful_effects_are_harmful() {
+        let harmful: Vec<EffectKind> = EffectKind::ALL.into_iter().filter(|kind| kind.is_harmful()).collect();
+        assert_eq!(harmful.len(), 17);
+        assert!(EffectKind::Poison.is_harmful() && EffectKind::InstantDamage.is_harmful());
+        assert!(!EffectKind::Regeneration.is_harmful() && !EffectKind::InstantHealth.is_harmful() && !EffectKind::BadOmen.is_harmful());
+    }
+
+    #[test]
+    fn effect_requests_apply_unless_an_attempt_is_cancelled() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.init_resource::<Messages<EffectRequest>>();
+        world.init_resource::<Messages<EffectGiven>>();
+        world.add_observer(|mut attempt: bevy_ecs::prelude::On<EffectAttempt>| {
+            if attempt.kind == EffectKind::Poison {
+                attempt.cancel();
+            }
+        });
+        let thrower = world.spawn_empty().id();
+        let target = world.spawn(Effects::default()).id();
+        let lasting = |kind| EffectRequest::new(target, kind, EffectDose::Lasting(ActiveEffect::new(1, 200)), Some(thrower));
+        world.write_message(lasting(EffectKind::Poison));
+        world.write_message(lasting(EffectKind::Slowness));
+        world.write_message(EffectRequest::new(target, EffectKind::InstantDamage, EffectDose::Instant { amplifier: 0, scale: 1.0 }, Some(thrower)));
+        world.run_system_once(apply_effect_requests).unwrap();
+        let mut effects = world.get_mut::<Effects>(target).unwrap();
+        assert!(effects.get(EffectKind::Poison).is_none());
+        assert_eq!(effects.get(EffectKind::Slowness), Some(&ActiveEffect::new(1, 200)));
+        let instants: Vec<(EffectKind, Option<Entity>)> = effects.take_instants().into_iter().map(|instant| (instant.kind, instant.owner)).collect();
+        assert_eq!(instants, vec![(EffectKind::InstantDamage, Some(thrower))]);
+    }
 
     fn heals_over(effects: &mut Effects, ticks: i32) -> usize {
         (0..ticks)

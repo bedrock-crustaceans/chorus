@@ -1,6 +1,6 @@
 use crate::inventory::PlayerInventory;
 use crate::player::item_use::using::ItemInUse;
-use crate::player::item_use::{ItemUseKind, ItemUsed, ItemUsedOnBlock};
+use crate::player::item_use::{ItemUseKind, ItemUseRequest, ItemUsed, ItemUsedOnBlock};
 use crate::protocol::{BedrockProtocol, PacketReceived, write_in_arrival_order};
 use crate::server::ServerState;
 use bedrock::protocol::v662::enums::ItemUseInventoryTransactionType;
@@ -98,7 +98,7 @@ pub fn decode_item_use(
     mut inputs: MessageReader<PacketReceived<PlayerAuthInputPacket<BedrockProtocol>>>,
     players: Query<(&PlayerInventory, &ItemInUse)>,
     server: Res<ServerState>,
-    mut writer: MessageWriter<ItemUsed>,
+    mut writer: MessageWriter<ItemUseRequest>,
 ) {
     let now = server.tick();
     let kinds = transactions
@@ -114,7 +114,7 @@ pub fn decode_item_use(
                 ItemUseKind::Start => ItemUsed::start(entity, item, slot),
                 ItemUseKind::Release => ItemUsed::release(entity, item, slot, using.held_ticks(item, slot, now)),
             };
-            Some((sequence, message))
+            Some((sequence, ItemUseRequest(message)))
         })
         .collect();
     write_in_arrival_order(&mut writer, decoded);

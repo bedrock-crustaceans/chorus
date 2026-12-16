@@ -380,6 +380,7 @@ impl Plugin for ItemUsePlugin {
         app.register_required_components::<crate::player::Player, ItemInUse>();
         app.init_resource::<crate::actor::wetness::WetnessRules>()
             .add_message::<ItemUsed>()
+            .add_message::<super::ItemUseRequest>()
             .add_message::<ItemUseStageChanged>()
             .add_message::<ConsumingReported>()
             .add_message::<ItemConsuming>()
@@ -400,7 +401,7 @@ impl Plugin for ItemUsePlugin {
             .route_packet::<PlayerAuthInputPacket<BedrockProtocol>>()
             .add_systems(
                 crate::schedule::Receive,
-                (super::decode::decode_item_use, super::decode::decode_item_use_on_block).in_set(crate::schedule::ReceiveStage::Decode),
+                ((super::decode::decode_item_use, super::review_item_uses).chain(), super::decode::decode_item_use_on_block).in_set(crate::schedule::ReceiveStage::Decode),
             );
     }
 }

@@ -13,7 +13,7 @@ use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
 use crate::player::Player;
-use crate::player::effect::{ActiveEffect, EffectKind, Effects};
+use crate::player::effect::{ActiveEffect, EffectDose, EffectGiven, EffectKind, EffectRequest, EffectSystems, Effects};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageStage, Dead};
 use crate::player::item_use::{ItemUseKind, ItemUsed};
@@ -26,7 +26,7 @@ use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Re
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use chorus_game::player::potion::*;
 
@@ -154,18 +154,31 @@ impl Potions {
         (OPAQUE | (channel(16) << 16) | (channel(8) << 8) | channel(0)) as i32
     }
 
-    pub fn apply(&self, potion: &PotionDefinition, delivery: Delivery, effects: &mut Effects, owner: Option<Entity>) {
-        for effect in &potion.effects {
-            let Some(kind) = EffectKind::from_name(&effect.effect) else { continue };
+    pub fn doses<'a>(&'a self, potion: &'a PotionDefinition, delivery: Delivery) -> impl Iterator<Item = (EffectKind, EffectDose)> + 'a {
+        potion.effects.iter().filter_map(move |effect| {
+            let kind = EffectKind::from_name(&effect.effect)?;
             if kind.is_instant() {
-                effects.apply_instant(kind, effect.amplifier, delivery.instant_scale(), owner);
-                continue;
+                return Some((
+                    kind,
+                    EffectDose::Instant {
+                        amplifier: effect.amplifier,
+                        scale: delivery.instant_scale(),
+                    },
+                ));
             }
             let duration = delivery.duration(effect.duration);
-            if duration > self.minimum_duration {
-                effects.apply(kind, ActiveEffect::new(effect.amplifier, duration));
-            }
+            (duration > self.minimum_duration).then(|| (kind, EffectDose::Lasting(ActiveEffect::new(effect.amplifier, duration))))
+        })
+    }
+
+    pub fn apply(&self, potion: &PotionDefinition, delivery: Delivery, effects: &mut Effects, owner: Option<Entity>) {
+        for (kind, dose) in self.doses(potion, delivery) {
+            effects.give(kind, dose, owner);
         }
+    }
+
+    pub fn requests<'a>(&'a self, potion: &'a PotionDefinition, delivery: Delivery, entity: Entity, source: Option<Entity>) -> impl Iterator<Item = EffectRequest> + 'a {
+        self.doses(potion, delivery).map(move |(kind, dose)| EffectRequest::new(entity, kind, dose, source))
     }
 }
 
@@ -218,6 +231,16 @@ impl PotionCloud {
 
     pub fn spent(&self) -> bool {
         self.age > self.rules.duration || self.radius < self.rules.minimum_radius
+    }
+
+    pub fn uses_left(&self) -> usize {
+        if self.spent() {
+            return 0;
+        }
+        if self.rules.radius_on_use >= 0.0 {
+            return usize::MAX;
+        }
+        ((self.radius - self.rules.minimum_radius) / -self.rules.radius_on_use).floor() as usize + 1
     }
 
     pub fn may_affect(&mut self, entity: Entity) -> bool {
@@ -323,14 +346,15 @@ pub fn tick_drinking(
     }
 }
 
-type Splashed = (Entity, ActorView, &'static DimensionId, Presence, &'static mut Effects);
-type SplashedFilter = (Without<Dead>, Without<PotionCloud>);
+type Splashed = (Entity, ActorView, &'static DimensionId, Presence);
+type SplashedFilter = (With<Effects>, Without<Dead>, Without<PotionCloud>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn shatter_potions(
     mut hits: MessageReader<ProjectileHit>,
     potions: Res<Potions>,
-    mut targets: Query<Splashed, SplashedFilter>,
+    targets: Query<Splashed, SplashedFilter>,
+    mut requests: MessageWriter<EffectRequest>,
     mut events: MessageWriter<LevelEventRequest>,
     mut sounds: MessageWriter<PlaySoundRequest>,
     mut server_state: ResMut<ServerState>,
@@ -376,7 +400,7 @@ pub fn shatter_potions(
             ProjectileTarget::Actor(entity) => Some(entity),
             _ => None,
         };
-        for (entity, target, dimension, presence, mut effects) in &mut targets {
+        for (entity, target, dimension, presence) in &targets {
             if *dimension != hit.dimension || !presence.is_present() {
                 continue;
             }
@@ -389,7 +413,7 @@ pub fn shatter_potions(
                 splash_scale(shattering.radius, hit.position.distance(hit.position.clamp(min, max)))
             };
             if let Some(scale) = scale {
-                potions.apply(potion, Delivery::Splash { scale }, &mut effects, hit.owner);
+                requests.write_batch(potions.requests(potion, Delivery::Splash { scale }, entity, hit.owner));
             }
         }
     }
@@ -397,7 +421,8 @@ pub fn shatter_potions(
 
 pub fn tick_potion_clouds(
     mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Ticking>)>,
-    mut targets: Query<Splashed, SplashedFilter>,
+    targets: Query<Splashed, SplashedFilter>,
+    mut requests: MessageWriter<EffectRequest>,
     potions: Res<Potions>,
     mut resized: MessageWriter<CloudRadiusChanged>,
     mut commands: Commands,
@@ -421,20 +446,35 @@ pub fn tick_potion_clouds(
             divisor: cloud.rules.duration_divisor,
         };
         let centre = transform.position;
-        for (entity, target, target_dimension, presence, mut effects) in &mut targets {
+        let mut uses_left = cloud.uses_left();
+        for (entity, target, target_dimension, presence) in &targets {
+            if uses_left == 0 {
+                break;
+            }
             if target_dimension.0 != dimension.0 || !presence.is_present() {
                 continue;
             }
             if target.dimensions().is_none() || target.position().distance(centre) > cloud.radius || !cloud.may_affect(entity) {
                 continue;
             }
-            potions.apply(potion, delivery, &mut effects, cloud.owner);
-            cloud.used();
-            resized.write(CloudRadiusChanged { cloud: cloud_entity });
-            if cloud.spent() {
-                commands.entity(cloud_entity).insert(Despawn);
-                break;
-            }
+            requests.write_batch(potions.requests(potion, delivery, entity, cloud.owner).map(|request| request.carried_by(cloud_entity)));
+            uses_left -= 1;
+        }
+    }
+}
+
+pub fn use_up_clouds(mut given: MessageReader<EffectGiven>, mut clouds: Query<&mut PotionCloud, Without<Despawn>>, mut resized: MessageWriter<CloudRadiusChanged>, mut commands: Commands) {
+    let mut affected = HashSet::new();
+    for EffectGiven(request) in given.read() {
+        let Some(carrier) = request.carrier else { continue };
+        if !affected.insert((carrier, request.entity)) {
+            continue;
+        }
+        let Ok(mut cloud) = clouds.get_mut(carrier) else { continue };
+        cloud.used();
+        resized.write(CloudRadiusChanged { cloud: carrier });
+        if cloud.spent() {
+            commands.entity(carrier).insert(Despawn);
         }
     }
 }
@@ -449,8 +489,12 @@ impl Plugin for PotionPlugin {
             .add_systems(crate::schedule::Actors, (start_drinking, tick_drinking).chain().in_set(DamageStage::Request))
             .add_systems(
                 crate::schedule::Actors,
-                (shatter_potions.after(crate::actor::projectile::ProjectileSystems), tick_potion_clouds)
-                    .chain()
+                (
+                    (shatter_potions.after(crate::actor::projectile::ProjectileSystems), tick_potion_clouds)
+                        .chain()
+                        .before(EffectSystems::Requests),
+                    use_up_clouds.after(EffectSystems::Requests),
+                )
                     .in_set(crate::schedule::ActorStage::Tick),
             )
             .add_systems(
@@ -467,7 +511,24 @@ impl Plugin for PotionPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::World;
+    use bevy_ecs::system::RunSystemOnce;
+
+    fn cloud_rules() -> CloudRules {
+        CloudRules {
+            actor: "minecraft:area_effect_cloud".into(),
+            radius: 3.0,
+            radius_on_use: -0.5,
+            minimum_radius: 0.5,
+            duration: 600,
+            interval: 5,
+            reapply: 40,
+            instant_scale: 0.5,
+            duration_divisor: 4,
+            radius_update_interval: 20,
+        }
+    }
 
     fn potions() -> Potions {
         Potions {
@@ -538,19 +599,7 @@ mod tests {
 
     #[test]
     fn a_cloud_applies_at_intervals_and_shrinks_with_each_use() {
-        let rules = CloudRules {
-            actor: "minecraft:area_effect_cloud".into(),
-            radius: 3.0,
-            radius_on_use: -0.5,
-            minimum_radius: 0.5,
-            duration: 600,
-            interval: 5,
-            reapply: 40,
-            instant_scale: 0.5,
-            duration_divisor: 4,
-            radius_update_interval: 20,
-        };
-        let mut cloud = PotionCloud::new(14, None, rules);
+        let mut cloud = PotionCloud::new(14, None, cloud_rules());
         cloud.age = 4;
         assert!(!cloud.applies_now());
         cloud.age = 5;
@@ -564,10 +613,30 @@ mod tests {
         assert!(!cloud.may_affect(entity));
         cloud.age = 45;
         assert!(cloud.may_affect(entity));
-        for _ in 0..5 {
+        let uses = cloud.uses_left();
+        assert_eq!(uses, 5);
+        for _ in 0..uses - 1 {
             cloud.used();
+            assert!(!cloud.spent());
         }
+        cloud.used();
         assert!(cloud.spent());
+        assert_eq!(cloud.uses_left(), 0);
+    }
+
+    #[test]
+    fn a_cloud_shrinks_only_for_the_effects_it_gave() {
+        let mut world = World::new();
+        world.init_resource::<Messages<EffectGiven>>();
+        world.init_resource::<Messages<CloudRadiusChanged>>();
+        let cloud = world.spawn(PotionCloud::new(14, None, cloud_rules())).id();
+        let target = world.spawn_empty().id();
+        let given = |kind| EffectGiven(EffectRequest::new(target, kind, EffectDose::Lasting(ActiveEffect::new(0, 100)), None).carried_by(cloud));
+        world.write_message(given(EffectKind::Speed));
+        world.write_message(given(EffectKind::JumpBoost));
+        world.write_message(EffectGiven(EffectRequest::new(target, EffectKind::Speed, EffectDose::Lasting(ActiveEffect::new(0, 100)), None)));
+        world.run_system_once(use_up_clouds).unwrap();
+        assert_eq!(world.get::<PotionCloud>(cloud).unwrap().radius, 2.5);
     }
 
     #[test]
