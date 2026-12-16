@@ -200,10 +200,6 @@ fn resent_inventory(packets: &[BedrockProtocol]) -> bool {
     packets.iter().any(|packet| matches!(packet, BedrockProtocol::InventoryContentPacket(_)))
 }
 
-fn resent_cursor(packets: &[BedrockProtocol]) -> bool {
-    packets.iter().any(|packet| matches!(packet, BedrockProtocol::InventorySlotPacket(_)))
-}
-
 #[test]
 fn a_creative_item_dragged_onto_an_empty_slot_is_held_and_placed() {
     let mut harness = harness();
@@ -288,7 +284,7 @@ fn dragging_a_hotbar_item_to_the_creative_panel_empties_the_slot() {
 }
 
 #[test]
-fn a_rejected_request_resends_the_inventory_and_leaves_it_unchanged() {
+fn a_rejected_request_is_answered_with_an_error_only_and_leaves_the_inventory_unchanged() {
     let mut harness = harness();
     let grass = harness.item("minecraft:grass_block", 1);
     harness.give(0, grass);
@@ -298,13 +294,12 @@ fn a_rejected_request_resends_the_inventory_and_leaves_it_unchanged() {
     }]);
 
     assert!(matches!(results(&out).as_slice(), [ItemStackNetResult::Error]));
-    assert!(resent_inventory(&out));
-    assert!(resent_cursor(&out));
+    assert!(!resent_inventory(&out));
     assert_eq!(harness.held_identifier().as_deref(), Some("minecraft:grass_block"));
 }
 
 #[test]
-fn an_unconvertible_request_resends_the_inventory() {
+fn an_unconvertible_request_is_answered_with_an_error_only() {
     let mut harness = harness();
     let out = harness.request(vec![Action::CraftLoom {
         pattern_id: String::new(),
@@ -312,7 +307,7 @@ fn an_unconvertible_request_resends_the_inventory() {
     }]);
 
     assert!(matches!(results(&out).as_slice(), [ItemStackNetResult::Error]));
-    assert!(resent_inventory(&out));
+    assert!(!resent_inventory(&out));
 }
 
 #[test]
@@ -340,4 +335,22 @@ fn filling_a_slot_then_selecting_it_agrees_with_the_server() {
     assert!(!out.iter().any(|packet| matches!(packet, BedrockProtocol::MobEquipmentPacket(_))));
     assert_eq!(harness.slot_identifier(2).as_deref(), Some("minecraft:redstone"));
     assert_eq!(harness.place_from(2), "minecraft:redstone_wire");
+}
+
+#[test]
+fn a_request_from_a_dead_player_is_answered_with_an_error_only() {
+    let mut harness = harness();
+    let grass = harness.item("minecraft:grass_block", 1);
+    harness.give(0, grass);
+    let occupied = harness.stack_id(0);
+    harness.world.entity_mut(harness.player).insert(chorus_game::player::health::Dead);
+    let out = harness.request(vec![Action::Destroy {
+        amount: 1,
+        source: hotbar(0, occupied),
+    }]);
+
+    let results = results(&out);
+    assert!(matches!(results.as_slice(), [ItemStackNetResult::Error]), "expected one error, got {results:?}");
+    assert!(!resent_inventory(&out));
+    assert_eq!(harness.slot_identifier(0).as_deref(), Some("minecraft:grass_block"));
 }
