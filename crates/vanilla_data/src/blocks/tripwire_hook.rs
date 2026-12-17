@@ -33,6 +33,7 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE_HOOK,
+        signal::reaction::TRIPWIRE_HOOK,
         placement::TRIPWIRE_HOOK,
         SurvivalComponent::new(survival::TRIPWIRE_HOOK, Unmet::Break),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,

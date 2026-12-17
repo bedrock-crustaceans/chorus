@@ -4,36 +4,127 @@ use atomicow::CowArc;
 use chorus_block::component::signal_component::{Active, ContactArea, Faces, Output, Role, SignalComponent, WireStates};
 use chorus_core::math::enums::block_face::BlockFace;
 
+pub mod sound {
+    pub const CLICK_ON: &str = "button.click_on";
+    pub const CLICK_OFF: &str = "button.click_off";
+    pub const PLATE_ON: &str = "pressure_plate.click_on";
+    pub const PLATE_OFF: &str = "pressure_plate.click_off";
+    pub const DOOR_OPEN: &str = "door.open";
+    pub const DOOR_CLOSE: &str = "door.close";
+    pub const TRAPDOOR_OPEN: &str = "trapdoor.open";
+    pub const TRAPDOOR_CLOSE: &str = "trapdoor.close";
+    pub const FENCE_GATE_OPEN: &str = "fence_gate.open";
+    pub const FENCE_GATE_CLOSE: &str = "fence_gate.close";
+    pub const BULB_ON: &str = "copper_bulb.turn_on";
+    pub const BULB_OFF: &str = "copper_bulb.turn_off";
+    pub const BELL: &str = "bell.hit";
+}
+
 pub mod reaction {
-    pub const TORCH: &str = "minecraft:redstone_torch";
-    pub const LAMP: &str = "minecraft:redstone_lamp";
-    pub const LEVER: &str = "minecraft:lever";
-    pub const STONE_BUTTON: &str = "minecraft:stone_button";
-    pub const WOODEN_BUTTON: &str = "minecraft:wooden_button";
-    pub const STONE_PRESSURE_PLATE: &str = "minecraft:stone_pressure_plate";
-    pub const WOODEN_PRESSURE_PLATE: &str = "minecraft:wooden_pressure_plate";
-    pub const LIGHT_PRESSURE_PLATE: &str = "minecraft:light_weighted_pressure_plate";
-    pub const HEAVY_PRESSURE_PLATE: &str = "minecraft:heavy_weighted_pressure_plate";
-    pub const REPEATER: &str = "minecraft:repeater";
-    pub const COMPARATOR: &str = "minecraft:comparator";
-    pub const OBSERVER: &str = "minecraft:observer";
-    pub const DAYLIGHT_DETECTOR: &str = "minecraft:daylight_detector";
-    pub const INVERTED_DAYLIGHT_DETECTOR: &str = "minecraft:daylight_detector_inverted";
-    pub const DOOR: &str = "minecraft:door";
-    pub const TRAPDOOR: &str = "minecraft:trapdoor";
-    pub const FENCE_GATE: &str = "minecraft:fence_gate";
-    pub const COPPER_BULB: &str = "minecraft:copper_bulb";
-    pub const NOTE_BLOCK: &str = "minecraft:noteblock";
-    pub const HOPPER: &str = "minecraft:hopper";
-    pub const DROPPER: &str = "minecraft:dropper";
-    pub const DISPENSER: &str = "minecraft:dispenser";
-    pub const BELL: &str = "minecraft:bell";
-    pub const POWERED_RAIL: &str = "minecraft:golden_rail";
-    pub const ACTIVATOR_RAIL: &str = "minecraft:activator_rail";
-    pub const TRIPWIRE: &str = "minecraft:trip_wire";
-    pub const TRIPWIRE_HOOK: &str = "minecraft:tripwire_hook";
-    pub const TNT: &str = "minecraft:tnt";
-    pub const JUKEBOX: &str = "minecraft:jukebox";
+    use super::sound;
+    use chorus_block::component::bell_component::BellComponent;
+    use chorus_block::component::button_component::ButtonComponent;
+    use chorus_block::component::comparator_component::ComparatorComponent;
+    use chorus_block::component::copper_bulb_component::CopperBulbComponent;
+    use chorus_block::component::daylight_detector_component::DaylightDetectorComponent;
+    use chorus_block::component::dispenser_component::DispenserComponent;
+    use chorus_block::component::hopper_component::HopperComponent;
+    use chorus_block::component::lamp_component::LampComponent;
+    use chorus_block::component::lever_component::LeverComponent;
+    use chorus_block::component::openable_component::OpenableComponent;
+    use chorus_block::component::powered_rail_component::PoweredRailComponent;
+    use chorus_block::component::pressure_plate_component::{PressurePlateComponent, Weighting};
+    use chorus_block::component::repeater_component::RepeaterComponent;
+    use chorus_block::component::torch_component::TorchComponent;
+    use chorus_block::component::tripwire_component::TripwireComponent;
+    use chorus_block::component::tripwire_hook_component::TripwireHookComponent;
+
+    const OPEN: &str = "open_bit";
+    const POWERED: &str = "powered_bit";
+    const TOGGLE: &str = "toggle_bit";
+    const SIGNAL: &str = "redstone_signal";
+    const WIRE_REACH: i32 = 41;
+    const LAUNCH_DELAY: i64 = 4;
+
+    pub const LAMP: LampComponent = LampComponent { off_delay: 4 };
+    pub const REPEATER: RepeaterComponent = RepeaterComponent { delay: "repeater_delay", delays: 4 };
+    pub const COMPARATOR: ComparatorComponent = ComparatorComponent { subtract: "output_subtract_bit" };
+    pub const TORCH: TorchComponent = TorchComponent { burnout: 8, window: 60, relight: 160 };
+    pub const LEVER: LeverComponent = LeverComponent {
+        sounds: [sound::CLICK_ON, sound::CLICK_OFF],
+    };
+    pub const STONE_BUTTON: ButtonComponent = ButtonComponent {
+        duration: 20,
+        sounds: [sound::CLICK_ON, sound::CLICK_OFF],
+    };
+    pub const WOODEN_BUTTON: ButtonComponent = ButtonComponent { duration: 30, ..STONE_BUTTON };
+    pub const STONE_PRESSURE_PLATE: PressurePlateComponent = PressurePlateComponent {
+        level: SIGNAL,
+        weighting: Weighting::Living,
+        recheck: 20,
+        sounds: [sound::PLATE_ON, sound::PLATE_OFF],
+    };
+    pub const WOODEN_PRESSURE_PLATE: PressurePlateComponent = PressurePlateComponent {
+        weighting: Weighting::Any,
+        ..STONE_PRESSURE_PLATE
+    };
+    pub const LIGHT_PRESSURE_PLATE: PressurePlateComponent = PressurePlateComponent {
+        weighting: Weighting::Count,
+        ..STONE_PRESSURE_PLATE
+    };
+    pub const HEAVY_PRESSURE_PLATE: PressurePlateComponent = PressurePlateComponent {
+        weighting: Weighting::Tens,
+        ..STONE_PRESSURE_PLATE
+    };
+    pub const DAYLIGHT_DETECTOR: DaylightDetectorComponent = DaylightDetectorComponent {
+        inverted: false,
+        level: SIGNAL,
+        interval: 20,
+    };
+    pub const INVERTED_DAYLIGHT_DETECTOR: DaylightDetectorComponent = DaylightDetectorComponent { inverted: true, ..DAYLIGHT_DETECTOR };
+    pub const TRIPWIRE: TripwireComponent = TripwireComponent {
+        powered: POWERED,
+        reach: WIRE_REACH,
+        recheck: 10,
+    };
+    pub const TRIPWIRE_HOOK: TripwireHookComponent = TripwireHookComponent {
+        attached: "attached_bit",
+        powered: POWERED,
+        reach: WIRE_REACH,
+    };
+    pub const DOOR: OpenableComponent = OpenableComponent {
+        open: OPEN,
+        halves: Some("upper_block_bit"),
+        sounds: [sound::DOOR_OPEN, sound::DOOR_CLOSE],
+    };
+    pub const TRAPDOOR: OpenableComponent = OpenableComponent {
+        open: OPEN,
+        halves: None,
+        sounds: [sound::TRAPDOOR_OPEN, sound::TRAPDOOR_CLOSE],
+    };
+    pub const FENCE_GATE: OpenableComponent = OpenableComponent {
+        open: OPEN,
+        halves: None,
+        sounds: [sound::FENCE_GATE_OPEN, sound::FENCE_GATE_CLOSE],
+    };
+    pub const COPPER_BULB: CopperBulbComponent = CopperBulbComponent {
+        lit: "lit",
+        powered: POWERED,
+        sounds: [sound::BULB_ON, sound::BULB_OFF],
+    };
+    pub const BELL: BellComponent = BellComponent { state: TOGGLE, sound: sound::BELL };
+    pub const POWERED_RAIL: PoweredRailComponent = PoweredRailComponent {
+        powered: "rail_data_bit",
+        direction: "rail_direction",
+        reach: 8,
+    };
+    pub const HOPPER: HopperComponent = HopperComponent { locked: TOGGLE, interval: 8 };
+    pub const DROPPER: DispenserComponent = DispenserComponent {
+        triggered: "triggered_bit",
+        delay: LAUNCH_DELAY,
+        dropper: true,
+    };
+    pub const DISPENSER: DispenserComponent = DispenserComponent { dropper: false, ..DROPPER };
 }
 
 const FLOOR: Faces = Faces::only(BlockFace::Down);
@@ -71,7 +162,6 @@ pub const TORCH: SignalComponent = SignalComponent {
     strong: Faces::only(BlockFace::Up),
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::TORCH)),
     ..SignalComponent::DEVICE
 };
 
@@ -84,7 +174,6 @@ pub const UNLIT_TORCH: SignalComponent = SignalComponent {
 pub const LAMP: SignalComponent = SignalComponent {
     active: Active::Never,
     twin: Some(CowArc::Static(block_id::LIT_REDSTONE_LAMP)),
-    reaction: Some(CowArc::Static(reaction::LAMP)),
     ..SignalComponent::DEVICE
 };
 
@@ -102,11 +191,10 @@ pub const LEVER: SignalComponent = SignalComponent {
     strong: Faces::FACING,
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::LEVER)),
     ..SignalComponent::DEVICE
 };
 
-pub const STONE_BUTTON: SignalComponent = SignalComponent {
+pub const BUTTON: SignalComponent = SignalComponent {
     orientation: Some(FACING_DIRECTION),
     active: Active::Flag(CowArc::Static("button_pressed_bit")),
     output: FULL,
@@ -114,39 +202,17 @@ pub const STONE_BUTTON: SignalComponent = SignalComponent {
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::STONE_BUTTON)),
     ..SignalComponent::DEVICE
 };
 
-pub const WOODEN_BUTTON: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::WOODEN_BUTTON)),
-    ..STONE_BUTTON
-};
-
-pub const STONE_PRESSURE_PLATE: SignalComponent = SignalComponent {
+pub const PRESSURE_PLATE: SignalComponent = SignalComponent {
     output: Output::Level(CowArc::Static("redstone_signal")),
     weak: Faces::ALL,
     strong: FLOOR,
     wire_connects: Faces::ALL,
     notifies: true,
     contact: Some(ContactArea { inset: 0.125, height: 0.25 }),
-    reaction: Some(CowArc::Static(reaction::STONE_PRESSURE_PLATE)),
     ..SignalComponent::DEVICE
-};
-
-pub const WOODEN_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::WOODEN_PRESSURE_PLATE)),
-    ..STONE_PRESSURE_PLATE
-};
-
-pub const LIGHT_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::LIGHT_PRESSURE_PLATE)),
-    ..STONE_PRESSURE_PLATE
-};
-
-pub const HEAVY_PRESSURE_PLATE: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::HEAVY_PRESSURE_PLATE)),
-    ..STONE_PRESSURE_PLATE
 };
 
 pub const REPEATER: SignalComponent = SignalComponent {
@@ -159,7 +225,6 @@ pub const REPEATER: SignalComponent = SignalComponent {
     wire_connects: Faces::AXIS,
     notifies: true,
     diode: true,
-    reaction: Some(CowArc::Static(reaction::REPEATER)),
     ..SignalComponent::DEVICE
 };
 
@@ -180,7 +245,6 @@ pub const COMPARATOR: SignalComponent = SignalComponent {
     wire_connects: Faces::ALL,
     notifies: true,
     diode: true,
-    reaction: Some(CowArc::Static(reaction::COMPARATOR)),
     ..SignalComponent::DEVICE
 };
 
@@ -200,7 +264,6 @@ pub const OBSERVER: SignalComponent = SignalComponent {
     wire_connects: Faces::FACING,
     notifies: true,
     observes: true,
-    reaction: Some(CowArc::Static(reaction::OBSERVER)),
     ..SignalComponent::DEVICE
 };
 
@@ -210,34 +273,12 @@ pub const DAYLIGHT_DETECTOR: SignalComponent = SignalComponent {
     weak: Faces::ALL,
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::DAYLIGHT_DETECTOR)),
     ..SignalComponent::DEVICE
 };
 
 pub const INVERTED_DAYLIGHT_DETECTOR: SignalComponent = SignalComponent {
     twin: Some(CowArc::Static(block_id::DAYLIGHT_DETECTOR)),
-    reaction: Some(CowArc::Static(reaction::INVERTED_DAYLIGHT_DETECTOR)),
     ..DAYLIGHT_DETECTOR
-};
-
-pub const DOOR: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::DOOR)),
-    ..SignalComponent::DEVICE
-};
-
-pub const TRAPDOOR: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::TRAPDOOR)),
-    ..SignalComponent::DEVICE
-};
-
-pub const FENCE_GATE: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::FENCE_GATE)),
-    ..SignalComponent::DEVICE
-};
-
-pub const COPPER_BULB: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::COPPER_BULB)),
-    ..SignalComponent::DEVICE
 };
 
 pub const PISTON: SignalComponent = SignalComponent {
@@ -275,48 +316,23 @@ pub const MOVING_BLOCK: SignalComponent = SignalComponent {
     ..SignalComponent::DEVICE
 };
 
-pub const NOTE_BLOCK: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::NOTE_BLOCK)),
-    ..SignalComponent::DEVICE
-};
-
-pub const HOPPER: SignalComponent = SignalComponent {
+pub const FACING_DEVICE: SignalComponent = SignalComponent {
     orientation: Some(FACING_DIRECTION),
-    reaction: Some(CowArc::Static(reaction::HOPPER)),
     ..SignalComponent::DEVICE
 };
 
-pub const DROPPER: SignalComponent = SignalComponent {
-    orientation: Some(FACING_DIRECTION),
-    reaction: Some(CowArc::Static(reaction::DROPPER)),
-    ..SignalComponent::DEVICE
-};
-
-pub const DISPENSER: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::DISPENSER)),
-    ..DROPPER
-};
-
-pub const BELL: SignalComponent = SignalComponent {
+pub const WIRE_CONNECTED: SignalComponent = SignalComponent {
     wire_connects: Faces::ALL,
-    reaction: Some(CowArc::Static(reaction::BELL)),
     ..SignalComponent::DEVICE
 };
 
-pub const POWERED_RAIL: SignalComponent = SignalComponent {
+pub const RAIL: SignalComponent = SignalComponent {
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::POWERED_RAIL)),
     ..SignalComponent::DEVICE
-};
-
-pub const ACTIVATOR_RAIL: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::ACTIVATOR_RAIL)),
-    ..POWERED_RAIL
 };
 
 pub const TRIPWIRE: SignalComponent = SignalComponent {
     contact: Some(ContactArea { inset: 0.0, height: 0.15625 }),
-    reaction: Some(CowArc::Static(reaction::TRIPWIRE)),
     ..SignalComponent::DEVICE
 };
 
@@ -328,17 +344,5 @@ pub const TRIPWIRE_HOOK: SignalComponent = SignalComponent {
     strong: Faces::OPPOSITE,
     wire_connects: Faces::ALL,
     notifies: true,
-    reaction: Some(CowArc::Static(reaction::TRIPWIRE_HOOK)),
-    ..SignalComponent::DEVICE
-};
-
-pub const JUKEBOX: SignalComponent = SignalComponent {
-    wire_connects: Faces::ALL,
-    analog: Some(CowArc::Static(reaction::JUKEBOX)),
-    ..SignalComponent::DEVICE
-};
-
-pub const TNT: SignalComponent = SignalComponent {
-    reaction: Some(CowArc::Static(reaction::TNT)),
     ..SignalComponent::DEVICE
 };

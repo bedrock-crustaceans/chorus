@@ -34,6 +34,7 @@ pub static UNLIT_REDSTONE_TORCH: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::UNLIT_TORCH,
+        signal::reaction::TORCH,
         placement::TORCH,
         SurvivalComponent::new(survival::TORCH, Unmet::Break),
         InternalFrictionComponent { internal_friction: 0.95 },

@@ -116,8 +116,6 @@ pub struct SignalComponent {
     pub diode: bool,
     pub observes: bool,
     pub contact: Option<ContactArea>,
-    pub reaction: Option<CowArc<'static, str>>,
-    pub analog: Option<CowArc<'static, str>>,
 }
 
 impl SignalComponent {
@@ -135,8 +133,6 @@ impl SignalComponent {
         diode: false,
         observes: false,
         contact: None,
-        reaction: None,
-        analog: None,
     };
 }
 

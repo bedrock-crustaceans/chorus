@@ -3,7 +3,7 @@ use super::effects::{Effect, Effects, Moving, PistonMotion, SoundData};
 use super::inventory::{self, Contents};
 use super::pistons;
 use super::power::{COMPARATOR_SIGNAL_KEY, Grid, Registries};
-use super::reaction::{SignalContext, SignalReaction};
+use super::reaction::{BlockReaction, SignalContext};
 use super::signal::{Kind, Signal, WireState};
 use super::sound;
 use super::table::RedstoneBlocks;
@@ -271,7 +271,7 @@ impl<'a> Engine<'a> {
         self.observe(dimension, position);
     }
 
-    fn react(&mut self, dimension: DimensionId, position: IVec3, act: impl FnOnce(&dyn SignalReaction, &mut SignalContext) -> bool) -> Option<bool> {
+    fn react(&mut self, dimension: DimensionId, position: IVec3, act: impl FnOnce(&BlockReaction, &mut SignalContext) -> bool) -> Option<bool> {
         let grid = Grid::new(self.level, self.registries, dimension);
         let block = grid.block(position)?;
         let signals = self.blocks.signals();
@@ -389,7 +389,7 @@ impl<'a> Engine<'a> {
             self.mark_wire((dimension, position), refresh);
         } else if signal.reaction.is_some() {
             self.react(dimension, position, |reaction, cx| {
-                reaction.input_changed(cx);
+                reaction.changed(cx);
                 true
             });
         } else {

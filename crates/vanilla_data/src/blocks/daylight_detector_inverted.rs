@@ -26,6 +26,7 @@ pub static DAYLIGHT_DETECTOR_INVERTED: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.2 },
         signal::INVERTED_DAYLIGHT_DETECTOR,
+        signal::reaction::INVERTED_DAYLIGHT_DETECTOR,
         InteractableComponent::always(),
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },

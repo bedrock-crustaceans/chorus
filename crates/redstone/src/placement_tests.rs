@@ -63,7 +63,7 @@ pub(super) fn harness() -> Harness {
     let mut world = World::new();
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");
-    let table = RedstoneBlocks::from_registry(&blocks, &crate::vanilla::reactions());
+    let table = RedstoneBlocks::from_registry(&blocks, &crate::tests::vanilla_dispatch());
     world.insert_resource(table);
     world.add_observer(crate::block_edit::orientation::orient_placement);
     world.insert_resource(blocks);

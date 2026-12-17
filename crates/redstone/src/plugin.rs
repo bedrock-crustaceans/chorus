@@ -4,7 +4,7 @@ use super::engine::{Cell, Collection, Ejection, Engine, Inbox, Limits, RedstoneS
 use super::inventory::sync_active_containers;
 use super::pistons;
 use super::power::{Grid, Registries};
-use super::reaction::SignalReactions;
+use super::reaction::SignalDispatch;
 use super::table::RedstoneBlocks;
 use crate::actor::item::spawn_item_at;
 use crate::actor::query::ActorView;
@@ -49,9 +49,7 @@ impl Plugin for RedstonePlugin {
         if !app.init_config::<RedstoneConfig>().world().resource::<RedstoneConfig>().enabled {
             return;
         }
-        if !app.world().contains_resource::<SignalReactions>() {
-            app.insert_resource(super::vanilla::reactions());
-        }
+        app.init_resource::<SignalDispatch>().add_plugins(super::vanilla::VanillaSignalPlugin);
         app.register_required_components::<Dimension, Redstone>()
             .register_required_components::<Dimension, Pistons>()
             .init_resource::<RedstoneState>()
@@ -100,8 +98,8 @@ impl Sources<'_> {
     }
 }
 
-fn signal_inputs_changed(registry: Res<BlockRegistry>, reactions: Res<SignalReactions>) -> bool {
-    registry.is_changed() || reactions.is_changed()
+fn signal_inputs_changed(registry: Res<BlockRegistry>, dispatch: Res<SignalDispatch>) -> bool {
+    registry.is_changed() || dispatch.is_changed()
 }
 
 fn redstone_enabled(config: Res<RedstoneConfig>) -> bool {
@@ -350,7 +348,7 @@ mod tests {
         fn new() -> Self {
             let mut registry = BlockRegistry::new();
             registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-            let blocks = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
+            let blocks = RedstoneBlocks::from_registry(&registry, &crate::tests::vanilla_dispatch());
             Self { registry, blocks }
         }
 

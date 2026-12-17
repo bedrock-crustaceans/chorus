@@ -9,7 +9,7 @@ fn registry() -> BlockRegistry {
 #[test]
 fn every_wire_state_has_a_block() {
     let registry = registry();
-    let table = SignalTable::from_registry(&registry, &crate::vanilla::reactions());
+    let table = SignalTable::from_registry(&registry, &crate::tests::vanilla_dispatch());
     let wire = table.get(registry.get_block_id(chorus_vanilla_data::block_id::REDSTONE_WIRE).unwrap());
     for power in 0..=MAX_POWER {
         for mask in 0..81u32 {

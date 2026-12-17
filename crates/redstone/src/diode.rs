@@ -1,6 +1,8 @@
 use super::power::{Grid, Wires};
-use super::reaction::{SignalContext, SignalReaction};
+use super::reaction::SignalContext;
 use super::signal::MAX_POWER;
+use crate::block::component::comparator_component::ComparatorComponent;
+use crate::block::component::repeater_component::RepeaterComponent;
 use crate::core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -38,138 +40,119 @@ fn strongest_side(grid: &Grid, position: IVec3, back: BlockFace, gates_only: boo
     side_input(grid, position, back.rotate_y_cw(), gates_only).max(side_input(grid, position, back.rotate_y_ccw(), gates_only))
 }
 
-#[derive(Debug)]
-pub struct Repeater {
-    pub delay: &'static str,
-    pub delays: i32,
+fn repeater_delay(cx: &SignalContext, repeater: &RepeaterComponent) -> i64 {
+    (cx.number(repeater.delay).unwrap_or(0) as i64 + 1) * REDSTONE_TICK
 }
 
-impl Repeater {
-    fn delay(&self, cx: &SignalContext) -> i64 {
-        (cx.number(self.delay).unwrap_or(0) as i64 + 1) * REDSTONE_TICK
-    }
+fn is_locked(cx: &SignalContext) -> bool {
+    strongest_side(cx.grid, cx.position, cx.facing(), true) > 0
+}
 
-    fn is_locked(cx: &SignalContext) -> bool {
-        strongest_side(cx.grid, cx.position, cx.facing(), true) > 0
-    }
-
-    fn priority(cx: &SignalContext) -> i8 {
-        let front = cx.facing().get_opposite();
-        let ahead = cx.grid.signal(front.step(cx.position));
-        if ahead.diode && ahead.facing == Some(front.get_opposite()) {
-            -3
-        } else if cx.signal.active {
-            -2
-        } else {
-            -1
-        }
-    }
-
-    fn schedule(&self, cx: &mut SignalContext) {
-        let (delay, priority) = (self.delay(cx), Self::priority(cx));
-        cx.fx.schedule_prioritized(cx.position, delay, priority);
+fn repeater_priority(cx: &SignalContext) -> i8 {
+    let front = cx.facing().get_opposite();
+    let ahead = cx.grid.signal(front.step(cx.position));
+    if ahead.diode && ahead.facing == Some(front.get_opposite()) {
+        -3
+    } else if cx.signal.active {
+        -2
+    } else {
+        -1
     }
 }
 
-impl SignalReaction for Repeater {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        if cx.number(self.delay).is_none() || Self::is_locked(cx) {
-            return;
-        }
-        let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
-        if cx.signal.active != should_power {
-            self.schedule(cx);
-        }
-    }
+fn schedule_repeater(cx: &mut SignalContext, repeater: &RepeaterComponent) {
+    let (delay, priority) = (repeater_delay(cx, repeater), repeater_priority(cx));
+    cx.fx.schedule_prioritized(cx.position, delay, priority);
+}
 
-    fn scheduled(&self, cx: &mut SignalContext) {
-        if cx.number(self.delay).is_none() || Self::is_locked(cx) {
-            return;
-        }
-        let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
-        if cx.signal.active && !should_power {
-            cx.switch(false);
-        } else if !cx.signal.active {
-            cx.switch(true);
-            if !should_power {
-                self.schedule(cx);
-            }
-        }
+pub fn repeater_changed(cx: &mut SignalContext, repeater: &RepeaterComponent) {
+    if cx.number(repeater.delay).is_none() || is_locked(cx) {
+        return;
     }
-
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        let Some(delay) = cx.number(self.delay) else {
-            return false;
-        };
-        if let Some(block) = cx.signals().with_number(cx.block, self.delay, (delay + 1) % self.delays) {
-            cx.set(block);
-        }
-        true
+    let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
+    if cx.signal.active != should_power {
+        schedule_repeater(cx, repeater);
     }
 }
 
-#[derive(Debug)]
-pub struct Comparator {
-    pub subtract: &'static str,
+pub fn repeater_scheduled(cx: &mut SignalContext, repeater: &RepeaterComponent) {
+    if cx.number(repeater.delay).is_none() || is_locked(cx) {
+        return;
+    }
+    let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
+    if cx.signal.active && !should_power {
+        cx.switch(false);
+    } else if !cx.signal.active {
+        cx.switch(true);
+        if !should_power {
+            schedule_repeater(cx, repeater);
+        }
+    }
 }
 
-impl Comparator {
-    fn input(grid: &Grid, position: IVec3, back: BlockFace) -> u8 {
-        let source = back.step(position);
-        if let Some(signal) = grid.analog_output(source) {
-            return signal;
-        }
-        let input = input_from_back(grid, position, back);
-        if input < MAX_POWER && grid.is_conductor(source) {
-            return grid.analog_output(back.step(source)).unwrap_or(input).max(input);
-        }
+pub fn repeater_used(cx: &mut SignalContext, repeater: &RepeaterComponent) -> bool {
+    let Some(delay) = cx.number(repeater.delay) else {
+        return false;
+    };
+    if let Some(block) = cx.signals().with_number(cx.block, repeater.delay, (delay + 1) % repeater.delays) {
+        cx.set(block);
+    }
+    true
+}
+
+fn comparator_input(grid: &Grid, position: IVec3, back: BlockFace) -> u8 {
+    let source = back.step(position);
+    if let Some(signal) = grid.analog_output(source) {
+        return signal;
+    }
+    let input = input_from_back(grid, position, back);
+    if input < MAX_POWER && grid.is_conductor(source) {
+        return grid.analog_output(back.step(source)).unwrap_or(input).max(input);
+    }
+    input
+}
+
+fn comparator_output(cx: &SignalContext, subtract: bool) -> u8 {
+    let back = cx.facing();
+    let input = comparator_input(cx.grid, cx.position, back);
+    let side = strongest_side(cx.grid, cx.position, back, false);
+    if subtract {
+        input.saturating_sub(side)
+    } else if input >= side {
         input
-    }
-
-    fn output(&self, cx: &SignalContext, subtract: bool) -> u8 {
-        let back = cx.facing();
-        let input = Self::input(cx.grid, cx.position, back);
-        let side = strongest_side(cx.grid, cx.position, back, false);
-        if subtract {
-            input.saturating_sub(side)
-        } else if input >= side {
-            input
-        } else {
-            0
-        }
+    } else {
+        0
     }
 }
 
-impl SignalReaction for Comparator {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        let Some(subtract) = cx.flag(self.subtract) else {
-            return;
-        };
-        let output = self.output(cx, subtract);
-        if output != cx.grid.comparator_signal(cx.position) || cx.signal.active != (output > 0) {
-            cx.schedule(REDSTONE_TICK);
-        }
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let Some(subtract) = cx.flag(self.subtract) else {
-            return;
-        };
-        let output = self.output(cx, subtract);
-        cx.fx.comparator_output(cx.position, output);
-        if cx.signal.active != (output > 0) {
-            cx.switch(output > 0);
-        }
-    }
-
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        let Some(subtract) = cx.flag(self.subtract) else {
-            return false;
-        };
-        if let Some(block) = cx.signals().with_flag(cx.block, self.subtract, !subtract) {
-            cx.set(block);
-        }
+pub fn comparator_changed(cx: &mut SignalContext, comparator: &ComparatorComponent) {
+    let Some(subtract) = cx.flag(comparator.subtract) else {
+        return;
+    };
+    let output = comparator_output(cx, subtract);
+    if output != cx.grid.comparator_signal(cx.position) || cx.signal.active != (output > 0) {
         cx.schedule(REDSTONE_TICK);
-        true
     }
+}
+
+pub fn comparator_scheduled(cx: &mut SignalContext, comparator: &ComparatorComponent) {
+    let Some(subtract) = cx.flag(comparator.subtract) else {
+        return;
+    };
+    let output = comparator_output(cx, subtract);
+    cx.fx.comparator_output(cx.position, output);
+    if cx.signal.active != (output > 0) {
+        cx.switch(output > 0);
+    }
+}
+
+pub fn comparator_used(cx: &mut SignalContext, comparator: &ComparatorComponent) -> bool {
+    let Some(subtract) = cx.flag(comparator.subtract) else {
+        return false;
+    };
+    if let Some(block) = cx.signals().with_flag(cx.block, comparator.subtract, !subtract) {
+        cx.set(block);
+    }
+    cx.schedule(REDSTONE_TICK);
+    true
 }

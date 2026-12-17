@@ -35,6 +35,7 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.0 },
         PlacedByItemComponent::new("minecraft:repeater"),
         signal::REPEATER,
+        signal::reaction::REPEATER,
         placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),

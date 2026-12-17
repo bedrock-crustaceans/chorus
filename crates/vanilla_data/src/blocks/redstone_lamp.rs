@@ -13,6 +13,7 @@ pub static REDSTONE_LAMP: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 0.3 },
         signal::LAMP,
+        signal::reaction::LAMP,
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,
         SelectionBoxComponent::full(),

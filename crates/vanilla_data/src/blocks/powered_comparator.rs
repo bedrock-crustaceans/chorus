@@ -35,6 +35,7 @@ pub static POWERED_COMPARATOR: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.0 },
         BlockEntityComponent::new("Comparator"),
         signal::POWERED_COMPARATOR,
+        signal::reaction::COMPARATOR,
         placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),

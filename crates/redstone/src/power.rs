@@ -77,8 +77,8 @@ impl<'a> Grid<'a> {
     }
 
     pub fn analog_output(&self, position: IVec3) -> Option<u8> {
-        if let Some(analog) = self.blocks.signals().analog(self.signal(position)) {
-            return Some(analog.level(self, position));
+        if let Some(level) = self.blocks.signals().analog(self, position) {
+            return Some(level);
         }
         Contents::read(self.level, self.registries.blocks, self.dimension, position).map(|contents| contents.signal())
     }

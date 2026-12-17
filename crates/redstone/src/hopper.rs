@@ -1,43 +1,34 @@
-use super::reaction::{SignalContext, SignalReaction};
+use super::reaction::SignalContext;
+use crate::block::component::hopper_component::HopperComponent;
 use crate::core::math::enums::block_face::BlockFace;
 
-pub const HOPPER_INTERVAL: i64 = 8;
-
-#[derive(Debug)]
-pub struct TransferItems {
-    pub locked: &'static str,
-    pub interval: i64,
+pub fn hopper_changed(cx: &mut SignalContext, hopper: &HopperComponent) {
+    let Some(was_locked) = cx.flag(hopper.locked) else {
+        return;
+    };
+    let locked = cx.is_powered();
+    if locked != was_locked {
+        cx.set_flag(hopper.locked, locked);
+    }
+    if !locked {
+        cx.fx.schedule_aligned(cx.position, hopper.interval);
+    }
 }
 
-impl SignalReaction for TransferItems {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        let Some(was_locked) = cx.flag(self.locked) else {
-            return;
-        };
-        let locked = cx.is_powered();
-        if locked != was_locked {
-            cx.set_flag(self.locked, locked);
+pub fn hopper_scheduled(cx: &mut SignalContext, hopper: &HopperComponent) {
+    let Some(was_locked) = cx.flag(hopper.locked) else {
+        return;
+    };
+    let position = cx.position;
+    if cx.is_powered() {
+        if !was_locked {
+            cx.set_flag(hopper.locked, true);
         }
-        if !locked {
-            cx.fx.schedule_aligned(cx.position, self.interval);
-        }
+        return;
     }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let Some(was_locked) = cx.flag(self.locked) else {
-            return;
-        };
-        let position = cx.position;
-        if cx.is_powered() {
-            if !was_locked {
-                cx.set_flag(self.locked, true);
-            }
-            return;
-        }
-        let facing = cx.facing();
-        cx.fx.move_item(position, facing.step(position), facing.get_opposite());
-        cx.fx.move_item(BlockFace::Up.step(position), position, BlockFace::Up);
-        cx.fx.collect(position);
-        cx.fx.schedule_aligned(position, self.interval);
-    }
+    let facing = cx.facing();
+    cx.fx.move_item(position, facing.step(position), facing.get_opposite());
+    cx.fx.move_item(BlockFace::Up.step(position), position, BlockFace::Up);
+    cx.fx.collect(position);
+    cx.fx.schedule_aligned(position, hopper.interval);
 }

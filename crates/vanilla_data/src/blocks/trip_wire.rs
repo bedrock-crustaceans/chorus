@@ -33,6 +33,7 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE,
+        signal::reaction::TRIPWIRE,
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),

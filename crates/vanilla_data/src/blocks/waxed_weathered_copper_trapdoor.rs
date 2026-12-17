@@ -12,6 +12,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::signal_component::SignalComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
@@ -27,7 +28,8 @@ pub static WAXED_WEATHERED_COPPER_TRAPDOOR: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },
-        signal::TRAPDOOR,
+        SignalComponent::DEVICE,
+        signal::reaction::TRAPDOOR,
         InteractableComponent::always(),
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },

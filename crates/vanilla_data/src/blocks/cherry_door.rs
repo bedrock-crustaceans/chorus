@@ -14,6 +14,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::signal_component::SignalComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
@@ -30,7 +31,8 @@ pub static CHERRY_DOOR: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },
-        signal::DOOR,
+        SignalComponent::DEVICE,
+        signal::reaction::DOOR,
         DoorComponent,
         SurvivalComponent::new(survival::DOOR, Unmet::Break),
         InteractableComponent::always(),

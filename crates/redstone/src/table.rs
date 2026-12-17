@@ -1,4 +1,4 @@
-use super::reaction::SignalReactions;
+use super::reaction::SignalDispatch;
 use super::signal::SignalTable;
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
@@ -15,16 +15,16 @@ pub struct RedstoneBlocks {
 }
 
 impl RedstoneBlocks {
-    pub fn from_registry(registry: &BlockRegistry, reactions: &SignalReactions) -> Self {
+    pub fn from_registry(registry: &BlockRegistry, dispatch: &SignalDispatch) -> Self {
         Self {
             permutations: registry.permutation_table(),
             air: registry.get_block_id(chorus_vanilla_data::block_id::AIR).unwrap_or_default(),
-            signals: SignalTable::from_registry(registry, reactions),
+            signals: SignalTable::from_registry(registry, dispatch),
         }
     }
 
-    pub fn refresh(registry: Res<BlockRegistry>, reactions: Res<SignalReactions>, mut blocks: ResMut<RedstoneBlocks>) {
-        *blocks = Self::from_registry(&registry, &reactions);
+    pub fn refresh(registry: Res<BlockRegistry>, dispatch: Res<SignalDispatch>, mut blocks: ResMut<RedstoneBlocks>) {
+        *blocks = Self::from_registry(&registry, &dispatch);
     }
 
     pub fn flag(&self, block_id: BlockId, name: &str) -> Option<bool> {
@@ -75,7 +75,7 @@ mod tests {
     #[test]
     fn plain_solid_blocks_conduct_and_glass_or_slabs_do_not() {
         let registry = registry();
-        let table = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
+        let table = RedstoneBlocks::from_registry(&registry, &crate::tests::vanilla_dispatch());
         let id = |identifier: &str| registry.get_block_id(identifier).unwrap();
         assert!(table.is_conductor(id(block_id::STONE)));
         assert!(table.is_conductor(id(block_id::DIRT)));
@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn signal_blocks_are_recognised_by_identifier() {
         let registry = registry();
-        let table = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
+        let table = RedstoneBlocks::from_registry(&registry, &crate::tests::vanilla_dispatch());
         let id = |identifier: &str| registry.get_block_id(identifier).unwrap();
         for identifier in [block_id::REDSTONE_BLOCK, block_id::LEVER, block_id::STONE_BUTTON, block_id::UNPOWERED_REPEATER] {
             assert!(table.signals().find(id(identifier)).is_some(), "{identifier}");
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn a_torch_in_its_default_state_stands_and_lights_to_the_written_variant() {
         let registry = registry();
-        let table = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
+        let table = RedstoneBlocks::from_registry(&registry, &crate::tests::vanilla_dispatch());
         let signals = table.signals();
         let torch = registry.get_block_id(block_id::REDSTONE_TORCH).unwrap();
         assert_eq!(signals.get(torch).facing, Some(BlockFace::Down));

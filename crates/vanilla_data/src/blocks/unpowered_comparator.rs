@@ -37,6 +37,7 @@ pub static UNPOWERED_COMPARATOR: BlockDefinition = const_block! {
         BlockEntityComponent::new("Comparator"),
         PlacedByItemComponent::new("minecraft:comparator"),
         signal::COMPARATOR,
+        signal::reaction::COMPARATOR,
         placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),

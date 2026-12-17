@@ -21,7 +21,7 @@ pub static JUKEBOX: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 6.0 },
         BlockEntityComponent::movable("Jukebox"),
         RecordPlayerComponent,
-        signal::JUKEBOX,
+        signal::WIRE_CONNECTED,
         InteractableComponent::always(),
         NoteInstrumentComponent { instrument: Instrument::Bass },
         MapColorComponent { r: 151, g: 109, b: 77, a: 255 },

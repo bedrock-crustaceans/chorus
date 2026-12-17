@@ -23,7 +23,7 @@ pub mod wire;
 
 pub use config::RedstoneConfig;
 pub use plugin::{Pistons, Redstone, RedstonePlugin};
-pub use reaction::{SignalContext, SignalReaction, SignalReactions};
+pub use reaction::{AnalogOutputPlugin, SignalChangedPlugin, SignalContext, SignalDispatch, SignalObservedPlugin, SignalScheduledPlugin, SignalTouchedPlugin, SignalUsedPlugin};
 
 #[cfg(test)]
 mod bench;

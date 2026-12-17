@@ -1,7 +1,8 @@
 use super::effects::{Effects, SoundData};
 use super::power::Grid;
-use super::reaction::{SignalContext, SignalReaction};
+use super::reaction::SignalContext;
 use super::sound;
+use crate::block::component::note_block_component::NoteBlockComponent;
 use crate::block::component::note_instrument_component::NoteInstrumentComponent;
 use glam::IVec3;
 use nbtx::{Compound, Value};
@@ -62,16 +63,11 @@ pub fn tune(grid: &Grid, position: IVec3, fx: &mut Effects) {
     play(grid, position, next, fx);
 }
 
-#[derive(Debug)]
-pub struct NoteBlock;
+pub fn note_block_changed(cx: &mut SignalContext, _: &NoteBlockComponent) {
+    evaluate(cx.grid, cx.position, cx.fx);
+}
 
-impl SignalReaction for NoteBlock {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        evaluate(cx.grid, cx.position, cx.fx);
-    }
-
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        tune(cx.grid, cx.position, cx.fx);
-        true
-    }
+pub fn note_block_used(cx: &mut SignalContext, _: &NoteBlockComponent) -> bool {
+    tune(cx.grid, cx.position, cx.fx);
+    true
 }

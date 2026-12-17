@@ -7,6 +7,7 @@ use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::signal_component::SignalComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::state::common::{LIT, POWERED_BIT};
@@ -17,7 +18,8 @@ pub static OXIDIZED_COPPER_BULB: BlockDefinition = const_block! {
     states: [LIT, POWERED_BIT],
     components: [
         ExplosionResistanceComponent { resistance: 6.0 },
-        signal::COPPER_BULB,
+        SignalComponent::DEVICE,
+        signal::reaction::COPPER_BULB,
         MapColorComponent { r: 22, g: 126, b: 134, a: 255 },
         LightEmissionComponent { emission: 4 },
         MineableComponent::hardness(3.0),

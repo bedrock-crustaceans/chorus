@@ -34,6 +34,7 @@ pub static POWERED_REPEATER: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::POWERED_REPEATER,
+        signal::reaction::REPEATER,
         placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),

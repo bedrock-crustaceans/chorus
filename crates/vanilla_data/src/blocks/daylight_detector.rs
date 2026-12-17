@@ -26,6 +26,7 @@ pub static DAYLIGHT_DETECTOR: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.2 },
         signal::DAYLIGHT_DETECTOR,
+        signal::reaction::DAYLIGHT_DETECTOR,
         InteractableComponent::always(),
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },

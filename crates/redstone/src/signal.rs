@@ -1,16 +1,18 @@
-use super::reaction::{AnalogOutput, SignalReaction, SignalReactions};
+use super::power::Grid;
+use super::reaction::{BlockReaction, SignalDispatch};
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::obstacle_component::ObstacleComponent;
 use crate::block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use crate::block::component::signal_component::WireStates;
 use crate::block::component::signal_component::{Active, ContactArea, Output, Role, SignalComponent, face_bit};
+use crate::block::component::torch_component::TorchComponent;
 use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::registry::block_registry::BlockRegistry;
+use glam::IVec3;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
 
 pub const MAX_POWER: u8 = 15;
 
@@ -120,7 +122,6 @@ pub struct Signal {
     pub wire: WireState,
     pub contact: Option<ContactArea>,
     pub reaction: Option<u16>,
-    pub analog: Option<u16>,
     pub toggle_window: i64,
     shapes_wire: bool,
 }
@@ -143,7 +144,6 @@ pub const INERT: Signal = Signal {
     wire: WireState::unconnected(0),
     contact: None,
     reaction: None,
-    analog: None,
     toggle_window: 0,
     shapes_wire: false,
 };
@@ -200,8 +200,7 @@ pub struct SignalTable {
     wires: FxHashMap<u32, Vec<Option<BlockId>>>,
     moving: Option<BlockId>,
     first_blocks: FxHashMap<String, BlockId>,
-    reactions: Vec<Arc<dyn SignalReaction>>,
-    analogs: Vec<Arc<dyn AnalogOutput>>,
+    reactions: Vec<BlockReaction>,
 }
 
 const ENUM_BASE: i32 = 1 << 20;
@@ -310,20 +309,18 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         wire,
         contact: profile.contact,
         reaction: None,
-        analog: None,
         toggle_window: 0,
         shapes_wire: profile.wire_connects.is_relative(),
     })
 }
 
 impl SignalTable {
-    pub fn from_registry(registry: &BlockRegistry, reactions: &SignalReactions) -> Self {
+    pub fn from_registry(registry: &BlockRegistry, dispatch: &SignalDispatch) -> Self {
         let mut permutations: Vec<&BlockPermutation> = registry.permutations().collect();
         permutations.sort_unstable_by(|first, second| (first.get_identifier(), first.get_index()).cmp(&(second.get_identifier(), second.get_index())));
         let mut table = Self::default();
         let mut family_of: FxHashMap<String, u32> = FxHashMap::default();
-        let mut reaction_of: FxHashMap<String, u16> = FxHashMap::default();
-        let mut analog_of: FxHashMap<String, u16> = FxHashMap::default();
+        let mut reaction_of: FxHashMap<[Option<usize>; 6], u16> = FxHashMap::default();
         let mut profiled: Vec<(&BlockPermutation, u32)> = Vec::new();
         for permutation in permutations {
             let block_id = BlockId(permutation.get_hash());
@@ -339,24 +336,15 @@ impl SignalTable {
                 });
                 profiled.push((permutation, family));
                 table.first_blocks.entry(permutation.get_identifier().to_owned()).or_insert(block_id);
-                let reaction = profile.reaction.as_deref().and_then(|key| {
-                    let reaction = reactions.get(key)?;
-                    Some(*reaction_of.entry(key.to_owned()).or_insert_with(|| {
-                        table.reactions.push(reaction.clone());
+                let reaction = dispatch.resolve(registry, block_id).map(|(key, reaction)| {
+                    *reaction_of.entry(key).or_insert_with(|| {
+                        table.reactions.push(reaction);
                         table.reactions.len() as u16 - 1
-                    }))
-                });
-                let analog = profile.analog.as_deref().and_then(|key| {
-                    let analog = reactions.analog(key)?;
-                    Some(*analog_of.entry(key.to_owned()).or_insert_with(|| {
-                        table.analogs.push(analog.clone());
-                        table.analogs.len() as u16 - 1
-                    }))
+                    })
                 });
                 compile(permutation, &profile, family, conducts).map(|signal| Signal {
                     reaction,
-                    analog,
-                    toggle_window: reaction.map_or(0, |index| table.reactions[index as usize].toggle_window()),
+                    toggle_window: registry.component::<TorchComponent>(block_id).map_or(0, |torch| torch.window),
                     ..signal
                 })
             });
@@ -456,16 +444,12 @@ impl SignalTable {
         self.families.get(signal.family as usize)
     }
 
-    pub fn reaction(&self, signal: &Signal) -> Option<&dyn SignalReaction> {
-        self.reactions.get(signal.reaction? as usize).map(|reaction| reaction.as_ref())
+    pub fn reaction(&self, signal: &Signal) -> Option<&BlockReaction> {
+        self.reactions.get(signal.reaction? as usize)
     }
 
-    pub fn analog(&self, signal: &Signal) -> Option<&dyn AnalogOutput> {
-        self.analogs.get(signal.analog? as usize).map(|analog| analog.as_ref())
-    }
-
-    pub fn reaction_key(&self, signal: &Signal) -> Option<&str> {
-        self.family(signal)?.profile.reaction.as_deref()
+    pub fn analog(&self, grid: &Grid, position: IVec3) -> Option<u8> {
+        self.reaction(grid.signal(position))?.analog(grid, position)
     }
 
     pub fn arm_block(&self, piston: &Signal, facing: BlockFace) -> Option<BlockId> {

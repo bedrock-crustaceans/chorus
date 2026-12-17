@@ -6,6 +6,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
+use chorus_block::component::observer_component::ObserverComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
@@ -18,6 +19,7 @@ pub static OBSERVER: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::OBSERVER,
+        ObserverComponent,
         placement::OBSERVER,
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),

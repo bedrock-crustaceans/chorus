@@ -1,12 +1,20 @@
 use super::diode::REDSTONE_TICK;
 use super::effects::SoundData;
 use super::power::Wires;
-use super::reaction::{SignalContext, SignalReaction};
+use super::reaction::SignalContext;
 use super::signal::MAX_POWER;
+use crate::block::component::bell_component::BellComponent;
+use crate::block::component::button_component::ButtonComponent;
+use crate::block::component::copper_bulb_component::CopperBulbComponent;
+use crate::block::component::daylight_detector_component::DaylightDetectorComponent;
+use crate::block::component::explosive_component::ExplosiveComponent;
+use crate::block::component::lamp_component::LampComponent;
+use crate::block::component::lever_component::LeverComponent;
+use crate::block::component::observer_component::ObserverComponent;
+use crate::block::component::openable_component::OpenableComponent;
+use crate::block::component::pressure_plate_component::{PressurePlateComponent, Weighting};
+use crate::block::component::torch_component::TorchComponent;
 use crate::core::math::enums::block_face::BlockFace;
-
-pub const LAMP_TURN_OFF_DELAY: i64 = 4;
-pub const DAYLIGHT_SAMPLE_INTERVAL: i64 = 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Contacts {
@@ -47,332 +55,224 @@ impl Environment {
     }
 }
 
-pub const PLATE_RECHECK_INTERVAL: i64 = 20;
-
-#[derive(Debug)]
-pub struct LightWhenPowered {
-    pub off_delay: i64,
-}
-
-impl SignalReaction for LightWhenPowered {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        match (cx.signal.active, cx.is_powered()) {
-            (false, true) => cx.switch(true),
-            (true, false) => cx.schedule(self.off_delay),
-            _ => {}
-        }
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        if cx.signal.active && !cx.is_powered() {
-            cx.switch(false);
-        }
+pub fn lamp_changed(cx: &mut SignalContext, lamp: &LampComponent) {
+    match (cx.signal.active, cx.is_powered()) {
+        (false, true) => cx.switch(true),
+        (true, false) => cx.schedule(lamp.off_delay),
+        _ => {}
     }
 }
 
-#[derive(Debug)]
-pub struct OpenWhenPowered {
-    pub open: &'static str,
-    pub halves: Option<&'static str>,
-    pub sounds: [&'static str; 2],
-}
-
-impl OpenWhenPowered {
-    fn sound(&self, open: bool) -> &'static str {
-        if open { self.sounds[0] } else { self.sounds[1] }
-    }
-
-    fn set(&self, cx: &mut SignalContext, open: bool) {
-        let Some(upper_state) = self.halves else {
-            if let Some(block) = cx.signals().with_flag(cx.block, self.open, open) {
-                cx.set(block);
-                cx.sound(self.sound(open));
-            }
-            return;
-        };
-        let lower = if cx.flag(upper_state) == Some(true) { BlockFace::Down.step(cx.position) } else { cx.position };
-        for half in [lower, BlockFace::Up.step(lower)] {
-            if cx.is_same_kind(half)
-                && let Some(block) = cx.grid.block(half).and_then(|part| cx.signals().with_flag(part, self.open, open))
-            {
-                cx.fx.set_block(half, block);
-            }
-        }
-        cx.fx.sound(lower, self.sound(open), SoundData::Block);
+pub fn lamp_scheduled(cx: &mut SignalContext, _: &LampComponent) {
+    if cx.signal.active && !cx.is_powered() {
+        cx.switch(false);
     }
 }
 
-impl SignalReaction for OpenWhenPowered {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        let Some(open) = cx.flag(self.open) else {
-            return;
-        };
-        let powered = match self.halves {
-            Some(upper_state) => {
-                if cx.flag(upper_state) != Some(false) {
-                    return;
-                }
-                cx.is_powered() || cx.is_powered_at(BlockFace::Up.step(cx.position))
-            }
-            None => cx.is_powered(),
-        };
-        if powered != open {
-            self.set(cx, powered);
-        }
-    }
-
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        let Some(open) = cx.flag(self.open) else {
-            return false;
-        };
-        self.set(cx, !open);
-        true
-    }
+fn open_sound(openable: &OpenableComponent, open: bool) -> &'static str {
+    if open { openable.sounds[0] } else { openable.sounds[1] }
 }
 
-#[derive(Debug)]
-pub struct ToggleOnRisingEdge {
-    pub lit: &'static str,
-    pub powered: &'static str,
-    pub sounds: [&'static str; 2],
-}
-
-impl SignalReaction for ToggleOnRisingEdge {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        let (Some(lit), Some(was_powered)) = (cx.flag(self.lit), cx.flag(self.powered)) else {
-            return;
-        };
-        let powered = cx.is_powered();
-        if powered == was_powered {
-            return;
-        }
-        let now_lit = if powered { !lit } else { lit };
-        let signals = cx.signals();
-        let block = signals.with_flag(cx.block, self.powered, powered).and_then(|block| signals.with_flag(block, self.lit, now_lit));
-        if let Some(block) = block {
+fn set_open(cx: &mut SignalContext, openable: &OpenableComponent, open: bool) {
+    let Some(upper_state) = openable.halves else {
+        if let Some(block) = cx.signals().with_flag(cx.block, openable.open, open) {
             cx.set(block);
-            if now_lit != lit {
-                cx.sound(if now_lit { self.sounds[0] } else { self.sounds[1] });
-            }
+            cx.sound(open_sound(openable, open));
         }
-    }
-}
-
-#[derive(Debug)]
-pub struct RingOnRisingEdge {
-    pub state: &'static str,
-    pub sound: &'static str,
-}
-
-impl SignalReaction for RingOnRisingEdge {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        let Some(was_powered) = cx.flag(self.state) else {
-            return;
-        };
-        let powered = cx.is_powered();
-        if powered != was_powered && cx.set_flag(self.state, powered) && powered {
-            cx.fx.sound(cx.position, self.sound, SoundData::Value(-1));
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct IgniteWhenPowered;
-
-impl SignalReaction for IgniteWhenPowered {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        if cx.is_powered() {
-            cx.fx.ignite(cx.position);
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct ToggleOnUse {
-    pub sounds: [&'static str; 2],
-}
-
-impl SignalReaction for ToggleOnUse {
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        let on = cx.signal.active;
-        cx.switch(!on);
-        cx.sound(if on { self.sounds[1] } else { self.sounds[0] });
-        true
-    }
-}
-
-#[derive(Debug)]
-pub struct PulseOnUse {
-    pub duration: i64,
-    pub sounds: [&'static str; 2],
-}
-
-impl SignalReaction for PulseOnUse {
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        if !cx.signal.active {
-            cx.switch(true);
-            cx.schedule(self.duration);
-            cx.sound(self.sounds[0]);
-        }
-        true
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        if cx.signal.active {
-            cx.switch(false);
-            cx.sound(self.sounds[1]);
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Weighting {
-    Living,
-    Any,
-    Count,
-    Tens,
-}
-
-impl Weighting {
-    pub fn level(self, contacts: Contacts) -> u8 {
-        match self {
-            Weighting::Living if contacts.living > 0 => MAX_POWER,
-            Weighting::Any if contacts.total() > 0 => MAX_POWER,
-            Weighting::Count => contacts.total().min(MAX_POWER as u32) as u8,
-            Weighting::Tens => contacts.total().min(150).div_ceil(10) as u8,
-            _ => 0,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct PressurePlate {
-    pub level: &'static str,
-    pub weighting: Weighting,
-    pub recheck: i64,
-    pub sounds: [&'static str; 2],
-}
-
-impl PressurePlate {
-    fn set_level(&self, cx: &mut SignalContext, level: u8) {
-        if let Some(block) = cx.signals().with_number(cx.block, self.level, level as i32) {
-            cx.set(block);
-        }
-    }
-}
-
-impl SignalReaction for PressurePlate {
-    fn touched(&self, cx: &mut SignalContext, contacts: Contacts) {
-        let level = self.weighting.level(contacts);
-        if level <= cx.signal.level {
-            return;
-        }
-        self.set_level(cx, level);
-        if cx.signal.level == 0 {
-            cx.sound(self.sounds[0]);
-            cx.schedule(self.recheck);
-        }
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let level = self.weighting.level(cx.contacts);
-        if level != cx.signal.level {
-            self.set_level(cx, level);
-            if level == 0 {
-                cx.sound(self.sounds[1]);
-            }
-        }
-        if level > 0 {
-            cx.schedule(self.recheck);
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct DaylightSensor {
-    pub inverted: bool,
-    pub level: &'static str,
-    pub interval: i64,
-}
-
-impl SignalReaction for DaylightSensor {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        cx.schedule(self.interval);
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let level = cx.environment.daylight_signal(self.inverted);
-        if level != cx.signal.level
-            && let Some(block) = cx.signals().with_number(cx.block, self.level, level as i32)
+        return;
+    };
+    let lower = if cx.flag(upper_state) == Some(true) { BlockFace::Down.step(cx.position) } else { cx.position };
+    for half in [lower, BlockFace::Up.step(lower)] {
+        if cx.is_same_kind(half)
+            && let Some(block) = cx.grid.block(half).and_then(|part| cx.signals().with_flag(part, openable.open, open))
         {
-            cx.set(block);
+            cx.fx.set_block(half, block);
         }
-        cx.schedule(self.interval);
     }
+    cx.fx.sound(lower, open_sound(openable, open), SoundData::Block);
+}
 
-    fn used(&self, cx: &mut SignalContext) -> bool {
-        let level = cx.environment.daylight_signal(!self.inverted) as i32;
-        let signals = cx.signals();
-        if let Some(block) = signals.twin(cx.block).and_then(|twin| signals.with_number(twin, self.level, level)) {
-            cx.set(block);
+pub fn openable_changed(cx: &mut SignalContext, openable: &OpenableComponent) {
+    let Some(open) = cx.flag(openable.open) else {
+        return;
+    };
+    let powered = match openable.halves {
+        Some(upper_state) => {
+            if cx.flag(upper_state) != Some(false) {
+                return;
+            }
+            cx.is_powered() || cx.is_powered_at(BlockFace::Up.step(cx.position))
         }
-        true
+        None => cx.is_powered(),
+    };
+    if powered != open {
+        set_open(cx, openable, powered);
     }
 }
 
-#[derive(Debug)]
-pub struct Inverter {
-    pub burnout: usize,
-    pub window: i64,
-    pub relight: i64,
+pub fn openable_used(cx: &mut SignalContext, openable: &OpenableComponent) -> bool {
+    let Some(open) = cx.flag(openable.open) else {
+        return false;
+    };
+    set_open(cx, openable, !open);
+    true
 }
 
-impl Inverter {
-    fn is_unpowered(cx: &SignalContext) -> bool {
-        let mount = cx.facing();
-        cx.grid.emitted(mount.step(cx.position), mount.get_opposite(), Wires::Included) == 0
+pub fn copper_bulb_changed(cx: &mut SignalContext, bulb: &CopperBulbComponent) {
+    let (Some(lit), Some(was_powered)) = (cx.flag(bulb.lit), cx.flag(bulb.powered)) else {
+        return;
+    };
+    let powered = cx.is_powered();
+    if powered == was_powered {
+        return;
     }
-}
-
-impl SignalReaction for Inverter {
-    fn input_changed(&self, cx: &mut SignalContext) {
-        if cx.signal.active != Self::is_unpowered(cx) {
-            cx.schedule(REDSTONE_TICK);
+    let now_lit = if powered { !lit } else { lit };
+    let signals = cx.signals();
+    let block = signals.with_flag(cx.block, bulb.powered, powered).and_then(|block| signals.with_flag(block, bulb.lit, now_lit));
+    if let Some(block) = block {
+        cx.set(block);
+        if now_lit != lit {
+            cx.sound(if now_lit { bulb.sounds[0] } else { bulb.sounds[1] });
         }
-    }
-
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let should_light = Self::is_unpowered(cx);
-        if cx.signal.active == should_light {
-            return;
-        }
-        if should_light && cx.recent_toggles >= self.burnout {
-            cx.schedule(self.relight);
-            return;
-        }
-        cx.switch(should_light);
-    }
-
-    fn toggle_window(&self) -> i64 {
-        self.window
     }
 }
 
-#[derive(Debug)]
-pub struct PulseOnChange;
+pub fn bell_changed(cx: &mut SignalContext, bell: &BellComponent) {
+    let Some(was_powered) = cx.flag(bell.state) else {
+        return;
+    };
+    let powered = cx.is_powered();
+    if powered != was_powered && cx.set_flag(bell.state, powered) && powered {
+        cx.fx.sound(cx.position, bell.sound, SoundData::Value(-1));
+    }
+}
 
-impl SignalReaction for PulseOnChange {
-    fn observed(&self, cx: &mut SignalContext) {
-        if !cx.signal.active {
-            cx.schedule(REDSTONE_TICK);
+pub fn explosive_changed(cx: &mut SignalContext, _: &ExplosiveComponent) {
+    if cx.is_powered() {
+        cx.fx.ignite(cx.position);
+    }
+}
+
+pub fn lever_used(cx: &mut SignalContext, lever: &LeverComponent) -> bool {
+    let on = cx.signal.active;
+    cx.switch(!on);
+    cx.sound(if on { lever.sounds[1] } else { lever.sounds[0] });
+    true
+}
+
+pub fn button_used(cx: &mut SignalContext, button: &ButtonComponent) -> bool {
+    if !cx.signal.active {
+        cx.switch(true);
+        cx.schedule(button.duration);
+        cx.sound(button.sounds[0]);
+    }
+    true
+}
+
+pub fn button_scheduled(cx: &mut SignalContext, button: &ButtonComponent) {
+    if cx.signal.active {
+        cx.switch(false);
+        cx.sound(button.sounds[1]);
+    }
+}
+
+pub fn plate_level(weighting: Weighting, contacts: Contacts) -> u8 {
+    match weighting {
+        Weighting::Living if contacts.living > 0 => MAX_POWER,
+        Weighting::Any if contacts.total() > 0 => MAX_POWER,
+        Weighting::Count => contacts.total().min(MAX_POWER as u32) as u8,
+        Weighting::Tens => contacts.total().min(150).div_ceil(10) as u8,
+        _ => 0,
+    }
+}
+
+fn set_plate_level(cx: &mut SignalContext, plate: &PressurePlateComponent, level: u8) {
+    if let Some(block) = cx.signals().with_number(cx.block, plate.level, level as i32) {
+        cx.set(block);
+    }
+}
+
+pub fn plate_touched(cx: &mut SignalContext, plate: &PressurePlateComponent, contacts: Contacts) {
+    let level = plate_level(plate.weighting, contacts);
+    if level <= cx.signal.level {
+        return;
+    }
+    set_plate_level(cx, plate, level);
+    if cx.signal.level == 0 {
+        cx.sound(plate.sounds[0]);
+        cx.schedule(plate.recheck);
+    }
+}
+
+pub fn plate_scheduled(cx: &mut SignalContext, plate: &PressurePlateComponent) {
+    let level = plate_level(plate.weighting, cx.contacts);
+    if level != cx.signal.level {
+        set_plate_level(cx, plate, level);
+        if level == 0 {
+            cx.sound(plate.sounds[1]);
         }
     }
+    if level > 0 {
+        cx.schedule(plate.recheck);
+    }
+}
 
-    fn scheduled(&self, cx: &mut SignalContext) {
-        let active = cx.signal.active;
-        cx.switch(!active);
-        if !active {
-            cx.schedule(REDSTONE_TICK);
-        }
+pub fn daylight_changed(cx: &mut SignalContext, detector: &DaylightDetectorComponent) {
+    cx.schedule(detector.interval);
+}
+
+pub fn daylight_scheduled(cx: &mut SignalContext, detector: &DaylightDetectorComponent) {
+    let level = cx.environment.daylight_signal(detector.inverted);
+    if level != cx.signal.level
+        && let Some(block) = cx.signals().with_number(cx.block, detector.level, level as i32)
+    {
+        cx.set(block);
+    }
+    cx.schedule(detector.interval);
+}
+
+pub fn daylight_used(cx: &mut SignalContext, detector: &DaylightDetectorComponent) -> bool {
+    let level = cx.environment.daylight_signal(!detector.inverted) as i32;
+    let signals = cx.signals();
+    if let Some(block) = signals.twin(cx.block).and_then(|twin| signals.with_number(twin, detector.level, level)) {
+        cx.set(block);
+    }
+    true
+}
+
+fn torch_unpowered(cx: &SignalContext) -> bool {
+    let mount = cx.facing();
+    cx.grid.emitted(mount.step(cx.position), mount.get_opposite(), Wires::Included) == 0
+}
+
+pub fn torch_changed(cx: &mut SignalContext, _: &TorchComponent) {
+    if cx.signal.active != torch_unpowered(cx) {
+        cx.schedule(REDSTONE_TICK);
+    }
+}
+
+pub fn torch_scheduled(cx: &mut SignalContext, torch: &TorchComponent) {
+    let should_light = torch_unpowered(cx);
+    if cx.signal.active == should_light {
+        return;
+    }
+    if should_light && cx.recent_toggles >= torch.burnout {
+        cx.schedule(torch.relight);
+        return;
+    }
+    cx.switch(should_light);
+}
+
+pub fn observer_observed(cx: &mut SignalContext, _: &ObserverComponent) {
+    if !cx.signal.active {
+        cx.schedule(REDSTONE_TICK);
+    }
+}
+
+pub fn observer_scheduled(cx: &mut SignalContext, _: &ObserverComponent) {
+    let active = cx.signal.active;
+    cx.switch(!active);
+    if !active {
+        cx.schedule(REDSTONE_TICK);
     }
 }

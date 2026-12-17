@@ -1,186 +1,89 @@
-use super::devices::{
-    DAYLIGHT_SAMPLE_INTERVAL, DaylightSensor, IgniteWhenPowered, Inverter, LAMP_TURN_OFF_DELAY, LightWhenPowered, OpenWhenPowered, PLATE_RECHECK_INTERVAL, PressurePlate, PulseOnChange, PulseOnUse,
-    RingOnRisingEdge, ToggleOnRisingEdge, ToggleOnUse, Weighting,
-};
-use super::diode::{Comparator, Repeater};
-use super::hopper::{HOPPER_INTERVAL, TransferItems};
-use super::launcher::{LAUNCH_DELAY, LaunchOnRisingEdge};
-use super::notes::NoteBlock;
+use super::devices;
+use super::diode;
+use super::hopper;
+use super::launcher;
+use super::notes;
 use super::power::Grid;
-use super::rails::{CHAIN_LIMIT, PoweredRail};
-use super::reaction::{AnalogOutput, SignalReactions};
-use super::sound;
-use super::tripwire::{RELEASE_RECHECK, TripwireHook, TripwireString, WIRE_REACH};
-use chorus_vanilla_data::signal::reaction;
+use super::rails;
+use super::reaction::{AnalogOutputPlugin, SignalChangedPlugin, SignalObservedPlugin, SignalScheduledPlugin, SignalTouchedPlugin, SignalUsedPlugin};
+use super::tripwire;
+use crate::block::component::bell_component::BellComponent;
+use crate::block::component::button_component::ButtonComponent;
+use crate::block::component::comparator_component::ComparatorComponent;
+use crate::block::component::copper_bulb_component::CopperBulbComponent;
+use crate::block::component::daylight_detector_component::DaylightDetectorComponent;
+use crate::block::component::dispenser_component::DispenserComponent;
+use crate::block::component::explosive_component::ExplosiveComponent;
+use crate::block::component::hopper_component::HopperComponent;
+use crate::block::component::lamp_component::LampComponent;
+use crate::block::component::lever_component::LeverComponent;
+use crate::block::component::note_block_component::NoteBlockComponent;
+use crate::block::component::observer_component::ObserverComponent;
+use crate::block::component::openable_component::OpenableComponent;
+use crate::block::component::powered_rail_component::PoweredRailComponent;
+use crate::block::component::pressure_plate_component::PressurePlateComponent;
+use crate::block::component::record_player_component::RecordPlayerComponent;
+use crate::block::component::repeater_component::RepeaterComponent;
+use crate::block::component::torch_component::TorchComponent;
+use crate::block::component::tripwire_component::TripwireComponent;
+use crate::block::component::tripwire_hook_component::TripwireHookComponent;
+use bevy_app::{App, Plugin};
 use glam::IVec3;
 
-const OPEN: &str = "open_bit";
-const POWERED: &str = "powered_bit";
-const TOGGLE: &str = "toggle_bit";
-const SIGNAL: &str = "redstone_signal";
-
-fn plate(weighting: Weighting) -> PressurePlate {
-    PressurePlate {
-        level: SIGNAL,
-        weighting,
-        recheck: PLATE_RECHECK_INTERVAL,
-        sounds: [sound::PLATE_ON, sound::PLATE_OFF],
-    }
+fn record_signal(grid: &Grid, position: IVec3, _: &RecordPlayerComponent) -> u8 {
+    let record = match grid.level.get_block_entity(grid.dimension, position.into()) {
+        Some(nbtx::Value::Compound(tag)) => crate::world::jukebox::record_in(tag),
+        _ => None,
+    };
+    record.and_then(|name| grid.registries.items.record_signal(name)).unwrap_or(0)
 }
 
-#[derive(Debug)]
-pub struct RecordSignal;
+pub struct VanillaSignalPlugin;
 
-impl AnalogOutput for RecordSignal {
-    fn level(&self, grid: &Grid, position: IVec3) -> u8 {
-        let record = match grid.level.get_block_entity(grid.dimension, position.into()) {
-            Some(nbtx::Value::Compound(tag)) => crate::world::jukebox::record_in(tag),
-            _ => None,
-        };
-        record.and_then(|name| grid.registries.items.record_signal(name)).unwrap_or(0)
+impl Plugin for VanillaSignalPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            AnalogOutputPlugin::<RecordPlayerComponent>::new(record_signal),
+            SignalChangedPlugin::<LampComponent>::new(devices::lamp_changed),
+            SignalScheduledPlugin::<LampComponent>::new(devices::lamp_scheduled),
+            SignalChangedPlugin::<RepeaterComponent>::new(diode::repeater_changed),
+            SignalScheduledPlugin::<RepeaterComponent>::new(diode::repeater_scheduled),
+            SignalUsedPlugin::<RepeaterComponent>::new(diode::repeater_used),
+            SignalChangedPlugin::<ComparatorComponent>::new(diode::comparator_changed),
+            SignalScheduledPlugin::<ComparatorComponent>::new(diode::comparator_scheduled),
+            SignalUsedPlugin::<ComparatorComponent>::new(diode::comparator_used),
+            SignalChangedPlugin::<TorchComponent>::new(devices::torch_changed),
+            SignalScheduledPlugin::<TorchComponent>::new(devices::torch_scheduled),
+            SignalObservedPlugin::<ObserverComponent>::new(devices::observer_observed),
+            SignalScheduledPlugin::<ObserverComponent>::new(devices::observer_scheduled),
+        ))
+        .add_plugins((
+            SignalUsedPlugin::<LeverComponent>::new(devices::lever_used),
+            SignalUsedPlugin::<ButtonComponent>::new(devices::button_used),
+            SignalScheduledPlugin::<ButtonComponent>::new(devices::button_scheduled),
+            SignalTouchedPlugin::<PressurePlateComponent>::new(devices::plate_touched),
+            SignalScheduledPlugin::<PressurePlateComponent>::new(devices::plate_scheduled),
+            SignalChangedPlugin::<DaylightDetectorComponent>::new(devices::daylight_changed),
+            SignalScheduledPlugin::<DaylightDetectorComponent>::new(devices::daylight_scheduled),
+            SignalUsedPlugin::<DaylightDetectorComponent>::new(devices::daylight_used),
+            SignalTouchedPlugin::<TripwireComponent>::new(tripwire::tripwire_touched),
+            SignalScheduledPlugin::<TripwireComponent>::new(tripwire::tripwire_scheduled),
+            SignalChangedPlugin::<TripwireHookComponent>::new(tripwire::hook_changed),
+            SignalScheduledPlugin::<TripwireHookComponent>::new(tripwire::hook_scheduled),
+        ))
+        .add_plugins((
+            SignalChangedPlugin::<OpenableComponent>::new(devices::openable_changed),
+            SignalUsedPlugin::<OpenableComponent>::new(devices::openable_used),
+            SignalChangedPlugin::<CopperBulbComponent>::new(devices::copper_bulb_changed),
+            SignalChangedPlugin::<BellComponent>::new(devices::bell_changed),
+            SignalChangedPlugin::<ExplosiveComponent>::new(devices::explosive_changed),
+            SignalChangedPlugin::<NoteBlockComponent>::new(notes::note_block_changed),
+            SignalUsedPlugin::<NoteBlockComponent>::new(notes::note_block_used),
+            SignalChangedPlugin::<PoweredRailComponent>::new(rails::powered_rail_changed),
+            SignalChangedPlugin::<HopperComponent>::new(hopper::hopper_changed),
+            SignalScheduledPlugin::<HopperComponent>::new(hopper::hopper_scheduled),
+            SignalChangedPlugin::<DispenserComponent>::new(launcher::dispenser_changed),
+            SignalScheduledPlugin::<DispenserComponent>::new(launcher::dispenser_scheduled),
+        ));
     }
-}
-
-pub fn reactions() -> SignalReactions {
-    let mut reactions = SignalReactions::default();
-    reactions.register_analog(reaction::JUKEBOX, RecordSignal);
-    reactions
-        .register(reaction::LAMP, LightWhenPowered { off_delay: LAMP_TURN_OFF_DELAY })
-        .register(reaction::REPEATER, Repeater { delay: "repeater_delay", delays: 4 })
-        .register(reaction::COMPARATOR, Comparator { subtract: "output_subtract_bit" })
-        .register(reaction::TORCH, Inverter { burnout: 8, window: 60, relight: 160 })
-        .register(reaction::OBSERVER, PulseOnChange)
-        .register(
-            reaction::LEVER,
-            ToggleOnUse {
-                sounds: [sound::CLICK_ON, sound::CLICK_OFF],
-            },
-        )
-        .register(
-            reaction::STONE_BUTTON,
-            PulseOnUse {
-                duration: 20,
-                sounds: [sound::CLICK_ON, sound::CLICK_OFF],
-            },
-        )
-        .register(
-            reaction::WOODEN_BUTTON,
-            PulseOnUse {
-                duration: 30,
-                sounds: [sound::CLICK_ON, sound::CLICK_OFF],
-            },
-        )
-        .register(reaction::STONE_PRESSURE_PLATE, plate(Weighting::Living))
-        .register(reaction::WOODEN_PRESSURE_PLATE, plate(Weighting::Any))
-        .register(reaction::LIGHT_PRESSURE_PLATE, plate(Weighting::Count))
-        .register(reaction::HEAVY_PRESSURE_PLATE, plate(Weighting::Tens))
-        .register(
-            reaction::DAYLIGHT_DETECTOR,
-            DaylightSensor {
-                inverted: false,
-                level: SIGNAL,
-                interval: DAYLIGHT_SAMPLE_INTERVAL,
-            },
-        )
-        .register(
-            reaction::INVERTED_DAYLIGHT_DETECTOR,
-            DaylightSensor {
-                inverted: true,
-                level: SIGNAL,
-                interval: DAYLIGHT_SAMPLE_INTERVAL,
-            },
-        )
-        .register(
-            reaction::TRIPWIRE,
-            TripwireString {
-                powered: POWERED,
-                hook: reaction::TRIPWIRE_HOOK,
-                reach: WIRE_REACH,
-                recheck: RELEASE_RECHECK,
-            },
-        )
-        .register(
-            reaction::TRIPWIRE_HOOK,
-            TripwireHook {
-                attached: "attached_bit",
-                powered: POWERED,
-                string: reaction::TRIPWIRE,
-                reach: WIRE_REACH,
-            },
-        )
-        .register(
-            reaction::DOOR,
-            OpenWhenPowered {
-                open: OPEN,
-                halves: Some("upper_block_bit"),
-                sounds: [sound::DOOR_OPEN, sound::DOOR_CLOSE],
-            },
-        )
-        .register(
-            reaction::TRAPDOOR,
-            OpenWhenPowered {
-                open: OPEN,
-                halves: None,
-                sounds: [sound::TRAPDOOR_OPEN, sound::TRAPDOOR_CLOSE],
-            },
-        )
-        .register(
-            reaction::FENCE_GATE,
-            OpenWhenPowered {
-                open: OPEN,
-                halves: None,
-                sounds: [sound::FENCE_GATE_OPEN, sound::FENCE_GATE_CLOSE],
-            },
-        )
-        .register(
-            reaction::COPPER_BULB,
-            ToggleOnRisingEdge {
-                lit: "lit",
-                powered: POWERED,
-                sounds: [sound::BULB_ON, sound::BULB_OFF],
-            },
-        )
-        .register(reaction::BELL, RingOnRisingEdge { state: TOGGLE, sound: sound::BELL })
-        .register(reaction::TNT, IgniteWhenPowered)
-        .register(reaction::NOTE_BLOCK, NoteBlock)
-        .register(
-            reaction::POWERED_RAIL,
-            PoweredRail {
-                powered: "rail_data_bit",
-                direction: "rail_direction",
-                reach: CHAIN_LIMIT,
-            },
-        )
-        .register(
-            reaction::ACTIVATOR_RAIL,
-            PoweredRail {
-                powered: "rail_data_bit",
-                direction: "rail_direction",
-                reach: CHAIN_LIMIT,
-            },
-        )
-        .register(
-            reaction::HOPPER,
-            TransferItems {
-                locked: TOGGLE,
-                interval: HOPPER_INTERVAL,
-            },
-        )
-        .register(
-            reaction::DROPPER,
-            LaunchOnRisingEdge {
-                triggered: "triggered_bit",
-                delay: LAUNCH_DELAY,
-                dropper: true,
-            },
-        )
-        .register(
-            reaction::DISPENSER,
-            LaunchOnRisingEdge {
-                triggered: "triggered_bit",
-                delay: LAUNCH_DELAY,
-                dropper: false,
-            },
-        );
-    reactions
 }

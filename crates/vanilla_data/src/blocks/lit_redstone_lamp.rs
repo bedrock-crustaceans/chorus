@@ -16,6 +16,7 @@ pub static LIT_REDSTONE_LAMP: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.3 },
         PickItemComponent::new(block_id::REDSTONE_LAMP),
         signal::LIT_LAMP,
+        signal::reaction::LAMP,
         LightEmissionComponent { emission: 15 },
         MineableComponent::hardness(0.3),
         SupportComponent::ALL,

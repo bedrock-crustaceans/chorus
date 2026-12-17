@@ -1,6 +1,7 @@
 use super::devices::{Contacts, Environment};
 use super::engine::{Destroyed, Engine, Limits, RedstoneState};
 use super::inventory::sync_active_containers;
+use super::reaction::SignalDispatch;
 use super::signal::{Connection, Kind, Signal};
 use super::table::RedstoneBlocks;
 use crate::block::BlockId;
@@ -98,7 +99,7 @@ impl Sim {
         registry.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let mut level = flat_dimension(&registry);
         load_surroundings(&mut level);
-        let blocks = RedstoneBlocks::from_registry(&registry, &crate::vanilla::reactions());
+        let blocks = RedstoneBlocks::from_registry(&registry, &crate::tests::vanilla_dispatch());
         let items = ItemRegistry::vanilla();
         let recipes = RecipeRegistry::vanilla(&items);
         Self {
@@ -336,6 +337,12 @@ impl Sim {
         self.with_engine(|engine| engine.contact(DIMENSION, position, contacts));
         self.settle();
     }
+}
+
+pub fn vanilla_dispatch() -> SignalDispatch {
+    let mut app = bevy_app::App::new();
+    app.add_plugins(crate::vanilla::VanillaSignalPlugin);
+    app.world_mut().remove_resource::<SignalDispatch>().unwrap_or_default()
 }
 
 pub fn daytime() -> Environment {
@@ -972,7 +979,7 @@ fn a_lever_click_makes_a_sound_for_its_new_state() {
     let on = sim.block_at(at(0, 0)).unwrap().raw();
     sim.use_block(at(0, 0));
     let off = sim.block_at(at(0, 0)).unwrap().raw();
-    assert_eq!(sim.sounds, vec![super::sound::CLICK_ON, super::sound::CLICK_OFF]);
+    assert_eq!(sim.sounds, vec![chorus_vanilla_data::signal::sound::CLICK_ON, chorus_vanilla_data::signal::sound::CLICK_OFF]);
     assert_eq!(sim.sound_data, vec![on, off]);
 }
 
@@ -986,7 +993,7 @@ fn a_button_press_and_release_play_the_sound_of_their_new_block() {
     let pressed = sim.block_at(above(at(1, 0))).unwrap().raw();
     sim.run(25);
     let released = sim.block_at(above(at(1, 0))).unwrap().raw();
-    assert_eq!(sim.sounds, vec![super::sound::CLICK_ON, super::sound::CLICK_OFF]);
+    assert_eq!(sim.sounds, vec![chorus_vanilla_data::signal::sound::CLICK_ON, chorus_vanilla_data::signal::sound::CLICK_OFF]);
     assert_eq!(sim.sound_data, vec![pressed, released]);
 }
 

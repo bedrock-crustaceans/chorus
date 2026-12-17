@@ -35,6 +35,7 @@ pub static LEVER: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::LEVER,
+        signal::reaction::LEVER,
         placement::LEVER,
         SurvivalComponent::new(survival::LEVER, Unmet::Break),
         InteractableComponent::always(),
