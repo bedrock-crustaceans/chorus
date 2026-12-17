@@ -1,5 +1,6 @@
 use crate::block_id;
-use chorus_block::tick::{DepthModel, DimensionInfo, FlowSpeed, FlowTick, Hardening};
+use chorus_block::component::liquid_component::{DepthModel, FlowContext, FlowRate, FlowSpeed, Hardening, LiquidComponent};
+use chorus_block::component::liquid_detection_component::LiquidTouch;
 
 pub const VANILLA_DEPTHS: DepthModel = DepthModel {
     state: "liquid_depth",
@@ -8,37 +9,42 @@ pub const VANILLA_DEPTHS: DepthModel = DepthModel {
     max_spread: 7,
 };
 
-fn lava_speed(dimension: &DimensionInfo) -> FlowSpeed {
-    if dimension.ultrawarm {
+fn lava_speed(context: &FlowContext) -> FlowSpeed {
+    if context.dimension.ultrawarm {
         FlowSpeed { delay: 10, decay: 1 }
     } else {
         FlowSpeed { delay: 30, decay: 2 }
     }
 }
 
-pub static WATER_FLOW: FlowTick = FlowTick::new(liquid::WATER, block_id::WATER, block_id::FLOWING_WATER)
-    .delay(5)
-    .decay(1)
-    .slope_reach(4)
-    .infinite_source()
-    .depths(VANILLA_DEPTHS);
+pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
+    liquid_type: liquid::WATER,
+    undetected: LiquidTouch::Blocking,
+    still: block_id::WATER,
+    flowing: block_id::FLOWING_WATER,
+    rate: FlowRate::Fixed(FlowSpeed { delay: 5, decay: 1 }),
+    slope_reach: 4,
+    infinite_source: true,
+    hardening: None,
+    depths: VANILLA_DEPTHS,
+};
 
-pub static LAVA_FLOW: FlowTick = FlowTick::hardened(
-    liquid::LAVA,
-    block_id::LAVA,
-    block_id::FLOWING_LAVA,
-    Hardening {
+pub static LAVA_LIQUID: LiquidComponent = LiquidComponent {
+    liquid_type: liquid::LAVA,
+    undetected: LiquidTouch::Blocking,
+    still: block_id::LAVA,
+    flowing: block_id::FLOWING_LAVA,
+    rate: FlowRate::Dynamic(lava_speed),
+    slope_reach: 2,
+    infinite_source: false,
+    hardening: Some(Hardening {
         near: liquid::WATER,
         displaces_into: block_id::STONE,
         source_into: block_id::OBSIDIAN,
         flow_into: block_id::COBBLESTONE,
-    },
-)
-.delay(30)
-.decay(2)
-.speed(lava_speed)
-.slope_reach(2)
-.depths(VANILLA_DEPTHS);
+    }),
+    depths: VANILLA_DEPTHS,
+};
 
 pub mod liquid {
     use atomicow::CowArc;

@@ -4,7 +4,7 @@ use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
 use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Presence;
-use crate::block::component::fluid_component::FluidComponent;
+use crate::block::component::liquid_component::LiquidComponent;
 use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::Difficulty;
@@ -509,7 +509,7 @@ fn safe_step(collision: &BlockCollision, from: Vec3, to: Vec3) -> bool {
         collision
             .level
             .get_block(collision.dimension, cell.into(), 0)
-            .is_some_and(|id| collision.blocks.component::<FluidComponent>(id).is_some())
+            .is_some_and(|id| collision.blocks.component::<LiquidComponent>(id).is_some())
     };
     if fluid(next) && !fluid(current) {
         return false;

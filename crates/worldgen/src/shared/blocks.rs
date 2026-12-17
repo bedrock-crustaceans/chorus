@@ -78,7 +78,7 @@ pub struct Entry {
     pub falls: bool,
     pub replaceable: bool,
     pub liquid: bool,
-    pub fluid: Option<chorus_block::tick::Liquid>,
+    pub fluid: Option<(LiquidType, u8)>,
     pub waterloggable: bool,
     pub water_touch: LiquidTouch,
     pub lava_touch: LiquidTouch,
@@ -293,7 +293,7 @@ impl<'a> BlockTable<'a> {
                 .is_some_and(|component| component.replaceable),
             falls: components.is_some_and(|components| components.get::<GravityComponent>().is_some()),
             liquid,
-            fluid: chorus_block::tick::liquid_of(self.registry, RuntimeId(runtime)),
+            fluid: chorus_block::component::liquid_component::liquid_of(self.registry, RuntimeId(runtime)).map(|found| (found.component.liquid_type.clone(), found.depth)),
             waterloggable: components
                 .and_then(|components| components.get::<LiquidDetectionComponent>())
                 .is_some_and(|rules| rules.can_contain(&vanilla_liquid::WATER)),

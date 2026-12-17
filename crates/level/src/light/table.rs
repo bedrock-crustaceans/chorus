@@ -1,6 +1,6 @@
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::component::fluid_component::FluidComponent;
+use chorus_block::component::liquid_component::LiquidComponent;
 use chorus_block::component::liquid_detection_component::LiquidType;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -40,7 +40,7 @@ impl LightTable {
         let water = registry
             .permutations()
             .map(|permutation| permutation.get_hash())
-            .filter(|&hash| registry.component::<FluidComponent>(BlockId(hash)).is_some_and(|fluid| fluid.liquid_type == LiquidType::WATER))
+            .filter(|&hash| registry.component::<LiquidComponent>(BlockId(hash)).is_some_and(|fluid| fluid.liquid_type == LiquidType::WATER))
             .collect();
         Self { props, water }
     }

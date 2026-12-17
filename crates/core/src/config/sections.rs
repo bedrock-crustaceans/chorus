@@ -3,6 +3,7 @@ use super::values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, Thread
 use crate::permission::PermissionLevel;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 #[derive(Resource, Serialize, Deserialize, Clone, Debug)]
@@ -217,6 +218,7 @@ pub struct LevelConfig {
     pub view_distance: i32,
     /// How many chunks around each player blocks and actors are ticked in, such as flowing fluids and random ticks. 0 ticks nothing.
     pub tick_distance: i32,
+    pub scheduled_ticks_per_chunk: NonZeroUsize,
     /// How many generated pieces of each kind to keep per player for neighbouring chunks, as a multiple of the chunks in the player's view.
     pub retention_budget: f64,
     /// How many chunks beyond the loaded area a player is assumed to be able to walk before the generator has to be ready, which is how far outside
@@ -237,6 +239,7 @@ impl Default for LevelConfig {
             chunk_saving: ChunkSaving::default(),
             view_distance: 32,
             tick_distance: 4,
+            scheduled_ticks_per_chunk: NonZeroUsize::new(100).expect("100 is not zero"),
             retention_budget: 8.0,
             lookahead: 0,
             chunk_cache: 0.5,

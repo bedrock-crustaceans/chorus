@@ -1,14 +1,12 @@
 use crate::block_id;
 use crate::neighbor;
 use crate::permutation_tables;
-use crate::tick::LAVA_FLOW;
-use crate::tick::liquid;
+use crate::tick::LAVA_LIQUID;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::fluid_component::FluidComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -23,7 +21,6 @@ use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::LIQUID_DEPTH;
-use chorus_block::tick::TickComponent;
 
 pub static LAVA: BlockDefinition = const_block! {
     identifier: block_id::LAVA,
@@ -33,9 +30,8 @@ pub static LAVA: BlockDefinition = const_block! {
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,
         ExplosionResistanceComponent { resistance: 100.0 },
-        TickComponent::new(30, &LAVA_FLOW),
+        LAVA_LIQUID,
         neighbor::FLUID,
-        FluidComponent { liquid_type: liquid::LAVA },
         BucketComponent::new("minecraft:bucket", "minecraft:lava_bucket", "bucket.fill_lava", "bucket.empty_lava", false, false),
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.3 },

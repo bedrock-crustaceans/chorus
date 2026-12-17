@@ -1,6 +1,6 @@
 use crate::actor::query::ActorView;
+use crate::block::component::liquid_component::liquid_of;
 use crate::block::component::liquid_detection_component::LiquidType;
-use crate::block::tick::liquid_of;
 use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelStates};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::prelude::{Entity, Query, Res, Resource};
@@ -49,7 +49,7 @@ impl Climate<'_, '_> {
             level
                 .get_block(dimension, cell.into(), 0)
                 .and_then(|block| liquid_of(&self.blocks, block))
-                .is_some_and(|found| found.flow.liquid == LiquidType::WATER)
+                .is_some_and(|found| found.component.liquid_type == LiquidType::WATER)
         })
     }
 

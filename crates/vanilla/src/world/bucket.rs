@@ -1,9 +1,8 @@
 use crate::block::BlockId;
 use crate::block::component::bucket_component::BucketComponent;
-use crate::block::component::fluid_component::FluidComponent;
+use crate::block::component::liquid_component::{LiquidComponent, liquid_of};
 use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
 use crate::block::component::solid_component::SolidComponent;
-use crate::block::tick::liquid_of;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest, BlockEdit, BlockEditStage, BlockPlaced, placement_free, resync_block, reviewed_edit_command};
 use crate::block_edit::{is_replaceable, player_feet};
 use crate::core::math::enums::block_face::BlockFace;
@@ -70,7 +69,7 @@ impl Buckets {
             let (Some(empty_item), Some(full_item)) = (items.get(&rules.empty_item), items.get(&rules.full_item)) else {
                 continue;
             };
-            match blocks.component::<FluidComponent>(source) {
+            match blocks.component::<LiquidComponent>(source) {
                 Some(fluid) => fluids.push(BucketFluid {
                     liquid: fluid.liquid_type.clone(),
                     source,
@@ -149,7 +148,7 @@ fn cell_at(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: Dim
     };
     if let Some(liquid) = liquid_block(level, registry, dimension, position).and_then(|held| liquid_of(registry, held)) {
         return Cell::Liquid {
-            kind: liquid.flow.liquid.clone(),
+            kind: liquid.component.liquid_type.clone(),
             depth: liquid.depth,
         };
     }
@@ -180,7 +179,7 @@ fn walled_or_still(level: &dyn DimensionAccess, registry: &BlockRegistry, dimens
         return false;
     };
     match liquid_of(registry, block) {
-        Some(liquid) => liquid.flow.liquid == *kind && liquid.depth == 0,
+        Some(liquid) => liquid.component.liquid_type == *kind && liquid.depth == 0,
         None => is_solid_block(registry, block),
     }
 }

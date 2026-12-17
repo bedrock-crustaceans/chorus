@@ -1,4 +1,6 @@
-use crate::block::tick::{Liquid, liquid_of};
+pub use chorus_game::world::fluid::*;
+
+use crate::block::component::liquid_component::{Liquid, liquid_of};
 use crate::level::BlockUpdated;
 use crate::level::generator::dimension::Dimension;
 use crate::level::{DimensionAccessMut, DimensionsMut};
@@ -24,21 +26,22 @@ pub fn install(reactions: &mut NeighborReactions) {
     reactions.register(chorus_vanilla_data::neighbor::WAKE_FLUID, wake_on_neighbor_change);
 }
 
-pub fn liquid_at(dimension: &Dimension, registry: &BlockRegistry, pos: IVec3) -> Option<Liquid> {
+pub fn liquid_at<'a>(dimension: &Dimension, registry: &'a BlockRegistry, pos: IVec3) -> Option<Liquid<'a>> {
     let block = dimension.get_block(pos.into(), 0)?;
     liquid_of(registry, block)
 }
 
 fn wake_on_neighbor_change(context: &mut NeighborContext) {
     let Some(liquid) = liquid_of(context.registry, context.block) else { return };
-    let delay = liquid.flow.speed_in(context.dimension.info()).delay;
-    context.schedule(context.position, delay);
+    let delay = liquid.component.speed_in(context.dimension.info()).delay;
+    context.schedule(delay);
 }
 
 pub fn wake_fluid(dimension: &mut Dimension, registry: &BlockRegistry, pos: IVec3) {
-    let Some(liquid) = liquid_at(dimension, registry, pos) else { return };
-    let delay = liquid.flow.speed_in(dimension.info()).delay;
-    dimension.schedule_block_tick(registry, pos, Some(delay));
+    let Some(block) = dimension.get_block(pos.into(), 0) else { return };
+    let Some(liquid) = liquid_of(registry, block) else { return };
+    let delay = liquid.component.speed_in(dimension.info()).delay;
+    dimension.schedule_block_tick(registry, pos, block, delay, 0);
 }
 
 pub fn wake_drained_fluids(mut reader: MessageReader<BlockUpdated>, mut level: DimensionsMut, registry: Res<BlockRegistry>) {

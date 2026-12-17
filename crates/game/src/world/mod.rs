@@ -18,6 +18,8 @@ pub mod chunks;
 pub mod dimensions;
 pub mod door;
 pub mod explosion;
+pub mod fluid;
+pub mod grass;
 pub mod instances;
 pub mod jukebox;
 pub mod presentation;
@@ -25,6 +27,8 @@ pub mod scoreboard;
 #[cfg(test)]
 pub(crate) mod test_levels;
 pub mod tick_area;
+#[cfg(test)]
+mod tick_tests;
 pub mod time;
 pub mod tnt;
 pub mod weather;

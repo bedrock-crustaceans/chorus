@@ -184,6 +184,10 @@ impl BlockRegistry {
         self.components.get(&hash.0).is_some_and(|components| components.contains::<T>())
     }
 
+    pub fn blocks_with<T: BlockComponent>(&self) -> impl Iterator<Item = BlockId> + '_ {
+        self.components.iter().filter(|(_, components)| components.contains::<T>()).map(|(&hash, _)| BlockId(hash))
+    }
+
     pub fn light_dampening(&self, hash: BlockId) -> i32 {
         self.components
             .get(&hash.0)

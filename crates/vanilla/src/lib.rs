@@ -61,6 +61,10 @@ pub mod world {
 
     #[cfg(test)]
     mod behavior_tests;
+    #[cfg(test)]
+    mod fluid_bench;
+    #[cfg(test)]
+    mod grass_bench;
 }
 
 use chorus_game::{block, block_edit, chat, core, entity, inventory, item, level, math, movement, network, protocol, schedule, server};

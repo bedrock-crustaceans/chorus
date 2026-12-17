@@ -1,7 +1,7 @@
 use crate::block::BlockId;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::interactable_component::InteractableComponent;
-use crate::block::tick::liquid_of;
+use crate::block::component::liquid_component::liquid_of;
 use crate::level::DimensionId;
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::message::Message;

@@ -229,6 +229,13 @@ tick_distance = 2"
     }
 
     #[test]
+    fn scheduled_ticks_per_chunk_default_to_vanilla_and_cannot_be_zero() {
+        assert_eq!(Config::default().get::<LevelConfig>().scheduled_ticks_per_chunk.get(), 100);
+        assert_eq!(config("[level]\nscheduled_ticks_per_chunk = 7").get::<LevelConfig>().scheduled_ticks_per_chunk.get(), 7);
+        assert!(config("[level]\nscheduled_ticks_per_chunk = 0").try_get::<LevelConfig>().is_err());
+    }
+
+    #[test]
     fn the_chunk_cache_defaults_to_half_a_view_and_is_read_from_the_config() {
         assert_eq!(Config::default().get::<LevelConfig>().chunk_cache, 0.5);
         assert_eq!(config("[level]\nchunk_cache = 0").get::<LevelConfig>().chunk_cache, 0.0);

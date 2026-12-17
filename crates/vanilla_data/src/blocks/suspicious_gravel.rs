@@ -11,15 +11,13 @@ use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{BRUSHED_PROGRESS, HANGING};
-use chorus_block::tick::{FallingTick, TickComponent};
 
 pub static SUSPICIOUS_GRAVEL: BlockDefinition = const_block! {
     identifier: block_id::SUSPICIOUS_GRAVEL,
     states: [BRUSHED_PROGRESS, HANGING],
     components: [
-        GravityComponent,
+        GravityComponent { delay: 2 },
         neighbor::FALLS,
-        TickComponent::new(2, &FallingTick),
         ExplosionResistanceComponent { resistance: 0.25 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(0.25),

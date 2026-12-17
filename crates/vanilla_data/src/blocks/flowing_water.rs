@@ -1,15 +1,13 @@
 use crate::block_id;
 use crate::neighbor;
 use crate::permutation_tables;
-use crate::tick::WATER_FLOW;
-use crate::tick::liquid;
+use crate::tick::WATER_LIQUID;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
-use chorus_block::component::fluid_component::FluidComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -23,7 +21,6 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::LIQUID_DEPTH;
-use chorus_block::tick::TickComponent;
 
 pub static FLOWING_WATER: BlockDefinition = const_block! {
     identifier: block_id::FLOWING_WATER,
@@ -34,9 +31,8 @@ pub static FLOWING_WATER: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         ExplosionResistanceComponent { resistance: 100.0 },
         FallDamageComponent { multiplier: 0.0 },
-        TickComponent::new(5, &WATER_FLOW),
+        WATER_LIQUID,
         neighbor::FLUID,
-        FluidComponent { liquid_type: liquid::WATER },
         InternalFrictionComponent { internal_friction: 0.5 },
         LightDampeningComponent { dampening: 2 },
         ReplaceableComponent { replaceable: true },

@@ -1,5 +1,6 @@
 pub mod biome;
 mod bit_array;
+pub mod block_tick;
 pub mod chunk;
 pub mod chunk_state;
 pub mod dimension_definition;
@@ -18,7 +19,6 @@ pub mod shapes;
 pub mod storage;
 pub mod sub_chunk;
 pub mod tick;
-pub mod tick_probe;
 pub mod tick_world;
 pub mod world_state;
 

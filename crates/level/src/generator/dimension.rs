@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use tracing::{error, warn};
 
 use crate::DimensionId;
+use crate::block_tick::WriteLog;
 use crate::chunk::Chunk;
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
@@ -12,11 +14,10 @@ use crate::generator::error::PhaseFailure;
 use crate::generator::phase::Phase;
 use crate::level::Level;
 use crate::levels::{DimensionIndex, InLevel};
-use crate::light::{Light, LightEngine, LightTable};
+use crate::light::{Chunks, Light, LightEngine, LightTable};
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
 use crate::tick::{PendingTick, TickArea, TickScheduler};
-use crate::tick_probe::TickProbe;
-use crate::tick_world::{ChunkWorld, Gate, TickChange, chunk_is_tickable};
+use crate::tick_world::{Gate, TickChange, block_in, chunk_is_tickable};
 use crate::world_state::WorldState;
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::prelude::Component;
@@ -24,10 +25,10 @@ use bevy_ecs::world::DeferredWorld;
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::tick::DimensionInfo;
-use chorus_block::tick::{TickComponent, TickKind};
 use chorus_core::config::ChunkSaving;
 use chorus_core::math::BlockPos;
 use crossbeam_channel::{Receiver, Sender};
+use rustc_hash::FxHashSet;
 
 const MAX_CHUNK_EVENTS: usize = 65536;
 const MAX_FAILED_SAVES: usize = 4096;
@@ -109,13 +110,12 @@ pub struct Dimension {
     world_id: DimensionId,
     keep_loaded: bool,
     generator: Box<dyn WorldGenerator>,
-    chunks: HashMap<(i32, i32), Arc<Chunk>>,
+    chunks: Chunks,
     info: DimensionInfo,
     ticks: TickScheduler,
     unpruned: Vec<(i32, i32)>,
     prune_generated_ticks: bool,
     tick_changes: Vec<TickChange>,
-    random_positions: Vec<glam::IVec3>,
     area: TickArea,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
@@ -188,13 +188,12 @@ impl Dimension {
             world_id: DimensionId::from(dimension_type),
             keep_loaded: false,
             generator: Box::new(Engine::new(generator)),
-            chunks: HashMap::new(),
+            chunks: Chunks::default(),
             info: DimensionInfo::new(dimension_type.id(), definition.min_y, definition.height).ultrawarm(definition.ultrawarm),
             ticks: TickScheduler::new(),
             unpruned: Vec::new(),
             prune_generated_ticks: true,
             tick_changes: Vec::new(),
-            random_positions: Vec::new(),
             area: TickArea::default(),
             storage: None,
             chunk_saving: ChunkSaving::default(),
@@ -227,6 +226,11 @@ impl Dimension {
 
     pub fn raw_brightness_with_darken(&self, pos: glam::IVec3, sky_darken: u8) -> Option<u8> {
         self.light.as_ref()?.raw_brightness(&self.chunks, pos, sky_darken)
+    }
+
+    pub(crate) fn raw_brightness_over(&self, pos: glam::IVec3, block: impl Fn(usize) -> Option<i32>) -> Option<u8> {
+        let loaded = self.chunks.contains_key(&(pos.x >> 4, pos.z >> 4));
+        self.light.as_ref()?.raw_brightness_over(loaded, pos, self.sky_darken, block)
     }
 
     pub fn set_light_table(&mut self, table: Arc<LightTable>) {
@@ -688,39 +692,67 @@ impl Dimension {
         self.generator.has_pending_work() || !self.loading.is_empty()
     }
 
-    fn prune_generated(&mut self, registry: &BlockRegistry) {
-        let Self { chunks, ticks, unpruned, info, .. } = self;
-        for position in unpruned.drain(..) {
-            let Some(chunk) = chunks.get(&position) else { continue };
-            let mut probe = TickProbe::new(chunk, registry, info);
-            ticks.retain_in_chunk(position, |pos| probe.is_active(pos));
+    pub(crate) fn raw_block(&self, pos: glam::IVec3, layer: usize) -> Option<i32> {
+        block_in(&self.chunks, pos, layer)
+    }
+
+    pub(crate) fn scheduled_block(&self, pos: glam::IVec3) -> Option<Option<i32>> {
+        self.ticks.scheduled_block(pos)
+    }
+
+    pub(crate) fn due_tick_count(&self) -> usize {
+        self.ticks.due_len()
+    }
+
+    pub(crate) fn due_tick(&self, index: usize) -> Option<crate::tick::ScheduledTick> {
+        self.ticks.due_at(index)
+    }
+
+    pub(crate) fn unpruned_chunks(&self) -> &[(i32, i32)] {
+        &self.unpruned
+    }
+
+    pub(crate) fn drop_generated_ticks(&mut self, dropped: &FxHashSet<glam::IVec3>) {
+        for position in self.unpruned.drain(..) {
+            if self.chunks.contains_key(&position) {
+                self.ticks.retain_in_chunk(position, |pos| !dropped.contains(&pos));
+            }
         }
     }
 
-    pub fn tick_scheduled(&mut self, registry: &BlockRegistry, random: &mut u64) -> &[TickChange] {
-        self.tick_scheduled_except(registry, random, &[])
+    pub(crate) fn begin_ticks(&mut self) {
+        self.tick_changes.clear();
     }
 
-    pub fn tick_scheduled_except(&mut self, registry: &BlockRegistry, random: &mut u64, skipped: &[TickKind]) -> &[TickChange] {
-        self.tick_changes.clear();
-        self.prune_generated(registry);
-        let Self {
-            chunks,
-            tick_changes,
-            area,
-            ticks,
-            info,
-            light,
-            sky_darken,
-            ..
-        } = self;
-        ticks.advance(&Gate { chunks, area });
-        ChunkWorld::new(chunks, ticks, registry, info, tick_changes)
-            .with_light(light.as_ref(), *sky_darken)
-            .run_due(random, skipped);
+    pub(crate) fn advance_due_ticks(&mut self, per_chunk: NonZeroUsize) {
+        self.ticks.advance(
+            &Gate {
+                chunks: &self.chunks,
+                area: &self.area,
+            },
+            per_chunk,
+        );
+    }
+
+    pub(crate) fn commit_tick(&mut self, log: &WriteLog) {
+        log.commit(&mut self.chunks, &mut self.ticks, &mut self.tick_changes);
+    }
+
+    pub(crate) fn finish_ticks(&mut self) -> &[TickChange] {
         self.persist_tick_changes();
         self.record_light_changes();
         &self.tick_changes
+    }
+
+    pub fn advance_ticks(&mut self, per_chunk: NonZeroUsize) {
+        self.ticks.advance(
+            &Gate {
+                chunks: &self.chunks,
+                area: &self.area,
+            },
+            per_chunk,
+        );
+        self.persist_tick_changes();
     }
 
     fn persist_scheduled(&mut self, pos: glam::IVec3) {
@@ -746,9 +778,8 @@ impl Dimension {
         }
     }
 
-    pub fn random_ticks(&mut self, registry: &BlockRegistry, speed: i32, budget: usize, random: &mut u64) -> &[TickChange] {
-        self.tick_changes.clear();
-        self.random_positions.clear();
+    pub(crate) fn select_random_ticks(&self, speed: i32, budget: usize, random: &mut u64, out: &mut Vec<glam::IVec3>) {
+        out.clear();
         let mut chunks = Vec::new();
         self.tickable_chunks(&mut chunks);
         let picks = speed.max(0) as usize;
@@ -760,32 +791,15 @@ impl Dimension {
                 }
                 let base_y = (chunk.min_sub_chunk_y() as i32 + offset as i32) * 16;
                 for _ in 0..picks {
-                    if self.random_positions.len() >= budget {
+                    if out.len() >= budget {
                         break 'collect;
                     }
                     let mut below = |bound: u64| ((chorus_block::tick::splitmix64(random) >> 32) * bound) >> 32;
                     let (dx, dy, dz) = (below(16) as i32, below(16) as i32, below(16) as i32);
-                    self.random_positions.push(glam::IVec3::new(x * 16 + dx, base_y + dy, z * 16 + dz));
+                    out.push(glam::IVec3::new(x * 16 + dx, base_y + dy, z * 16 + dz));
                 }
             }
         }
-        let Self {
-            chunks,
-            tick_changes,
-            ticks,
-            info,
-            random_positions,
-            light,
-            sky_darken,
-            ..
-        } = self;
-        let mut world = ChunkWorld::new(chunks, ticks, registry, info, tick_changes).with_light(light.as_ref(), *sky_darken);
-        for &pos in random_positions.iter() {
-            world.random_tick(pos, random);
-        }
-        self.persist_tick_changes();
-        self.record_light_changes();
-        &self.tick_changes
     }
 
     pub fn set_tick_area(&mut self, centres: &[(i32, i32)], distance: i32) {
@@ -808,16 +822,11 @@ impl Dimension {
         scheduled
     }
 
-    pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, delay: Option<u64>) -> bool {
-        let Some((block, component)) = (0..2).find_map(|layer| {
-            let block = self.get_block(pos.into(), layer)?;
-            registry.component::<TickComponent>(block).map(|component| (block, component))
-        }) else {
-            return false;
-        };
-        let scheduled = self.ticks.schedule_block(pos, delay.unwrap_or(component.delay), component.priority, Some(block.raw()), |scheduled| {
-            crate::tick_world::supersedes(registry, scheduled, Some(block.raw()))
-        });
+    pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, block: BlockId, delay: u64, priority: i8) -> bool {
+        let block = Some(block.raw());
+        let scheduled = self
+            .ticks
+            .schedule_block(pos, delay, priority, block, |scheduled| crate::tick_world::supersedes(registry, scheduled, block));
         if scheduled {
             self.persist_scheduled(pos);
         }
@@ -840,15 +849,12 @@ impl Dimension {
         (0..self.ticks.due_len()).filter_map(|index| self.ticks.due_at(index))
     }
 
-    pub fn pending_ticks(&self) -> usize {
-        self.ticks.len()
+    pub fn pending_ticks_in(&self, x: i32, z: i32) -> Vec<PendingTick> {
+        self.ticks.snapshot_chunk((x, z))
     }
 
-    pub fn run_ticks(&mut self, registry: &BlockRegistry, ticks: usize) {
-        let mut random = 0;
-        for _ in 0..=ticks {
-            self.tick_scheduled(registry, &mut random);
-        }
+    pub fn pending_ticks(&self) -> usize {
+        self.ticks.len()
     }
 
     pub fn loaded_chunks(&self) -> impl Iterator<Item = ((i32, i32), &Chunk)> {

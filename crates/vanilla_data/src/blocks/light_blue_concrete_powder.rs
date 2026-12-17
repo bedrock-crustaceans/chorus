@@ -10,16 +10,14 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
-use chorus_block::tick::{FallingTick, TickComponent};
 
 pub static LIGHT_BLUE_CONCRETE_POWDER: BlockDefinition = const_block! {
     identifier: block_id::LIGHT_BLUE_CONCRETE_POWDER,
     states: [],
     components: [
         ExplosionResistanceComponent { resistance: 0.5 },
-        GravityComponent,
+        GravityComponent { delay: 2 },
         neighbor::FALLS,
-        TickComponent::new(2, &FallingTick),
         MapColorComponent { r: 102, g: 153, b: 216, a: 255 },
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible")]),

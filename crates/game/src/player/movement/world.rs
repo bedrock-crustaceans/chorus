@@ -5,12 +5,12 @@ use crate::block::component::climbable_component::ClimbableComponent;
 use crate::block::component::collision_box_component::{CollidingEntity, CollisionBoxComponent};
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
+use crate::block::component::liquid_component::liquid_of;
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::component::movement_component::MovementComponent;
 use crate::block::component::solid_component::SolidComponent;
 use crate::block::component::velocity_scale_component::VelocityScaleComponent;
 use crate::block::state::block_state::BlockState;
-use crate::block::tick::liquid_of;
 use crate::level::DimensionAccess;
 use crate::level::DimensionId;
 use crate::math::Aabb;
@@ -37,9 +37,9 @@ pub struct CollidableBox {
 impl LevelCollision<'_> {
     fn liquid(&self, id: BlockId) -> Option<Liquid> {
         let found = liquid_of(self.blocks, id)?;
-        let fluid = if found.flow.liquid == LiquidType::WATER {
+        let fluid = if found.component.liquid_type == LiquidType::WATER {
             Fluid::Water
-        } else if found.flow.liquid == LiquidType::LAVA {
+        } else if found.component.liquid_type == LiquidType::LAVA {
             Fluid::Lava
         } else {
             return None;

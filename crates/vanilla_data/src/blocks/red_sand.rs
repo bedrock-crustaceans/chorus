@@ -10,16 +10,14 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
-use chorus_block::tick::{FallingTick, TickComponent};
 
 pub static RED_SAND: BlockDefinition = const_block! {
     identifier: block_id::RED_SAND,
     states: [],
     components: [
         ExplosionResistanceComponent { resistance: 0.5 },
-        GravityComponent,
+        GravityComponent { delay: 2 },
         neighbor::FALLS,
-        TickComponent::new(2, &FallingTick),
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("sand")]),

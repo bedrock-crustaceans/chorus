@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub type ChunkPos = (i32, i32);
-pub type Chunks = std::collections::HashMap<ChunkPos, Arc<Chunk>>;
+pub type Chunks = FxHashMap<ChunkPos, Arc<Chunk>>;
 
 const DIRECTIONS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z];
 const HORIZONTAL: [IVec3; 4] = [IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z];
@@ -152,7 +152,11 @@ impl Cells<'_> {
 
 fn props_in(chunk: &Chunk, table: &LightTable, pos: IVec3) -> LightProps {
     let (x, z) = ((pos.x & 15) as u8, (pos.z & 15) as u8);
-    match (chunk.get_block(x, pos.y, z, 0), chunk.get_block(x, pos.y, z, 1)) {
+    props_of(table, chunk.get_block(x, pos.y, z, 0), chunk.get_block(x, pos.y, z, 1))
+}
+
+fn props_of(table: &LightTable, primary: Option<i32>, extra: Option<i32>) -> LightProps {
+    match (primary, extra) {
         (Some(primary), Some(extra)) => table.combined(primary, extra),
         _ => LightProps::OPAQUE,
     }
@@ -231,14 +235,21 @@ impl LightEngine {
     }
 
     pub fn raw_brightness(&self, chunks: &Chunks, pos: IVec3, sky_darken: u8) -> Option<u8> {
+        let chunk = chunks.get(&(pos.x >> 4, pos.z >> 4));
+        self.raw_brightness_over(chunk.is_some(), pos, sky_darken, |layer| chunk?.get_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, layer))
+    }
+
+    pub fn raw_brightness_over(&self, loaded: bool, pos: IVec3, sky_darken: u8, block: impl Fn(usize) -> Option<i32>) -> Option<u8> {
         if pos.y < self.min_y {
             return Some(0);
         }
         if pos.y >= self.min_y + self.height {
             return Some(MAX_LIGHT.saturating_sub(sky_darken));
         }
-        let Some(chunk) = chunks.get(&(pos.x >> 4, pos.z >> 4)) else { return Some(MAX_LIGHT) };
-        if props_in(chunk, &self.table, pos).dampening >= MAX_LIGHT {
+        if !loaded {
+            return Some(MAX_LIGHT);
+        }
+        if props_of(&self.table, block(0), block(1)).dampening >= MAX_LIGHT {
             return Some(0);
         }
         self.light(pos).map(|light| light.brightness(sky_darken))

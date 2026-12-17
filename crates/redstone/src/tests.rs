@@ -7,6 +7,7 @@ use crate::block::BlockId;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
+use crate::core::config::LevelConfig;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::level::Dimension;
 use crate::level::DimensionId;
@@ -229,7 +230,7 @@ impl Sim {
 
     pub fn tick(&mut self) {
         let dimension = &mut self.level;
-        dimension.tick_scheduled(&self.registry, &mut 0);
+        dimension.advance_ticks(LevelConfig::default().scheduled_ticks_per_chunk);
         let due: Vec<IVec3> = dimension.due_ticks().map(|tick| tick.pos).collect();
         self.with_engine(|engine| {
             for position in due {
@@ -243,7 +244,7 @@ impl Sim {
     pub fn tick_sensing(&mut self, sensed: &[(IVec3, Contacts)]) {
         self.state.clear_contacts();
         let dimension = &mut self.level;
-        dimension.tick_scheduled(&self.registry, &mut 0);
+        dimension.advance_ticks(LevelConfig::default().scheduled_ticks_per_chunk);
         let due = dimension.due_ticks().map(|tick| (DIMENSION, tick.pos)).collect();
         let contacts = sensed.iter().map(|&(position, contacts)| ((DIMENSION, position), contacts)).collect();
         self.with_engine(|engine| {

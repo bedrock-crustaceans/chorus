@@ -16,7 +16,6 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
-use chorus_block::tick::{FallingTick, TickComponent};
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::Vec3;
 
@@ -26,9 +25,8 @@ pub static DEPRECATED_ANVIL: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        GravityComponent,
+        GravityComponent { delay: 2 },
         neighbor::FALLS,
-        TickComponent::new(2, &FallingTick),
         ExplosionResistanceComponent { resistance: 1200.0 },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },

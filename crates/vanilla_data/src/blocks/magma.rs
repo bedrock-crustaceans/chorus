@@ -9,14 +9,14 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::const_block;
-use chorus_block::tick::{BubbleColumnTick, TickComponent};
+use chorus_block::tick::FeedsBubbleColumn;
 
 pub static MAGMA: BlockDefinition = const_block! {
     identifier: block_id::MAGMA,
     states: [],
     components: [
         ExplosionResistanceComponent { resistance: 0.5 },
-        TickComponent::new(20, &BubbleColumnTick { column: block_id::BUBBLE_COLUMN }),
+        FeedsBubbleColumn { column: block_id::BUBBLE_COLUMN },
         MapColorComponent { r: 112, g: 2, b: 0, a: 255 },
         LightEmissionComponent { emission: 3 },
         MineableComponent::hardness(0.5),

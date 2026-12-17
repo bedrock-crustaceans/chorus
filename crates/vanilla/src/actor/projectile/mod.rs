@@ -13,7 +13,7 @@ use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
 use crate::block::BlockId;
-use crate::block::tick::liquid_of;
+use crate::block::component::liquid_component::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
@@ -1098,7 +1098,7 @@ pub fn tick_projectiles(
                 let in_water = level
                     .get_block(*dimension, cell.into(), 0)
                     .and_then(|block| liquid_of(&blocks, block))
-                    .is_some_and(|found| found.flow.liquid == liquid::WATER);
+                    .is_some_and(|found| found.component.liquid_type == liquid::WATER);
                 if flaming && in_water {
                     commands.entity(entity).remove::<Flaming>();
                 }

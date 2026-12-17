@@ -6,9 +6,9 @@ use crate::block::BlockId;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
+use crate::block::component::liquid_component::liquid_of;
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::component::transparent_component::TransparentComponent;
-use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
@@ -255,7 +255,7 @@ pub fn explosion_resistance(blocks: &BlockRegistry, block: BlockId) -> f32 {
 }
 
 pub fn is_water(blocks: &BlockRegistry, block: BlockId) -> bool {
-    liquid_of(blocks, block).is_some_and(|found| found.flow.liquid == LiquidType::WATER)
+    liquid_of(blocks, block).is_some_and(|found| found.component.liquid_type == LiquidType::WATER)
 }
 
 pub fn water_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {

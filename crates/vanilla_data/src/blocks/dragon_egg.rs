@@ -15,7 +15,6 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
-use chorus_block::tick::{FallingTick, TickComponent};
 
 pub static DRAGON_EGG: BlockDefinition = const_block! {
     identifier: block_id::DRAGON_EGG,
@@ -23,9 +22,8 @@ pub static DRAGON_EGG: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        GravityComponent,
+        GravityComponent { delay: 2 },
         neighbor::FALLS,
-        TickComponent::new(2, &FallingTick),
         ExplosionResistanceComponent { resistance: 9.0 },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         LightEmissionComponent { emission: 1 },

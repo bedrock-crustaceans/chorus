@@ -1,23 +1,8 @@
-use super::{Fluids, TickBehavior, TickContext};
+use crate::component::block_component::BlockComponent;
 
-#[derive(Debug)]
-pub struct BubbleColumnTick {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeedsBubbleColumn {
     pub column: &'static str,
 }
 
-impl TickBehavior for BubbleColumnTick {
-    fn tick(&self, context: &mut TickContext) {
-        let pos = context.pos;
-        let mut fluids = Fluids::new(&mut *context.world, context.dimension);
-        let column = fluids.resolve(self.column);
-        fluids.start_bubble_column(pos, column);
-    }
-
-    fn updates_neighbours(&self) -> bool {
-        false
-    }
-
-    fn persists(&self) -> bool {
-        true
-    }
-}
+impl BlockComponent for FeedsBubbleColumn {}

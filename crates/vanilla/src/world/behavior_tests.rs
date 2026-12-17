@@ -3,9 +3,10 @@ use crate::block::block_definition::BlockDefinition;
 use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::component::neighbor_reaction_component::NeighborReactionComponent;
 use crate::block::state::block_state::BlockState;
-use crate::block::tick::TickKind;
+use crate::core::config::LevelConfig;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
+use crate::level::block_tick::BlockTicks;
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::generator::dimension::Dimension;
@@ -18,14 +19,15 @@ use crate::tests::flat_dimension;
 use crate::world::behavior::*;
 use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 use atomicow::CowArc;
-use bevy_ecs::prelude::World;
+use bevy_app::App;
+use bevy_ecs::prelude::{Entity, Mut, World};
 use chorus_vanilla_data::tick::liquid as vanilla_liquid;
 use glam::IVec3;
 use std::collections::HashSet;
 
 struct Fixture {
-    level: Dimension,
-    blocks: BlockRegistry,
+    app: App,
+    dimension: Entity,
     reactions: NeighborReactions,
     updates: BlockUpdates,
     rng: RandomTickRng,
@@ -43,36 +45,69 @@ fn load_surroundings(dimension: &mut Dimension) {
     }
 }
 
+fn ticking_app(blocks: BlockRegistry) -> App {
+    let mut app = App::new();
+    app.insert_resource(blocks).add_plugins(BlockBehaviorPlugin);
+    app
+}
+
+fn run_scheduled_ticks(world: &mut World, dimension: Entity, random: &mut u64) -> Vec<TickChange> {
+    world.resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run_scheduled(world, dimension, LevelConfig::default().scheduled_ticks_per_chunk, random))
+}
+
 impl Fixture {
     fn new() -> Self {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let mut level = flat_dimension(&blocks);
         load_surroundings(&mut level);
+        let mut app = ticking_app(blocks);
+        let owner = app.world_mut().spawn(Level::in_memory("test", 0)).id();
+        let dimension = app.world_mut().spawn((level, InLevel(owner))).id();
         let mut reactions = NeighborReactions::default();
         crate::world::fluid::install(&mut reactions);
         crate::world::bed::install(&mut reactions);
         crate::world::scaffolding::install(&mut reactions);
         Self {
-            level,
-            blocks,
+            app,
+            dimension,
             reactions,
             updates: BlockUpdates::default(),
             rng: RandomTickRng::new(1),
         }
     }
 
+    fn blocks(&self) -> &BlockRegistry {
+        self.app.world().resource()
+    }
+
+    fn level(&self) -> &Dimension {
+        self.app.world().get::<Dimension>(self.dimension).expect("the dimension")
+    }
+
+    fn level_mut(&mut self) -> Mut<'_, Dimension> {
+        self.app.world_mut().get_mut::<Dimension>(self.dimension).expect("the dimension")
+    }
+
+    fn with_level<R>(&mut self, run: impl FnOnce(&mut Dimension, &BlockRegistry) -> R) -> R {
+        let dimension = self.dimension;
+        self.app.world_mut().resource_scope(|world, blocks: Mut<BlockRegistry>| {
+            let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
+            run(&mut level, &blocks)
+        })
+    }
+
     fn id(&self, identifier: &str) -> BlockId {
-        self.blocks.get_block_id(identifier).expect(identifier)
+        self.blocks().get_block_id(identifier).expect(identifier)
     }
 
     fn at(&self, x: i32, y: i32, z: i32) -> Option<BlockId> {
-        self.level.get_block(BlockPos::new(x, y, z), 0)
+        self.level().get_block(BlockPos::new(x, y, z), 0)
     }
 
     fn put(&mut self, position: IVec3, identifier: &str) {
         let id = self.id(identifier);
-        assert!(self.level.set_block(position.into(), 0, id));
+        assert!(self.level_mut().set_block(position.into(), 0, id));
     }
 
     fn place(&mut self, position: IVec3, identifier: &str) {
@@ -80,13 +115,23 @@ impl Fixture {
         self.updates.notify(DimensionId(0), position);
     }
 
+    fn behave(&mut self) -> BlockBehaviorOutput {
+        let Self {
+            app, dimension, reactions, updates, ..
+        } = self;
+        let dimension = *dimension;
+        app.world_mut().resource_scope(|world, blocks: Mut<BlockRegistry>| {
+            let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
+            process_block_behaviors(&mut *level, &blocks, reactions, updates)
+        })
+    }
+
     fn process(&mut self) -> Vec<BlockUpdated> {
-        process_block_behaviors(&mut self.level, &self.blocks, &self.reactions, &mut self.updates).changes
+        self.behave().changes
     }
 
     fn advance(&mut self) -> Vec<TickChange> {
-        let dimension = &mut self.level;
-        let changes = dimension.tick_scheduled(&self.blocks, self.rng.state_mut()).to_vec();
+        let changes = run_scheduled_ticks(self.app.world_mut(), self.dimension, self.rng.state_mut());
         for change in changes.iter().filter(|change| change.notify) {
             self.updates.notify(DimensionId(0), change.pos);
         }
@@ -99,16 +144,22 @@ impl Fixture {
     }
 
     fn pending(&self) -> usize {
-        self.level.pending_ticks()
+        self.level().pending_ticks()
     }
 
     fn schedule(&mut self, position: IVec3, delay: u64) -> bool {
-        self.level.schedule_block_tick(&self.blocks, position, Some(delay))
+        let Some(block) = self.level().get_block(position.into(), 0) else { return false };
+        if !self.app.world().resource::<BlockTicks>().takes_scheduled_ticks(self.blocks(), block) {
+            return false;
+        }
+        self.with_level(|level, blocks| level.schedule_block_tick(blocks, position, block, delay, 0))
     }
 
     fn random_ticks(&mut self, speed: i32) -> Vec<TickChange> {
-        let dimension = &mut self.level;
-        dimension.random_ticks(&self.blocks, speed, MAX_RANDOM_TICKS_PER_TICK, self.rng.state_mut()).to_vec()
+        let Self { app, dimension, rng, .. } = self;
+        let dimension = *dimension;
+        app.world_mut()
+            .resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run_random(world, dimension, speed, MAX_RANDOM_TICKS_PER_TICK, rng.state_mut()))
     }
 }
 
@@ -194,25 +245,21 @@ fn dust_and_a_plate_pop_when_their_floor_cannot_hold_them() {
     fixture.place(IVec3::new(0, 10, 0), "minecraft:stone");
     fixture.place(IVec3::new(0, 11, 0), "minecraft:redstone_wire");
     let top_slab = fixture
-        .blocks
+        .blocks()
         .get_block_id_with_states("minecraft:spruce_slab", &[("minecraft:vertical_half", BlockState::from("top"))])
         .unwrap();
     let bottom_slab = fixture
-        .blocks
+        .blocks()
         .get_block_id_with_states("minecraft:spruce_slab", &[("minecraft:vertical_half", BlockState::from("bottom"))])
         .unwrap();
-    fixture.level.set_block(BlockPos::new(2, 10, 0), 0, top_slab);
+    fixture.level_mut().set_block(BlockPos::new(2, 10, 0), 0, top_slab);
     fixture.place(IVec3::new(2, 11, 0), "minecraft:stone_pressure_plate");
-    assert!(
-        process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates)
-            .destroyed
-            .is_empty()
-    );
+    assert!(fixture.behave().destroyed.is_empty());
 
     fixture.place(IVec3::new(0, 10, 0), "minecraft:air");
-    fixture.level.set_block(BlockPos::new(2, 10, 0), 0, bottom_slab);
+    fixture.level_mut().set_block(BlockPos::new(2, 10, 0), 0, bottom_slab);
     fixture.updates.notify(DimensionId(0), IVec3::new(2, 10, 0));
-    let output = process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates);
+    let output = fixture.behave();
     assert_eq!(fixture.at(0, 11, 0), Some(air));
     assert_eq!(fixture.at(2, 11, 0), Some(air));
     assert_eq!(output.destroyed.len(), 2);
@@ -223,22 +270,18 @@ fn a_lever_pops_and_is_reported_when_its_support_is_removed() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");
     let lever = fixture
-        .blocks
+        .blocks()
         .get_block_id_with_states("minecraft:lever", &[("lever_direction", BlockState::from("up_north_south")), ("open_bit", BlockState::Bool(false))])
         .unwrap();
     let stone = fixture.id("minecraft:stone");
-    fixture.level.set_block(BlockPos::new(0, 3, 0), 0, stone);
-    assert!(fixture.level.set_block(BlockPos::new(0, 4, 0), 0, lever));
+    fixture.level_mut().set_block(BlockPos::new(0, 3, 0), 0, stone);
+    assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 0), 0, lever));
     fixture.updates.notify(DimensionId(0), IVec3::new(0, 4, 0));
-    assert!(
-        process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates)
-            .destroyed
-            .is_empty()
-    );
+    assert!(fixture.behave().destroyed.is_empty());
     assert_eq!(fixture.at(0, 4, 0), Some(lever), "a supported lever stays");
 
     fixture.place(IVec3::new(0, 3, 0), "minecraft:air");
-    let output = process_block_behaviors(&mut fixture.level, &fixture.blocks, &fixture.reactions, &mut fixture.updates);
+    let output = fixture.behave();
     assert_eq!(fixture.at(0, 4, 0), Some(air));
     assert_eq!(output.destroyed.len(), 1);
     assert_eq!(output.destroyed[0].block_id, lever);
@@ -259,7 +302,7 @@ fn a_bed_half_breaks_when_its_partner_is_gone() {
     let air = fixture.id("minecraft:air");
     let half = |head: bool| {
         fixture
-            .blocks
+            .blocks()
             .get_block_id_with_states(
                 "minecraft:bed",
                 &[("direction", BlockState::Int(0)), ("head_piece_bit", BlockState::Bool(head)), ("occupied_bit", BlockState::Bool(false))],
@@ -267,9 +310,8 @@ fn a_bed_half_breaks_when_its_partner_is_gone() {
             .unwrap()
     };
     let (foot, head) = (half(false), half(true));
-    let dimension = &mut fixture.level;
-    assert!(dimension.set_block(BlockPos::new(0, 4, 0), 0, foot));
-    assert!(dimension.set_block(BlockPos::new(0, 4, 1), 0, head));
+    assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 0), 0, foot));
+    assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 1), 0, head));
     fixture.updates.notify(DimensionId(0), IVec3::new(0, 4, 0));
     fixture.step();
     assert_eq!(fixture.at(0, 4, 0), Some(foot), "an intact bed stays");
@@ -337,7 +379,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");
     let position = IVec3::new(1, 10, 1);
-    fixture.level.set_tick_area(&[(5, 5)], 1);
+    fixture.level_mut().set_tick_area(&[(5, 5)], 1);
     fixture.put(position, "minecraft:sand");
     fixture.schedule(position, 1);
     for _ in 0..5 {
@@ -346,7 +388,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
     assert_eq!(fixture.pending(), 1);
     assert_ne!(fixture.at(1, 10, 1), Some(air));
 
-    fixture.level.set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
     fixture.step();
     assert_eq!(fixture.at(1, 10, 1), Some(air));
     assert_eq!(fixture.pending(), 0);
@@ -355,7 +397,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
 #[test]
 fn neighbor_chains_stop_at_the_depth_limit() {
     let mut fixture = Fixture::new();
-    fixture.blocks.register(&TOWER_BLOCK);
+    fixture.app.world_mut().resource_mut::<BlockRegistry>().register(&TOWER_BLOCK);
     fixture.reactions.register(TOWER, tower);
     let glass = fixture.id("test:tower");
     let air = fixture.id("minecraft:air");
@@ -393,18 +435,19 @@ fn flat_generator(blocks: &BlockRegistry) -> FlatGenerator {
     }
 }
 
-fn storage_world(path: &std::path::Path, blocks: &BlockRegistry, world_ticks: i64) -> World {
+fn storage_world(path: &std::path::Path, world_ticks: i64) -> (App, Entity) {
     bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
-    let (level, state) = Level::open(path, "test", 0, blocks, 4);
-    let mut world = World::new();
-    let level = {
-        let level = world.spawn((level, WorldState { world_ticks, ..state })).id();
-        world.insert_resource(DefaultLevel(level));
-        level
-    };
-    world.spawn((Dimension::new(DimensionType::Overworld, flat_generator(blocks)), InLevel(level)));
-    load_surroundings(&mut levels::dimension_mut(&mut world, DimensionId(0)).unwrap());
-    world
+    let mut blocks = BlockRegistry::new();
+    blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+    let (level, state) = Level::open(path, "test", 0, &blocks, 4);
+    let generator = flat_generator(&blocks);
+    let mut app = ticking_app(blocks);
+    let world = app.world_mut();
+    let level = world.spawn((level, WorldState { world_ticks, ..state })).id();
+    world.insert_resource(DefaultLevel(level));
+    let dimension = world.spawn((Dimension::new(DimensionType::Overworld, generator), InLevel(level))).id();
+    load_surroundings(&mut world.get_mut::<Dimension>(dimension).expect("the dimension"));
+    (app, dimension)
 }
 
 fn grass_field(fixture: &mut Fixture) {
@@ -419,7 +462,7 @@ fn random_ticks_spread_grass_inside_the_tick_area_only() {
     let run = |seed: u64, area: (i32, i32)| {
         let mut fixture = Fixture::new();
         grass_field(&mut fixture);
-        fixture.level.set_tick_area(&[area], 1);
+        fixture.level_mut().set_tick_area(&[area], 1);
         fixture.rng = RandomTickRng::new(seed);
         for _ in 0..20 {
             fixture.random_ticks(4096);
@@ -435,16 +478,16 @@ fn random_ticks_spread_grass_inside_the_tick_area_only() {
 #[test]
 fn only_chunks_with_loaded_neighbours_are_tickable() {
     let mut fixture = Fixture::new();
-    fixture.level.set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
     let mut ticking = Vec::new();
-    fixture.level.tickable_chunks(&mut ticking);
+    fixture.level().tickable_chunks(&mut ticking);
     assert_eq!(ticking, vec![(0, 0)]);
 }
 
 #[test]
 fn chunk_events_and_candidate_unloading_follow_the_loaded_set() {
     let mut fixture = Fixture::new();
-    let dimension = &mut fixture.level;
+    let mut dimension = fixture.level_mut();
     let events = dimension.chunk_events_since(0).unwrap().to_vec();
     assert!(events.contains(&ChunkEvent::Loaded(0, 0)));
     let cursor = dimension.chunk_event_cursor();
@@ -459,54 +502,59 @@ fn chunk_events_and_candidate_unloading_follow_the_loaded_set() {
 #[test]
 fn unloading_a_chunk_forgets_its_ticks() {
     let mut fixture = Fixture::new();
-    let dimension = &mut fixture.level;
+    let mut dimension = fixture.level_mut();
     dimension.schedule_tick(IVec3::new(1, 10, 1), 5);
     dimension.schedule_tick(IVec3::new(40, 10, 1), 5);
     assert_eq!(dimension.pending_ticks(), 2);
     let mut candidates = HashSet::from([(0, 0)]);
     dimension.unload_candidates(&mut candidates, |_, _| false, 8);
     assert_eq!(fixture.pending(), 1);
-    fixture.level.request_chunk(0, 0);
-    while fixture.level.get_chunk(0, 0).is_none() {
-        fixture.level.tick();
+    fixture.level_mut().request_chunk(0, 0);
+    while fixture.level().get_chunk(0, 0).is_none() {
+        fixture.level_mut().tick();
         std::thread::yield_now();
     }
-    assert!(fixture.level.schedule_tick(IVec3::new(1, 10, 1), 5), "a reloaded chunk can be scheduled again");
+    assert!(fixture.level_mut().schedule_tick(IVec3::new(1, 10, 1), 5), "a reloaded chunk can be scheduled again");
 }
 
 #[test]
 fn pending_ticks_survive_a_reload_with_their_remaining_delay() {
     let directory = std::env::temp_dir().join(format!("chorus_pending_ticks_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
-    let mut blocks = BlockRegistry::new();
-    blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-    let sand = blocks.get_block_id("minecraft:sand").unwrap();
-    let air = blocks.air();
     let position = IVec3::new(4, 9, 5);
     let mut random = 1;
 
     {
-        let mut world = storage_world(&directory, &blocks, 100);
-        let mut dimension = levels::dimension_mut(&mut world, DimensionId(0)).unwrap();
-        assert!(dimension.set_block(position.into(), 0, sand));
-        assert!(dimension.schedule_block_tick(&blocks, position, Some(130)));
+        let (mut app, dimension) = storage_world(&directory, 100);
+        let world = app.world_mut();
+        let sand = world.resource::<BlockRegistry>().get_block_id("minecraft:sand").unwrap();
+        world.resource_scope(|world, blocks: Mut<BlockRegistry>| {
+            let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
+            assert!(level.set_block(position.into(), 0, sand));
+            assert!(level.schedule_block_tick(&blocks, position, sand, 130, 0));
+        });
         for _ in 0..10 {
-            dimension.tick_scheduled(&blocks, &mut random);
+            run_scheduled_ticks(world, dimension, &mut random);
         }
-        assert_eq!(levels::unsaved_chunks(&mut world), 1);
-        levels::save_levels_blocking(&mut world);
+        assert_eq!(levels::unsaved_chunks(world), 1);
+        levels::save_levels_blocking(world);
     }
 
-    let mut world = storage_world(&directory, &blocks, 5000);
-    let mut dimension = levels::dimension_mut(&mut world, DimensionId(0)).unwrap();
-    assert_eq!(dimension.pending_ticks(), 1);
+    let (mut app, dimension) = storage_world(&directory, 5000);
+    let world = app.world_mut();
+    let (sand, air) = {
+        let blocks = world.resource::<BlockRegistry>();
+        (blocks.get_block_id("minecraft:sand").unwrap(), blocks.air())
+    };
+    let block_at = |world: &World| world.get::<Dimension>(dimension).expect("the dimension").get_block(position.into(), 0);
+    assert_eq!(world.get::<Dimension>(dimension).expect("the dimension").pending_ticks(), 1);
     for _ in 0..119 {
-        dimension.tick_scheduled(&blocks, &mut random);
-        assert_eq!(dimension.get_block(position.into(), 0), Some(sand));
+        run_scheduled_ticks(world, dimension, &mut random);
+        assert_eq!(block_at(world), Some(sand));
     }
-    dimension.tick_scheduled(&blocks, &mut random);
-    assert_eq!(dimension.get_block(position.into(), 0), Some(air), "the sand falls after the remaining 120 ticks");
-    drop(world);
+    run_scheduled_ticks(world, dimension, &mut random);
+    assert_eq!(block_at(world), Some(air), "the sand falls after the remaining 120 ticks");
+    drop(app);
     let _ = std::fs::remove_dir_all(&directory);
 }
 
@@ -514,16 +562,17 @@ fn run_fluids(fixture: &mut Fixture, ticks: usize) {
     for _ in 0..ticks {
         fixture.process();
         let changed = fixture.advance();
-        let dimension = &mut fixture.level;
-        for change in changed {
-            crate::world::fluid::wake_fluids_around_drain(dimension, &fixture.blocks, change.pos);
-        }
+        fixture.with_level(|level, blocks| {
+            for change in changed {
+                crate::world::fluid::wake_fluids_around_drain(level, blocks, change.pos);
+            }
+        });
     }
 }
 
 fn liquid_at(fixture: &Fixture, position: IVec3) -> Option<(LiquidType, u8)> {
-    let liquid = crate::world::fluid::liquid_at(&fixture.level, &fixture.blocks, position)?;
-    Some((liquid.flow.liquid.clone(), liquid.depth))
+    let liquid = crate::world::fluid::liquid_at(fixture.level(), fixture.blocks(), position)?;
+    Some((liquid.component.liquid_type.clone(), liquid.depth))
 }
 
 #[test]
@@ -545,12 +594,10 @@ fn a_dimension_that_skips_fluid_ticks_keeps_its_water_where_it_was_placed() {
     let mut fixture = Fixture::new();
     let origin = IVec3::new(8, 4, 8);
     fixture.place(origin, "minecraft:water");
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
     for _ in 0..80 {
-        fixture.process();
-        let changes = fixture.level.tick_scheduled_except(&fixture.blocks, fixture.rng.state_mut(), &[TickKind::Fluid]).to_vec();
-        for change in changes.iter().filter(|change| change.notify) {
-            fixture.updates.notify(DimensionId(0), change.pos);
-        }
+        fixture.step();
     }
     assert_eq!(liquid_at(&fixture, origin), Some((vanilla_liquid::WATER, 0)));
     assert_eq!(liquid_at(&fixture, origin + IVec3::X), None);
@@ -594,8 +641,8 @@ fn bookshelves_around_an_enchanting_table_count_through_air_only() {
     let count = |fixture: &Fixture| {
         shelf_count(
             &LevelRunes {
-                level: &fixture.level,
-                blocks: &fixture.blocks,
+                level: fixture.level(),
+                blocks: fixture.blocks(),
                 dimension: DimensionId(0),
             },
             table,
@@ -609,7 +656,7 @@ fn bookshelves_around_an_enchanting_table_count_through_air_only() {
 
 fn scaffolding_state(fixture: &Fixture, x: i32, y: i32, z: i32) -> (i32, bool) {
     let block = fixture.at(x, y, z).unwrap();
-    let permutation = fixture.blocks.get_permutation(block).unwrap();
+    let permutation = fixture.blocks().get_permutation(block).unwrap();
     assert_eq!(permutation.get_identifier(), "minecraft:scaffolding");
     let stability = match permutation.get_state_value("stability") {
         Some(BlockState::Int(stability)) => *stability,
@@ -681,13 +728,13 @@ impl Fixture {
     }
 
     fn place_id(&mut self, position: IVec3, id: BlockId) {
-        assert!(self.level.set_block(position.into(), 0, id));
+        assert!(self.level_mut().set_block(position.into(), 0, id));
         self.updates.notify(DimensionId(0), position);
     }
 
     fn state_of(&self, position: IVec3, name: &str) -> BlockState {
         let id = self.at(position.x, position.y, position.z).expect("loaded");
-        self.blocks.get_permutation(id).unwrap().get_state_value(name).cloned().expect(name)
+        self.blocks().get_permutation(id).unwrap().get_state_value(name).cloned().expect(name)
     }
 
     fn joined(&self, position: IVec3) -> [bool; 4] {
@@ -695,7 +742,7 @@ impl Fixture {
     }
 
     fn stairs(&self, identifier: &str, facing: i32, upside_down: bool) -> BlockId {
-        self.blocks
+        self.blocks()
             .get_block_id_with_states(identifier, &[("weirdo_direction", BlockState::Int(facing)), ("upside_down_bit", BlockState::Bool(upside_down))])
             .unwrap()
     }
@@ -768,7 +815,7 @@ fn a_fence_joins_a_gate_only_across_its_open_sides() {
     let mut fixture = Fixture::new();
     let gate = |fixture: &Fixture, direction: &str| {
         fixture
-            .blocks
+            .blocks()
             .get_block_id_with_states("minecraft:fence_gate", &[("minecraft:cardinal_direction", BlockState::from(direction))])
             .unwrap()
     };
@@ -975,14 +1022,67 @@ fn recomputing_a_region_fixes_blocks_stored_without_their_shape() {
     fixture.put(ORIGIN + IVec3::Y * 2 + IVec3::Z, "minecraft:iron_bars");
     let own = fixture.stairs("minecraft:stone_stairs", SOUTH, false);
     let ahead = fixture.stairs("minecraft:stone_stairs", EAST, false);
-    assert!(fixture.level.set_block((ORIGIN + IVec3::Z * 6).into(), 0, own));
-    assert!(fixture.level.set_block((ORIGIN + IVec3::Z * 7).into(), 0, ahead));
+    assert!(fixture.level_mut().set_block((ORIGIN + IVec3::Z * 6).into(), 0, own));
+    assert!(fixture.level_mut().set_block((ORIGIN + IVec3::Z * 7).into(), 0, ahead));
     assert_eq!(fixture.joined(ORIGIN), [false; 4]);
 
-    let changed = fixture.level.recompute_shapes(&fixture.blocks, ORIGIN - IVec3::ONE, ORIGIN + IVec3::new(2, 3, 8));
+    let changed = fixture.with_level(|level, blocks| level.recompute_shapes(blocks, ORIGIN - IVec3::ONE, ORIGIN + IVec3::new(2, 3, 8)));
     assert_eq!(changed, 5);
     assert_eq!(fixture.joined(ORIGIN), [false, true, false, false]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::X), [false, false, false, true]);
     assert_eq!(fixture.joined(ORIGIN + IVec3::Y * 2), [false, false, true, false]);
     assert_eq!(fixture.corner(ORIGIN + IVec3::Z * 6), "outer_left");
+}
+
+#[test]
+fn random_ticks_evolve_a_mixed_grass_field_deterministically() {
+    let mut fixture = Fixture::new();
+    let table = std::sync::Arc::new(crate::level::light::LightTable::from_registry(fixture.blocks()));
+    fixture.level_mut().set_light_table(table);
+    for x in 0..16 {
+        for z in 0..16 {
+            let roll = (x * 7 + z * 13 + x * z) % 11;
+            fixture.put(IVec3::new(x, 4, z), if roll < 4 { "minecraft:grass_block" } else { "minecraft:dirt" });
+            let cover = match (x * 5 + z * 3) % 9 {
+                0 => Some("minecraft:stone"),
+                1 => Some("minecraft:water"),
+                2 => Some("minecraft:short_grass"),
+                3 => Some("minecraft:glass"),
+                _ => None,
+            };
+            if let Some(cover) = cover {
+                fixture.put(IVec3::new(x, 5, z), cover);
+            }
+            if x < 6 && z < 10 {
+                fixture.put(IVec3::new(x, 8, z), "minecraft:stone");
+            }
+        }
+    }
+    fixture.level_mut().update_light(None);
+    fixture.rng = RandomTickRng::new(23);
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |value: i64| {
+        for byte in value.to_le_bytes() {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let mut changes = 0;
+    for _ in 0..300 {
+        for change in fixture.random_ticks(48) {
+            changes += 1;
+            mix(i64::from(change.pos.x));
+            mix(i64::from(change.pos.y));
+            mix(i64::from(change.pos.z));
+            mix(change.block as i64);
+            mix(i64::from(change.notify));
+        }
+        fixture.level_mut().apply_light_changes();
+        fixture.level_mut().update_light(None);
+    }
+    for x in 0..16 {
+        for z in 0..16 {
+            mix(i64::from(fixture.at(x, 4, z).expect("loaded").raw()));
+        }
+    }
+    assert_eq!((format!("{digest:016x}"), changes), ("ee34bd209254b86c".to_string(), 94));
 }

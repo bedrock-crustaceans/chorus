@@ -14,8 +14,8 @@ use crate::actor::storage::ActorIdentifier;
 use crate::actor::ticking::Ticking;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
+use crate::block::component::liquid_component::liquid_of;
 use crate::block::component::liquid_detection_component::LiquidType;
-use crate::block::tick::liquid_of;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
@@ -444,7 +444,7 @@ impl Sea<'_> {
         [LIQUID_LAYER, SOLID_LAYER]
             .into_iter()
             .find_map(|layer| self.level.get_block(self.dimension, cell.into(), layer).and_then(|block| liquid_of(self.blocks, block)))
-            .is_some_and(|found| found.flow.liquid == kind)
+            .is_some_and(|found| found.component.liquid_type == kind)
     }
 
     fn contains_water(&self, min: Vec3, max: Vec3) -> bool {

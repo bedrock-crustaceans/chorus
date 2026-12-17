@@ -1,6 +1,6 @@
 use crate::BlockId;
 use crate::block_registry::BlockRegistry;
-use crate::component::fluid_component::FluidComponent;
+use crate::component::liquid_component::LiquidComponent;
 use crate::component::liquid_detection_component::LiquidType;
 use crate::component::obstacle_component::ObstacleComponent;
 use crate::component::solid_component::SolidComponent;
@@ -96,7 +96,7 @@ impl<F: Fn(IVec3) -> Option<BlockId>> Surroundings for RegistrySurroundings<'_, 
     }
 
     fn fluid(&self, _position: IVec3, block: BlockId) -> Option<LiquidType> {
-        self.registry.component::<FluidComponent>(block).map(|fluid| fluid.liquid_type.clone())
+        self.registry.component::<LiquidComponent>(block).map(|fluid| fluid.liquid_type.clone())
     }
 
     fn solid(&self, block: BlockId) -> bool {

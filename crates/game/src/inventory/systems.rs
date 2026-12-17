@@ -3,7 +3,7 @@ use super::pick::picked_item;
 use super::requests::{InventoryOutcome, InventoryRequest, InventoryRequestAttempt, InventoryRequested, InventoryResolved, SlotSnapshot};
 use super::slots::PlayerInventory;
 use super::stack_request::{Applied, Container, OfferEvaluator, RequestRules, SlotAddress, SlotRef, StackAction, apply_with_open};
-use crate::block::component::fluid_component::FluidComponent;
+use crate::block::component::liquid_component::LiquidComponent;
 use crate::block::component::pickable_component::PickableComponent;
 use crate::block_edit::player_feet;
 use crate::chat::PlayerTextRequest;
@@ -160,7 +160,7 @@ fn pick_block(inventory: &mut PlayerInventory, gamemode: Gamemode, level: Option
         debug!("pick block at {:?} refused: chunk not loaded", position);
         return InventoryOutcome::Rejected;
     };
-    if blocks.component::<FluidComponent>(block_id).is_some() {
+    if blocks.component::<LiquidComponent>(block_id).is_some() {
         debug!("pick block at {:?} refused: liquid", position);
         return InventoryOutcome::Rejected;
     }
