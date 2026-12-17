@@ -1,22 +1,24 @@
 use super::devices::{Contacts, Environment};
 use super::engine::{Destroyed, Engine, Limits, RedstoneState};
-use super::inventory::sync_active_containers;
+use super::inventory::BlockEntityStore;
 use super::reaction::SignalDispatch;
 use super::signal::{Connection, Kind, Signal};
 use super::table::RedstoneBlocks;
 use crate::block::BlockId;
-use crate::block::component::block_entity_component::BlockEntityComponent;
+use crate::block::component::inventory_component::{InventoryComponent, InventorySharing};
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::core::config::LevelConfig;
 use crate::core::math::enums::block_face::BlockFace;
+use crate::item::item_stack::ItemStack;
 use crate::level::Dimension;
 use crate::level::DimensionId;
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
+use chorus_game::inventory::Inventory;
+use chorus_game::inventory::container::ChestPair;
 use chorus_vanilla_data::block_id;
 use glam::IVec3;
 use rustc_hash::FxHashMap;
@@ -37,9 +39,86 @@ pub struct Sim {
     pub destroyed: Vec<Destroyed>,
     pub ejections: Vec<super::engine::Ejection>,
     pub shoves: Vec<super::engine::Shove>,
-    pub collections: Vec<super::engine::Collection>,
+    pub collections: Vec<super::hopper::Collection>,
+    pub cooldowns: FxHashMap<IVec3, super::hopper::TransferCooldown>,
     pub ignitions: Vec<crate::world::tnt::Ignition>,
     pub still_pistons: bool,
+    pub containers: TestEntities,
+}
+
+#[derive(Default)]
+pub struct TestEntities(FxHashMap<IVec3, TestContainer>, FxHashMap<IVec3, ItemStack>, TestRedstone);
+
+#[derive(Default)]
+pub struct TestRedstone {
+    notes: FxHashMap<IVec3, super::entities::Note>,
+    comparators: FxHashMap<IVec3, i32>,
+    pistons: FxHashMap<IVec3, super::entities::PistonArm>,
+    moving: FxHashMap<IVec3, super::entities::MovingBlock>,
+}
+
+pub struct TestContainer {
+    pub slots: Inventory,
+    pub pair: Option<ChestPair>,
+    pub experience: i32,
+}
+
+impl BlockEntityStore for TestEntities {
+    fn container(&self, _: DimensionId, position: IVec3) -> Option<&Inventory> {
+        self.0.get(&position).map(|container| &container.slots)
+    }
+
+    fn pair(&self, _: DimensionId, position: IVec3) -> Option<ChestPair> {
+        self.0.get(&position)?.pair
+    }
+
+    fn set_container(&mut self, _: DimensionId, position: IVec3, slots: Inventory) {
+        if let Some(container) = self.0.get_mut(&position) {
+            container.slots = slots;
+        }
+    }
+
+    fn bank_experience(&mut self, _: DimensionId, position: IVec3, amount: i32) {
+        if let Some(container) = self.0.get_mut(&position) {
+            container.experience += amount;
+        }
+    }
+
+    fn record(&self, _: DimensionId, position: IVec3) -> Option<&ItemStack> {
+        self.1.get(&position)
+    }
+
+    fn note(&self, _: DimensionId, position: IVec3) -> Option<super::entities::Note> {
+        self.2.notes.get(&position).copied()
+    }
+
+    fn set_note(&mut self, _: DimensionId, position: IVec3, note: super::entities::Note) {
+        self.2.notes.insert(position, note);
+    }
+
+    fn comparator_output(&self, _: DimensionId, position: IVec3) -> Option<i32> {
+        self.2.comparators.get(&position).copied()
+    }
+
+    fn set_comparator_output(&mut self, _: DimensionId, position: IVec3, signal: i32) {
+        self.2.comparators.insert(position, signal);
+    }
+
+    fn piston(&self, _: DimensionId, position: IVec3) -> Option<&super::entities::PistonArm> {
+        self.2.pistons.get(&position)
+    }
+
+    fn set_piston(&mut self, _: DimensionId, position: IVec3, piston: super::entities::PistonArm) {
+        self.2.pistons.insert(position, piston);
+    }
+
+    fn moving_block(&self, _: DimensionId, position: IVec3) -> Option<&super::entities::MovingBlock> {
+        self.2.moving.get(&position)
+    }
+
+    fn set_moving_block(&mut self, _: DimensionId, position: IVec3, moving: super::entities::MovingBlock) {
+        self.2.moving.insert(position, moving);
+    }
 }
 
 fn load_surroundings(dimension: &mut crate::level::generator::dimension::Dimension) {
@@ -116,14 +195,17 @@ impl Sim {
             ejections: Vec::new(),
             shoves: Vec::new(),
             collections: Vec::new(),
+            cooldowns: FxHashMap::default(),
             ignitions: Vec::new(),
             still_pistons: false,
+            containers: TestEntities::default(),
         }
     }
 
     fn with_engine<R>(&mut self, act: impl FnOnce(&mut Engine<'_>) -> R) -> R {
         let mut engine = Engine::new(
             &mut self.level,
+            &mut self.containers,
             super::power::Registries {
                 signals: &self.blocks,
                 blocks: &self.registry,
@@ -144,23 +226,85 @@ impl Sim {
         self.destroyed.append(&mut engine.destroyed);
         self.ejections.append(&mut engine.ejections);
         self.shoves.append(&mut engine.shoves);
-        self.collections.append(&mut engine.collections);
         self.ignitions.append(&mut engine.ignitions);
+        let relocations = std::mem::take(&mut engine.relocations);
+        drop(engine);
+        for super::engine::Relocation { from, to, .. } in relocations {
+            if let Some(container) = self.containers.0.remove(&from) {
+                self.containers.0.insert(to, container);
+            }
+        }
+        self.drop_stale_redstone_entities();
         result
+    }
+
+    fn drop_stale_redstone_entities(&mut self) {
+        use crate::block::component::{
+            comparator_component::ComparatorComponent, moving_block_component::MovingBlockComponent, note_block_component::NoteBlockComponent, piston_arm_component::PistonArmComponent,
+        };
+        let (level, registry) = (&self.level, &self.registry);
+        let holds = |position: &IVec3, has: fn(&BlockRegistry, BlockId) -> bool| level.get_block((*position).into(), 0).is_some_and(|block| has(registry, block));
+        let redstone = &mut self.containers.2;
+        redstone
+            .notes
+            .retain(|position, _| holds(position, |registry, block| registry.has_component::<NoteBlockComponent>(block)));
+        redstone
+            .comparators
+            .retain(|position, _| holds(position, |registry, block| registry.has_component::<ComparatorComponent>(block)));
+        redstone
+            .pistons
+            .retain(|position, _| holds(position, |registry, block| registry.has_component::<PistonArmComponent>(block)));
+        redstone
+            .moving
+            .retain(|position, _| holds(position, |registry, block| registry.has_component::<MovingBlockComponent>(block)));
+    }
+
+    fn sync_container(&mut self, position: IVec3, block: BlockId) {
+        match self
+            .registry
+            .component::<InventoryComponent>(block)
+            .filter(|inventory| inventory.sharing != InventorySharing::PerPlayer)
+        {
+            Some(inventory) => {
+                let size = usize::from(inventory.slots);
+                if self.containers.0.get(&position).is_none_or(|container| container.slots.size() != size) {
+                    self.containers.0.insert(
+                        position,
+                        TestContainer {
+                            slots: Inventory::new(size),
+                            pair: None,
+                            experience: 0,
+                        },
+                    );
+                }
+            }
+            None => {
+                self.containers.0.remove(&position);
+            }
+        }
+    }
+
+    fn container_mut(&mut self, position: IVec3) -> &mut TestContainer {
+        self.containers.0.get_mut(&position).unwrap_or_else(|| panic!("no container at {position}"))
+    }
+
+    pub fn item(&self, name: &str, count: u16) -> ItemStack {
+        ItemStack {
+            id: self.items.get(name).unwrap_or_else(|| panic!("unknown item {name}")),
+            count,
+            ..ItemStack::default()
+        }
     }
 
     pub fn place_block(&mut self, position: IVec3, block: BlockId) {
         self.level.set_block(position.into(), 0, block);
+        self.sync_container(position, block);
         self.with_engine(|engine| engine.block_changed(DIMENSION, position));
     }
 
     pub fn place(&mut self, position: IVec3, identifier: &str) {
         let block = self.registry.get_block_id(identifier).unwrap_or_else(|| panic!("unknown block {identifier}"));
         self.place_block(position, block);
-    }
-
-    pub fn block_entity(&self, block: BlockId) -> Option<BlockEntityComponent> {
-        self.registry.component(block).cloned()
     }
 
     pub fn registries(&self) -> super::power::Registries<'_> {
@@ -173,7 +317,7 @@ impl Sim {
     }
 
     pub fn grid(&self) -> super::power::Grid<'_> {
-        super::power::Grid::new(&self.level, self.registries(), DIMENSION)
+        super::power::Grid::new(&self.level, &self.containers, self.registries(), DIMENSION)
     }
 
     pub fn block_of(&self, device: &Device) -> BlockId {
@@ -232,14 +376,53 @@ impl Sim {
     pub fn tick(&mut self) {
         let dimension = &mut self.level;
         dimension.advance_ticks(LevelConfig::default().scheduled_ticks_per_chunk);
-        let due: Vec<IVec3> = dimension.due_ticks().map(|tick| tick.pos).collect();
+        let due = dimension.due_ticks().map(|tick| (DIMENSION, tick.pos)).collect();
+        let containers = self.tick_hoppers();
         self.with_engine(|engine| {
-            for position in due {
-                engine.due(DIMENSION, position);
-            }
+            engine.process(super::engine::Inbox {
+                due,
+                containers,
+                ..Default::default()
+            });
             engine.run();
         });
         self.now += 1;
+    }
+
+    fn tick_hoppers(&mut self) -> Vec<(DimensionId, IVec3)> {
+        let mut hoppers: Vec<(IVec3, BlockId)> = self
+            .containers
+            .0
+            .keys()
+            .filter_map(|&position| self.level.get_block(position.into(), 0).map(|block| (position, block)))
+            .filter(|&(_, block)| self.registry.has_component::<crate::block::component::hopper_component::HopperComponent>(block))
+            .collect();
+        hoppers.sort_by_key(|(position, _)| (position.x, position.y, position.z));
+        let mut changed = Vec::new();
+        for (position, block) in hoppers {
+            let registries = super::inventory::Registries {
+                blocks: &self.registry,
+                items: &self.items,
+                recipes: &self.recipes,
+            };
+            let mut store = super::inventory::LevelEntities {
+                level: &self.level,
+                containers: &mut self.containers,
+            };
+            let cooldown = self.cooldowns.get(&position).copied().unwrap_or_default();
+            let tick = super::hopper::hopper_tick(&mut store, &registries, &self.blocks, DIMENSION, position, block, self.level.now(), cooldown);
+            self.cooldowns.insert(position, tick.cooldown);
+            if let Some(step) = tick.step {
+                changed.extend(step.moved.into_iter().map(|moved| (DIMENSION, moved)));
+                if step.collect {
+                    self.collections.push(super::hopper::Collection {
+                        dimension: DIMENSION,
+                        hopper: position,
+                    });
+                }
+            }
+        }
+        changed
     }
 
     pub fn tick_sensing(&mut self, sensed: &[(IVec3, Contacts)]) {
@@ -262,66 +445,39 @@ impl Sim {
     }
 
     pub fn fill(&mut self, position: IVec3, name: &str, count: u8) {
-        use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
-        let mut tag = nbtx::Compound::new();
-        tag.insert("id".into(), nbtx::Value::String("Chest".into()));
-        tag.insert("x".into(), nbtx::Value::Int(position.x));
-        tag.insert("y".into(), nbtx::Value::Int(position.y));
-        tag.insert("z".into(), nbtx::Value::Int(position.z));
-        let item = StoredItem {
-            name: name.into(),
-            count,
-            damage: 0,
-            block: None,
-            tag: None,
-        };
-        tag.insert("Items".into(), slots_to_nbt(&[StoredSlot { slot: 0, item }]));
-        self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
+        let stack = self.item(name, u16::from(count));
+        self.container_mut(position).slots.set(0, stack);
     }
 
     pub fn fill_slots(&mut self, position: IVec3, name: &str, slots: u8) {
-        use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
-        let block = self.level.get_block(position.into(), 0).expect("a block");
-        let mut tag = match self.level.get_block_entity(position.into()) {
-            Some(nbtx::Value::Compound(tag)) => tag.clone(),
-            _ => self.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z),
-        };
-        let stored: Vec<StoredSlot> = (0..slots)
-            .map(|slot| StoredSlot {
-                slot,
-                item: StoredItem {
-                    name: name.into(),
-                    count: 64,
-                    damage: 0,
-                    block: None,
-                    tag: None,
-                },
-            })
-            .collect();
-        tag.insert("Items".into(), slots_to_nbt(&stored));
-        self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
+        let stack = self.item(name, 64);
+        let container = self.container_mut(position);
+        for slot in 0..usize::from(slots) {
+            container.slots.set(slot, stack.clone());
+        }
     }
 
     pub fn pair(&mut self, lead: IVec3, follower: IVec3) {
-        for (position, partner, is_lead) in [(lead, follower, 1), (follower, lead, 0)] {
-            let block = self.level.get_block(position.into(), 0).expect("a block");
-            let mut tag = self.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z);
-            tag.insert("pairlead".into(), nbtx::Value::Byte(is_lead));
-            tag.insert("pairx".into(), nbtx::Value::Int(partner.x));
-            tag.insert("pairz".into(), nbtx::Value::Int(partner.z));
-            self.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
-        }
+        self.container_mut(lead).pair = Some(ChestPair { lead: true, partner: follower });
+        self.container_mut(follower).pair = Some(ChestPair { lead: false, partner: lead });
     }
 
-    pub fn stored(&self, position: IVec3) -> Vec<crate::level::player_data::StoredSlot> {
-        match self.level.get_block_entity(position.into()) {
-            Some(nbtx::Value::Compound(tag)) => crate::level::player_data::slots_from_nbt(tag, "Items"),
-            _ => Vec::new(),
-        }
+    pub fn stored(&self, position: IVec3) -> Vec<(usize, String, u16)> {
+        self.containers.0.get(&position).map_or_else(Vec::new, |container| {
+            container
+                .slots
+                .slots()
+                .iter()
+                .enumerate()
+                .filter(|(_, stack)| !stack.is_empty())
+                .map(|(slot, stack)| (slot, self.items.identifier(stack.id).unwrap_or_default().to_owned(), stack.count))
+                .collect()
+        })
     }
 
     pub fn count(&self, position: IVec3, name: &str) -> u32 {
-        super::inventory::Contents::read(&self.level, &self.registry, DIMENSION, position).map_or(0, |contents| contents.count_of(name))
+        let id = self.items.get(name).unwrap_or_else(|| panic!("unknown item {name}"));
+        super::inventory::Contents::read(&self.level, &self.containers, &self.registry, DIMENSION, position).map_or(0, |contents| contents.count_of(id))
     }
 
     pub fn settle(&mut self) {
@@ -840,8 +996,6 @@ fn a_piston_pushes_a_chest_with_its_contents() {
     assert!(is_arm(&sim, at(3, 0)));
     assert!(is_block(&sim, at(4, 0), block_id::CHEST));
     assert_eq!(sim.count(at(4, 0), "minecraft:stone"), 5);
-    let moved = sim.level.get_block_entity(BlockPos::new(4, FLOOR, 0));
-    assert!(matches!(moved, Some(nbtx::Value::Compound(tag)) if tag.get("x".as_bytes()) == Some(&nbtx::Value::Int(4))));
 }
 
 #[test]
@@ -1044,13 +1198,20 @@ fn a_hopper_moves_one_item_per_eight_ticks() {
 }
 
 #[test]
-fn a_hopper_collects_dropped_items_on_its_own_cycle() {
+fn an_idle_hopper_looks_for_dropped_items_on_every_redstone_tick() {
     let mut sim = Sim::new();
     sim.place_device(above(at(0, 0)), hopper(BlockFace::Down));
-    sim.run(33);
-    let collections = sim.collections.len();
-    assert!((3..=5).contains(&collections), "{collections}");
+    sim.run(32);
+    assert_eq!(sim.collections.len(), 16);
     assert!(sim.collections.iter().all(|collection| collection.hopper == above(at(0, 0))));
+}
+
+#[test]
+fn a_hopper_cooldown_counts_down_and_is_due_at_zero() {
+    use super::hopper::TransferCooldown;
+    assert_eq!(TransferCooldown(4).counted_down(), (TransferCooldown(3), false));
+    assert_eq!(TransferCooldown(1).counted_down(), (TransferCooldown(0), true));
+    assert_eq!(TransferCooldown(0).counted_down(), (TransferCooldown(0), true));
 }
 
 #[test]
@@ -1210,15 +1371,8 @@ fn an_extending_piston_reports_the_blocks_it_moves_so_entities_can_be_pushed() {
 fn a_comparator_reads_the_disc_in_a_jukebox() {
     let mut sim = Sim::new();
     sim.place(at(0, 0), block_id::JUKEBOX);
-    let mut record = nbtx::Compound::new();
-    record.insert("Name".into(), nbtx::Value::String("minecraft:music_disc_cat".into()));
-    let mut tag = nbtx::Compound::new();
-    tag.insert("id".into(), nbtx::Value::String("Jukebox".into()));
-    tag.insert("x".into(), nbtx::Value::Int(0));
-    tag.insert("y".into(), nbtx::Value::Int(4));
-    tag.insert("z".into(), nbtx::Value::Int(0));
-    tag.insert("RecordItem".into(), nbtx::Value::Compound(record));
-    sim.level.set_block_entity(BlockPos::new(0, 4, 0), nbtx::Value::Compound(tag));
+    let record = sim.item("minecraft:music_disc_cat", 1);
+    sim.containers.1.insert(at(0, 0), record);
     sim.place_device(at(1, 0), comparator(BlockFace::West, false, false));
     sim.place_device(at(2, 0), wire(0));
     sim.run(6);
@@ -1269,13 +1423,7 @@ fn a_dispenser_places_primed_tnt_and_lights_tnt_with_flint() {
 }
 
 fn piston_state(sim: &Sim, position: IVec3) -> i8 {
-    match sim.level.get_block_entity(position.into()) {
-        Some(nbtx::Value::Compound(tag)) => match tag.get("State".as_bytes()) {
-            Some(nbtx::Value::Byte(state)) => *state,
-            _ => 0,
-        },
-        _ => 0,
-    }
+    sim.containers.2.pistons.get(&position).map_or(0, |piston| piston.state)
 }
 
 fn is_moving(sim: &Sim, position: IVec3) -> bool {
@@ -1302,13 +1450,7 @@ fn a_pushed_block_travels_as_a_moving_block_before_it_settles() {
 }
 
 fn attached_blocks(sim: &Sim, position: IVec3) -> Vec<IVec3> {
-    match sim.level.get_block_entity(position.into()) {
-        Some(nbtx::Value::Compound(tag)) => match tag.get("AttachedBlocks".as_bytes()) {
-            Some(nbtx::Value::List(nbtx::ValueList::Int(cells))) => cells.as_chunks::<3>().0.iter().map(|cell| IVec3::new(cell[0], cell[1], cell[2])).collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    }
+    sim.containers.2.pistons.get(&position).map_or_else(Vec::new, |piston| piston.attached.clone())
 }
 
 #[test]
@@ -1382,30 +1524,16 @@ fn a_hopper_overflows_into_the_second_half_of_a_double_chest() {
     sim.run(40);
     assert_eq!(sim.count(follower, "minecraft:cobblestone"), 2);
     assert_eq!(sim.count(lead, "minecraft:cobblestone"), 2);
-    assert!(sim.stored(lead).iter().all(|slot| slot.item.name == "minecraft:stone"));
+    assert!(sim.stored(lead).iter().all(|(_, name, _)| name == "minecraft:stone"));
     assert_eq!(sim.stored(follower).len(), 1);
-    assert_eq!(sim.stored(follower)[0].slot, 0);
+    assert_eq!(sim.stored(follower)[0].0, 0);
 }
 
-fn store_slots(sim: &mut Sim, position: IVec3, items: &[(u8, &str, u8)]) {
-    use crate::level::player_data::{StoredItem, StoredSlot, slots_to_nbt};
-    let block = sim.level.get_block(position.into(), 0).expect("a block");
-    let mut tag = sim.block_entity(block).expect("a block entity").base_tag(position.x, position.y, position.z);
-    let stored: Vec<StoredSlot> = items
-        .iter()
-        .map(|&(slot, name, count)| StoredSlot {
-            slot,
-            item: StoredItem {
-                name: name.into(),
-                count,
-                damage: 0,
-                block: None,
-                tag: None,
-            },
-        })
-        .collect();
-    tag.insert("Items".into(), slots_to_nbt(&stored));
-    sim.level.set_block_entity(position.into(), nbtx::Value::Compound(tag));
+fn store_slots(sim: &mut Sim, position: IVec3, items: &[(usize, &str, u16)]) {
+    for &(slot, name, count) in items {
+        let stack = sim.item(name, count);
+        sim.container_mut(position).slots.set(slot, stack);
+    }
 }
 
 #[test]
@@ -1418,7 +1546,7 @@ fn a_hopper_passes_over_an_item_its_target_refuses() {
     sim.place(source, block_id::CHEST);
     store_slots(&mut sim, source, &[(0, "minecraft:stick", 4), (1, "minecraft:raw_iron", 2)]);
     sim.run(60);
-    assert!(sim.stored(furnace).iter().any(|slot| slot.item.name == "minecraft:raw_iron"));
+    assert!(sim.stored(furnace).iter().any(|(_, name, _)| name == "minecraft:raw_iron"));
 }
 
 #[test]
@@ -1426,11 +1554,11 @@ fn hoppers_leave_an_ender_chest_alone_and_empty_stacks_are_ignored() {
     let mut sim = Sim::new();
     let ender = at(0, 0);
     sim.place(ender, "minecraft:ender_chest");
-    assert!(super::inventory::Contents::read(&sim.level, &sim.registry, DIMENSION, ender).is_none());
+    assert!(super::inventory::Contents::read(&sim.level, &sim.containers, &sim.registry, DIMENSION, ender).is_none());
     let chest = at(2, 0);
     sim.place(chest, block_id::CHEST);
     store_slots(&mut sim, chest, &[(0, "minecraft:stone", 0)]);
-    let contents = super::inventory::Contents::read(&sim.level, &sim.registry, DIMENSION, chest).expect("a chest");
+    let contents = super::inventory::Contents::read(&sim.level, &sim.containers, &sim.registry, DIMENSION, chest).expect("a chest");
     assert!(contents.is_empty());
 }
 
@@ -1446,7 +1574,7 @@ fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     sim.run(40);
     let slots = sim.stored(furnace);
     assert!(!slots.is_empty());
-    assert!(slots.iter().all(|slot| slot.slot == 0 && slot.item.name == "minecraft:raw_iron"));
+    assert!(slots.iter().all(|(slot, name, _)| *slot == 0 && name == "minecraft:raw_iron"));
 
     sim.fill_slots(furnace, "minecraft:iron_ingot", 3);
     sim.place_device(at(0, 0), hopper(BlockFace::Down));
@@ -1454,53 +1582,97 @@ fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     sim.place(bucket, block_id::CHEST);
     sim.run(40);
     assert!(sim.count(bucket, "minecraft:iron_ingot") > 0);
-    assert_eq!(sim.stored(furnace).iter().filter(|slot| slot.slot < 2).map(|slot| slot.item.count as u32).sum::<u32>(), 128);
+    assert_eq!(sim.stored(furnace).iter().filter(|(slot, _, _)| *slot < 2).map(|(_, _, count)| u32::from(*count)).sum::<u32>(), 128);
 
-    let left = sim.stored(furnace).iter().filter(|slot| slot.slot == 2).map(|slot| slot.item.count as i32).sum::<i32>();
-    let banked = match sim.level.get_block_entity(furnace.into()) {
-        Some(nbtx::Value::Compound(tag)) => tag.get("StoredXPInt".as_bytes()).cloned(),
-        _ => None,
-    };
-    assert_eq!(banked, Some(nbtx::Value::Int((64 - left) * 70)));
+    let left = sim.stored(furnace).iter().filter(|(slot, _, _)| *slot == 2).map(|(_, _, count)| i32::from(*count)).sum::<i32>();
+    assert_eq!(sim.containers.0[&furnace].experience, (64 - left) * 70);
 }
 
 #[test]
-fn an_open_container_takes_over_what_redstone_wrote() {
-    use crate::world::block_entity::{BlockEntityBehaviors, BlockEntityEnv};
+fn a_pushed_chest_keeps_its_entity_and_items_through_the_moving_block() {
+    use super::entities::{MovingBlock, Staged, apply_staged};
+    use crate::block::component::moving_block_component::MovingBlockComponent;
+    use crate::level::block_entity::{BlockEntityPlugin, block_entity_at, reconcile_block_entities, track_block_entity_chunks};
+    use crate::level::{InLevel, levels};
     use bevy_ecs::system::RunSystemOnce;
-    use chorus_game::inventory::container::ChestBehavior;
-    use std::sync::Arc;
+    use chorus_game::inventory::container::Container;
 
-    let mut sim = Sim::new();
-    let position = at(0, 0);
-    sim.place(position, block_id::CHEST);
-    let mut world = bevy_ecs::world::World::new();
-    world.run_system_once(ItemRegistry::init).expect("item registry loads");
-    let items = world.remove_resource::<ItemRegistry>().expect("item registry inserted");
-    let recipes = RecipeRegistry::vanilla(&items);
-    let mut behaviors = BlockEntityBehaviors::default();
-    behaviors.register("Chest", Arc::new(ChestBehavior));
-    let mut active = ActiveBlockEntities::default();
-    let key = BlockEntityKey::new(DimensionId(0), position);
-    let env = BlockEntityEnv {
-        blocks: &sim.registry,
-        items: &items,
-        recipes: &recipes,
-        level: &sim.level,
-        behaviors: &behaviors,
+    let registry = {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        blocks
     };
-    assert!(active.activate(env, key));
-    sim.fill(position, "minecraft:stone", 3);
-    sync_active_containers(&sim.level, &sim.registry, &items, &mut active, &[(DimensionId(0), position)]);
-    let held: u16 = active
-        .inventory(&key)
-        .expect("an inventory")
-        .slots()
-        .iter()
-        .filter(|stack| !stack.is_empty())
-        .map(|stack| stack.count)
-        .sum();
-    assert_eq!(held, 3);
+    let chest = registry.get_block_id(block_id::CHEST).unwrap();
+    let moving = registry.get_block_id("minecraft:moving_block").unwrap();
+    let air = registry.air();
+    let (from, to) = (at(3, 0), at(4, 0));
+    let mut level = flat_dimension(&registry);
+    load_surroundings(&mut level);
+    assert!(level.set_block(from.into(), 0, chest));
+
+    let mut app = bevy_app::App::new();
+    app.add_plugins((
+        BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+        BlockEntityPlugin::<MovingBlockComponent, MovingBlock>::new(MovingBlock::load, MovingBlock::save),
+    ));
+    let mut world = std::mem::take(app.world_mut());
+    world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    world.init_resource::<Staged<MovingBlock>>();
+    world.init_resource::<super::plugin::Arrivals>();
+    world.init_resource::<super::plugin::InFlight>();
+    world.insert_resource(registry);
+    let owner = world.spawn(crate::level::Level::in_memory("test", 0)).id();
+    world.spawn((level, InLevel(owner)));
+    track_block_entity_chunks(&mut world);
+    let stone = ItemStack {
+        id: world.resource::<ItemRegistry>().get("minecraft:stone").unwrap(),
+        count: 5,
+        ..ItemStack::default()
+    };
+    let pushed = block_entity_at(&world, DIMENSION, from).expect("the chest has a block entity");
+    world.get_mut::<Container>(pushed).unwrap().slots.set(0, stone.clone());
+
+    {
+        let mut dimension = levels::dimension_mut(&mut world, DIMENSION).unwrap();
+        assert!(dimension.set_block(from.into(), 0, air));
+        assert!(dimension.set_block(to.into(), 0, moving));
+    }
+    world
+        .resource_mut::<Staged<MovingBlock>>()
+        .0
+        .insert((DIMENSION, to), super::pistons::moving_block(chest, None, at(2, 0), true));
+    world.insert_resource(super::plugin::Relocations(vec![super::engine::Relocation {
+        dimension: DIMENSION,
+        from,
+        to,
+        block: chest,
+    }]));
+    super::plugin::carry_moved_block_entities(&mut world);
+    reconcile_block_entities(&mut world);
+    world.run_system_once(apply_staged::<MovingBlock>).expect("staged writes apply");
+    super::plugin::link_carried(&mut world);
+    assert!(block_entity_at(&world, DIMENSION, from).is_none());
+
+    let carrier = block_entity_at(&world, DIMENSION, to).expect("the moving block has a block entity");
+    let carried = super::pistons::carried_entity(world.get::<MovingBlock>(carrier).expect("moving block data"), to).expect("the moving block stores the chest");
+    let chest_nbt_items = carried.get("Items".as_bytes()).cloned();
+    assert!(chest_nbt_items.is_some());
+    world.resource_mut::<super::plugin::Arrivals>().0.push((
+        super::engine::Arrival {
+            dimension: DIMENSION,
+            position: to,
+            nbt: carried,
+        },
+        None,
+    ));
+    super::plugin::take_arrivals(&mut world);
+    assert!(levels::dimension_mut(&mut world, DIMENSION).unwrap().set_block(to.into(), 0, chest));
+    reconcile_block_entities(&mut world);
+    super::plugin::restore_arrivals(&mut world);
+    let landed = block_entity_at(&world, DIMENSION, to).expect("the chest lands with a block entity");
+    assert_eq!(landed, pushed);
+    let held = world.get::<Container>(landed).unwrap().slots.get(0).cloned().unwrap();
+    assert_eq!((held.id, held.count), (stone.id, stone.count));
 }
 
 #[test]
@@ -1659,6 +1831,13 @@ fn a_lever_whose_support_is_in_an_unloaded_chunk_stays_supported() {
     panic!("no wall lever at the edge has its support outside the loaded chunks");
 }
 
+pub(crate) fn store_block_entity(dimension: &mut Dimension, position: glam::IVec3, tag: nbtx::Compound) {
+    let (x, z) = (position.x >> 4, position.z >> 4);
+    let mut chunk = dimension.get_chunk(x, z).expect("the chunk is loaded").clone();
+    chunk.set_block_entity(position.x, position.y, position.z, nbtx::Value::Compound(tag));
+    dimension.insert_chunk(x, z, std::sync::Arc::new(chunk));
+}
+
 pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
     use crate::level::dimension_type::DimensionType;
     use chorus_worldgen::flat::{FlatGenerator, FlatLayer};
@@ -1682,4 +1861,210 @@ pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
         std::thread::yield_now();
     }
     dimension
+}
+
+#[test]
+fn a_ticking_hopper_entity_drains_the_chest_above_and_keeps_its_cooldown_when_saved() {
+    use super::hopper::{Collection, TransferCooldown};
+    use crate::level::InLevel;
+    use crate::level::block_entity::{BlockEntityPlugin, BlockEntityTickPlugin, block_entity_at, stored_nbt, track_block_entity_chunks};
+    use crate::level::block_tick::{BlockTicks, TickLimits};
+    use bevy_ecs::system::RunSystemOnce;
+    use chorus_game::inventory::container::{BlockContainerChanged, Container};
+
+    let registry = {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        blocks
+    };
+    let chest = registry.get_block_id(block_id::CHEST).unwrap();
+    let hopper_block = Sim::new().block_of(&hopper(BlockFace::Down));
+    let (top, middle, bottom) = (above(above(at(0, 0))), above(at(0, 0)), at(0, 0));
+    let mut level = flat_dimension(&registry);
+    load_surroundings(&mut level);
+    assert!(level.set_block(top.into(), 0, chest));
+    assert!(level.set_block(middle.into(), 0, hopper_block));
+    assert!(level.set_block(bottom.into(), 0, chest));
+
+    let mut app = bevy_app::App::new();
+    app.add_message::<BlockContainerChanged>().add_message::<Collection>().add_plugins((
+        BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+        BlockEntityPlugin::<crate::block::component::hopper_component::HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
+        BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
+    ));
+    let mut world = std::mem::take(app.world_mut());
+    world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");
+    world.insert_resource(RedstoneBlocks::from_registry(&registry, &vanilla_dispatch()));
+    world.insert_resource(registry);
+    let owner = world.spawn(crate::level::Level::in_memory("test", 0)).id();
+    let dimension = world.spawn((level, InLevel(owner))).id();
+    track_block_entity_chunks(&mut world);
+    let stone = ItemStack {
+        id: world.resource::<ItemRegistry>().get("minecraft:stone").unwrap(),
+        count: 3,
+        ..ItemStack::default()
+    };
+    let source = block_entity_at(&world, DIMENSION, top).expect("the top chest has a block entity");
+    world.get_mut::<Container>(source).unwrap().slots.set(0, stone.clone());
+
+    let held = |world: &bevy_ecs::prelude::World, position: IVec3| {
+        let entity = block_entity_at(world, DIMENSION, position).expect("a block entity");
+        world.get::<Container>(entity).unwrap().slots.slots().iter().map(|stack| u32::from(stack.count)).sum::<u32>()
+    };
+    let mut random = 7;
+    for _ in 0..40 {
+        world.resource_scope(|world, mut ticks: bevy_ecs::prelude::Mut<BlockTicks>| {
+            ticks.run(world, dimension, TickLimits::scheduled(std::num::NonZeroUsize::new(1).unwrap()), &mut random);
+        });
+        crate::level::block_entity::reconcile_block_entities(&mut world);
+    }
+    assert_eq!(held(&world, top), 0);
+    assert_eq!(held(&world, bottom), 3);
+    assert!(world.resource::<bevy_ecs::message::Messages<BlockContainerChanged>>().iter_current_update_messages().count() > 0);
+
+    let hopper_entity = block_entity_at(&world, DIMENSION, middle).expect("the hopper has a block entity");
+    world.get_mut::<TransferCooldown>(hopper_entity).unwrap().0 = 3;
+    let saved = stored_nbt(&mut world, hopper_entity).expect("the hopper saves");
+    assert_eq!(saved.get("TransferCooldown".as_bytes()), Some(&nbtx::Value::Int(3)));
+}
+
+#[test]
+fn untouched_redstone_block_entities_store_back_byte_identical() {
+    use super::entities::{ComparatorOutput, MovingBlock, Note, PistonArm};
+    use super::hopper::TransferCooldown;
+    use crate::block::component::{
+        comparator_component::ComparatorComponent, hopper_component::HopperComponent, moving_block_component::MovingBlockComponent, note_block_component::NoteBlockComponent,
+        piston_arm_component::PistonArmComponent,
+    };
+    use crate::level::InLevel;
+    use crate::level::block_entity::{BlockEntityPlugin, block_entity_at, stored_nbt, track_block_entity_chunks};
+    use bevy_ecs::system::RunSystemOnce;
+    use chorus_game::inventory::container::Container;
+    use nbtx::{Compound, Value, ValueList};
+
+    fn tag(id: &str, position: IVec3, movable: bool, fields: Vec<(&str, Value)>) -> Compound {
+        let mut tag = Compound::new();
+        for (key, value) in fields {
+            tag.insert(key.into(), value);
+        }
+        tag.insert("id".into(), Value::String(id.into()));
+        tag.insert("isMovable".into(), Value::Byte(movable as i8));
+        tag.insert("x".into(), Value::Int(position.x));
+        tag.insert("y".into(), Value::Int(position.y));
+        tag.insert("z".into(), Value::Int(position.z));
+        tag
+    }
+    fn bytes(tag: &Compound) -> Vec<u8> {
+        nbtx::to_le_bytes(&Value::Compound(tag.clone())).expect("nbt serializes")
+    }
+
+    let registry = {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        blocks
+    };
+    let stone_block = {
+        let mut stone = Compound::new();
+        stone.insert("name".into(), Value::String("minecraft:stone".into()));
+        stone.insert("states".into(), Value::Compound(Compound::new()));
+        stone.insert("version".into(), Value::Int(18168865));
+        stone
+    };
+    let mut item = Compound::new();
+    item.insert("Count".into(), Value::Byte(3));
+    item.insert("Damage".into(), Value::Short(0));
+    item.insert("Name".into(), Value::String("minecraft:redstone".into()));
+    item.insert("Slot".into(), Value::Byte(2));
+    item.insert("WasPickedUp".into(), Value::Byte(0));
+    let cases = [
+        (block_id::NOTEBLOCK, tag("Music", at(0, 0), true, vec![("note", Value::Byte(7)), ("powered", Value::Byte(1))])),
+        ("minecraft:unpowered_comparator", tag("Comparator", at(2, 0), false, vec![("OutputSignal", Value::Int(11))])),
+        (
+            block_id::PISTON,
+            tag(
+                "PistonArm",
+                at(4, 0),
+                false,
+                vec![
+                    ("AttachedBlocks", Value::List(ValueList::Int(vec![5, 4, 0]))),
+                    ("BreakBlocks", Value::List(ValueList::Int(Vec::new()))),
+                    ("LastProgress", Value::Float(0.5)),
+                    ("NewState", Value::Byte(2)),
+                    ("Progress", Value::Float(1.0)),
+                    ("State", Value::Byte(1)),
+                    ("Sticky", Value::Byte(0)),
+                ],
+            ),
+        ),
+        (
+            "minecraft:moving_block",
+            tag(
+                "MovingBlock",
+                at(6, 0),
+                false,
+                vec![
+                    ("expanding", Value::Byte(1)),
+                    ("movingBlock", Value::Compound(stone_block.clone())),
+                    ("movingBlockExtra", Value::Compound(stone_block)),
+                    ("pistonPosX", Value::Int(5)),
+                    ("pistonPosY", Value::Int(FLOOR + 1)),
+                    ("pistonPosZ", Value::Int(0)),
+                ],
+            ),
+        ),
+        (
+            block_id::HOPPER,
+            tag(
+                "Hopper",
+                at(8, 0),
+                true,
+                vec![("Items", Value::List(ValueList::Compound(vec![item]))), ("TransferCooldown", Value::Int(3))],
+            ),
+        ),
+    ];
+
+    let mut level = flat_dimension(&registry);
+    load_surroundings(&mut level);
+    for (identifier, tag) in &cases {
+        let position = IVec3::new(tag_int(tag, "x"), tag_int(tag, "y"), tag_int(tag, "z"));
+        assert!(level.set_block(position.into(), 0, registry.get_block_id(identifier).unwrap()));
+        store_block_entity(&mut level, position, tag.clone());
+    }
+    let mut app = bevy_app::App::new();
+    app.add_plugins((
+        BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+        BlockEntityPlugin::<HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
+        BlockEntityPlugin::<NoteBlockComponent, Note>::new(Note::load, Note::save),
+        BlockEntityPlugin::<ComparatorComponent, ComparatorOutput>::new(ComparatorOutput::load, ComparatorOutput::save),
+        BlockEntityPlugin::<PistonArmComponent, PistonArm>::new(PistonArm::load, PistonArm::save),
+        BlockEntityPlugin::<MovingBlockComponent, MovingBlock>::new(MovingBlock::load, MovingBlock::save),
+    ));
+    let mut world = std::mem::take(app.world_mut());
+    world.run_system_once(ItemRegistry::init).expect("item registry loads");
+    world.insert_resource(registry);
+    let owner = world.spawn(crate::level::Level::in_memory("test", 0)).id();
+    world.spawn((level, InLevel(owner)));
+    track_block_entity_chunks(&mut world);
+
+    for (identifier, tag) in &cases {
+        let position = IVec3::new(tag_int(tag, "x"), tag_int(tag, "y"), tag_int(tag, "z"));
+        let entity = block_entity_at(&world, DIMENSION, position).unwrap_or_else(|| panic!("{identifier} has a block entity"));
+        let stored = stored_nbt(&mut world, entity).unwrap_or_else(|| panic!("{identifier} saves"));
+        assert_eq!(bytes(&stored), bytes(tag), "{identifier}");
+    }
+    let piston = block_entity_at(&world, DIMENSION, at(4, 0)).unwrap();
+    assert_eq!(world.get::<PistonArm>(piston).map(|arm| (arm.state, arm.attached.clone())), Some((1, vec![IVec3::new(5, 4, 0)])));
+    let moving = block_entity_at(&world, DIMENSION, at(6, 0)).unwrap();
+    assert_eq!(
+        world.get::<MovingBlock>(moving).and_then(|moving| moving.block),
+        Some(world.resource::<BlockRegistry>().get_block_id(block_id::STONE).unwrap())
+    );
+}
+
+fn tag_int(tag: &nbtx::Compound, key: &str) -> i32 {
+    match tag.get(key.as_bytes()) {
+        Some(nbtx::Value::Int(value)) => *value,
+        _ => panic!("no {key}"),
+    }
 }

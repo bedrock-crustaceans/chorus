@@ -351,7 +351,6 @@ mod tests {
     use crate::inventory::systems::handle_inventory_requests;
     use crate::inventory::window::test_support::{Harness, LargeGridWindow, SPOT};
     use crate::inventory::window::{ContainerChanged, OpenWindows, WindowCloseCause, WindowClosed, close_leaving_windows, despawn_closed_windows, settle_closed_ui};
-    use crate::world::block_entity::BlockEntityBehaviors;
     use bedrock::protocol::v662::enums::ContainerID;
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
@@ -388,7 +387,6 @@ mod tests {
                 level
             },
             windows,
-            BlockEntityBehaviors::default(),
         );
         harness.world.init_resource::<Messages<VirtualContainerOpenRequest>>();
         harness.world.init_resource::<Messages<ContainerChanged>>();

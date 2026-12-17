@@ -1,28 +1,171 @@
-use super::engine::Cell;
-use crate::block::component::block_entity_component::BlockEntityComponent;
+use super::entities::{ComparatorOutput, MovingBlock, Note, PistonArm, Staged};
 use crate::block::component::furnace_component::FurnaceComponent;
 use crate::block::component::inventory_component::{InsertFrom, InventoryComponent, InventorySharing, ItemRole, SlotAccess};
 use crate::core::math::enums::block_face::BlockFace;
-use crate::item::stack_size::max_stack_size;
+use crate::item::item_stack::ItemStack;
+use crate::level::DimensionAccess;
 use crate::level::DimensionId;
-use crate::level::player_data::{StoredItem, StoredSlot, slots_from_nbt, slots_to_nbt};
-use crate::level::{DimensionAccess, DimensionAccessMut};
+use crate::level::block_entity::BlockEntityAt;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use atomicow::CowArc;
-use bevy_ecs::prelude::Entity;
-use chorus_game::inventory::container::container_from_nbt;
+use bevy_ecs::prelude::{Component, Query, ResMut};
+use bevy_ecs::system::SystemParam;
+use chorus_game::inventory::Inventory;
+use chorus_game::inventory::container::{ChestPair, Container, StoredExperience};
+use chorus_game::world::jukebox::Record;
 use glam::IVec3;
-use nbtx::{Compound, Value};
+
+pub trait BlockEntityStore {
+    fn container(&self, dimension: DimensionId, position: IVec3) -> Option<&Inventory>;
+
+    fn pair(&self, dimension: DimensionId, position: IVec3) -> Option<ChestPair>;
+
+    fn set_container(&mut self, dimension: DimensionId, position: IVec3, slots: Inventory);
+
+    fn bank_experience(&mut self, dimension: DimensionId, position: IVec3, amount: i32);
+
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack>;
+
+    fn note(&self, _: DimensionId, _: IVec3) -> Option<Note> {
+        None
+    }
+
+    fn set_note(&mut self, _: DimensionId, _: IVec3, _: Note) {}
+
+    fn comparator_output(&self, _: DimensionId, _: IVec3) -> Option<i32> {
+        None
+    }
+
+    fn set_comparator_output(&mut self, _: DimensionId, _: IVec3, _: i32) {}
+
+    fn piston(&self, _: DimensionId, _: IVec3) -> Option<&PistonArm> {
+        None
+    }
+
+    fn set_piston(&mut self, _: DimensionId, _: IVec3, _: PistonArm) {}
+
+    fn moving_block(&self, _: DimensionId, _: IVec3) -> Option<&MovingBlock> {
+        None
+    }
+
+    fn set_moving_block(&mut self, _: DimensionId, _: IVec3, _: MovingBlock) {}
+}
+
+pub struct NoEntities;
+
+impl BlockEntityStore for NoEntities {
+    fn container(&self, _: DimensionId, _: IVec3) -> Option<&Inventory> {
+        None
+    }
+
+    fn pair(&self, _: DimensionId, _: IVec3) -> Option<ChestPair> {
+        None
+    }
+
+    fn set_container(&mut self, _: DimensionId, _: IVec3, _: Inventory) {}
+
+    fn bank_experience(&mut self, _: DimensionId, _: IVec3, _: i32) {}
+
+    fn record(&self, _: DimensionId, _: IVec3) -> Option<&ItemStack> {
+        None
+    }
+}
+
+#[derive(SystemParam)]
+pub struct BlockEntityData<'w, 's> {
+    at: BlockEntityAt<'w, 's>,
+    containers: Query<'w, 's, (&'static mut Container, Option<&'static ChestPair>)>,
+    experience: Query<'w, 's, &'static mut StoredExperience>,
+    records: Query<'w, 's, &'static Record>,
+    notes: Staging<'w, 's, Note>,
+    comparators: Staging<'w, 's, ComparatorOutput>,
+    pistons: Staging<'w, 's, PistonArm>,
+    moving: Staging<'w, 's, MovingBlock>,
+}
+
+#[derive(SystemParam)]
+pub struct Staging<'w, 's, C: Component> {
+    staged: ResMut<'w, Staged<C>>,
+    live: Query<'w, 's, &'static C>,
+}
+
+impl<C: Component> Staging<'_, '_, C> {
+    fn get(&self, at: &BlockEntityAt, dimension: DimensionId, position: IVec3) -> Option<&C> {
+        self.staged.0.get(&(dimension, position)).or_else(|| self.live.get(at.get(dimension, position)?).ok())
+    }
+
+    fn set(&mut self, dimension: DimensionId, position: IVec3, value: C) {
+        self.staged.0.insert((dimension, position), value);
+    }
+}
+
+impl BlockEntityStore for BlockEntityData<'_, '_> {
+    fn container(&self, dimension: DimensionId, position: IVec3) -> Option<&Inventory> {
+        self.containers.get(self.at.get(dimension, position)?).ok().map(|(container, _)| &container.slots)
+    }
+
+    fn pair(&self, dimension: DimensionId, position: IVec3) -> Option<ChestPair> {
+        self.containers.get(self.at.get(dimension, position)?).ok()?.1.copied()
+    }
+
+    fn set_container(&mut self, dimension: DimensionId, position: IVec3, slots: Inventory) {
+        let Some(entity) = self.at.get(dimension, position) else { return };
+        if let Ok((mut container, _)) = self.containers.get_mut(entity) {
+            container.slots = slots;
+        }
+    }
+
+    fn bank_experience(&mut self, dimension: DimensionId, position: IVec3, amount: i32) {
+        let Some(entity) = self.at.get(dimension, position) else { return };
+        if let Ok(mut stored) = self.experience.get_mut(entity) {
+            stored.0 += amount;
+        }
+    }
+
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack> {
+        self.records.get(self.at.get(dimension, position)?).ok().map(|record| &record.disc)
+    }
+
+    fn note(&self, dimension: DimensionId, position: IVec3) -> Option<Note> {
+        self.notes.get(&self.at, dimension, position).copied()
+    }
+
+    fn set_note(&mut self, dimension: DimensionId, position: IVec3, note: Note) {
+        self.notes.set(dimension, position, note);
+    }
+
+    fn comparator_output(&self, dimension: DimensionId, position: IVec3) -> Option<i32> {
+        self.comparators.get(&self.at, dimension, position).map(|output| output.0)
+    }
+
+    fn set_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: i32) {
+        self.comparators.set(dimension, position, ComparatorOutput(signal));
+    }
+
+    fn piston(&self, dimension: DimensionId, position: IVec3) -> Option<&PistonArm> {
+        self.pistons.get(&self.at, dimension, position)
+    }
+
+    fn set_piston(&mut self, dimension: DimensionId, position: IVec3, piston: PistonArm) {
+        self.pistons.set(dimension, position, piston);
+    }
+
+    fn moving_block(&self, dimension: DimensionId, position: IVec3) -> Option<&MovingBlock> {
+        self.moving.get(&self.at, dimension, position)
+    }
+
+    fn set_moving_block(&mut self, dimension: DimensionId, position: IVec3, moving: MovingBlock) {
+        self.moving.set(dimension, position, moving);
+    }
+}
 
 #[derive(Clone)]
 struct Segment {
     position: IVec3,
     offset: usize,
     size: usize,
-    entity: Option<BlockEntityComponent>,
     banks_experience: bool,
     banked: f32,
 }
@@ -30,34 +173,11 @@ struct Segment {
 pub struct Contents {
     segments: Vec<Segment>,
     access: CowArc<'static, [SlotAccess]>,
-    slots: Vec<Option<StoredItem>>,
+    slots: Vec<ItemStack>,
+    changed: Vec<bool>,
 }
 
-const STORED_EXPERIENCE: &str = "StoredXPInt";
 const EXPERIENCE_HUNDREDTHS: f32 = 100.0;
-
-fn same_kind(first: &StoredItem, second: &StoredItem) -> bool {
-    first.name == second.name && first.damage == second.damage && first.block == second.block && first.tag == second.tag
-}
-
-fn capacity(item: &StoredItem) -> u8 {
-    max_stack_size(&item.name).clamp(1, 64) as u8
-}
-
-fn pair_partner(tag: &Compound, position: IVec3) -> Option<(IVec3, bool)> {
-    let (Some(Value::Int(x)), Some(Value::Int(z))) = (tag.get("pairx".as_bytes()), tag.get("pairz".as_bytes())) else {
-        return None;
-    };
-    let lead = matches!(tag.get("pairlead".as_bytes()), Some(Value::Byte(value)) if *value != 0);
-    Some((IVec3::new(*x, position.y, *z), lead))
-}
-
-fn entity_tag(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<&Compound> {
-    match level.get_block_entity(dimension, position.into()) {
-        Some(Value::Compound(tag)) => Some(tag),
-        _ => None,
-    }
-}
 
 fn segment_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<(Segment, InventoryComponent)> {
     let block = level.get_block(dimension, position.into(), 0)?;
@@ -66,7 +186,6 @@ fn segment_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: Di
         position,
         offset: 0,
         size: inventory.slots as usize,
-        entity: blocks.component::<BlockEntityComponent>(block).cloned(),
         banks_experience: blocks.has_component::<FurnaceComponent>(block),
         banked: 0.0,
     };
@@ -74,15 +193,25 @@ fn segment_at(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: Di
 }
 
 impl Contents {
-    pub fn read(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Contents> {
+    pub fn exists(level: &dyn DimensionAccess, containers: &dyn BlockEntityStore, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
+        Self::locate(level, containers, blocks, dimension, position).is_some()
+    }
+
+    fn locate(level: &dyn DimensionAccess, containers: &dyn BlockEntityStore, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<(Segment, InventoryComponent)> {
         let (own, inventory) = segment_at(level, blocks, dimension, position)?;
         if inventory.sharing == InventorySharing::PerPlayer {
             return None;
         }
-        let partner = entity_tag(level, dimension, position)
-            .filter(|_| inventory.sharing == InventorySharing::Paired)
-            .and_then(|tag| pair_partner(tag, position))
-            .and_then(|(partner, own_is_lead)| segment_at(level, blocks, dimension, partner).map(|(segment, _)| (segment, own_is_lead)));
+        containers.container(dimension, position)?;
+        Some((own, inventory))
+    }
+
+    pub fn read(level: &dyn DimensionAccess, containers: &dyn BlockEntityStore, blocks: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Contents> {
+        let (own, inventory) = Self::locate(level, containers, blocks, dimension, position)?;
+        let partner = containers.pair(dimension, position).filter(|_| inventory.sharing == InventorySharing::Paired).and_then(|pair| {
+            containers.container(dimension, pair.partner)?;
+            segment_at(level, blocks, dimension, pair.partner).map(|(segment, _)| (segment, pair.lead))
+        });
         let segments = match partner {
             Some((partner, own_is_lead)) => {
                 let (first, second) = if own_is_lead { (own, partner) } else { (partner, own) };
@@ -91,18 +220,20 @@ impl Contents {
             }
             None => vec![own],
         };
-        let mut slots = vec![None; segments.iter().map(|segment| segment.size).sum()];
+        let total = segments.iter().map(|segment| segment.size).sum();
+        let mut slots = vec![ItemStack::air(); total];
         for segment in &segments {
-            let stored = entity_tag(level, dimension, segment.position).map(|tag| slots_from_nbt(tag, "Items")).unwrap_or_default();
-            for StoredSlot { slot, item } in stored {
-                if (slot as usize) < segment.size && item.count > 0 {
-                    slots[segment.offset + slot as usize] = Some(item);
+            let Some(stored) = containers.container(dimension, segment.position) else { continue };
+            for (slot, stack) in stored.slots().iter().enumerate().take(segment.size) {
+                if !stack.is_empty() {
+                    slots[segment.offset + slot] = stack.clone();
                 }
             }
         }
         Some(Contents {
             segments,
             access: inventory.access.clone(),
+            changed: vec![false; total],
             slots,
         })
     }
@@ -115,36 +246,30 @@ impl Contents {
         self.segments.iter().map(|segment| segment.position)
     }
 
-    pub fn write(&self, level: &mut dyn DimensionAccessMut, dimension: DimensionId) {
+    pub fn write(&self, containers: &mut dyn BlockEntityStore, dimension: DimensionId) {
         for segment in &self.segments {
-            let position = segment.position;
-            let mut tag = entity_tag(level, dimension, position)
-                .cloned()
-                .unwrap_or_else(|| segment.entity.as_ref().map_or_else(Compound::new, |entity| entity.base_tag(position.x, position.y, position.z)));
-            let stored: Vec<StoredSlot> = self.slots[segment.offset..segment.offset + segment.size]
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, item)| {
-                    Some(StoredSlot {
-                        slot: slot as u8,
-                        item: item.clone()?,
-                    })
-                })
-                .collect();
-            tag.insert("Items".into(), slots_to_nbt(&stored));
-            if segment.banked > 0.0 {
-                let held = match tag.get(STORED_EXPERIENCE.as_bytes()) {
-                    Some(Value::Int(value)) => *value,
-                    _ => 0,
-                };
-                tag.insert(STORED_EXPERIENCE.into(), Value::Int((held as f32 + segment.banked) as i32));
+            let range = segment.offset..segment.offset + segment.size;
+            if !self.changed[range.clone()].contains(&true) && segment.banked <= 0.0 {
+                continue;
             }
-            level.set_block_entity(dimension, position.into(), Value::Compound(tag));
+            let Some(mut stored) = containers.container(dimension, segment.position).cloned() else { continue };
+            for slot in range.clone().filter(|&slot| self.changed[slot]) {
+                stored.set(slot - segment.offset, self.slots[slot].clone());
+            }
+            containers.set_container(dimension, segment.position, stored);
+            if segment.banked > 0.0 {
+                containers.bank_experience(dimension, segment.position, segment.banked as i32);
+            }
         }
     }
 
-    pub fn signal(&self) -> u8 {
-        let fill: f32 = self.slots.iter().flatten().map(|item| item.count as f32 / capacity(item) as f32).sum();
+    pub fn signal(&self, items: &ItemRegistry) -> u8 {
+        let fill: f32 = self
+            .slots
+            .iter()
+            .filter(|stack| !stack.is_empty())
+            .map(|stack| f32::from(stack.count) / f32::from(capacity(items, stack)))
+            .sum();
         if fill <= 0.0 {
             return 0;
         }
@@ -153,30 +278,39 @@ impl Contents {
 
     pub fn removable_slots(&self, from_below: bool) -> impl Iterator<Item = usize> + '_ {
         let removable = move |slot: usize| self.access.is_empty() || (from_below && matches!(self.access.get(slot), Some(SlotAccess::Extract)));
-        self.slots.iter().enumerate().filter(move |(slot, item)| item.is_some() && removable(*slot)).map(|(slot, _)| slot)
+        self.slots.iter().enumerate().filter(move |(slot, stack)| !stack.is_empty() && removable(*slot)).map(|(slot, _)| slot)
     }
 
     pub fn random_occupied(&self, roll: u64) -> Option<usize> {
-        let occupied: Vec<usize> = self.slots.iter().enumerate().filter(|(_, item)| item.is_some()).map(|(slot, _)| slot).collect();
+        let occupied: Vec<usize> = self.slots.iter().enumerate().filter(|(_, stack)| !stack.is_empty()).map(|(slot, _)| slot).collect();
         (!occupied.is_empty()).then(|| occupied[(roll % occupied.len() as u64) as usize])
     }
 
-    pub fn count_of(&self, name: &str) -> u32 {
-        self.slots.iter().flatten().filter(|item| item.name == name).map(|item| item.count as u32).sum()
+    pub fn count_of(&self, id: i16) -> u32 {
+        self.slots.iter().filter(|stack| !stack.is_empty() && stack.id == id).map(|stack| u32::from(stack.count)).sum()
     }
 
-    pub fn item(&self, slot: usize) -> Option<&StoredItem> {
-        self.slots.get(slot)?.as_ref()
+    pub fn item(&self, slot: usize) -> Option<&ItemStack> {
+        self.slots.get(slot).filter(|stack| !stack.is_empty())
     }
 
-    pub fn wear_one(&mut self, slot: usize, durability: i16) {
-        let Some(item) = self.slots.get_mut(slot).and_then(Option::as_mut) else {
+    fn replace(&mut self, slot: usize, stack: ItemStack) {
+        self.slots[slot] = stack;
+        self.changed[slot] = true;
+    }
+
+    pub fn wear_one(&mut self, slot: usize, durability: i32) {
+        let Some(mut worn) = self.item(slot).cloned() else {
             return;
         };
-        item.damage += 1;
-        if item.damage >= durability {
-            self.slots[slot] = None;
+        let damage = worn.damage() + 1;
+        if damage >= durability {
+            self.replace(slot, ItemStack::air());
+            return;
         }
+        let mut data = worn.data.take().map(|data| *data).unwrap_or_default();
+        data.damage = damage;
+        self.replace(slot, worn.with_data(Some(data)));
     }
 
     fn bank_experience(&mut self, slot: usize, hundredths: f32) {
@@ -187,18 +321,17 @@ impl Contents {
         }
     }
 
-    pub fn take_one(&mut self, slot: usize) -> Option<StoredItem> {
-        let item = self.slots.get_mut(slot)?.as_mut()?;
-        let mut single = item.clone();
-        single.count = 1;
-        item.count -= 1;
-        if item.count == 0 {
-            self.slots[slot] = None;
-        }
-        Some(single)
+    pub fn take_one(&mut self, slot: usize) -> Option<ItemStack> {
+        let held = self.item(slot)?.clone();
+        let left = ItemStack {
+            count: held.count - 1,
+            ..held.clone()
+        };
+        self.replace(slot, if left.count == 0 { ItemStack::air() } else { left });
+        Some(ItemStack { count: 1, ..held })
     }
 
-    fn accepts(&self, items: &ItemRegistry, recipes: &RecipeRegistry, item: &StoredItem, slot: usize, side: BlockFace) -> bool {
+    fn accepts(&self, recipes: &RecipeRegistry, stack: &ItemStack, slot: usize, side: BlockFace) -> bool {
         if self.access.is_empty() {
             return true;
         }
@@ -211,57 +344,130 @@ impl Contents {
         };
         entering
             && match role {
-                ItemRole::Smeltable => recipes.is_smeltable(items, &item.name),
-                ItemRole::Fuel => recipes.is_fuel(items, &item.name),
+                ItemRole::Smeltable => recipes.smelting().recipe(stack.id).is_some(),
+                ItemRole::Fuel => recipes.smelting().fuel(stack.id).is_some(),
             }
     }
 
-    pub fn insert_one(&mut self, items: &ItemRegistry, recipes: &RecipeRegistry, item: &StoredItem, entering: BlockFace) -> bool {
+    pub fn insert_one(&mut self, items: &ItemRegistry, recipes: &RecipeRegistry, stack: &ItemStack, entering: BlockFace) -> bool {
         let merge = self
             .slots
             .iter()
             .enumerate()
-            .find(|(slot, existing)| self.accepts(items, recipes, item, *slot, entering) && existing.as_ref().is_some_and(|existing| same_kind(existing, item) && existing.count < capacity(existing)))
+            .find(|(slot, existing)| self.accepts(recipes, stack, *slot, entering) && !existing.is_empty() && existing.is_same(stack) && existing.count < capacity(items, existing))
             .map(|(slot, _)| slot);
         let target = merge.or_else(|| {
             self.slots
                 .iter()
                 .enumerate()
-                .find(|(slot, existing)| existing.is_none() && self.accepts(items, recipes, item, *slot, entering))
+                .find(|(slot, existing)| existing.is_empty() && self.accepts(recipes, stack, *slot, entering))
                 .map(|(slot, _)| slot)
         });
         let Some(slot) = target else {
             return false;
         };
-        match &mut self.slots[slot] {
-            Some(existing) => existing.count += 1,
-            empty => {
-                let mut single = item.clone();
-                single.count = 1;
-                *empty = Some(single);
-            }
-        }
+        let placed = match self.item(slot) {
+            Some(existing) => ItemStack {
+                count: existing.count + 1,
+                ..existing.clone()
+            },
+            None => ItemStack { count: 1, ..stack.clone() },
+        };
+        self.replace(slot, placed);
         true
     }
 
     pub fn is_empty(&self) -> bool {
-        self.slots.iter().all(Option::is_none)
+        self.slots.iter().all(ItemStack::is_empty)
     }
 }
 
-pub fn move_one(
-    level: &mut dyn DimensionAccessMut,
-    blocks: &BlockRegistry,
-    items: &ItemRegistry,
-    recipes: &RecipeRegistry,
+fn capacity(items: &ItemRegistry, stack: &ItemStack) -> u16 {
+    items.max_stack_size(stack.id).clamp(1, 64)
+}
+
+pub struct LevelEntities<'a> {
+    pub level: &'a dyn DimensionAccess,
+    pub containers: &'a mut dyn BlockEntityStore,
+}
+
+impl DimensionAccess for LevelEntities<'_> {
+    fn dimension(&self, id: DimensionId) -> Option<&crate::level::Dimension> {
+        self.level.dimension(id)
+    }
+}
+
+impl BlockEntityStore for LevelEntities<'_> {
+    fn container(&self, dimension: DimensionId, position: IVec3) -> Option<&Inventory> {
+        self.containers.container(dimension, position)
+    }
+
+    fn pair(&self, dimension: DimensionId, position: IVec3) -> Option<ChestPair> {
+        self.containers.pair(dimension, position)
+    }
+
+    fn set_container(&mut self, dimension: DimensionId, position: IVec3, slots: Inventory) {
+        self.containers.set_container(dimension, position, slots);
+    }
+
+    fn bank_experience(&mut self, dimension: DimensionId, position: IVec3, amount: i32) {
+        self.containers.bank_experience(dimension, position, amount);
+    }
+
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack> {
+        self.containers.record(dimension, position)
+    }
+
+    fn note(&self, dimension: DimensionId, position: IVec3) -> Option<Note> {
+        self.containers.note(dimension, position)
+    }
+
+    fn set_note(&mut self, dimension: DimensionId, position: IVec3, note: Note) {
+        self.containers.set_note(dimension, position, note);
+    }
+
+    fn comparator_output(&self, dimension: DimensionId, position: IVec3) -> Option<i32> {
+        self.containers.comparator_output(dimension, position)
+    }
+
+    fn set_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: i32) {
+        self.containers.set_comparator_output(dimension, position, signal);
+    }
+
+    fn piston(&self, dimension: DimensionId, position: IVec3) -> Option<&PistonArm> {
+        self.containers.piston(dimension, position)
+    }
+
+    fn set_piston(&mut self, dimension: DimensionId, position: IVec3, piston: PistonArm) {
+        self.containers.set_piston(dimension, position, piston);
+    }
+
+    fn moving_block(&self, dimension: DimensionId, position: IVec3) -> Option<&MovingBlock> {
+        self.containers.moving_block(dimension, position)
+    }
+
+    fn set_moving_block(&mut self, dimension: DimensionId, position: IVec3, moving: MovingBlock) {
+        self.containers.set_moving_block(dimension, position, moving);
+    }
+}
+
+pub struct Registries<'a> {
+    pub blocks: &'a BlockRegistry,
+    pub items: &'a ItemRegistry,
+    pub recipes: &'a RecipeRegistry,
+}
+
+pub fn move_one<S: DimensionAccess + BlockEntityStore>(
+    store: &mut S,
+    registries: &Registries,
     dimension: DimensionId,
     from: IVec3,
     to: IVec3,
     entering: BlockFace,
     slot: Option<usize>,
 ) -> Option<Vec<IVec3>> {
-    let mut source = Contents::read(level, blocks, dimension, from)?;
-    let mut target = Contents::read(level, blocks, dimension, to)?;
+    let mut source = Contents::read(&*store, &*store, registries.blocks, dimension, from)?;
+    let mut target = Contents::read(&*store, &*store, registries.blocks, dimension, to)?;
     if source.lead() == target.lead() {
         return None;
     }
@@ -269,41 +475,18 @@ pub fn move_one(
         Some(slot) => vec![slot],
         None => source.removable_slots(entering == BlockFace::Up).collect(),
     };
-    let slot = slots
-        .into_iter()
-        .find(|&slot| source.slots[slot].as_ref().is_some_and(|candidate| target.insert_one(items, recipes, candidate, entering)))?;
+    let slot = slots.into_iter().find(|&slot| {
+        source
+            .item(slot)
+            .cloned()
+            .is_some_and(|candidate| target.insert_one(registries.items, registries.recipes, &candidate, entering))
+    })?;
     if let Some(taken) = source.take_one(slot) {
-        source.bank_experience(slot, recipes.smelting_experience(items, &taken.name) * EXPERIENCE_HUNDREDTHS);
+        source.bank_experience(slot, registries.recipes.smelting().experience(taken.id) * EXPERIENCE_HUNDREDTHS);
     }
-    source.write(level, dimension);
-    target.write(level, dimension);
+    source.write(store, dimension);
+    target.write(store, dimension);
     Some(source.positions().chain(target.positions()).collect())
-}
-
-pub fn sync_active_containers(level: &dyn DimensionAccess, blocks: &BlockRegistry, items: &ItemRegistry, active: &mut ActiveBlockEntities, changed: &[Cell]) {
-    for &(dimension, position) in changed {
-        let key = BlockEntityKey::new(dimension, position);
-        if !active.contains(&key) {
-            continue;
-        }
-        let Some(nbt) = level.get_block_entity(dimension, position.into()) else {
-            continue;
-        };
-        let Some(size) = level
-            .get_block(dimension, position.into(), 0)
-            .and_then(|block| blocks.component::<InventoryComponent>(block))
-            .map(|inventory| inventory.slots as usize)
-        else {
-            continue;
-        };
-        if let Some(state) = active.state_of_mut(&key)
-            && let Some(inventory) = state.inventory_mut()
-        {
-            *inventory = container_from_nbt(nbt, size, items, &|tag| level.resolve_block_tag(key.dimension, tag));
-            state.sync_from_nbt(nbt);
-            active.mark_edited(key, Entity::PLACEHOLDER);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -313,13 +496,11 @@ mod tests {
     const FURNACE_INPUT: usize = 0;
     const FURNACE_FUEL: usize = 1;
 
-    fn item(name: &str, count: u8) -> StoredItem {
-        StoredItem {
-            name: name.into(),
+    fn item(items: &ItemRegistry, name: &str, count: u16) -> ItemStack {
+        ItemStack {
+            id: items.get(name).expect("a vanilla item"),
             count,
-            damage: 0,
-            block: None,
-            tag: None,
+            ..ItemStack::default()
         }
     }
 
@@ -329,59 +510,63 @@ mod tests {
                 position: IVec3::ZERO,
                 offset: 0,
                 size: slots,
-                entity: None,
                 banks_experience: false,
                 banked: 0.0,
             }],
             access: CowArc::Static(&[]),
-            slots: vec![None; slots],
+            slots: vec![ItemStack::air(); slots],
+            changed: vec![false; slots],
         }
     }
 
     #[test]
     fn an_empty_container_has_no_signal_and_one_item_gives_one() {
+        let items = ItemRegistry::vanilla();
         let mut chest = contents(27);
-        assert_eq!(chest.signal(), 0);
-        chest.slots[0] = Some(item("minecraft:stone", 1));
-        assert_eq!(chest.signal(), 1);
+        assert_eq!(chest.signal(&items), 0);
+        chest.slots[0] = item(&items, "minecraft:stone", 1);
+        assert_eq!(chest.signal(&items), 1);
     }
 
     #[test]
     fn a_full_container_gives_fifteen() {
+        let items = ItemRegistry::vanilla();
         let mut chest = contents(27);
-        chest.slots.iter_mut().for_each(|slot| *slot = Some(item("minecraft:stone", 64)));
-        assert_eq!(chest.signal(), 15);
+        chest.slots.iter_mut().for_each(|slot| *slot = item(&items, "minecraft:stone", 64));
+        assert_eq!(chest.signal(&items), 15);
     }
 
     #[test]
     fn inserting_merges_before_taking_an_empty_slot() {
+        let items = ItemRegistry::vanilla();
         let mut chest = contents(3);
-        chest.slots[1] = Some(item("minecraft:stone", 5));
-        assert!(chest.insert_one(&ItemRegistry::default(), &RecipeRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
-        assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(6));
-        assert!(chest.slots[0].is_none());
+        chest.slots[1] = item(&items, "minecraft:stone", 5);
+        assert!(chest.insert_one(&items, &RecipeRegistry::default(), &item(&items, "minecraft:stone", 1), BlockFace::Up));
+        assert_eq!(chest.slots[1].count, 6);
+        assert!(chest.slots[0].is_empty());
     }
 
     #[test]
     fn a_full_stack_overflows_into_the_next_slot() {
+        let items = ItemRegistry::vanilla();
         let mut chest = contents(2);
-        chest.slots[0] = Some(item("minecraft:stone", 64));
-        assert!(chest.insert_one(&ItemRegistry::default(), &RecipeRegistry::default(), &item("minecraft:stone", 1), BlockFace::Up));
-        assert_eq!(chest.slots[1].as_ref().map(|stack| stack.count), Some(1));
+        chest.slots[0] = item(&items, "minecraft:stone", 64);
+        assert!(chest.insert_one(&items, &RecipeRegistry::default(), &item(&items, "minecraft:stone", 1), BlockFace::Up));
+        assert_eq!(chest.slots[1].count, 1);
     }
 
     #[test]
     fn a_furnace_only_takes_fuel_from_the_side_and_input_from_above() {
-        let rules = ItemRegistry::vanilla();
-        let recipes = RecipeRegistry::vanilla(&rules);
+        let items = ItemRegistry::vanilla();
+        let recipes = RecipeRegistry::vanilla(&items);
         let mut furnace = Contents {
             access: InventoryComponent::furnace().access,
             ..contents(3)
         };
-        assert!(furnace.insert_one(&rules, &recipes, &item("minecraft:coal", 1), BlockFace::North));
-        assert!(furnace.slots[FURNACE_FUEL].is_some());
-        assert!(furnace.insert_one(&rules, &recipes, &item("minecraft:iron_ore", 1), BlockFace::Up));
-        assert!(furnace.slots[FURNACE_INPUT].is_some());
-        assert!(!furnace.insert_one(&rules, &recipes, &item("minecraft:stone", 1), BlockFace::Down));
+        assert!(furnace.insert_one(&items, &recipes, &item(&items, "minecraft:coal", 1), BlockFace::North));
+        assert!(!furnace.slots[FURNACE_FUEL].is_empty());
+        assert!(furnace.insert_one(&items, &recipes, &item(&items, "minecraft:iron_ore", 1), BlockFace::Up));
+        assert!(!furnace.slots[FURNACE_INPUT].is_empty());
+        assert!(!furnace.insert_one(&items, &recipes, &item(&items, "minecraft:stone", 1), BlockFace::Down));
     }
 }

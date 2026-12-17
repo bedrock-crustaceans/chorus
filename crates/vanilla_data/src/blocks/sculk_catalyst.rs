@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -16,6 +17,7 @@ pub static SCULK_CATALYST: BlockDefinition = const_block! {
     identifier: block_id::SCULK_CATALYST,
     states: [BLOOM],
     components: [
+        BlockEntityComponent::movable("SculkCatalyst"),
         ExplosionResistanceComponent { resistance: 3.0 },
         MapColorComponent { r: 13, g: 18, b: 23, a: 255 },
         LightEmissionComponent { emission: 6 },

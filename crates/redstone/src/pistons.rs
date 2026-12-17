@@ -1,4 +1,5 @@
 use super::effects::{Effects, Moving, PistonMotion, SoundData};
+use super::entities::{MovingBlock, PistonArm};
 use super::power::{Grid, Wires};
 use super::signal::{Kind, Signal};
 use super::sound;
@@ -7,10 +8,8 @@ use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::moveable_component::MoveableComponent;
 use crate::block::component::moveable_component::Movement;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::level::DimensionId;
-use crate::level::{DimensionAccess, DimensionAccessMut};
 use glam::IVec3;
-use nbtx::{Compound, Value, ValueList};
+use nbtx::{Compound, Value};
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -41,146 +40,54 @@ pub fn arm_at(grid: &Grid, position: IVec3) -> Option<Piston> {
 pub const PUSH_LIMIT: usize = 12;
 pub const PISTON_DELAY: i64 = 1;
 pub const MOVE_TICKS: i64 = 2;
-pub const PISTON_ENTITY_ID: &str = "PistonArm";
-pub const MOVING_ENTITY_ID: &str = "MovingBlock";
-const MOVING_ENTITY_KEY: &str = "movingEntity";
-
 const STATE_RETRACTED: i8 = 0;
 const STATE_EXTENDING: i8 = 1;
 const STATE_EXTENDED: i8 = 2;
 const STATE_RETRACTING: i8 = 3;
 
-struct Animation<'a> {
-    sticky: bool,
-    state: i8,
-    new_state: i8,
-    finish_at: i64,
-    attached: &'a [IVec3],
-}
-
-fn position_list(cells: &[IVec3]) -> Value {
-    Value::List(ValueList::Int(cells.iter().flat_map(|cell| [cell.x, cell.y, cell.z]).collect()))
-}
-
-fn entity(position: IVec3, animation: Animation) -> Value {
-    let progress = if matches!(animation.state, STATE_EXTENDED) || animation.state == STATE_RETRACTING {
-        1.0
-    } else {
-        0.0
-    };
-    let mut tag = Compound::new();
-    tag.insert("id".into(), Value::String(PISTON_ENTITY_ID.into()));
-    tag.insert("x".into(), Value::Int(position.x));
-    tag.insert("y".into(), Value::Int(position.y));
-    tag.insert("z".into(), Value::Int(position.z));
-    tag.insert("isMovable".into(), Value::Byte(0));
-    tag.insert("Sticky".into(), Value::Byte(animation.sticky as i8));
-    tag.insert("State".into(), Value::Byte(animation.state));
-    tag.insert("NewState".into(), Value::Byte(animation.new_state));
-    tag.insert("Progress".into(), Value::Float(progress));
-    tag.insert("LastProgress".into(), Value::Float(progress));
-    tag.insert("FinishAt".into(), Value::Long(animation.finish_at));
-    tag.insert("AttachedBlocks".into(), position_list(animation.attached));
-    tag.insert("BreakBlocks".into(), Value::List(ValueList::Int(Vec::new())));
-    Value::Compound(tag)
-}
-
-fn at_rest(position: IVec3, sticky: bool, extended: bool) -> Value {
-    let state = if extended { STATE_EXTENDED } else { STATE_RETRACTED };
-    entity(
-        position,
-        Animation {
-            sticky,
-            state,
-            new_state: state,
-            finish_at: 0,
-            attached: &[],
-        },
-    )
-}
-
-pub fn moving_entity(position: IVec3, block: BlockId, block_nbt: Option<Value>, carried: Option<Value>, piston: IVec3, expanding: bool) -> Value {
-    let mut tag = Compound::new();
-    tag.insert("id".into(), Value::String(MOVING_ENTITY_ID.into()));
-    tag.insert("x".into(), Value::Int(position.x));
-    tag.insert("y".into(), Value::Int(position.y));
-    tag.insert("z".into(), Value::Int(position.z));
-    tag.insert("isMovable".into(), Value::Byte(0));
-    tag.insert("pistonPosX".into(), Value::Int(piston.x));
-    tag.insert("pistonPosY".into(), Value::Int(piston.y));
-    tag.insert("pistonPosZ".into(), Value::Int(piston.z));
-    tag.insert("expanding".into(), Value::Byte(expanding as i8));
-    tag.insert("movingBlockId".into(), Value::Int(block.raw()));
-    if let Some(block_nbt) = block_nbt {
-        tag.insert("movingBlock".into(), block_nbt);
-    }
-    if let Some(carried) = carried {
-        tag.insert(MOVING_ENTITY_KEY.into(), carried);
-    }
-    Value::Compound(tag)
-}
-
-pub fn carry_entity(level: &mut dyn DimensionAccessMut, dimension: DimensionId, position: IVec3, carried: Value) {
-    if let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) {
-        let mut tag = tag.clone();
-        tag.insert(MOVING_ENTITY_KEY.into(), carried);
-        level.set_block_entity(dimension, position.into(), Value::Compound(tag));
+fn animating(sticky: bool, state: i8, new_state: i8, finish_at: i64, attached: &[IVec3]) -> PistonArm {
+    PistonArm {
+        sticky,
+        state,
+        new_state,
+        finish_at: Some(finish_at),
+        attached: attached.to_vec(),
+        ..PistonArm::default()
     }
 }
 
-pub fn carried_entity(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<Value> {
-    let Some(Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) else {
-        return None;
-    };
-    let Some(Value::Compound(carried)) = tag.get(MOVING_ENTITY_KEY.as_bytes()) else {
-        return None;
-    };
-    let mut carried = carried.clone();
+fn at_rest(sticky: bool, extended: bool) -> PistonArm {
+    let (state, progress) = if extended { (STATE_EXTENDED, 1.0) } else { (STATE_RETRACTED, 0.0) };
+    PistonArm {
+        sticky,
+        state,
+        new_state: state,
+        progress,
+        last_progress: progress,
+        ..PistonArm::default()
+    }
+}
+
+pub fn moving_block(block: BlockId, block_nbt: Option<Compound>, piston: IVec3, expanding: bool) -> MovingBlock {
+    MovingBlock {
+        block: Some(block),
+        block_nbt,
+        piston,
+        expanding,
+        ..MovingBlock::default()
+    }
+}
+
+pub fn carried_entity(moving: &MovingBlock, position: IVec3) -> Option<Compound> {
+    let mut carried = moving.carried.clone()?;
     carried.insert("x".into(), Value::Int(position.x));
     carried.insert("y".into(), Value::Int(position.y));
     carried.insert("z".into(), Value::Int(position.z));
-    Some(Value::Compound(carried))
+    Some(carried)
 }
 
-pub fn moving_block_id(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<BlockId> {
-    match level.get_block_entity(dimension, position.into()) {
-        Some(Value::Compound(tag)) => match tag.get("movingBlockId".as_bytes()) {
-            Some(Value::Int(block)) => Some(BlockId(*block)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-struct Stored {
-    state: i8,
-    new_state: i8,
-    finish_at: i64,
-    attached: Vec<IVec3>,
-}
-
-fn stored(grid: &Grid, position: IVec3) -> Stored {
-    let mut found = Stored {
-        state: STATE_RETRACTED,
-        new_state: STATE_RETRACTED,
-        finish_at: 0,
-        attached: Vec::new(),
-    };
-    if let Some(Value::Compound(tag)) = grid.level.get_block_entity(grid.dimension, position.into()) {
-        if let Some(Value::Byte(state)) = tag.get("State".as_bytes()) {
-            found.state = *state;
-        }
-        if let Some(Value::Byte(state)) = tag.get("NewState".as_bytes()) {
-            found.new_state = *state;
-        }
-        if let Some(Value::Long(at)) = tag.get("FinishAt".as_bytes()) {
-            found.finish_at = *at;
-        }
-        if let Some(Value::List(ValueList::Int(cells))) = tag.get("AttachedBlocks".as_bytes()) {
-            found.attached = cells.as_chunks::<3>().0.iter().map(|cell| IVec3::new(cell[0], cell[1], cell[2])).collect();
-        }
-    }
-    found
+fn stored(grid: &Grid, position: IVec3) -> PistonArm {
+    grid.containers.piston(grid.dimension, position).cloned().unwrap_or_default()
 }
 
 pub fn is_extended(grid: &Grid, position: IVec3) -> bool {
@@ -218,10 +125,10 @@ pub fn tick(grid: &Grid, position: IVec3, now: i64, fx: &mut Effects) {
     let wanted = should_extend(grid, position, piston.facing);
     match current.state {
         STATE_RETRACTED if wanted => extend(grid, position, piston, now, fx),
-        STATE_EXTENDED if !has_arm(grid, position, piston) => fx.store_entity(position, at_rest(position, piston.sticky, false)),
+        STATE_EXTENDED if !has_arm(grid, position, piston) => fx.set_piston(position, at_rest(piston.sticky, false)),
         STATE_EXTENDED if !wanted => retract(grid, position, piston, now, fx),
-        STATE_EXTENDING | STATE_RETRACTING if now >= current.finish_at => finish(position, piston, current, fx),
-        STATE_EXTENDING | STATE_RETRACTING => fx.schedule(position, current.finish_at - now),
+        STATE_EXTENDING | STATE_RETRACTING if now >= current.finish_at.unwrap_or_default() => finish(position, piston, current, fx),
+        STATE_EXTENDING | STATE_RETRACTING => fx.schedule(position, current.finish_at.unwrap_or_default() - now),
         _ => {}
     }
 }
@@ -251,7 +158,7 @@ pub struct Plan {
 }
 
 fn movable_in_place(grid: &Grid, position: IVec3, block: BlockId, pulling: bool) -> bool {
-    if grid.level.get_block_entity(grid.dimension, position.into()).is_some() && !grid.registries.blocks.component::<BlockEntityComponent>(block).is_some_and(|entity| entity.movable) {
+    if grid.registries.blocks.component::<BlockEntityComponent>(block).is_some_and(|entity| !entity.movable) {
         return false;
     }
     if grid.signal(position).kind == Kind::Piston && is_busy(grid, position) {
@@ -324,7 +231,6 @@ fn apply_plan(grid: &Grid, piston: IVec3, plan: &Plan, direction: BlockFace, exp
                 position: *destination,
                 from: *cell,
                 block,
-                entity: grid.level.get_block_entity(grid.dimension, (*cell).into()).cloned(),
                 piston,
                 expanding,
             });
@@ -354,19 +260,7 @@ fn extend(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effec
     apply_plan(grid, position, &plan, piston.facing, true, fx);
     fx.shove(motion(grid, position, piston, true, &plan));
     fx.set_block(head, arm);
-    fx.store_entity(
-        position,
-        entity(
-            position,
-            Animation {
-                sticky: piston.sticky,
-                state: STATE_EXTENDING,
-                new_state: STATE_EXTENDED,
-                finish_at: now + MOVE_TICKS,
-                attached: &plan.moved,
-            },
-        ),
-    );
+    fx.set_piston(position, animating(piston.sticky, STATE_EXTENDING, STATE_EXTENDED, now + MOVE_TICKS, &plan.moved));
     fx.schedule(position, MOVE_TICKS);
     fx.sound(position, sound::PISTON_OUT, SoundData::Value(-1));
 }
@@ -385,29 +279,17 @@ fn retract(grid: &Grid, position: IVec3, piston: Piston, now: i64, fx: &mut Effe
         }
     }
     fx.shove(motion(grid, position, piston, false, &pulled));
-    fx.store_entity(
-        position,
-        entity(
-            position,
-            Animation {
-                sticky: piston.sticky,
-                state: STATE_RETRACTING,
-                new_state: STATE_RETRACTED,
-                finish_at: now + MOVE_TICKS,
-                attached: &pulled.moved,
-            },
-        ),
-    );
+    fx.set_piston(position, animating(piston.sticky, STATE_RETRACTING, STATE_RETRACTED, now + MOVE_TICKS, &pulled.moved));
     fx.schedule(position, MOVE_TICKS);
     fx.sound(position, sound::PISTON_IN, SoundData::Value(-1));
 }
 
-fn finish(position: IVec3, piston: Piston, current: Stored, fx: &mut Effects) {
+fn finish(position: IVec3, piston: Piston, current: PistonArm, fx: &mut Effects) {
     let direction = if current.new_state == STATE_EXTENDED { piston.facing } else { piston.facing.get_opposite() };
     for cell in &current.attached {
         fx.finish_moving(direction.step(*cell));
     }
-    fx.store_entity(position, at_rest(position, piston.sticky, current.new_state == STATE_EXTENDED));
+    fx.set_piston(position, at_rest(piston.sticky, current.new_state == STATE_EXTENDED));
     fx.schedule(position, PISTON_DELAY);
 }
 

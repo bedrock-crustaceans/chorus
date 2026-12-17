@@ -216,6 +216,19 @@ impl Chunk {
         &self.block_entities
     }
 
+    pub(crate) fn take_block_entities(&mut self, taken: &[usize]) {
+        let mut index = 0;
+        self.block_entities.retain(|_| {
+            let keep = !taken.contains(&index);
+            index += 1;
+            keep
+        });
+    }
+
+    pub(crate) fn put_block_entities(&mut self, entities: Vec<BlockEntity>) {
+        self.block_entities.extend(entities);
+    }
+
     pub fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&nbtx::Value> {
         self.block_entities
             .iter()

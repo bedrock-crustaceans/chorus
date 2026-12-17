@@ -53,7 +53,6 @@ use crate::world::WorldPlugin;
 use crate::world::anvil::AnvilPlugin;
 use crate::world::bed::BedPlugin;
 use crate::world::behavior::BlockBehaviorPlugin;
-use crate::world::block_entity::BlockEntityPlugin;
 use crate::world::brewing::BrewingPlugin;
 use crate::world::bucket::BucketPlugin;
 use crate::world::containers::ContainerWindowsPlugin;
@@ -62,6 +61,7 @@ use crate::world::enchanting::EnchantingPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
 use crate::world::scaffolding::ScaffoldingPlugin;
+use crate::world::sign::SignPlugin;
 use crate::world::structure::StructurePlugin;
 use crate::world::tnt::TntPlugin;
 use crate::world::workbench::WorkbenchPlugin;
@@ -108,7 +108,6 @@ impl PluginGroup for ServerPlugins {
             .add(CommandPlugin)
             .add(FormPlugin)
             .add(BlockBehaviorPlugin)
-            .add(BlockEntityPlugin)
             .add(ContainerPlugin)
             .add(WindowPlugin)
             .add(WorldPlugin)
@@ -164,6 +163,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(AnvilPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
+            .add(SignPlugin)
             .add(ScaffoldingPlugin)
             .add(StructurePlugin)
             .add(FishingPlugin)

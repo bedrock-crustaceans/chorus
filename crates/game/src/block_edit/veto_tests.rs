@@ -240,9 +240,12 @@ fn a_vetoed_break_resends_the_block_entity_of_the_block() {
     for (key, value) in [("x", TARGET.x), ("y", TARGET.y), ("z", TARGET.z)] {
         tag.insert(key.into(), nbtx::Value::Int(value));
     }
-    crate::level::levels::dimension_mut(&mut harness.world, DimensionId(0))
-        .unwrap()
-        .set_block_entity(TARGET.into(), nbtx::Value::Compound(tag));
+    harness.world.init_resource::<crate::level::block_entity::BlockEntityCodecs>();
+    harness.set(TARGET, "minecraft:bed");
+    crate::level::block_entity::track_block_entity_chunks(&mut harness.world);
+    crate::level::block_entity::reconcile_block_entities(&mut harness.world);
+    let bed = crate::level::block_entity::block_entity_at(&harness.world, DimensionId(0), TARGET).expect("the bed has a block entity");
+    crate::level::block_entity::restore_block_entity(&mut harness.world, bed, &tag);
     harness.world.add_observer(cancel_edits);
     harness.act(BlockAction::FinishBreak, TARGET);
 

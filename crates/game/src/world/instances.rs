@@ -7,15 +7,12 @@ use crate::level::generator::dimension::{Dimension, Generator};
 use crate::level::generator::stock::void::VoidGenerator;
 use crate::level::storage::{LevelStorage, StorageResult};
 use crate::level::world_state::WorldState;
-use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, LevelDimensions, LevelStates, Levels, OpenStorages};
+use crate::level::{DimensionAccess, Dimensions, LevelDimensions, LevelStates, Levels, OpenStorages};
 use crate::player::{Player, Teleport};
 use crate::registry::block_registry::BlockRegistry;
-use crate::registry::item_registry::ItemRegistry;
-use crate::registry::recipe_registry::RecipeRegistry;
 use crate::save::SaveHold;
-use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use crate::world::dimensions::RegisteredDimension;
-use bevy_ecs::prelude::{Commands, Entity, Has, In, Query, Res, ResMut, Resource, World};
+use bevy_ecs::prelude::{Commands, Entity, Has, Query, Res, ResMut, Resource};
 use bevy_ecs::related;
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
@@ -223,11 +220,6 @@ impl Worlds<'_, '_> {
                 self.commands.entity(entity).insert(Despawn);
             }
         }
-        self.commands.queue(move |world: &mut World| {
-            if let Err(err) = world.run_system_cached_with(persist_leaving_world, id) {
-                warn!("could not keep the block entities of world {id}: {err}");
-            }
-        });
         self.commands.entity(level).despawn();
         true
     }
@@ -239,21 +231,6 @@ impl Worlds<'_, '_> {
     pub fn exists(&self, id: DimensionId) -> bool {
         self.dimensions.has_dimension(id) || self.instances.level(id).is_some()
     }
-}
-
-fn persist_leaving_world(
-    In(id): In<DimensionId>,
-    block_entities: Option<ResMut<ActiveBlockEntities>>,
-    mut dimensions: DimensionsMut,
-    blocks: Res<BlockRegistry>,
-    items: Option<Res<ItemRegistry>>,
-    recipes: Option<Res<RecipeRegistry>>,
-) {
-    let Some(mut block_entities) = block_entities else { return };
-    if let (Some(items), Some(recipes), Some(dimension)) = (items, recipes, dimensions.dimension_mut(id).filter(|dimension| dimension.is_persistent())) {
-        persist_leaving(&block_entities, dimension, &blocks, &items, &recipes, |_, _| true);
-    }
-    block_entities.remove_dimension(id);
 }
 
 #[cfg(test)]

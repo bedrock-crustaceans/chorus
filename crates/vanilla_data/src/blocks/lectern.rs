@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -21,6 +22,7 @@ pub static LECTERN: BlockDefinition = const_block! {
     identifier: block_id::LECTERN,
     states: [MINECRAFT_CARDINAL_DIRECTION, POWERED_BIT],
     components: [
+        BlockEntityComponent::movable("Lectern"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 2.5 },

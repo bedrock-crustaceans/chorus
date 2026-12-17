@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -20,6 +21,7 @@ pub static WEATHERED_COPPER_GOLEM_STATUE: BlockDefinition = const_block! {
     identifier: block_id::WEATHERED_COPPER_GOLEM_STATUE,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        BlockEntityComponent::movable("CopperGolemStatue"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

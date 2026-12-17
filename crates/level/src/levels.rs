@@ -60,10 +60,6 @@ pub trait DimensionAccess {
         self.dimension(dim)?.get_block(pos, layer)
     }
 
-    fn get_block_entity(&self, dim: DimensionId, pos: BlockPos) -> Option<&nbtx::Value> {
-        self.dimension(dim)?.get_block_entity(pos)
-    }
-
     fn light(&self, dim: DimensionId, pos: BlockPos) -> Option<Light> {
         self.dimension(dim)?.light(pos.into())
     }
@@ -84,27 +80,10 @@ pub trait DimensionAccess {
 pub trait DimensionAccessMut: DimensionAccess {
     fn dimension_mut(&mut self, id: DimensionId) -> Option<&mut Dimension>;
 
-    fn set_block_entity(&mut self, dim: DimensionId, pos: BlockPos, data: nbtx::Value) -> bool {
-        self.dimension_mut(dim).is_some_and(|dimension| dimension.set_block_entity(pos, data))
-    }
-
-    fn remove_block_entity(&mut self, dim: DimensionId, pos: BlockPos) -> bool {
-        self.dimension_mut(dim).is_some_and(|dimension| dimension.remove_block_entity(pos))
-    }
-
     fn set_block(&mut self, dim: DimensionId, pos: BlockPos, layer: usize, block: BlockId, writer: &mut MessageWriter<BlockUpdated>) -> bool {
         let changed = self.dimension_mut(dim).is_some_and(|dimension| dimension.set_block(pos, layer, block));
         if changed {
             writer.write(BlockUpdated { dimension: dim, pos, layer, block });
-        }
-        changed
-    }
-
-    fn set_block_keeping_entity(&mut self, dim: DimensionId, pos: BlockPos, layer: usize, block: BlockId, writer: &mut MessageWriter<BlockUpdated>) -> bool {
-        let entity = self.get_block_entity(dim, pos).cloned();
-        let changed = self.set_block(dim, pos, layer, block, writer);
-        if changed && let Some(entity) = entity {
-            self.set_block_entity(dim, pos, entity);
         }
         changed
     }
@@ -361,7 +340,15 @@ pub fn dimensions(world: &World) -> Vec<&Dimension> {
 }
 
 pub fn save_levels(world: &mut World) -> usize {
-    let saved = world.query::<&mut Dimension>().iter_mut(world).map(|mut dimension| dimension.save()).sum();
+    let dimensions: Vec<Entity> = world.query_filtered::<Entity, bevy_ecs::prelude::With<Dimension>>().iter(world).collect();
+    let mut saved = 0;
+    for entity in dimensions {
+        let dirty: std::collections::HashSet<crate::tick::ChunkPos> = world.get::<Dimension>(entity).map(|dimension| dimension.dirty_chunks().collect()).unwrap_or_default();
+        let stored = crate::block_entity::stored_block_entities(world, entity, |chunk| dirty.contains(&chunk));
+        if let Some(mut dimension) = world.get_mut::<Dimension>(entity) {
+            saved += dimension.save(&stored);
+        }
+    }
     for (level, state) in world.query::<(&Level, &WorldState)>().iter(world) {
         level.save_level_data(state);
     }

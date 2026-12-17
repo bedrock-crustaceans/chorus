@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -22,6 +23,7 @@ pub static CALIBRATED_SCULK_SENSOR: BlockDefinition = const_block! {
     identifier: block_id::CALIBRATED_SCULK_SENSOR,
     states: [MINECRAFT_CARDINAL_DIRECTION, SCULK_SENSOR_PHASE],
     components: [
+        BlockEntityComponent::movable("CalibratedSculkSensor"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.5 },

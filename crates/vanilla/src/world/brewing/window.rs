@@ -1,12 +1,11 @@
-use super::state::{BOTTLE_SLOTS, BREWING_SLOTS, BrewingStandState, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT};
+use super::state::{BOTTLE_SLOTS, BREWING_SLOTS, Brewing, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT};
 use crate::inventory::Inventory;
-use crate::inventory::block_window::{self, BlockWindow};
+use crate::inventory::block_window::{self, WindowContainers};
 use crate::inventory::window::{Window, WindowBehavior};
 use crate::item::item_stack::ItemStack;
 use crate::protocol::BedrockProtocol;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::ActiveBlockEntities;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
 use bedrock::protocol::v729::types::FullContainerName;
@@ -76,10 +75,10 @@ impl WindowBehavior for BrewingWindow {
     }
 
     fn data_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
-        let (Some(open), Some(BlockWindow(key))) = (world.get::<Window>(window), world.get::<BlockWindow>(window)) else {
+        let (Some(open), Some(containers)) = (world.get::<Window>(window), world.get::<WindowContainers>(window)) else {
             return Vec::new();
         };
-        let Some(stand) = world.resource::<ActiveBlockEntities>().state::<BrewingStandState>(key) else {
+        let Some(stand) = world.get::<Brewing>(containers.lead) else {
             return Vec::new();
         };
         [(DATA_BREW_TIME, stand.brew_time), (DATA_FUEL_AMOUNT, stand.fuel_amount), (DATA_FUEL_TOTAL, stand.fuel_total)]
@@ -98,19 +97,19 @@ impl WindowBehavior for BrewingWindow {
     }
 
     fn open(&self, world: &mut World, window: Entity) -> bool {
-        block_window::open_stored(world, window)
+        block_window::open_block_container(world, window)
     }
 
     fn is_valid(&self, world: &World, window: Entity) -> bool {
-        block_window::is_valid(world, window)
+        block_window::block_container_is_valid(world, window)
     }
 
     fn inventory(&self, world: &World, window: Entity) -> Option<Inventory> {
-        block_window::stored_inventory(world, window)
+        block_window::container_inventory(world, window)
     }
 
     fn commit(&self, world: &mut World, window: Entity, edited: Inventory) {
-        block_window::commit_stored(world, window, edited);
+        block_window::commit_containers(world, window, edited);
     }
 
     fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {

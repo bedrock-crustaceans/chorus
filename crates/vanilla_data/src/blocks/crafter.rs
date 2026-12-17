@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
@@ -13,6 +14,7 @@ pub static CRAFTER: BlockDefinition = const_block! {
     identifier: block_id::CRAFTER,
     states: [CRAFTING, ORIENTATION, TRIGGERED_BIT],
     components: [
+        BlockEntityComponent::movable("Crafter"),
         ExplosionResistanceComponent { resistance: 3.5 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),

@@ -168,6 +168,7 @@ pub fn run_block_ticks(world: &mut World, dimensions: &mut QueryState<(Entity, &
         for (id, entity, limits) in limits {
             let changes = ticks.run(world, entity, limits, &mut random);
             publish_changes(world, id, &changes);
+            crate::level::block_entity::reconcile_block_entities(world);
         }
     });
     *world.resource_mut::<RandomTickRng>().state_mut() = random;

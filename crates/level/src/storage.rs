@@ -706,10 +706,10 @@ impl LevelStorage {
     }
 
     pub fn save_chunk(&self, dimension: DimensionType, chunk: &Chunk, current_tick: i64) -> StorageResult<()> {
-        self.save_chunk_with_ticks(dimension, chunk, chunk.pending_ticks(), current_tick)
+        self.save_chunk_with_ticks(dimension, chunk, &[], chunk.pending_ticks(), current_tick)
     }
 
-    pub fn save_chunk_with_ticks(&self, dimension: DimensionType, chunk: &Chunk, ticks: &[PendingTick], current_tick: i64) -> StorageResult<()> {
+    pub fn save_chunk_with_ticks(&self, dimension: DimensionType, chunk: &Chunk, live: &[BlockEntity], ticks: &[PendingTick], current_tick: i64) -> StorageResult<()> {
         let id = dimension.id();
         let (x, z) = (chunk.x, chunk.z);
         self.put(key(id, x, z, TAG_VERSION, None), vec![CHUNK_VERSION]);
@@ -734,11 +734,11 @@ impl LevelStorage {
         self.put(key(id, x, z, TAG_DATA_3D, None), data_3d);
 
         let entities_key = key(id, x, z, TAG_BLOCK_ENTITY, None);
-        if chunk.block_entities().is_empty() {
+        if chunk.block_entities().is_empty() && live.is_empty() {
             self.remove(entities_key);
         } else {
             let mut entities = Vec::new();
-            for entity in chunk.block_entities() {
+            for entity in chunk.block_entities().iter().chain(live) {
                 nbtx::to_le_bytes_in(&mut entities, &entity.data)?;
             }
             self.put(entities_key, entities);

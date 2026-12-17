@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -21,6 +22,7 @@ pub static DECORATED_POT: BlockDefinition = const_block! {
     identifier: block_id::DECORATED_POT,
     states: [DIRECTION],
     components: [
+        BlockEntityComponent::movable("DecoratedPot"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,
         PorousComponent,

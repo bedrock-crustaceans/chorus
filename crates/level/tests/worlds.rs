@@ -68,5 +68,5 @@ fn a_dimension_takes_the_settings_of_the_level_it_joins() {
     let instance = ecs.get::<Level>(main).unwrap().derive("instance", None).0;
     ecs.spawn((instance, related!(LevelDimensions[world(DimensionId(1000))])));
     let mut world = levels::dimension_mut(&mut ecs, DimensionId(1000)).unwrap();
-    assert_eq!(world.unload_chunks(|_, _| false), 0);
+    assert_eq!(world.unload_chunks(|_, _| false, &mut Default::default()), 0);
 }

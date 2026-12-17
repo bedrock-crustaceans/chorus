@@ -1,4 +1,4 @@
-use super::inventory::Contents;
+use super::inventory::{BlockEntityStore, Contents};
 use super::signal::{INERT, MAX_POWER, Signal, WireState};
 use super::table::RedstoneBlocks;
 use crate::block::BlockId;
@@ -12,8 +12,6 @@ use crate::level::generator::dimension::Dimension;
 use crate::registry::block_registry::BlockRegistry;
 use glam::IVec3;
 use std::cell::Cell;
-
-pub const COMPARATOR_SIGNAL_KEY: &str = "OutputSignal";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wires {
@@ -31,6 +29,7 @@ pub struct Registries<'a> {
 
 pub struct Grid<'a> {
     pub level: &'a dyn DimensionAccess,
+    pub containers: &'a dyn BlockEntityStore,
     pub blocks: &'a RedstoneBlocks,
     pub registries: Registries<'a>,
     pub dimension: DimensionId,
@@ -39,9 +38,10 @@ pub struct Grid<'a> {
 }
 
 impl<'a> Grid<'a> {
-    pub fn new(level: &'a dyn DimensionAccess, registries: Registries<'a>, dimension: DimensionId) -> Self {
+    pub fn new(level: &'a dyn DimensionAccess, containers: &'a dyn BlockEntityStore, registries: Registries<'a>, dimension: DimensionId) -> Self {
         Self {
             level,
+            containers,
             blocks: registries.signals,
             registries,
             dimension,
@@ -80,17 +80,11 @@ impl<'a> Grid<'a> {
         if let Some(level) = self.blocks.signals().analog(self, position) {
             return Some(level);
         }
-        Contents::read(self.level, self.registries.blocks, self.dimension, position).map(|contents| contents.signal())
+        Contents::read(self.level, self.containers, self.registries.blocks, self.dimension, position).map(|contents| contents.signal(self.registries.items))
     }
 
     pub fn comparator_signal(&self, position: IVec3) -> u8 {
-        match self.level.get_block_entity(self.dimension, position.into()) {
-            Some(nbtx::Value::Compound(tag)) => match tag.get(COMPARATOR_SIGNAL_KEY.as_bytes()) {
-                Some(nbtx::Value::Int(signal)) => (*signal).clamp(0, MAX_POWER as i32) as u8,
-                _ => 0,
-            },
-            _ => 0,
-        }
+        self.containers.comparator_output(self.dimension, position).map_or(0, |signal| signal.clamp(0, MAX_POWER as i32) as u8)
     }
 
     pub fn signal(&self, position: IVec3) -> &'a Signal {

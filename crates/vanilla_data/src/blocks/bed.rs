@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bed_component::BedComponent;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::bounce_component::BounceComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -24,6 +25,7 @@ pub static BED: BlockDefinition = const_block! {
     identifier: block_id::BED,
     states: [DIRECTION, HEAD_PIECE_BIT, OCCUPIED_BIT],
     components: [
+        BlockEntityComponent::movable("Bed"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.2 },

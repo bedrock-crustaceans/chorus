@@ -1,7 +1,6 @@
 use crate::level::DimensionId;
-use crate::level::world_state::WorldState;
-use crate::level::{DimensionAccessMut, DimensionsMut, Level, Levels};
-use bevy_ecs::prelude::{Commands, Query, ResMut, Resource};
+use crate::level::{DimensionAccessMut, DimensionsMut, Levels};
+use bevy_ecs::prelude::{Commands, ResMut, Resource};
 use indicatif::ProgressBar;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -77,7 +76,7 @@ impl Pregen {
         )
     }
 
-    pub fn run(mut commands: Commands, pregen: Option<ResMut<Pregen>>, mut level: DimensionsMut, levels: Levels, saved: Query<(&Level, &WorldState)>) {
+    pub fn run(mut commands: Commands, pregen: Option<ResMut<Pregen>>, mut level: DimensionsMut, levels: Levels) {
         let Some(mut pregen) = pregen else { return };
         let _tag = tracing::info_span!("pregen").entered();
         let writes_backed_up = levels.default().storage().is_some_and(|storage| storage.pending_writes() > MAX_PENDING_WRITES);
@@ -126,10 +125,9 @@ impl Pregen {
 
         if pregen.done >= pregen.total {
             pregen.bar.finish_and_clear();
-            level.iter_mut().for_each(|dimension| {
-                dimension.save();
+            commands.queue(|world: &mut bevy_ecs::prelude::World| {
+                crate::level::levels::save_levels(world);
             });
-            saved.iter().for_each(|(level, state)| level.save_level_data(state));
             info!("finished: {} chunks in {}", pregen.total, format_duration(pregen.started.elapsed().as_secs_f64()));
             commands.remove_resource::<Pregen>();
             return;

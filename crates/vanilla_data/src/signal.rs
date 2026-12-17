@@ -118,7 +118,7 @@ pub mod reaction {
         direction: "rail_direction",
         reach: 8,
     };
-    pub const HOPPER: HopperComponent = HopperComponent { locked: TOGGLE, interval: 8 };
+    pub const HOPPER: HopperComponent = HopperComponent { locked: TOGGLE, cooldown: 4 };
     pub const DROPPER: DispenserComponent = DispenserComponent {
         triggered: "triggered_bit",
         delay: LAUNCH_DELAY,

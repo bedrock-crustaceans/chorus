@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static CHISELED_BOOKSHELF: BlockDefinition = const_block! {
     identifier: block_id::CHISELED_BOOKSHELF,
     states: [BOOKS_STORED, DIRECTION],
     components: [
+        BlockEntityComponent::movable("ChiseledBookshelf"),
         ExplosionResistanceComponent { resistance: 1.5 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         FlammableComponent { catch_chance: 30, destroy_chance: 20 },

@@ -22,8 +22,8 @@ use crate::player::health::Dead;
 use crate::protocol::BedrockProtocol;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::schedule::{BlockStage, Blocks, Finish, FinishStage, PlayerStage, Players};
-use crate::world::block_entity::{BlockEntityKey, BlockEntitySystems};
+use crate::schedule::{Finish, FinishStage, PlayerStage, Players};
+use crate::world::block_entity::BlockEntityKey;
 use atomicow::CowArc;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2259::enums::ContainerEnumName;
@@ -281,7 +281,7 @@ fn apply_effects(
                 });
             }
             WindowEffect::ReplaceBlock { at, block } => {
-                level.set_block_keeping_entity(at.dimension, at.position.into(), 0, block, &mut updated);
+                level.set_block(at.dimension, at.position.into(), 0, block, &mut updated);
             }
             WindowEffect::Sound { at, name, data } => {
                 sounds.write(LevelSoundRequest {
@@ -535,17 +535,9 @@ impl Plugin for WindowPlugin {
             .add_message::<WindowCloseRequest>()
             .add_message::<CraftingGridChanged>()
             .configure_sets(Players, (WindowStage::Update, WindowStage::Notify, WindowStage::Cleanup).chain().in_set(PlayerStage::Act))
-            .add_systems(Blocks, block_window::pin_open_windows.before(BlockEntitySystems).in_set(BlockStage::Entities))
             .add_systems(
                 Players,
-                (
-                    block_window::relay_block_window_updates,
-                    close_leaving_windows,
-                    close_invalid_windows,
-                    block_window::open_block_windows,
-                    settle_closed_windows,
-                    settle_closed_ui,
-                )
+                (close_leaving_windows, close_invalid_windows, block_window::open_block_windows, settle_closed_windows, settle_closed_ui)
                     .chain()
                     .in_set(WindowStage::Update),
             )
@@ -557,6 +549,6 @@ impl Plugin for WindowPlugin {
                     .in_set(WindowStage::Notify),
             )
             .add_systems(Players, despawn_closed_windows.in_set(WindowStage::Cleanup))
-            .add_systems(Finish, (sync::send_block_events, sync::send_block_entity_data).in_set(FinishStage::Send));
+            .add_systems(Finish, (sync::send_block_events, sync::send_changed_block_entities).in_set(FinishStage::Send));
     }
 }

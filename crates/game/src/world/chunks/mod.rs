@@ -4,19 +4,16 @@ pub mod net;
 use crate::block_edit::BlockBreaking;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
+use crate::level::block_entity::{StoredBlockEntities, stored_block_entities};
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
 use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::version::CANONICAL_PALETTE_VERSION;
-use crate::registry::block_registry::BlockRegistry;
-use crate::registry::item_registry::ItemRegistry;
-use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, persist_leaving};
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet};
-use bevy_ecs::system::{Res, SystemParam};
+use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet, World};
+use bevy_ecs::system::SystemState;
 use bevy_tasks::AsyncComputeTaskPool;
 use chorus_core::schedule::Scheduler;
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -321,82 +318,83 @@ fn inside_regions(regions: &[((i32, i32), i32)], x: i32, z: i32) -> bool {
     regions.iter().any(|&((center_x, center_z), radius)| (x - center_x).pow(2) + (z - center_z).pow(2) <= radius * radius)
 }
 
-#[derive(SystemParam)]
-pub struct LeavingBlockEntities<'w> {
-    store: Option<Res<'w, ActiveBlockEntities>>,
-    blocks: Option<Res<'w, BlockRegistry>>,
-    items: Option<Res<'w, ItemRegistry>>,
-    recipes: Option<Res<'w, RecipeRegistry>>,
+type UnloadParams<'w, 's> = (Query<'w, 's, &'static ChunkView>, DimensionsMut<'w, 's>);
+
+struct DueUnload {
+    id: DimensionId,
+    entity: Entity,
+    regions: Vec<((i32, i32), i32)>,
+    leaving: HashSet<(i32, i32)>,
 }
 
-pub fn unload_distant_chunks(views: Query<&ChunkView>, mut level: DimensionsMut, block_entities: LeavingBlockEntities, mut state: Local<UnloadState>) {
+pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadParams>, mut state: Local<UnloadState>) {
     state.ticks = state.ticks.wrapping_add(1);
     let ticks = state.ticks;
-    let mut ids: Vec<DimensionId> = level.iter().map(Dimension::id).collect();
-    ids.sort();
-    for id in ids {
-        let Some(dimension) = level.dimension_mut(id) else { continue };
-        let tracked = state.dimensions.entry(id).or_default();
+    let mut due = Vec::new();
+    {
+        let Ok((views, mut level)) = params.get_mut(world) else { return };
+        let mut ids: Vec<DimensionId> = level.iter().map(Dimension::id).collect();
+        ids.sort();
+        for id in ids {
+            let Some(entity) = level.entity(id) else { continue };
+            let Some(dimension) = level.dimension_mut(id) else { continue };
+            let tracked = state.dimensions.entry(id).or_default();
 
-        let end = dimension.chunk_event_cursor();
-        match dimension.chunk_events_since(tracked.cursor) {
-            Some(events) => {
-                for event in events {
-                    if let ChunkEvent::Loaded(x, z) = *event {
-                        tracked.candidates.insert((x, z));
-                    }
-                }
-            }
-            None => tracked.candidates.extend(dimension.loaded_chunks().map(|(position, _)| position)),
-        }
-        tracked.cursor = end;
-
-        let regions: Vec<((i32, i32), i32)> = views
-            .iter()
-            .filter(|view| view.dimension == id)
-            .filter_map(|view| Some((view.center?, view.radius + UNLOAD_MARGIN)))
-            .collect();
-        if regions != tracked.regions {
-            for &((center_x, center_z), radius) in tracked.regions.iter().filter(|region| !regions.contains(region)) {
-                let overlapping: Vec<((i32, i32), i32)> = regions
-                    .iter()
-                    .copied()
-                    .filter(|&((x, z), other)| (x - center_x).abs() <= radius + other && (z - center_z).abs() <= radius + other)
-                    .collect();
-                for dx in -radius..=radius {
-                    for dz in -radius..=radius {
-                        let position = (center_x + dx, center_z + dz);
-                        if dx * dx + dz * dz <= radius * radius && !inside_regions(&overlapping, position.0, position.1) && dimension.get_chunk(position.0, position.1).is_some() {
-                            tracked.candidates.insert(position);
+            let end = dimension.chunk_event_cursor();
+            match dimension.chunk_events_since(tracked.cursor) {
+                Some(events) => {
+                    for event in events {
+                        if let ChunkEvent::Loaded(x, z) = *event {
+                            tracked.candidates.insert((x, z));
                         }
                     }
                 }
+                None => tracked.candidates.extend(dimension.loaded_chunks().map(|(position, _)| position)),
             }
-            tracked.regions = regions;
-        }
+            tracked.cursor = end;
 
-        let interval = if tracked.backlog { UNLOAD_BACKLOG_INTERVAL_TICKS } else { UNLOAD_INTERVAL_TICKS };
-        if tracked.candidates.is_empty() || !ticks.is_multiple_of(interval) {
-            continue;
-        }
-        let regions = std::mem::take(&mut tracked.regions);
-        if let LeavingBlockEntities {
-            store: Some(store),
-            blocks: Some(blocks),
-            items: Some(items),
-            recipes: Some(recipes),
-        } = &block_entities
-        {
-            let candidates = &tracked.candidates;
-            if let Some(dimension) = level.dimension_mut(id) {
-                persist_leaving(store, dimension, blocks, items, recipes, |x, z| candidates.contains(&(x, z)) && !inside_regions(&regions, x, z));
+            let regions: Vec<((i32, i32), i32)> = views
+                .iter()
+                .filter(|view| view.dimension == id)
+                .filter_map(|view| Some((view.center?, view.radius + UNLOAD_MARGIN)))
+                .collect();
+            if regions != tracked.regions {
+                for &((center_x, center_z), radius) in tracked.regions.iter().filter(|region| !regions.contains(region)) {
+                    let overlapping: Vec<((i32, i32), i32)> = regions
+                        .iter()
+                        .copied()
+                        .filter(|&((x, z), other)| (x - center_x).abs() <= radius + other && (z - center_z).abs() <= radius + other)
+                        .collect();
+                    for dx in -radius..=radius {
+                        for dz in -radius..=radius {
+                            let position = (center_x + dx, center_z + dz);
+                            if dx * dx + dz * dz <= radius * radius && !inside_regions(&overlapping, position.0, position.1) && dimension.get_chunk(position.0, position.1).is_some() {
+                                tracked.candidates.insert(position);
+                            }
+                        }
+                    }
+                }
+                tracked.regions = regions;
             }
+
+            let interval = if tracked.backlog { UNLOAD_BACKLOG_INTERVAL_TICKS } else { UNLOAD_INTERVAL_TICKS };
+            if tracked.candidates.is_empty() || !ticks.is_multiple_of(interval) {
+                continue;
+            }
+            let regions = std::mem::take(&mut tracked.regions);
+            let leaving = tracked.candidates.iter().copied().filter(|&(x, z)| !inside_regions(&regions, x, z)).collect();
+            due.push(DueUnload { id, entity, regions, leaving });
         }
+    }
+    let stored: Vec<StoredBlockEntities> = due.iter().map(|due| stored_block_entities(world, due.entity, |chunk| due.leaving.contains(&chunk))).collect();
+    let Ok((_, mut level)) = params.get_mut(world) else { return };
+    for (DueUnload { id, regions, .. }, mut stored) in due.into_iter().zip(stored) {
+        let tracked = state.dimensions.entry(id).or_default();
         let Some(dimension) = level.dimension_mut(id) else {
             tracked.regions = regions;
             continue;
         };
-        let report = dimension.unload_candidates(&mut tracked.candidates, |x, z| inside_regions(&regions, x, z), MAX_SAVES_PER_UNLOAD);
+        let report = dimension.unload_candidates(&mut tracked.candidates, |x, z| inside_regions(&regions, x, z), MAX_SAVES_PER_UNLOAD, &mut stored);
         tracked.regions = regions;
         tracked.backlog = report.remaining > 0;
         if report.unloaded > 0 {

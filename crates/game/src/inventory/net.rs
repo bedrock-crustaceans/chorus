@@ -1168,7 +1168,7 @@ mod tests {
         use crate::inventory::window::test_support::{Harness, SPOT};
         use bevy_ecs::message::Messages;
         use bevy_ecs::schedule::Schedule;
-        let mut harness = Harness::new(crate::block_edit::tests::flat_dimension, Default::default(), Default::default());
+        let mut harness = Harness::new(crate::block_edit::tests::flat_dimension, Default::default());
         harness.world.init_resource::<InventoryReplies>();
         harness.world.init_resource::<Messages<InventoryResolved>>();
         harness.world.init_resource::<Messages<WindowRefreshRequest>>();

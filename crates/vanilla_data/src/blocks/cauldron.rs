@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -22,6 +23,7 @@ pub static CAULDRON: BlockDefinition = const_block! {
     identifier: block_id::CAULDRON,
     states: [CAULDRON_LIQUID, FILL_LEVEL],
     components: [
+        BlockEntityComponent::movable("Cauldron"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 2.0 },

@@ -417,7 +417,6 @@ mod startup_tests {
             command::CommandPlugin,
             form::FormPlugin,
             behavior::BlockBehaviorPlugin,
-            block_entity::BlockEntityPlugin,
             inventory::container::ContainerPlugin,
             bed::BedPlugin,
             door::DoorPlugin,
@@ -431,6 +430,7 @@ mod startup_tests {
             anvil::AnvilPlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
+            sign::SignPlugin,
             scaffolding::ScaffoldingPlugin,
             structure::StructurePlugin,
             WorldPlugin,
@@ -469,7 +469,7 @@ mod startup_tests {
         .to_vec()
     }
 
-    const REQUIRED_BY_OTHER_PLUGINS: [&str; 2] = ["chorus_core::config::app::ConfigPlugin", "chorus_game::world::block_entity::BlockEntityPlugin"];
+    const REQUIRED_BY_OTHER_PLUGINS: [&str; 1] = ["chorus_core::config::app::ConfigPlugin"];
 
     #[test]
     fn default_plugins_without_any_one_plugin_initialise_every_schedule_without_a_param_conflict() {

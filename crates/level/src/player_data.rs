@@ -212,21 +212,54 @@ pub fn read_attribute(tag: &nbtx::Compound, name: &str) -> Option<f32> {
     })
 }
 
+pub fn item_to_nbt(item: &StoredItem) -> nbtx::Compound {
+    let mut tag = nbtx::Compound::new();
+    tag.insert("Name".into(), nbtx::Value::String(item.name.as_str().into()));
+    tag.insert("Count".into(), nbtx::Value::Byte(item.count.min(i8::MAX as u8) as i8));
+    tag.insert("Damage".into(), nbtx::Value::Short(item.damage));
+    if let Some(block) = &item.block {
+        tag.insert("Block".into(), nbtx::Value::Compound(block.clone()));
+    }
+    if let Some(user_data) = &item.tag {
+        tag.insert("tag".into(), nbtx::Value::Compound(user_data.clone()));
+    }
+    tag
+}
+
+pub fn item_from_nbt(entry: &nbtx::Compound) -> Option<StoredItem> {
+    let Some(nbtx::Value::String(name)) = entry.get("Name".as_bytes()) else { return None };
+    let count = match entry.get("Count".as_bytes()) {
+        Some(nbtx::Value::Byte(count)) if *count > 0 => *count as u8,
+        _ => return None,
+    };
+    let damage = match entry.get("Damage".as_bytes()) {
+        Some(nbtx::Value::Short(damage)) => *damage,
+        _ => 0,
+    };
+    let block = match entry.get("Block".as_bytes()) {
+        Some(nbtx::Value::Compound(block)) => Some(block.clone()),
+        _ => None,
+    };
+    let tag = match entry.get("tag".as_bytes()) {
+        Some(nbtx::Value::Compound(user_data)) => Some(user_data.clone()),
+        _ => None,
+    };
+    Some(StoredItem {
+        name: name.to_string(),
+        count,
+        damage,
+        block,
+        tag,
+    })
+}
+
 pub fn slots_to_nbt(slots: &[StoredSlot]) -> nbtx::Value {
     let entries = slots
         .iter()
         .map(|StoredSlot { slot, item }| {
             let mut tag = nbtx::Compound::new();
             tag.insert("Slot".into(), nbtx::Value::Byte(*slot as i8));
-            tag.insert("Name".into(), nbtx::Value::String(item.name.as_str().into()));
-            tag.insert("Count".into(), nbtx::Value::Byte(item.count.min(i8::MAX as u8) as i8));
-            tag.insert("Damage".into(), nbtx::Value::Short(item.damage));
-            if let Some(block) = &item.block {
-                tag.insert("Block".into(), nbtx::Value::Compound(block.clone()));
-            }
-            if let Some(user_data) = &item.tag {
-                tag.insert("tag".into(), nbtx::Value::Compound(user_data.clone()));
-            }
+            tag.extend(item_to_nbt(item));
             tag
         })
         .collect();
@@ -241,32 +274,9 @@ pub fn slots_from_nbt(tag: &nbtx::Compound, key: &str) -> Vec<StoredSlot> {
         .iter()
         .filter_map(|entry| {
             let Some(nbtx::Value::Byte(slot)) = entry.get("Slot".as_bytes()) else { return None };
-            let Some(nbtx::Value::String(name)) = entry.get("Name".as_bytes()) else { return None };
-            let count = match entry.get("Count".as_bytes()) {
-                Some(nbtx::Value::Byte(count)) if *count > 0 => *count as u8,
-                _ => return None,
-            };
-            let damage = match entry.get("Damage".as_bytes()) {
-                Some(nbtx::Value::Short(damage)) => *damage,
-                _ => 0,
-            };
-            let block = match entry.get("Block".as_bytes()) {
-                Some(nbtx::Value::Compound(block)) => Some(block.clone()),
-                _ => None,
-            };
-            let user_data = match entry.get("tag".as_bytes()) {
-                Some(nbtx::Value::Compound(user_data)) => Some(user_data.clone()),
-                _ => None,
-            };
             Some(StoredSlot {
                 slot: u8::try_from(*slot).ok()?,
-                item: StoredItem {
-                    name: name.to_string(),
-                    count,
-                    damage,
-                    block,
-                    tag: user_data,
-                },
+                item: item_from_nbt(entry)?,
             })
         })
         .collect()

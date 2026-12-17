@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
@@ -19,6 +20,7 @@ pub static CYAN_SHULKER_BOX: BlockDefinition = const_block! {
     identifier: block_id::CYAN_SHULKER_BOX,
     states: [],
     components: [
+        BlockEntityComponent::movable("ShulkerBox"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 2.0 },

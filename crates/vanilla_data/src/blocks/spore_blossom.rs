@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -22,6 +23,7 @@ pub static SPORE_BLOSSOM: BlockDefinition = const_block! {
     identifier: block_id::SPORE_BLOSSOM,
     states: [],
     components: [
+        BlockEntityComponent::movable("SporeBlossom"),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

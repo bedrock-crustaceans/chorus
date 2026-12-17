@@ -1,20 +1,21 @@
 use super::devices::{Contacts, Environment};
 use super::effects::{Effect, Effects, Moving, PistonMotion, SoundData};
-use super::inventory::{self, Contents};
+use super::inventory::{self, BlockEntityStore, Contents, LevelEntities};
 use super::pistons;
-use super::power::{COMPARATOR_SIGNAL_KEY, Grid, Registries};
+use super::power::{Grid, Registries};
 use super::reaction::{BlockReaction, SignalContext};
 use super::signal::{Kind, Signal, WireState};
 use super::sound;
 use super::table::RedstoneBlocks;
 use super::wire;
 use crate::block::BlockId;
+use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::support;
 use crate::block_edit::block_use::BlockUsed;
 use crate::core::math::enums::block_face::BlockFace;
+use crate::item::item_stack::ItemStack;
 use crate::level::DimensionAccessMut;
 use crate::level::DimensionId;
-use crate::level::player_data::StoredItem;
 use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::world::tnt::{self, Ignition};
 use bevy_ecs::message::Message;
@@ -57,13 +58,7 @@ pub struct Ejection {
     pub dimension: DimensionId,
     pub from: IVec3,
     pub facing: BlockFace,
-    pub item: StoredItem,
-}
-
-#[derive(Message, Clone, Copy, Debug, PartialEq)]
-pub struct Collection {
-    pub dimension: DimensionId,
-    pub hopper: IVec3,
+    pub item: ItemStack,
 }
 
 #[derive(Default)]
@@ -132,8 +127,24 @@ impl RedstoneState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Arrival {
+    pub dimension: DimensionId,
+    pub position: IVec3,
+    pub nbt: nbtx::Compound,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Relocation {
+    pub dimension: DimensionId,
+    pub from: IVec3,
+    pub to: IVec3,
+    pub block: BlockId,
+}
+
 pub struct Engine<'a> {
     pub level: &'a mut dyn DimensionAccessMut,
+    pub containers: &'a mut dyn BlockEntityStore,
     pub blocks: &'a RedstoneBlocks,
     pub registries: Registries<'a>,
     pub state: &'a mut RedstoneState,
@@ -143,11 +154,10 @@ pub struct Engine<'a> {
     pub changes: Vec<BlockUpdated>,
     pub sounds: Vec<LevelSoundRequest>,
     pub destroyed: Vec<Destroyed>,
-    pub entity_changes: Vec<Cell>,
     pub structural: Vec<Cell>,
     pub ejections: Vec<Ejection>,
-    pub collections: Vec<Collection>,
-    pub relocations: Vec<(DimensionId, IVec3, IVec3)>,
+    pub relocations: Vec<Relocation>,
+    pub arrivals: Vec<Arrival>,
     pub shoves: Vec<Shove>,
     pub ignitions: Vec<Ignition>,
     effects: Effects,
@@ -157,9 +167,18 @@ pub struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(level: &'a mut dyn DimensionAccessMut, registries: Registries<'a>, state: &'a mut RedstoneState, now: i64, environments: FxHashMap<DimensionId, Environment>, limits: Limits) -> Self {
+    pub fn new(
+        level: &'a mut dyn DimensionAccessMut,
+        containers: &'a mut dyn BlockEntityStore,
+        registries: Registries<'a>,
+        state: &'a mut RedstoneState,
+        now: i64,
+        environments: FxHashMap<DimensionId, Environment>,
+        limits: Limits,
+    ) -> Self {
         Self {
             level,
+            containers,
             blocks: registries.signals,
             registries,
             state,
@@ -169,11 +188,10 @@ impl<'a> Engine<'a> {
             changes: Vec::new(),
             sounds: Vec::new(),
             destroyed: Vec::new(),
-            entity_changes: Vec::new(),
             structural: Vec::new(),
             ejections: Vec::new(),
-            collections: Vec::new(),
             relocations: Vec::new(),
+            arrivals: Vec::new(),
             shoves: Vec::new(),
             ignitions: Vec::new(),
             effects: Effects::default(),
@@ -218,7 +236,7 @@ impl<'a> Engine<'a> {
     fn notify_around(&mut self, dimension: DimensionId, position: IVec3, topology: bool) {
         let mut targets = std::mem::take(&mut self.scratch);
         {
-            let grid = Grid::new(self.level, self.registries, dimension);
+            let grid = Grid::new(self.level, &*self.containers, self.registries, dimension);
             let mut consider = |cell: IVec3| {
                 if grid.signal(cell).is_participant() {
                     targets.push(cell);
@@ -251,7 +269,7 @@ impl<'a> Engine<'a> {
     fn observe(&mut self, dimension: DimensionId, position: IVec3) {
         for facing in BlockFace::ALL {
             let observer_position = position - facing.offset();
-            let watching = Grid::new(self.level, self.registries, dimension).signal(observer_position);
+            let watching = Grid::new(self.level, &*self.containers, self.registries, dimension).signal(observer_position);
             if watching.observes && watching.facing == Some(facing) {
                 self.react(dimension, observer_position, |reaction, cx| {
                     reaction.observed(cx);
@@ -272,7 +290,7 @@ impl<'a> Engine<'a> {
     }
 
     fn react(&mut self, dimension: DimensionId, position: IVec3, act: impl FnOnce(&BlockReaction, &mut SignalContext) -> bool) -> Option<bool> {
-        let grid = Grid::new(self.level, self.registries, dimension);
+        let grid = Grid::new(self.level, &*self.containers, self.registries, dimension);
         let block = grid.block(position)?;
         let signals = self.blocks.signals();
         let signal = signals.get(block);
@@ -303,7 +321,7 @@ impl<'a> Engine<'a> {
             self.apply(dimension);
             return;
         }
-        let grid = Grid::new(self.level, self.registries, dimension);
+        let grid = Grid::new(self.level, &*self.containers, self.registries, dimension);
         if grid.signal(position).kind == Kind::Piston && self.pistons_move(dimension) {
             pistons::tick(&grid, position, self.now, &mut self.effects);
             self.apply(dimension);
@@ -377,7 +395,7 @@ impl<'a> Engine<'a> {
     }
 
     fn evaluate(&mut self, (dimension, position): Cell, refresh: bool) {
-        let grid = Grid::new(self.level, self.registries, dimension);
+        let grid = Grid::new(self.level, &*self.containers, self.registries, dimension);
         let signal = grid.signal(position);
         let supported = grid
             .block(position)
@@ -413,7 +431,7 @@ impl<'a> Engine<'a> {
             if covered.contains(&(dimension, position)) {
                 continue;
             }
-            let solved = wire::solve(&Grid::new(self.level, self.registries, dimension), position, refresh);
+            let solved = wire::solve(&Grid::new(self.level, &*self.containers, self.registries, dimension), position, refresh);
             work += solved.covered.len();
             covered.extend(solved.covered.iter().map(|covered| (dimension, *covered)));
             self.settled.extend(solved.covered.iter().map(|covered| (dimension, *covered)));
@@ -438,14 +456,12 @@ impl<'a> Engine<'a> {
             match effect {
                 Effect::Break(position) => self.destroy(dimension, position),
                 Effect::SetBlock(position, block_id) => self.replace_block(dimension, position, block_id),
-                Effect::StoreEntity(position, entity) => {
-                    self.level.set_block_entity(dimension, position.into(), entity);
-                    self.entity_changes.push((dimension, position));
-                }
+                Effect::SetNote(position, note) => self.containers.set_note(dimension, position, note),
+                Effect::SetPiston(position, piston) => self.containers.set_piston(dimension, position, piston),
                 Effect::Schedule { position, delay, priority } => self.schedule(dimension, position, delay, priority),
                 Effect::Sound { position, name, data } => {
                     let data = match data {
-                        SoundData::Block => Grid::new(self.level, self.registries, dimension).block(position).map_or(-1, BlockId::raw),
+                        SoundData::Block => Grid::new(self.level, &*self.containers, self.registries, dimension).block(position).map_or(-1, BlockId::raw),
                         SoundData::Value(value) => value,
                     };
                     self.sounds.push(LevelSoundRequest {
@@ -461,13 +477,7 @@ impl<'a> Engine<'a> {
                 Effect::Ignite(position) => self.light(dimension, position),
                 Effect::SetMoving(moving) => self.set_moving(dimension, moving),
                 Effect::FinishMoving(position) => self.finish_moving(dimension, position),
-                Effect::Aligned { position, interval } => {
-                    let delay = interval - self.now.rem_euclid(interval);
-                    self.schedule(dimension, position, delay, 0);
-                }
-                Effect::Move { from, to, entering } => self.move_item(dimension, from, to, entering, None),
                 Effect::Launch { from, facing, dropper } => self.launch(dimension, from, facing, dropper),
-                Effect::Collect(hopper) => self.collect(dimension, hopper),
             }
         }
         self.effects = pending;
@@ -480,13 +490,9 @@ impl<'a> Engine<'a> {
     }
 
     fn write_block(&mut self, dimension: DimensionId, position: IVec3, block_id: BlockId) -> bool {
-        let entity = self.level.get_block_entity(dimension, position.into()).cloned();
         let changed = self.level.dimension_mut(dimension).is_some_and(|target| target.set_block(position.into(), 0, block_id));
         if !changed {
             return false;
-        }
-        if let Some(entity) = entity {
-            self.level.set_block_entity(dimension, position.into(), entity);
         }
         self.state.own_changes.insert((dimension, position, block_id));
         self.changes.push(BlockUpdated {
@@ -499,14 +505,14 @@ impl<'a> Engine<'a> {
     }
 
     fn replace_wire(&mut self, dimension: DimensionId, position: IVec3, wire: WireState) {
-        let family = Grid::new(self.level, self.registries, dimension).signal(position).family;
+        let family = Grid::new(self.level, &*self.containers, self.registries, dimension).signal(position).family;
         if let Some(block_id) = self.blocks.signals().wire_block(family, wire) {
             self.replace_block(dimension, position, block_id);
         }
     }
 
     fn replace_block(&mut self, dimension: DimensionId, position: IVec3, block_id: BlockId) {
-        let previous = Grid::new(self.level, self.registries, dimension).block(position);
+        let previous = Grid::new(self.level, &*self.containers, self.registries, dimension).block(position);
         if !self.write_block(dimension, position, block_id) {
             return;
         }
@@ -534,11 +540,10 @@ impl<'a> Engine<'a> {
     }
 
     fn destroy(&mut self, dimension: DimensionId, position: IVec3) {
-        let Some(previous) = Grid::new(self.level, self.registries, dimension).block(position) else {
+        let Some(previous) = Grid::new(self.level, &*self.containers, self.registries, dimension).block(position) else {
             return;
         };
         if self.write_block(dimension, position, self.blocks.air()) {
-            self.level.remove_block_entity(dimension, position.into());
             self.destroyed.push(Destroyed {
                 dimension,
                 position,
@@ -551,7 +556,6 @@ impl<'a> Engine<'a> {
     }
 
     fn contents_changed(&mut self, dimension: DimensionId, position: IVec3) {
-        self.entity_changes.push((dimension, position));
         self.notify_around(dimension, position, false);
     }
 
@@ -562,21 +566,24 @@ impl<'a> Engine<'a> {
     }
 
     fn move_item(&mut self, dimension: DimensionId, from: IVec3, to: IVec3, entering: BlockFace, slot: Option<usize>) {
-        if let Some(positions) = inventory::move_one(self.level, self.registries.blocks, self.registries.items, self.registries.recipes, dimension, from, to, entering, slot) {
+        let mut store = LevelEntities {
+            level: &*self.level,
+            containers: &mut *self.containers,
+        };
+        let registries = inventory::Registries {
+            blocks: self.registries.blocks,
+            items: self.registries.items,
+            recipes: self.registries.recipes,
+        };
+        if let Some(positions) = inventory::move_one(&mut store, &registries, dimension, from, to, entering, slot) {
             for position in positions {
                 self.contents_changed(dimension, position);
             }
         }
     }
 
-    fn collect(&mut self, dimension: DimensionId, hopper: IVec3) {
-        if Contents::read(self.level, self.registries.blocks, dimension, BlockFace::Up.step(hopper)).is_none() {
-            self.collections.push(Collection { dimension, hopper });
-        }
-    }
-
     fn launch(&mut self, dimension: DimensionId, from: IVec3, facing: BlockFace, dropper: bool) {
-        let Some(mut contents) = Contents::read(self.level, self.registries.blocks, dimension, from) else {
+        let Some(mut contents) = Contents::read(self.level, self.containers, self.registries.blocks, dimension, from) else {
             return;
         };
         let roll = self.state.next_random();
@@ -586,12 +593,12 @@ impl<'a> Engine<'a> {
             return;
         };
         let front = facing.step(from);
-        if dropper && Contents::read(self.level, self.registries.blocks, dimension, front).is_some() {
+        if dropper && Contents::read(self.level, self.containers, self.registries.blocks, dimension, front).is_some() {
             self.move_item(dimension, from, front, facing.get_opposite(), Some(slot));
             return;
         }
         if !dropper && self.dispense_special(dimension, &mut contents, slot, front) {
-            contents.write(self.level, dimension);
+            contents.write(self.containers, dimension);
             self.contents_written(dimension, &contents);
             self.effects.sound(front, sound::DISPENSER_LAUNCH, SoundData::Block);
             self.apply(dimension);
@@ -600,7 +607,7 @@ impl<'a> Engine<'a> {
         let Some(item) = contents.take_one(slot) else {
             return;
         };
-        contents.write(self.level, dimension);
+        contents.write(self.containers, dimension);
         self.contents_written(dimension, &contents);
         self.ejections.push(Ejection { dimension, from, facing, item });
         self.effects.sound(front, sound::DISPENSER_LAUNCH, SoundData::Block);
@@ -608,7 +615,7 @@ impl<'a> Engine<'a> {
     }
 
     fn dispense_special(&mut self, dimension: DimensionId, contents: &mut Contents, slot: usize, front: IVec3) -> bool {
-        let Some(name) = contents.item(slot).map(|item| item.name.clone()) else {
+        let Some(name) = contents.item(slot).and_then(|item| self.registries.items.identifier(item.id)).map(str::to_owned) else {
             return false;
         };
         if let Some(explosive) = tnt::explosive_item(self.registries.blocks, &name) {
@@ -620,13 +627,13 @@ impl<'a> Engine<'a> {
             });
             return true;
         }
-        let ahead = Grid::new(self.level, self.registries, dimension).block(front);
+        let ahead = Grid::new(self.level, &*self.containers, self.registries, dimension).block(front);
         let blocks = self.registries.blocks;
         if !ahead.is_some_and(|block| tnt::explosive(blocks, block).is_some() && tnt::ignites(blocks, block, &name)) {
             return false;
         }
         match self.registries.items.durability_of(&name) {
-            Some(durability) => contents.wear_one(slot, durability as i16),
+            Some(durability) => contents.wear_one(slot, durability),
             None => {
                 contents.take_one(slot);
             }
@@ -643,38 +650,36 @@ impl<'a> Engine<'a> {
             position,
             from,
             block,
-            entity,
             piston,
             expanding,
         } = moving;
-        if entity.is_some() {
-            self.relocations.push((dimension, from, position));
-            if Grid::new(self.level, self.registries, dimension).block(from) == Some(self.blocks.air()) && self.level.remove_block_entity(dimension, from.into()) {
-                self.entity_changes.push((dimension, from));
-            }
+        if self.registries.blocks.has_component::<BlockEntityComponent>(block) {
+            self.relocations.push(Relocation { dimension, from, to: position, block });
         }
-        self.level.remove_block_entity(dimension, position.into());
         self.replace_block(dimension, position, moving_block);
-        let entity = pistons::moving_entity(position, block, self.blocks.block_nbt(block), entity, piston, expanding);
-        self.level.set_block_entity(dimension, position.into(), entity);
-        self.entity_changes.push((dimension, position));
+        let block_nbt = match self.blocks.block_nbt(block) {
+            Some(nbtx::Value::Compound(tag)) => Some(tag),
+            _ => None,
+        };
+        self.containers.set_moving_block(dimension, position, pistons::moving_block(block, block_nbt, piston, expanding));
     }
 
     fn finish_moving(&mut self, dimension: DimensionId, position: IVec3) {
-        let Some(block) = pistons::moving_block_id(self.level, dimension, position) else {
+        let Some(moving) = self.containers.moving_block(dimension, position) else {
             return;
         };
-        let carried = pistons::carried_entity(self.level, dimension, position);
-        self.level.remove_block_entity(dimension, position.into());
+        let Some(block) = moving.block else {
+            return;
+        };
+        let carried = pistons::carried_entity(moving, position);
         self.replace_block(dimension, position, block);
         if let Some(carried) = carried {
-            self.level.set_block_entity(dimension, position.into(), carried);
-            self.entity_changes.push((dimension, position));
+            self.arrivals.push(Arrival { dimension, position, nbt: carried });
         }
     }
 
     fn light(&mut self, dimension: DimensionId, position: IVec3) {
-        let Some(explosive) = Grid::new(self.level, self.registries, dimension)
+        let Some(explosive) = Grid::new(self.level, &*self.containers, self.registries, dimension)
             .block(position)
             .and_then(|block| tnt::explosive(self.registries.blocks, block))
         else {
@@ -685,14 +690,8 @@ impl<'a> Engine<'a> {
     }
 
     fn store_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: u8) {
-        let previous = Grid::new(self.level, self.registries, dimension).comparator_signal(position);
-        let mut tag = nbtx::Compound::new();
-        tag.insert("id".into(), nbtx::Value::String("Comparator".into()));
-        tag.insert("x".into(), nbtx::Value::Int(position.x));
-        tag.insert("y".into(), nbtx::Value::Int(position.y));
-        tag.insert("z".into(), nbtx::Value::Int(position.z));
-        tag.insert(COMPARATOR_SIGNAL_KEY.into(), nbtx::Value::Int(signal as i32));
-        self.level.set_block_entity(dimension, position.into(), nbtx::Value::Compound(tag));
+        let previous = Grid::new(self.level, &*self.containers, self.registries, dimension).comparator_signal(position);
+        self.containers.set_comparator_output(dimension, position, i32::from(signal));
         if previous != signal {
             self.notify_around(dimension, position, false);
         }

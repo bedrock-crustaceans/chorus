@@ -3,6 +3,7 @@ use crate::permutation_tables;
 use crate::placement;
 use crate::survival;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -26,6 +27,7 @@ pub static FRAME: BlockDefinition = const_block! {
     identifier: block_id::FRAME,
     states: [FACING_DIRECTION, ITEM_FRAME_MAP_BIT, ITEM_FRAME_PHOTO_BIT],
     components: [
+        BlockEntityComponent::movable("ItemFrame"),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

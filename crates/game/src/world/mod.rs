@@ -86,6 +86,7 @@ impl Plugin for WorldPlugin {
                     explosion::plan_explosions,
                     explosion::review_explosions,
                     explosion::apply_explosions,
+                    crate::level::block_entity::reconcile_block_entities,
                 )
                     .chain()
                     .in_set(crate::player::health::DamageStage::Request),
@@ -103,6 +104,15 @@ impl Plugin for WorldPlugin {
                     .in_set(DimensionStage::Stream),
             )
             .configure_sets(
+                Finish,
+                (
+                    crate::level::block_entity::BlockEntitySystems::Reconcile,
+                    crate::level::block_entity::BlockEntitySystems::Track,
+                    crate::level::block_entity::BlockEntitySystems::Refresh,
+                )
+                    .in_set(FinishStage::Cleanup),
+            )
+            .configure_sets(
                 Players,
                 (block_edit::BlockEditStage::Review, block_edit::BlockEditStage::Apply, block_edit::BlockEditStage::Done)
                     .chain()
@@ -113,6 +123,8 @@ impl Plugin for WorldPlugin {
                 Blocks,
                 (
                     (
+                        crate::level::block_entity::track_block_entity_chunks,
+                        crate::level::block_entity::reconcile_block_entities,
                         tick_area::update_tick_areas.in_set(tick_area::TickingChunkSystems),
                         tick_area::update_ticking_chunks.in_set(tick_area::TickingChunkSystems),
                         tick_area::apply_light_changes,
@@ -131,7 +143,9 @@ impl Plugin for WorldPlugin {
                         .in_set(DimensionStage::World),
                     chunks::update_chunk_order.in_set(chunks::ChunkStage::Order),
                     chunks::request_view_chunks.in_set(chunks::ChunkStage::Request),
-                    chunks::unload_distant_chunks.in_set(chunks::ChunkStage::Unload),
+                    (chunks::unload_distant_chunks, crate::level::block_entity::track_block_entity_chunks)
+                        .chain()
+                        .in_set(chunks::ChunkStage::Unload),
                 ),
             )
             .add_systems(
@@ -141,6 +155,9 @@ impl Plugin for WorldPlugin {
                         .run_if(bevy_ecs::schedule::common_conditions::on_message::<block_edit::BlockActionRequest>)
                         .in_set(block_edit::BlockEditStage::Review),
                     (block_edit::handle_block_actions, block_edit::consume_placed_items).chain().in_set(block_edit::BlockEditStage::Apply),
+                    crate::level::block_entity::reconcile_block_entities
+                        .after(block_edit::BlockEditStage::Apply)
+                        .before(block_edit::BlockEditStage::Done),
                     (block_edit::wear_tools_on_break, block_edit::update_block_breaking, crate::block_edit::net::resync_rejected_edits)
                         .chain()
                         .in_set(block_edit::BlockEditStage::Done),

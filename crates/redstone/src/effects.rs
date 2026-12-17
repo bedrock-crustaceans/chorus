@@ -1,3 +1,4 @@
+use super::entities::{Note, PistonArm};
 use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
 use glam::IVec3;
@@ -6,7 +7,8 @@ use glam::IVec3;
 pub enum Effect {
     Break(IVec3),
     SetBlock(IVec3, BlockId),
-    StoreEntity(IVec3, nbtx::Value),
+    SetNote(IVec3, Note),
+    SetPiston(IVec3, PistonArm),
     Schedule { position: IVec3, delay: i64, priority: i8 },
     Sound { position: IVec3, name: &'static str, data: SoundData },
     ComparatorOutput { position: IVec3, signal: u8 },
@@ -14,10 +16,7 @@ pub enum Effect {
     Ignite(IVec3),
     SetMoving(Moving),
     FinishMoving(IVec3),
-    Aligned { position: IVec3, interval: i64 },
-    Move { from: IVec3, to: IVec3, entering: BlockFace },
     Launch { from: IVec3, facing: BlockFace, dropper: bool },
-    Collect(IVec3),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +39,6 @@ pub struct Moving {
     pub position: IVec3,
     pub from: IVec3,
     pub block: BlockId,
-    pub entity: Option<nbtx::Value>,
     pub piston: IVec3,
     pub expanding: bool,
 }
@@ -51,8 +49,12 @@ pub struct Effects {
 }
 
 impl Effects {
-    pub fn store_entity(&mut self, position: IVec3, entity: nbtx::Value) {
-        self.list.push(Effect::StoreEntity(position, entity));
+    pub fn set_note(&mut self, position: IVec3, note: Note) {
+        self.list.push(Effect::SetNote(position, note));
+    }
+
+    pub fn set_piston(&mut self, position: IVec3, piston: PistonArm) {
+        self.list.push(Effect::SetPiston(position, piston));
     }
 
     pub fn set_block(&mut self, position: IVec3, block_id: BlockId) {
@@ -95,20 +97,8 @@ impl Effects {
         self.list.push(Effect::Ignite(position));
     }
 
-    pub fn schedule_aligned(&mut self, position: IVec3, interval: i64) {
-        self.list.push(Effect::Aligned { position, interval });
-    }
-
-    pub fn move_item(&mut self, from: IVec3, to: IVec3, entering: BlockFace) {
-        self.list.push(Effect::Move { from, to, entering });
-    }
-
     pub fn launch(&mut self, from: IVec3, facing: BlockFace, dropper: bool) {
         self.list.push(Effect::Launch { from, facing, dropper });
-    }
-
-    pub fn collect(&mut self, hopper: IVec3) {
-        self.list.push(Effect::Collect(hopper));
     }
 
     pub fn drain(&mut self) -> std::vec::Drain<'_, Effect> {

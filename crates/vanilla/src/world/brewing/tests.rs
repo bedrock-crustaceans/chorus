@@ -192,28 +192,67 @@ fn the_crafting_packet_carries_every_mix_with_network_ids() {
 }
 
 mod stand {
-    use super::super::state::{BREW_TICKS, BREWING_STAND_ID, BrewingBehavior, BrewingStandState, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT, block_variant, brewing_from_nbt, brewing_to_nbt};
+    use super::super::state::{BREW_TICKS, BREWING_SLOTS, Brewing, BrewingStep, FIRST_BOTTLE_SLOT, FUEL_SLOT, INGREDIENT_SLOT, block_variant, bottles_present, load_stand_slots};
     use super::super::window::{BrewingWindow, slot_of};
     use super::{stack, vanilla_recipes};
-    use crate::block::component::block_entity_component::BlockEntityComponent;
+    use crate::block::component::brewing_stand_component::BrewingStandComponent;
+    use crate::inventory::Inventory;
     use crate::inventory::block_window::BlockWindow;
+    use crate::inventory::container::Container;
     use crate::inventory::window::{Window, WindowBehavior, WindowOf};
     use crate::item::item_stack::ItemStack;
     use crate::level::Dimension;
     use crate::level::DimensionId;
-    use crate::level::level::resolve_block_tag;
+    use crate::level::block_entity::{BlockEntityPlugin, block_entity_at, stored_nbt, track_block_entity_chunks};
     use crate::player::potion::sync::vanilla_potions;
     use crate::protocol::BedrockProtocol;
     use crate::registry::block_registry::BlockRegistry;
     use crate::registry::item_registry::ItemRegistry;
     use crate::registry::recipe_registry::RecipeRegistry;
-    use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntitySound, BlockEntityState};
+    use crate::world::block_entity::BlockEntityKey;
     use bedrock::protocol::v662::enums::ContainerID;
     use bedrock::protocol::v2259::enums::ContainerEnumName;
-    use bevy_ecs::prelude::World;
+    use bevy_app::App;
+    use bevy_ecs::prelude::{Entity, World};
     use chorus_vanilla_data::window_kind;
     use glam::IVec3;
-    use std::sync::Arc;
+    use std::ops::{Deref, DerefMut};
+
+    const AT: IVec3 = IVec3::new(4, 10, 4);
+
+    #[derive(Clone)]
+    struct Stand {
+        slots: Inventory,
+        brewing: Brewing,
+    }
+
+    impl Deref for Stand {
+        type Target = Brewing;
+
+        fn deref(&self) -> &Brewing {
+            &self.brewing
+        }
+    }
+
+    impl DerefMut for Stand {
+        fn deref_mut(&mut self) -> &mut Brewing {
+            &mut self.brewing
+        }
+    }
+
+    impl Stand {
+        fn advance(&mut self, recipes: &RecipeRegistry) -> BrewingStep {
+            self.brewing.advance(&mut self.slots, recipes.brewing())
+        }
+
+        fn can_brew(&self, recipes: &RecipeRegistry) -> bool {
+            self.brewing.can_brew(&self.slots, recipes.brewing())
+        }
+
+        fn wants_tick(&self, recipes: &RecipeRegistry) -> bool {
+            self.brewing.wants_tick(&self.slots, recipes.brewing())
+        }
+    }
 
     struct Fixture {
         items: ItemRegistry,
@@ -236,8 +275,11 @@ mod stand {
             }
         }
 
-        fn state(&self) -> BrewingStandState {
-            BrewingStandState::new()
+        fn state(&self) -> Stand {
+            Stand {
+                slots: Inventory::new(BREWING_SLOTS),
+                brewing: Brewing::default(),
+            }
         }
 
         fn item(&self, identifier: &str, meta: u32) -> ItemStack {
@@ -248,7 +290,7 @@ mod stand {
             self.item("minecraft:potion", (self.meta)(name))
         }
 
-        fn stocked(&self, ingredient: &str, bottles: [ItemStack; 3], fuel: ItemStack) -> BrewingStandState {
+        fn stocked(&self, ingredient: &str, bottles: [ItemStack; 3], fuel: ItemStack) -> Stand {
             let mut state = self.state();
             state.slots.set(INGREDIENT_SLOT, self.item(ingredient, 0));
             for (index, bottle) in bottles.into_iter().enumerate() {
@@ -258,9 +300,9 @@ mod stand {
             state
         }
 
-        fn run(&self, state: &mut BrewingStandState, ticks: usize) {
+        fn run(&self, state: &mut Stand, ticks: usize) {
             for _ in 0..ticks {
-                state.advance(self.recipes.brewing());
+                state.advance(&self.recipes);
             }
         }
 
@@ -272,8 +314,36 @@ mod stand {
         }
     }
 
-    fn held(state: &BrewingStandState, slot: usize) -> ItemStack {
+    fn held(state: &Stand, slot: usize) -> ItemStack {
         state.slots.get(slot).cloned().unwrap_or_else(ItemStack::air)
+    }
+
+    fn stand_world(edit: impl FnOnce(&mut nbtx::Compound)) -> (World, Entity) {
+        let fixture = Fixture::new();
+        let mut level: Dimension = crate::tests::flat_dimension(&fixture.blocks);
+        let stand = fixture.blocks.get_block_id("minecraft:brewing_stand").unwrap();
+        assert!(level.set_block(AT.into(), 0, stand));
+        let mut tag = fixture
+            .blocks
+            .component::<crate::block::component::block_entity_component::BlockEntityComponent>(stand)
+            .unwrap()
+            .base_tag(AT.x, AT.y, AT.z);
+        edit(&mut tag);
+        crate::tests::store_block_entity(&mut level, AT, tag);
+
+        let mut app = App::new();
+        app.add_plugins((
+            BlockEntityPlugin::<BrewingStandComponent, Brewing>::new(Brewing::load, Brewing::save),
+            BlockEntityPlugin::<BrewingStandComponent, Container>::new(load_stand_slots, Container::save),
+        ));
+        let mut world = std::mem::take(app.world_mut());
+        crate::tests::spawn_level(&mut world, level);
+        world.insert_resource(fixture.items);
+        world.insert_resource(fixture.blocks);
+        world.insert_resource(fixture.recipes);
+        track_block_entity_chunks(&mut world);
+        let entity = block_entity_at(&world, DimensionId(0), AT).expect("the stand has a block entity");
+        (world, entity)
     }
 
     #[test]
@@ -320,10 +390,10 @@ mod stand {
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT), water);
         assert_eq!(state.brew_time, 1);
 
-        let step = state.advance(fixture.recipes.brewing());
+        let step = state.advance(&fixture.recipes);
 
         assert!(step.brewed);
-        assert!(step.changes.items);
+        assert!(step.items);
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT), fixture.potion("awkward"));
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT + 1), fixture.potion("awkward"));
         assert!(held(&state, FIRST_BOTTLE_SLOT + 2).is_empty());
@@ -346,11 +416,11 @@ mod stand {
 
         fixture.run(&mut state, 401);
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT), fixture.potion("awkward"));
-        assert!(!state.can_brew(fixture.recipes.brewing()));
-        assert!(!state.wants_tick(fixture.recipes.brewing()));
+        assert!(!state.can_brew(&fixture.recipes));
+        assert!(!state.wants_tick(&fixture.recipes));
 
         state.slots.set(FIRST_BOTTLE_SLOT, fixture.potion("water"));
-        assert!(state.wants_tick(fixture.recipes.brewing()));
+        assert!(state.wants_tick(&fixture.recipes));
         fixture.run(&mut state, 402);
         assert_eq!(held(&state, FIRST_BOTTLE_SLOT), fixture.potion("awkward"));
         assert!(held(&state, INGREDIENT_SLOT).is_empty());
@@ -397,7 +467,7 @@ mod stand {
         fixture.run(&mut no_fuel, 500);
         assert_eq!(no_fuel.brew_time, 0);
         assert_eq!(held(&no_fuel, FIRST_BOTTLE_SLOT), water);
-        assert!(!no_fuel.wants_tick(fixture.recipes.brewing()));
+        assert!(!no_fuel.wants_tick(&fixture.recipes));
 
         let mut no_recipe = fixture.stocked("minecraft:stick", [water.clone(), ItemStack::air(), ItemStack::air()], fixture.blaze(1));
         fixture.run(&mut no_recipe, 500);
@@ -433,23 +503,8 @@ mod stand {
 
     #[test]
     fn the_client_sees_the_brew_time_and_the_fuel() {
-        let fixture = Fixture::new();
-        let at = IVec3::new(4, 10, 4);
-        let mut level: Dimension = crate::tests::flat_dimension(&fixture.blocks);
-        let stand = fixture.blocks.get_block_id("minecraft:brewing_stand").unwrap();
-        assert!(level.set_block(at.into(), 0, stand));
-        let mut behaviors = BlockEntityBehaviors::default();
-        behaviors.register(BREWING_STAND_ID, Arc::new(BrewingBehavior));
-
-        let mut world = World::new();
-        world.insert_resource(ItemRegistry::vanilla());
-        world.insert_resource(Fixture::new().blocks);
-        world.insert_resource(vanilla_recipes(&fixture.items));
-        crate::tests::spawn_level(&mut world, level);
-        world.insert_resource(behaviors);
-        world.init_resource::<ActiveBlockEntities>();
+        let (mut world, stand) = stand_world(|_| {});
         let viewer = world.spawn_empty().id();
-        let key = BlockEntityKey::new(DimensionId(0), at);
         let window = world
             .spawn((
                 Window {
@@ -457,17 +512,16 @@ mod stand {
                     id: ContainerID(3),
                 },
                 WindowOf(viewer),
-                BlockWindow(key),
+                BlockWindow(BlockEntityKey::new(DimensionId(0), AT)),
             ))
             .id();
         let behavior = BrewingWindow;
         assert!(behavior.open(&mut world, window));
         {
-            let mut store = world.resource_mut::<ActiveBlockEntities>();
-            let state = store.state_mut::<BrewingStandState>(&key).unwrap();
-            state.brew_time = 250;
-            state.fuel_amount = 7;
-            state.fuel_total = 20;
+            let mut brewing = world.get_mut::<Brewing>(stand).unwrap();
+            brewing.brew_time = 250;
+            brewing.fuel_amount = 7;
+            brewing.fuel_total = 20;
         }
 
         let values: Vec<(i32, i32)> = behavior
@@ -482,32 +536,17 @@ mod stand {
     }
 
     #[test]
-    fn finishing_a_brew_plays_the_sound_once_and_updates_the_block_to_match_the_bottles() {
+    fn a_brew_finishes_once_and_the_block_follows_the_bottles() {
         let fixture = Fixture::new();
-        let recipes = vanilla_recipes(&fixture.items);
-        let level: Dimension = crate::tests::flat_dimension(&fixture.blocks);
         let block_id = fixture.blocks.get_block_id("minecraft:brewing_stand").unwrap();
-        let context = BlockEntityContext {
-            blocks: &fixture.blocks,
-            items: &fixture.items,
-            recipes: &recipes,
-            level: &level,
-            dimension: DimensionId(0),
-            position: IVec3::new(4, 10, 4),
-            block_id,
-        };
         let mut state = fixture.stocked("minecraft:nether_wart", [fixture.potion("water"), ItemStack::air(), fixture.potion("water")], fixture.blaze(1));
+        assert_eq!(
+            block_variant(&fixture.blocks, block_id, bottles_present(&state.slots)),
+            Some(block_variant(&fixture.blocks, block_id, [true, false, true]).unwrap())
+        );
 
-        let first = state.tick(&context);
-        assert_eq!(first.replace_block, Some(block_variant(&fixture.blocks, block_id, [true, false, true]).unwrap()));
-        assert!(first.sounds.is_empty());
-
-        let mut sounds = Vec::new();
-        for _ in 0..400 {
-            sounds.extend(state.tick(&context).sounds);
-        }
-        assert_eq!(sounds, vec![BlockEntitySound { name: "potion.brewed", data: -1 }]);
-        assert!(state.tick(&context).sounds.is_empty());
+        let brewed = (0..402).filter(|_| state.advance(&fixture.recipes).brewed).count();
+        assert_eq!(brewed, 1);
     }
 
     #[test]
@@ -558,40 +597,43 @@ mod stand {
 
         let mut state = fixture.state();
         state.slots.set(FIRST_BOTTLE_SLOT + 1, fixture.potion("water"));
-        assert_eq!(state.bottles_present(), [false, true, false]);
-        let second = block_variant(&fixture.blocks, empty, state.bottles_present()).unwrap();
+        assert_eq!(bottles_present(&state.slots), [false, true, false]);
+        let second = block_variant(&fixture.blocks, empty, bottles_present(&state.slots)).unwrap();
         assert_ne!(second, first_and_third);
     }
 
     #[test]
-    fn stand_nbt_roundtrips_items_and_progress_and_keeps_its_identity() {
+    fn a_saved_stand_keeps_its_items_and_progress() {
         let fixture = Fixture::new();
-        let mut state = fixture.stocked("minecraft:nether_wart", [fixture.potion("water"), ItemStack::air(), fixture.potion("strength")], fixture.blaze(7));
-        state.brew_time = 123;
-        state.fuel_amount = 11;
-        state.fuel_total = 20;
+        let water = fixture.potion("water");
+        let (mut world, stand) = stand_world(|_| {});
+        world.get_mut::<Container>(stand).unwrap().slots.set(FIRST_BOTTLE_SLOT, water.clone());
+        {
+            let mut brewing = world.get_mut::<Brewing>(stand).unwrap();
+            brewing.brew_time = 123;
+            brewing.fuel_amount = 11;
+            brewing.fuel_total = 20;
+        }
 
-        let nbt = brewing_to_nbt(BlockEntityComponent::movable(BREWING_STAND_ID).base_tag(4, 70, -2), &state, &fixture.items, &fixture.blocks);
-        let bytes = nbtx::to_le_bytes(&nbt).expect("serializes");
-        let decoded: nbtx::Value = nbtx::from_le_bytes(&mut bytes.as_slice()).expect("deserializes");
-        let restored = brewing_from_nbt(&decoded, &fixture.items, &|tag| resolve_block_tag(None, tag));
+        let saved = stored_nbt(&mut world, stand).expect("the stand saves");
+        assert_eq!(saved.get("id".as_bytes()), Some(&nbtx::Value::String("BrewingStand".into())));
+        assert_eq!(saved.get("CookTime".as_bytes()), Some(&nbtx::Value::Short(123)));
+        assert_eq!(saved.get("FuelAmount".as_bytes()), Some(&nbtx::Value::Short(11)));
+        assert_eq!(saved.get("FuelTotal".as_bytes()), Some(&nbtx::Value::Short(20)));
 
-        assert_eq!(restored.slots.slots(), state.slots.slots());
-        assert_eq!((restored.brew_time, restored.fuel_amount, restored.fuel_total), (123, 11, 20));
-        let nbtx::Value::Compound(tag) = &decoded else { panic!("compound") };
-        assert_eq!(tag.get("id".as_bytes()), Some(&nbtx::Value::String(BREWING_STAND_ID.into())));
-        assert_eq!(tag.get("CookTime".as_bytes()), Some(&nbtx::Value::Short(123)));
-        assert_eq!(tag.get("FuelAmount".as_bytes()), Some(&nbtx::Value::Short(11)));
-        assert_eq!(tag.get("FuelTotal".as_bytes()), Some(&nbtx::Value::Short(20)));
+        let (reloaded, again) = stand_world(|tag| *tag = saved);
+        assert_eq!(reloaded.get::<Container>(again).unwrap().slots.get(FIRST_BOTTLE_SLOT), Some(&water));
+        let brewing = reloaded.get::<Brewing>(again).unwrap();
+        assert_eq!((brewing.brew_time, brewing.fuel_amount, brewing.fuel_total), (123, 11, 20));
     }
 
     #[test]
     fn missing_nbt_gives_an_empty_idle_stand() {
         let fixture = Fixture::new();
-        let restored = brewing_from_nbt(&nbtx::Value::Compound(nbtx::Compound::new()), &fixture.items, &|tag| resolve_block_tag(None, tag));
-
-        assert!(restored.slots.slots().iter().all(ItemStack::is_empty));
-        assert!(!restored.wants_tick(fixture.recipes.brewing()));
+        let (world, stand) = stand_world(|_| {});
+        let slots = &world.get::<Container>(stand).unwrap().slots;
+        assert!(slots.slots().iter().all(ItemStack::is_empty));
+        assert!(!world.get::<Brewing>(stand).unwrap().wants_tick(slots, fixture.recipes.brewing()));
     }
 
     #[test]
@@ -601,8 +643,8 @@ mod stand {
         let waiting = brewing.clone();
         brewing.brew_time = 200;
         brewing.fuel_amount = 5;
-        assert!(brewing.wants_tick(fixture.recipes.brewing()));
-        assert!(waiting.wants_tick(fixture.recipes.brewing()));
-        assert!(!fixture.state().wants_tick(fixture.recipes.brewing()));
+        assert!(brewing.wants_tick(&fixture.recipes));
+        assert!(waiting.wants_tick(&fixture.recipes));
+        assert!(!fixture.state().wants_tick(&fixture.recipes));
     }
 }

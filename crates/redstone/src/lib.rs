@@ -4,6 +4,7 @@ pub mod devices;
 pub mod diode;
 pub mod effects;
 pub mod engine;
+pub mod entities;
 pub mod hopper;
 pub mod inventory;
 pub mod launcher;
@@ -27,6 +28,8 @@ pub use reaction::{AnalogOutputPlugin, SignalChangedPlugin, SignalContext, Signa
 
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod entity_bench;
 #[cfg(test)]
 mod inventory_sync_tests;
 #[cfg(test)]

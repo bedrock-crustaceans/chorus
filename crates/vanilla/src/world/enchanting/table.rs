@@ -488,7 +488,6 @@ mod tests {
 
         let mut table = table();
         let world = &mut table.world;
-        world.init_resource::<crate::world::block_entity::ActiveBlockEntities>();
         world.init_resource::<InteractionRules>();
         world.init_resource::<Messages<InventoryRequested>>();
         world.init_resource::<Messages<InventoryResolved>>();

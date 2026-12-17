@@ -621,7 +621,6 @@ pub fn apply_explosions(mut queue: ResMut<ExplosionQueue>, mut world: ExplosionW
             if !world.level.set_block(dimension, cell.into(), 0, air, &mut output.changes) {
                 continue;
             }
-            world.level.remove_block_entity(dimension, cell.into());
             world.updates.notify(dimension, cell);
             destroyed.push((cell, block));
         }

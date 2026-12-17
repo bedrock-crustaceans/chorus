@@ -5,6 +5,7 @@ use crate::inventory::PlayerInventory;
 use crate::inventory::net::send_held_item;
 use crate::inventory::window::sync::block_actor_data_packet;
 use crate::level::DimensionId;
+use crate::level::block_entity::{BlockEntityAt, ClientNbt};
 use crate::level::{BlockUpdated, DimensionAccess, Dimensions, LevelEventRequest, LevelSoundRequest};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
@@ -223,7 +224,13 @@ fn update_block_packet(message: &BlockUpdated, flags: u32) -> BedrockProtocol {
     )
 }
 
-pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level: Dimensions, mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>) {
+pub fn resync_rejected_edits(
+    mut reader: MessageReader<BlockEditRejected>,
+    level: Dimensions,
+    block_entities: (BlockEntityAt, Query<&ClientNbt>),
+    mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>,
+) {
+    let (at, client) = block_entities;
     let mut held_resynced = Vec::new();
     for rejection in reader.read().filter(|rejection| rejection.predicted) {
         let Ok((mut session, view, inventory)) = players.get_mut(rejection.entity) else {
@@ -245,7 +252,10 @@ pub fn resync_rejected_edits(mut reader: MessageReader<BlockEditRejected>, level
         for block in &blocks {
             session.send(update_block_packet(block, RESYNC_FLAGS));
             if block.layer == 0
-                && let Some(packet) = block_actor_data_packet(&level, view.dimension, block.pos.into())
+                && let Some(packet) = at
+                    .get(view.dimension, block.pos.into())
+                    .and_then(|entity| client.get(entity).ok())
+                    .and_then(|nbt| block_actor_data_packet(block.pos.into(), nbt))
             {
                 session.send(packet);
             }

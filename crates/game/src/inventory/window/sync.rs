@@ -1,12 +1,10 @@
 use crate::inventory::PlayerInventory;
 use crate::inventory::block_window::block_position;
-use crate::inventory::container::BlockEntityChanged;
 use crate::inventory::net::send_grid;
 use crate::inventory::window::{
     BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseCause, WindowClosed, WindowOpened, WindowRefreshRequest, behavior_of, large_grid_of,
     read_messages, window_behavior,
 };
-use crate::level::{DimensionAccess, DimensionId, Dimensions};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
@@ -15,9 +13,10 @@ use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::BlockActorDataPacket;
 use bedrock::protocol::v662::packets::BlockEventPacket;
 use bevy_ecs::message::{MessageCursor, MessageReader};
-use bevy_ecs::prelude::{Entity, Local, Query, Res, World};
+use bevy_ecs::prelude::{Changed, Entity, Local, Query, Res, World};
+use chorus_level::Dimension;
+use chorus_level::block_entity::{BlockEntity, BlockEntityOf, ClientNbt};
 use glam::IVec3;
-use std::collections::HashMap;
 
 pub(crate) fn send_packets(world: &mut World, viewer: Entity, packets: Vec<BedrockProtocol>) {
     let Some(mut session) = world.get_mut::<Session>(viewer) else {
@@ -113,34 +112,28 @@ pub fn send_block_events(mut reader: MessageReader<BlockEventRequest>, mut sessi
     }
 }
 
-pub fn block_actor_data_packet(level: &dyn DimensionAccess, dimension: DimensionId, position: IVec3) -> Option<BedrockProtocol> {
-    let Some(nbtx::Value::Compound(tag)) = level.get_block_entity(dimension, position.into()) else {
+pub fn block_actor_data_packet(position: IVec3, client: &ClientNbt) -> Option<BedrockProtocol> {
+    let Ok(nbtx::Value::Compound(tag)) = nbtx::from_varint_bytes::<nbtx::Value>(&mut client.bytes()) else {
         return None;
     };
-    let actor_data_tags: HashMap<String, nbtx::Value> = tag
-        .iter()
-        .filter(|(key, _)| key.as_slice() != "Items".as_bytes())
-        .map(|(key, value)| (String::from_utf8_lossy(key).into_owned(), value.clone()))
-        .collect();
     Some(BedrockProtocol::BlockActorDataPacket(
         BlockActorDataPacket {
             block_position: block_position(position),
-            actor_data_tags,
+            actor_data_tags: tag.into_iter().map(|(key, value)| (String::from_utf8_lossy(&key).into_owned(), value)).collect(),
         }
         .into(),
     ))
 }
 
-pub fn send_block_entity_data(mut reader: MessageReader<BlockEntityChanged>, level: Dimensions, mut sessions: Query<(&mut Session, &ChunkView)>) {
-    for message in reader.read() {
-        let Some(packet) = block_actor_data_packet(&level, message.dimension_id, message.position) else {
-            continue;
-        };
+pub fn send_changed_block_entities(changed: Query<(&BlockEntity, &BlockEntityOf, &ClientNbt), Changed<ClientNbt>>, dimensions: Query<&Dimension>, mut sessions: Query<(&mut Session, &ChunkView)>) {
+    for (at, of, client) in &changed {
+        let Ok(dimension) = dimensions.get(of.0) else { continue };
+        let Some(packet) = block_actor_data_packet(at.pos, client) else { continue };
+        let chunk = (at.pos.x >> 4, at.pos.z >> 4);
         for (mut session, view) in &mut sessions {
-            if session.get_state() != SessionState::Play || view.dimension != message.dimension_id {
-                continue;
+            if session.get_state() == SessionState::Play && view.dimension == dimension.id() && view.sent.contains(&chunk) {
+                session.send(packet.clone());
             }
-            session.send(packet.clone());
         }
     }
 }

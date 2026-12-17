@@ -1,5 +1,6 @@
 use crate::block_id;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static JIGSAW: BlockDefinition = const_block! {
     identifier: block_id::JIGSAW,
     states: [FACING_DIRECTION, ROTATION],
     components: [
+        BlockEntityComponent::movable("JigsawBlock"),
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3600000.0 },
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },

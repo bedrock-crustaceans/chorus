@@ -20,7 +20,7 @@ use crate::player::interaction::InteractionRules;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
+use crate::world::block_entity::BlockEntityKey;
 use bedrock::network::login::{LoginOptions, NetworkSettings};
 use bedrock::protocol::v662::enums::ContainerID;
 use bevy_ecs::message::Messages;
@@ -43,7 +43,6 @@ fn anvil(levels: i32, gamemode: Gamemode, base: (&str, u16, i32), material: Opti
     let level = world.spawn(Level::in_memory("anvil", 0)).id();
     world.insert_resource(DefaultLevel(level));
     world.insert_resource(vanilla_loot_tables());
-    world.init_resource::<ActiveBlockEntities>();
     world.init_resource::<InteractionRules>();
     world.init_resource::<Messages<InventoryRequested>>();
     world.init_resource::<Messages<InventoryResolved>>();

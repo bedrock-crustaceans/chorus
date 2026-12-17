@@ -5,7 +5,9 @@ use std::sync::Arc;
 use tracing::{error, warn};
 
 use crate::DimensionId;
+use crate::block_entity::{BlockEntityIndex, StoredBlockEntities};
 use crate::block_tick::WriteLog;
+use crate::chunk::BlockEntity;
 use crate::chunk::Chunk;
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
@@ -16,8 +18,9 @@ use crate::level::Level;
 use crate::levels::{DimensionIndex, InLevel};
 use crate::light::{Chunks, Light, LightEngine, LightTable};
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
+use crate::tick::ChunkPos;
 use crate::tick::{PendingTick, TickArea, TickScheduler};
-use crate::tick_world::{Gate, TickChange, block_in, chunk_is_tickable};
+use crate::tick_world::{BlockSwap, BlockSwaps, Gate, TickChange, block_in, chunk_is_tickable};
 use crate::world_state::WorldState;
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::prelude::Component;
@@ -102,6 +105,7 @@ pub trait WorldGenerator: Send + Sync {
 }
 
 #[derive(Component)]
+#[require(BlockEntityIndex)]
 #[component(on_insert = join_level, on_discard = unindex_dimension, on_despawn = save_on_despawn)]
 pub struct Dimension {
     pub dimension_type: DimensionType,
@@ -116,6 +120,7 @@ pub struct Dimension {
     unpruned: Vec<(i32, i32)>,
     prune_generated_ticks: bool,
     tick_changes: Vec<TickChange>,
+    block_swaps: BlockSwaps,
     area: TickArea,
     storage: Option<Arc<LevelStorage>>,
     chunk_saving: ChunkSaving,
@@ -164,9 +169,10 @@ fn join_level(mut world: DeferredWorld, context: HookContext) {
     }
 }
 
-fn save_on_despawn(world: DeferredWorld, context: HookContext) {
+fn save_on_despawn(mut world: DeferredWorld, context: HookContext) {
+    let stored = crate::block_entity::stored_on_despawn(&mut world, context.entity);
     if let Some(dimension) = world.get::<Dimension>(context.entity) {
-        dimension.save_dirty_chunks();
+        dimension.save_dirty_chunks(&stored);
     }
 }
 
@@ -194,6 +200,7 @@ impl Dimension {
             unpruned: Vec::new(),
             prune_generated_ticks: true,
             tick_changes: Vec::new(),
+            block_swaps: BlockSwaps::default(),
             area: TickArea::default(),
             storage: None,
             chunk_saving: ChunkSaving::default(),
@@ -427,39 +434,45 @@ impl Dimension {
         self.chunks.values().filter(|chunk| chunk.is_dirty()).count()
     }
 
-    pub fn save(&mut self) -> usize {
-        let saved = self.write_dirty_chunks();
+    pub fn save(&mut self, stored: &StoredBlockEntities) -> usize {
+        let saved = self.write_dirty_chunks(stored);
         if let Some(storage) = &self.storage {
             storage.schedule_flush();
         }
         saved
     }
 
-    pub fn save_dirty_chunks(&self) {
+    pub fn dirty_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()).map(|(&position, _)| position)
+    }
+
+    pub fn save_dirty_chunks(&self, stored: &StoredBlockEntities) {
         let Some(storage) = &self.storage else { return };
         for (&position, chunk) in self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()) {
-            if let Err(err) = storage.save_chunk_with_ticks(self.dimension_type, chunk, &self.ticks.snapshot_chunk(position), self.current_tick) {
+            let entities = stored.get(&position).map_or(&[][..], Vec::as_slice);
+            if let Err(err) = storage.save_chunk_with_ticks(self.dimension_type, chunk, entities, &self.ticks.snapshot_chunk(position), self.current_tick) {
                 error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, self.name());
             }
         }
         storage.schedule_flush();
     }
 
-    pub fn write_dirty_chunks(&mut self) -> usize {
-        let dirty: Vec<(i32, i32)> = self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()).map(|(&position, _)| position).collect();
-        dirty.into_iter().filter(|&position| self.save_chunk(position)).count()
+    pub fn write_dirty_chunks(&mut self, stored: &StoredBlockEntities) -> usize {
+        let dirty: Vec<(i32, i32)> = self.dirty_chunks().collect();
+        dirty
+            .into_iter()
+            .filter(|&position| {
+                let ticks = self.ticks.snapshot_chunk(position);
+                self.save_chunk_with_ticks(position, stored.get(&position).map_or(&[], Vec::as_slice), &ticks)
+            })
+            .count()
     }
 
-    fn save_chunk(&mut self, position: (i32, i32)) -> bool {
-        let ticks = self.ticks.snapshot_chunk(position);
-        self.save_chunk_with_ticks(position, &ticks)
-    }
-
-    fn save_chunk_with_ticks(&mut self, position: (i32, i32), ticks: &[PendingTick]) -> bool {
+    fn save_chunk_with_ticks(&mut self, position: (i32, i32), entities: &[BlockEntity], ticks: &[PendingTick]) -> bool {
         let (Some(storage), Some(chunk)) = (&self.storage, self.chunks.get_mut(&position)) else {
             return false;
         };
-        match storage.save_chunk_with_ticks(self.dimension_type, chunk, ticks, self.current_tick) {
+        match storage.save_chunk_with_ticks(self.dimension_type, chunk, entities, ticks, self.current_tick) {
             Ok(()) => {
                 let chunk = Arc::make_mut(chunk);
                 chunk.mark_saved();
@@ -596,12 +609,12 @@ impl Dimension {
         generated
     }
 
-    pub fn unload_chunks(&mut self, keep: impl Fn(i32, i32) -> bool) -> usize {
+    pub fn unload_chunks(&mut self, keep: impl Fn(i32, i32) -> bool, stored: &mut StoredBlockEntities) -> usize {
         let mut candidates: HashSet<(i32, i32)> = self.chunks.keys().copied().collect();
-        self.unload_candidates(&mut candidates, keep, usize::MAX).unloaded
+        self.unload_candidates(&mut candidates, keep, usize::MAX, stored).unloaded
     }
 
-    pub fn unload_candidates(&mut self, candidates: &mut HashSet<(i32, i32)>, keep: impl Fn(i32, i32) -> bool, max_saves: usize) -> UnloadReport {
+    pub fn unload_candidates(&mut self, candidates: &mut HashSet<(i32, i32)>, keep: impl Fn(i32, i32) -> bool, max_saves: usize, stored: &mut StoredBlockEntities) -> UnloadReport {
         if self.keep_loaded {
             return UnloadReport { unloaded: 0, saved: 0, remaining: 0 };
         }
@@ -622,9 +635,14 @@ impl Dimension {
                 continue;
             }
             let ticks = self.ticks.snapshot_chunk(position);
+            if let Some(entities) = stored.remove(&position)
+                && let Some(chunk) = self.chunks.get_mut(&position)
+            {
+                Arc::make_mut(chunk).put_block_entities(entities);
+            }
             if self.chunks[&position].is_dirty() {
                 report.saved += 1;
-                if !self.save_chunk_with_ticks(position, &ticks) {
+                if !self.save_chunk_with_ticks(position, &[], &ticks) {
                     candidates.remove(&position);
                     continue;
                 }
@@ -729,7 +747,39 @@ impl Dimension {
     }
 
     pub(crate) fn commit_tick(&mut self, log: &WriteLog) {
-        log.commit(&mut self.chunks, &mut self.ticks, &mut self.tick_changes);
+        log.commit(&mut self.chunks, &mut self.ticks, &mut self.tick_changes, &mut self.block_swaps);
+    }
+
+    pub(crate) fn install_block_entity_blocks(&mut self, blocks: &Arc<FxHashSet<i32>>) {
+        if !Arc::ptr_eq(&self.block_swaps.blocks, blocks) {
+            self.block_swaps.blocks = blocks.clone();
+        }
+    }
+
+    pub(crate) fn has_block_swap(&self, pos: glam::IVec3) -> bool {
+        self.block_swaps.swaps.iter().any(|swap| swap.pos == pos)
+    }
+
+    pub(crate) fn take_block_swaps(&mut self) -> Vec<BlockSwap> {
+        std::mem::take(&mut self.block_swaps.swaps)
+    }
+
+    pub(crate) fn take_block_entities(&mut self, position: ChunkPos, taken: &[usize]) {
+        if taken.is_empty() {
+            return;
+        }
+        if let Some(chunk) = self.chunks.get_mut(&position) {
+            Arc::make_mut(chunk).take_block_entities(taken);
+        }
+    }
+
+    pub fn mark_chunk_dirty(&mut self, position: ChunkPos) {
+        if self.storage.is_some()
+            && let Some(chunk) = self.chunks.get_mut(&position)
+            && !chunk.is_dirty()
+        {
+            Arc::make_mut(chunk).mark_dirty();
+        }
     }
 
     pub(crate) fn tick_changes(&self) -> &[TickChange] {
@@ -740,6 +790,10 @@ impl Dimension {
         self.persist_tick_changes();
         self.record_light_changes();
         &self.tick_changes
+    }
+
+    pub fn now(&self) -> u64 {
+        self.ticks.now()
     }
 
     pub fn advance_ticks(&mut self, per_chunk: NonZeroUsize) {
@@ -873,39 +927,26 @@ impl Dimension {
         self.cancelled.remove(&(x, z));
         if self.chunks.insert((x, z), chunk).is_none() {
             self.available.push((x, z));
-            self.record(ChunkEvent::Loaded(x, z));
         }
+        self.record(ChunkEvent::Loaded(x, z));
         if let Some(light) = &mut self.light {
             light.drop_chunk((x, z));
             light.queue_chunk((x, z));
         }
     }
 
-    pub fn get_block_entity(&self, pos: BlockPos) -> Option<&nbtx::Value> {
-        let BlockPos { x, y, z } = pos;
-        self.chunks.get(&(x >> 4, z >> 4))?.block_entity_at(x, y, z)
-    }
-
-    pub fn set_block_entity(&mut self, pos: BlockPos, data: nbtx::Value) -> bool {
-        let BlockPos { x, y, z } = pos;
-        let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else { return false };
-        Arc::make_mut(chunk).set_block_entity(x, y, z, data);
-        true
-    }
-
-    pub fn remove_block_entity(&mut self, pos: BlockPos) -> bool {
-        let BlockPos { x, y, z } = pos;
-        let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else { return false };
-        Arc::make_mut(chunk).remove_block_entity(x, y, z)
-    }
-
     pub fn set_block(&mut self, pos: BlockPos, layer: usize, block_id: BlockId) -> bool {
         let BlockPos { x, y, z } = pos;
         let position = (x >> 4, z >> 4);
         let Some(chunk) = self.chunks.get_mut(&position) else { return false };
-        let changed = Arc::make_mut(chunk).set_block((x & 0xF) as u8, y, (z & 0xF) as u8, layer, block_id.0);
-        if changed && let Some(light) = &mut self.light {
-            light.block_changed(pos.into());
+        let (local_x, local_z) = ((x & 0xF) as u8, (z & 0xF) as u8);
+        let old = chunk.get_block(local_x, y, local_z, layer);
+        let changed = Arc::make_mut(chunk).set_block(local_x, y, local_z, layer, block_id.0);
+        if changed {
+            self.block_swaps.record(pos.into(), layer, old, block_id.0);
+            if let Some(light) = &mut self.light {
+                light.block_changed(pos.into());
+            }
         }
         changed
     }
@@ -962,7 +1003,7 @@ mod tests {
         dimension.take_available();
         let generated = GENERATED.load(Ordering::Relaxed);
 
-        assert_eq!(dimension.unload_chunks(|_, _| false), 1);
+        assert_eq!(dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default()), 1);
         assert_eq!((dimension.chunk_count(), dimension.cached_count()), (0, 1));
         assert_eq!(dimension.take_unloaded(), vec![(WATCHED, 0)]);
 
@@ -982,7 +1023,7 @@ mod tests {
         let at = glam::IVec3::new(2000 * 16 + 3, 10, 5);
         assert!(dimension.schedule_tick(at, 7));
 
-        assert_eq!(dimension.unload_chunks(|_, _| false), 1);
+        assert_eq!(dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default()), 1);
         assert!(dimension.ticks.snapshot_chunk((2000, 0)).is_empty());
 
         load(&mut dimension, 2000, 0);
@@ -999,7 +1040,7 @@ mod tests {
         for x in 0..40 {
             load(&mut dimension, x, 0);
         }
-        dimension.unload_chunks(|_, _| false);
+        dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default());
         assert_eq!(dimension.cached_count(), (0.1 * std::f64::consts::PI * 100.0) as usize);
 
         dimension.set_focus(&[], 10);

@@ -1,5 +1,6 @@
 pub mod biome;
 mod bit_array;
+pub mod block_entity;
 pub mod block_tick;
 pub mod chunk;
 pub mod chunk_state;

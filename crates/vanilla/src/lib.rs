@@ -55,6 +55,7 @@ pub mod world {
     pub mod furnace;
     pub mod jukebox;
     pub mod scaffolding;
+    pub mod sign;
     pub mod structure;
     pub mod tnt;
     pub mod workbench;
@@ -65,6 +66,8 @@ pub mod world {
     mod fluid_bench;
     #[cfg(test)]
     mod grass_bench;
+    #[cfg(test)]
+    mod neighbor_bench;
 }
 
 use chorus_game::{block, block_edit, chat, core, entity, inventory, item, level, math, movement, network, protocol, schedule, server};

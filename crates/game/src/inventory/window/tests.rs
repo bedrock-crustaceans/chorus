@@ -1,77 +1,19 @@
 use super::test_support::{Harness, LargeGridWindow, SPOT};
 use super::*;
-use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block_edit::tests::flat_dimension;
 use crate::entity::components::transform::Transform;
-use crate::inventory::block_window::{BlockWindow, WatchedWindow, pin_open_windows, relay_refreshes};
+use crate::inventory::block_window::BlockWindow;
 use crate::inventory::{UI_CRAFTING, UI_LARGE_GRID};
 use crate::level::levels;
 use crate::registry::block_registry::BlockRegistry;
-use crate::world::block_entity::ActiveBlockEntities;
-use crate::world::block_entity::{Activation, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityChanges, BlockEntityContext, BlockEntityOutcome, BlockEntityState, BlockEntityUpdated};
 use bedrock::protocol::v662::packets::ContainerSetDataPacket;
 use bevy_ecs::prelude::ResMut;
 use bevy_ecs::system::RunSystemOnce;
 use chorus_vanilla_data::window_kind;
 use glam::{IVec3, Vec3};
-use std::any::Any;
 
 const SLOT_MARK: i32 = 1;
 const DATA_MARK: i32 = 2;
-
-struct DummyState {
-    slots: Inventory,
-}
-
-impl BlockEntityState for DummyState {
-    fn tick(&mut self, _ctx: &BlockEntityContext) -> BlockEntityOutcome {
-        BlockEntityOutcome::default()
-    }
-
-    fn is_active(&self) -> bool {
-        false
-    }
-
-    fn to_nbt(&self, ctx: &BlockEntityContext) -> nbtx::Value {
-        let base = ctx
-            .blocks
-            .component::<BlockEntityComponent>(ctx.block_id)
-            .map_or_else(nbtx::Compound::new, |component| component.base_tag(ctx.position.x, ctx.position.y, ctx.position.z));
-        nbtx::Value::Compound(base)
-    }
-
-    fn drops(&self) -> Vec<ItemStack> {
-        Vec::new()
-    }
-
-    fn inventory(&self) -> Option<&Inventory> {
-        Some(&self.slots)
-    }
-
-    fn inventory_mut(&mut self) -> Option<&mut Inventory> {
-        Some(&mut self.slots)
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-}
-
-struct DummyEntity;
-
-impl BlockEntityBehavior for DummyEntity {
-    fn activation(&self) -> Activation {
-        Activation::Always
-    }
-
-    fn create(&self, _nbt: Option<&nbtx::Value>, _ctx: &BlockEntityContext) -> Box<dyn BlockEntityState> {
-        Box::new(DummyState { slots: Inventory::new(2) })
-    }
-}
 
 fn marker(window: ContainerID, id: i32) -> BedrockProtocol {
     BedrockProtocol::ContainerSetDataPacket(ContainerSetDataPacket { container_id: window, id, value: 0 }.into())
@@ -101,19 +43,19 @@ impl WindowBehavior for DummyWindow {
     }
 
     fn open(&self, world: &mut World, window: Entity) -> bool {
-        block_window::open_stored(world, window)
+        block_window::open_block_container(world, window)
     }
 
     fn is_valid(&self, world: &World, window: Entity) -> bool {
-        block_window::is_valid(world, window)
+        block_window::block_container_is_valid(world, window)
     }
 
     fn inventory(&self, world: &World, window: Entity) -> Option<Inventory> {
-        block_window::stored_inventory(world, window)
+        block_window::container_inventory(world, window)
     }
 
     fn commit(&self, world: &mut World, window: Entity, edited: Inventory) {
-        block_window::commit_stored(world, window, edited);
+        block_window::commit_containers(world, window, edited);
     }
 
     fn effects(&self, world: &World, window: Entity, open: bool) -> Vec<WindowEffect> {
@@ -145,8 +87,6 @@ fn dummy(register_window: bool) -> Harness {
     if register_window {
         windows.register(window_kind::FURNACE, Arc::new(DummyWindow));
     }
-    let mut behaviors = BlockEntityBehaviors::default();
-    behaviors.register("Furnace", Arc::new(DummyEntity));
     Harness::new(
         |blocks| {
             let mut level = flat_dimension(blocks);
@@ -155,7 +95,6 @@ fn dummy(register_window: bool) -> Harness {
             level
         },
         windows,
-        behaviors,
     )
 }
 
@@ -168,7 +107,7 @@ fn far() -> Vec3 {
 }
 
 #[test]
-fn opening_resolves_the_block_entity_and_pins_it() {
+fn opening_resolves_the_block_entity_container() {
     let mut harness = dummy(true);
     let viewer = harness.viewer_near(SPOT);
     let window = harness.open(viewer, SPOT).expect("opens");
@@ -182,9 +121,8 @@ fn opening_resolves_the_block_entity_and_pins_it() {
     );
     assert_eq!(harness.world.get::<WindowOf>(window), Some(&WindowOf(viewer)));
     assert_eq!(harness.world.get::<BlockWindow>(window), Some(&BlockWindow(spot_key())));
-    let store = harness.world.resource::<ActiveBlockEntities>();
-    assert!(store.contains(&spot_key()));
-    assert!(store.is_pinned(&spot_key()));
+    let furnace = crate::level::block_entity::block_entity_at(&harness.world, DimensionId(0), SPOT).expect("the furnace has a block entity");
+    assert_eq!(harness.world.get::<block_window::WindowContainers>(window).map(|containers| containers.lead), Some(furnace));
     assert_eq!(harness.world.resource::<Messages<WindowOpened>>().len(), 1);
 }
 
@@ -193,19 +131,16 @@ fn opening_is_refused_when_out_of_reach_without_a_window_component_or_without_a_
     let mut harness = dummy(true);
     let distant = harness.viewer_at(far());
     assert!(harness.open(distant, SPOT).is_none());
-    assert!(harness.world.resource::<ActiveBlockEntities>().is_empty());
 
     let stone = IVec3::new(6, 10, 6);
     let id = harness.world.resource::<BlockRegistry>().get_block_id("minecraft:stone").unwrap();
     assert!(levels::dimension_mut(&mut harness.world, DimensionId(0)).unwrap().set_block(stone.into(), 0, id));
     let viewer = harness.viewer_near(stone);
     assert!(harness.open(viewer, stone).is_none());
-    assert!(harness.world.resource::<ActiveBlockEntities>().is_empty());
 
     let mut unregistered = dummy(false);
     let viewer = unregistered.viewer_near(SPOT);
     assert!(unregistered.open(viewer, SPOT).is_none());
-    assert!(!unregistered.world.resource::<ActiveBlockEntities>().is_pinned(&spot_key()));
 }
 
 #[test]
@@ -241,27 +176,10 @@ fn the_attempt_names_the_viewer_the_kind_and_the_window() {
 struct Seen(Vec<(Entity, WindowKind, Entity)>);
 
 #[test]
-fn closing_removes_the_pin_on_the_next_pin_pass() {
+fn a_disconnecting_viewer_takes_its_window_along() {
     let mut harness = dummy(true);
     let viewer = harness.viewer_near(SPOT);
     let window = harness.open(viewer, SPOT).unwrap();
-    harness.world.run_system_once(pin_open_windows).unwrap();
-    assert!(harness.world.resource::<ActiveBlockEntities>().is_pinned(&spot_key()));
-
-    let id = harness.world.get::<Window>(window).unwrap().id;
-    harness.world.write_message(WindowCloseRequest { entity: viewer, window: id.0 as u32 });
-    harness.tick();
-    assert!(harness.world.get_entity(window).is_err());
-    harness.world.run_system_once(pin_open_windows).unwrap();
-    assert!(!harness.world.resource::<ActiveBlockEntities>().is_pinned(&spot_key()));
-}
-
-#[test]
-fn a_disconnecting_viewer_takes_its_window_along_without_leaking_pins() {
-    let mut harness = dummy(true);
-    let viewer = harness.viewer_near(SPOT);
-    let window = harness.open(viewer, SPOT).unwrap();
-    harness.world.run_system_once(pin_open_windows).unwrap();
 
     harness.world.write_message(PlayerConnectionChanged::Quit { entity: viewer, name: "Steve".into() });
     harness.update();
@@ -269,8 +187,6 @@ fn a_disconnecting_viewer_takes_its_window_along_without_leaking_pins() {
 
     harness.world.despawn(viewer);
     assert!(harness.world.get_entity(window).is_err());
-    harness.world.run_system_once(pin_open_windows).unwrap();
-    assert!(!harness.world.resource::<ActiveBlockEntities>().is_pinned(&spot_key()));
 }
 
 #[test]
@@ -362,80 +278,6 @@ fn a_window_closes_when_the_viewer_can_no_longer_interact() {
     harness.open(viewer, SPOT).unwrap();
     *harness.world.get_mut::<Gamemode>(viewer).unwrap() = Gamemode::Spectator;
     closes_with(&mut harness, viewer, WindowCloseCause::Unreachable);
-}
-
-fn refreshed(refreshes: &[WindowRefreshRequest], viewer: Entity) -> Option<(bool, bool)> {
-    refreshes.iter().find(|refresh| refresh.viewer == viewer).map(|refresh| (refresh.slots, refresh.progress))
-}
-
-fn watching(window: Entity, viewer: Entity, keys: &[BlockEntityKey]) -> WatchedWindow {
-    WatchedWindow { window, viewer, keys: keys.to_vec() }
-}
-
-#[test]
-fn updates_are_relayed_once_to_each_viewer_of_the_block_entity_only() {
-    let mut harness = dummy(true);
-    let viewer = harness.viewer_near(SPOT);
-    harness.open(viewer, SPOT).unwrap();
-    let (first, second, other) = (harness.world.spawn_empty().id(), harness.world.spawn_empty().id(), harness.world.spawn_empty().id());
-    let elsewhere = BlockEntityKey::new(DimensionId(0), IVec3::new(9, 9, 9));
-    let watched = [
-        watching(harness.world.spawn_empty().id(), first, &[spot_key()]),
-        watching(harness.world.spawn_empty().id(), second, &[spot_key()]),
-        watching(harness.world.spawn_empty().id(), other, &[elsewhere]),
-    ];
-    let update = BlockEntityUpdated {
-        key: spot_key(),
-        changed: BlockEntityChanges { items: true, progress: true },
-        editors: Vec::new(),
-        sounds: Vec::new(),
-    };
-
-    let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
-    assert_eq!(refreshed(&refreshes, first), Some((true, true)));
-    assert_eq!(refreshed(&refreshes, second), Some((true, true)));
-    assert_eq!(refreshed(&refreshes, other), None);
-    assert_eq!(refreshes.len(), 2);
-}
-
-#[test]
-fn a_viewer_who_made_the_edit_only_gets_the_changes_it_did_not_cause() {
-    let mut harness = dummy(true);
-    let viewer = harness.viewer_near(SPOT);
-    harness.open(viewer, SPOT).unwrap();
-    let (editor, watcher) = (harness.world.spawn_empty().id(), harness.world.spawn_empty().id());
-    let watched = [
-        watching(harness.world.spawn_empty().id(), editor, &[spot_key()]),
-        watching(harness.world.spawn_empty().id(), watcher, &[spot_key()]),
-    ];
-    let update = BlockEntityUpdated {
-        key: spot_key(),
-        changed: BlockEntityChanges::default(),
-        editors: vec![editor],
-        sounds: Vec::new(),
-    };
-
-    let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
-    assert_eq!(refreshed(&refreshes, editor), None);
-    assert_eq!(refreshed(&refreshes, watcher), Some((true, false)));
-}
-
-#[test]
-fn a_paired_window_is_refreshed_by_either_of_its_blocks() {
-    let mut harness = dummy(true);
-    let viewer = harness.viewer_near(SPOT);
-    harness.open(viewer, SPOT).unwrap();
-    let follower = BlockEntityKey::new(DimensionId(0), IVec3::new(5, 10, 4));
-    let reader = harness.world.spawn_empty().id();
-    let watched = [watching(harness.world.spawn_empty().id(), reader, &[spot_key(), follower])];
-    let update = BlockEntityUpdated {
-        key: spot_key(),
-        changed: BlockEntityChanges { items: true, progress: false },
-        editors: Vec::new(),
-        sounds: Vec::new(),
-    };
-    let refreshes = relay_refreshes(&[update], harness.world.resource::<ActiveBlockEntities>(), &watched);
-    assert_eq!(refreshed(&refreshes, reader), Some((true, false)));
 }
 
 #[test]
@@ -536,7 +378,6 @@ fn table() -> Harness {
             level
         },
         windows,
-        BlockEntityBehaviors::default(),
     )
 }
 

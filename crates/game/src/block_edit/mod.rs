@@ -517,7 +517,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 position: position.as_vec3() + Vec3::splat(0.5),
                 data: edit.block_id.raw(),
             });
-            if !level.set_block_keeping_entity(edit.dimension, position.into(), 0, air_id, blocks) {
+            if !level.set_block(edit.dimension, position.into(), 0, air_id, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }
@@ -1277,6 +1277,13 @@ pub(crate) mod tests {
         world.run_system(review).unwrap();
         assert_eq!(world.resource::<Messages<BlockActionRequest>>().len(), 1);
         assert_eq!(world.resource::<Messages<BlockEditRejected>>().len(), 2);
+    }
+
+    pub(crate) fn store_block_entity(dimension: &mut Dimension, position: glam::IVec3, tag: nbtx::Compound) {
+        let (x, z) = (position.x >> 4, position.z >> 4);
+        let mut chunk = dimension.get_chunk(x, z).expect("the chunk is loaded").clone();
+        chunk.set_block_entity(position.x, position.y, position.z, nbtx::Value::Compound(tag));
+        dimension.insert_chunk(x, z, std::sync::Arc::new(chunk));
     }
 
     pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {

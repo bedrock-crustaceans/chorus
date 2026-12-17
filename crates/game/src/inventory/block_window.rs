@@ -2,25 +2,24 @@ use crate::block::BlockId;
 use crate::block::component::window_component::{WindowComponent, WindowKind};
 use crate::entity::components::transform::Transform;
 use crate::inventory::Inventory;
+use crate::inventory::container::{BlockContainerChanged, Container};
 use crate::inventory::window::{Window, WindowOf, WindowRefreshRequest, open_window};
+use crate::level::Dimension;
 use crate::level::DimensionId;
-use crate::level::{Dimensions, levels};
+use crate::level::block_entity::{BlockEntity, BlockEntityOf, block_entity_at};
+use crate::level::levels;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
-use crate::registry::item_registry::ItemRegistry;
-use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors, BlockEntityEnv, BlockEntityKey, BlockEntityUpdated, group_by_key};
+use crate::world::block_entity::BlockEntityKey;
 use bedrock::protocol::v662::packets::ContainerOpenPacket;
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v944::types::NetworkBlockPosition;
 use bedrock::protocol::v2259::enums::ContainerType;
-use bevy_ecs::message::{Message, MessageCursor, MessageReader, MessageWriter, Messages};
-use bevy_ecs::prelude::{Component, Entity, Local, Query, Res, ResMut, World};
-use bevy_ecs::system::In;
+use bevy_ecs::message::{Message, MessageCursor, MessageWriter, Messages};
+use bevy_ecs::prelude::{Changed, Component, Entity, Local, Query, World};
 use glam::{IVec3, Vec3};
-use std::collections::HashMap;
 
 pub const CONTAINER_REACH: f32 = 8.0;
 
@@ -33,8 +32,22 @@ pub fn within_reach(transform: &Transform, position: IVec3) -> bool {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockWindow(pub BlockEntityKey);
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PairedWith(pub BlockEntityKey);
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct WindowContainers {
+    pub lead: Entity,
+    pub follower: Option<Entity>,
+    seen: Vec<i32>,
+}
+
+impl WindowContainers {
+    pub fn new(lead: Entity, follower: Option<Entity>) -> Self {
+        Self { lead, follower, seen: Vec::new() }
+    }
+
+    pub fn entities(&self) -> impl Iterator<Item = Entity> + '_ {
+        std::iter::once(self.lead).chain(self.follower)
+    }
+}
 
 #[derive(Message, Clone, Copy, Debug)]
 pub struct BlockWindowRequest {
@@ -60,10 +73,113 @@ pub fn block_position(position: IVec3) -> NetworkBlockPosition {
     }
 }
 
-pub fn keys(world: &World, window: Entity) -> Vec<BlockEntityKey> {
-    let own = world.get::<BlockWindow>(window).map(|block| block.0);
-    let paired = world.get::<PairedWith>(window).map(|paired| paired.0);
-    own.into_iter().chain(paired).collect()
+fn stack_ids(inventory: &Inventory) -> Vec<i32> {
+    (0..inventory.size()).map(|slot| inventory.stack_id(slot)).collect()
+}
+
+fn joined(world: &World, containers: &WindowContainers) -> Option<Inventory> {
+    let lead = &world.get::<Container>(containers.lead)?.slots;
+    match containers.follower {
+        Some(follower) => Some(Inventory::joined(lead, &world.get::<Container>(follower)?.slots)),
+        None => Some(lead.clone()),
+    }
+}
+
+pub fn container_inventory(world: &World, window: Entity) -> Option<Inventory> {
+    joined(world, world.get::<WindowContainers>(window)?)
+}
+
+pub fn open_block_container(world: &mut World, window: Entity) -> bool {
+    let Some(BlockWindow(key)) = world.get::<BlockWindow>(window).copied() else {
+        return false;
+    };
+    let Some(entity) = block_entity_at(world, key.dimension, key.position).filter(|entity| world.get::<Container>(*entity).is_some()) else {
+        return false;
+    };
+    world.entity_mut(window).insert(WindowContainers::new(entity, None));
+    refresh_seen(world, window);
+    true
+}
+
+pub fn block_container_is_valid(world: &World, window: Entity) -> bool {
+    let (Some(BlockWindow(key)), Some(containers)) = (world.get::<BlockWindow>(window), world.get::<WindowContainers>(window)) else {
+        return false;
+    };
+    is_valid(world, window) && block_entity_at(world, key.dimension, key.position) == Some(containers.lead)
+}
+
+pub fn refresh_seen(world: &mut World, window: Entity) {
+    let Some(seen) = container_inventory(world, window).map(|inventory| stack_ids(&inventory)) else {
+        return;
+    };
+    if let Some(mut containers) = world.get_mut::<WindowContainers>(window) {
+        containers.seen = seen;
+    }
+}
+
+fn write_container(world: &mut World, entity: Entity, slots: Inventory) {
+    let changed = world
+        .get::<Container>(entity)
+        .is_some_and(|container| container.slots.slots() != slots.slots() || stack_ids(&container.slots) != stack_ids(&slots));
+    if !changed {
+        return;
+    }
+    if let Some(mut container) = world.get_mut::<Container>(entity) {
+        container.slots = slots;
+    }
+    let at = world.get::<BlockEntity>(entity).map(|at| at.pos);
+    let dimension = world.get::<BlockEntityOf>(entity).and_then(|of| world.get::<Dimension>(of.0)).map(Dimension::id);
+    if let (Some(position), Some(dimension_id)) = (at, dimension) {
+        world.write_message(BlockContainerChanged { dimension_id, position });
+    }
+}
+
+pub fn commit_containers(world: &mut World, window: Entity, edited: Inventory) {
+    let Some(containers) = world.get::<WindowContainers>(window).cloned() else {
+        return;
+    };
+    match containers.follower {
+        Some(follower) => {
+            let lead_size = world.get::<Container>(containers.lead).map_or(0, |container| container.slots.size());
+            let follower_size = world.get::<Container>(follower).map_or(0, |container| container.slots.size());
+            write_container(world, containers.lead, edited.segment(0, lead_size));
+            write_container(world, follower, edited.segment(lead_size, follower_size));
+        }
+        None => write_container(world, containers.lead, edited),
+    }
+    refresh_seen(world, window);
+}
+
+pub fn refresh_container_windows(mut windows: Query<(Entity, &WindowOf, &mut WindowContainers)>, containers: Query<&Container>, mut refreshes: MessageWriter<WindowRefreshRequest>) {
+    for (window, viewer, mut watched) in &mut windows {
+        let current: Vec<i32> = watched
+            .entities()
+            .filter_map(|entity| containers.get(entity).ok())
+            .flat_map(|container| stack_ids(&container.slots))
+            .collect();
+        if current != watched.seen {
+            watched.seen = current;
+            refreshes.write(WindowRefreshRequest {
+                viewer: viewer.0,
+                window,
+                slots: true,
+                progress: false,
+            });
+        }
+    }
+}
+
+pub fn refresh_progress<C: Component>(windows: Query<(Entity, &WindowOf, &WindowContainers)>, changed: Query<(), Changed<C>>, mut refreshes: MessageWriter<WindowRefreshRequest>) {
+    for (window, viewer, containers) in &windows {
+        if changed.contains(containers.lead) {
+            refreshes.write(WindowRefreshRequest {
+                viewer: viewer.0,
+                window,
+                slots: false,
+                progress: true,
+            });
+        }
+    }
 }
 
 pub fn open_block_windows(world: &mut World, mut cursor: Local<MessageCursor<BlockWindowRequest>>) {
@@ -95,73 +211,6 @@ pub fn is_valid(world: &World, window: Entity) -> bool {
         return false;
     };
     view.dimension() == key.dimension && within_reach(transform, key.position) && window_kind_at(world, key.dimension, key.position) == Some(open.kind.clone())
-}
-
-pub fn open_stored(world: &mut World, window: Entity) -> bool {
-    let keys = keys(world, window);
-    let activated = world.run_system_cached_with(activate_pinned, keys).unwrap_or(false);
-    activated && stored_inventory(world, window).is_some()
-}
-
-fn activate_pinned(
-    In(keys): In<Vec<BlockEntityKey>>,
-    mut store: ResMut<ActiveBlockEntities>,
-    level: Dimensions,
-    blocks: Res<BlockRegistry>,
-    items: Res<ItemRegistry>,
-    recipes: Res<RecipeRegistry>,
-    behaviors: Res<BlockEntityBehaviors>,
-) -> bool {
-    let env = BlockEntityEnv {
-        blocks: &blocks,
-        items: &items,
-        recipes: &recipes,
-        level: &level,
-        behaviors: &behaviors,
-    };
-    if !keys.iter().all(|key| store.activate(env, *key)) {
-        return false;
-    }
-    keys.iter().for_each(|key| store.pin(*key));
-    true
-}
-
-pub fn stored_inventory(world: &World, window: Entity) -> Option<Inventory> {
-    let store = world.resource::<ActiveBlockEntities>();
-    let BlockWindow(lead) = world.get::<BlockWindow>(window)?;
-    match world.get::<PairedWith>(window) {
-        Some(PairedWith(follower)) => Some(Inventory::joined(store.inventory(lead)?, store.inventory(follower)?)),
-        None => store.inventory(lead).cloned(),
-    }
-}
-
-pub fn commit_stored(world: &mut World, window: Entity, edited: Inventory) {
-    let editor = world.get::<WindowOf>(window).map(|viewer| viewer.0);
-    let keys = keys(world, window);
-    let mut store = world.resource_mut::<ActiveBlockEntities>();
-    match keys[..] {
-        [lead, follower] => {
-            let lead_size = store.inventory(&lead).map_or(0, Inventory::size);
-            let follower_size = store.inventory(&follower).map_or(0, Inventory::size);
-            if let Some(inventory) = store.inventory_mut(&lead) {
-                *inventory = edited.segment(0, lead_size);
-            }
-            if let Some(inventory) = store.inventory_mut(&follower) {
-                *inventory = edited.segment(lead_size, follower_size);
-            }
-        }
-        [lead] => {
-            if let Some(inventory) = store.inventory_mut(&lead) {
-                *inventory = edited;
-            }
-        }
-        _ => {}
-    }
-    if let Some(editor) = editor {
-        for key in keys {
-            store.mark_edited(key, editor);
-        }
-    }
 }
 
 pub fn co_viewers(world: &World, window: Entity) -> Vec<Entity> {
@@ -201,72 +250,4 @@ pub fn close_packets(container_type: ContainerType, world: &World, window: Entit
         }
         .into(),
     )]
-}
-
-pub struct WatchedWindow {
-    pub window: Entity,
-    pub viewer: Entity,
-    pub keys: Vec<BlockEntityKey>,
-}
-
-pub fn relay_refreshes(updates: &[BlockEntityUpdated], store: &ActiveBlockEntities, watched: &[WatchedWindow]) -> Vec<WindowRefreshRequest> {
-    if updates.is_empty() {
-        return Vec::new();
-    }
-    let windows_by_key = group_by_key(watched.iter().flat_map(|entry| entry.keys.iter().map(move |key| (*key, entry))));
-    let mut position: HashMap<Entity, usize> = HashMap::new();
-    let mut refreshes: Vec<WindowRefreshRequest> = Vec::new();
-    for update in updates {
-        if store.state_of(&update.key).is_none() {
-            continue;
-        }
-        for entry in windows_by_key.get(&update.key).into_iter().flatten() {
-            let edited_by_viewer = update.editors.contains(&entry.viewer);
-            let slots = (update.changed.items || (!edited_by_viewer && !update.editors.is_empty())) && store.inventory(&update.key).is_some();
-            let progress = update.changed.progress;
-            if !slots && !progress {
-                continue;
-            }
-            let index = *position.entry(entry.window).or_insert_with(|| {
-                refreshes.push(WindowRefreshRequest {
-                    viewer: entry.viewer,
-                    window: entry.window,
-                    slots: false,
-                    progress: false,
-                });
-                refreshes.len() - 1
-            });
-            let refresh = &mut refreshes[index];
-            refresh.slots |= slots;
-            refresh.progress |= progress;
-        }
-    }
-    refreshes
-}
-
-pub fn relay_block_window_updates(
-    mut updates: MessageReader<BlockEntityUpdated>,
-    store: bevy_ecs::prelude::Res<ActiveBlockEntities>,
-    windows: Query<(Entity, &WindowOf, &BlockWindow, Option<&PairedWith>)>,
-    mut refreshes: MessageWriter<WindowRefreshRequest>,
-) {
-    let updates: Vec<BlockEntityUpdated> = updates.read().cloned().collect();
-    if updates.is_empty() {
-        return;
-    }
-    let watched: Vec<WatchedWindow> = windows
-        .iter()
-        .map(|(window, viewer, block, paired)| WatchedWindow {
-            window,
-            viewer: viewer.0,
-            keys: std::iter::once(block.0).chain(paired.map(|paired| paired.0)).collect(),
-        })
-        .collect();
-    for refresh in relay_refreshes(&updates, &store, &watched) {
-        refreshes.write(refresh);
-    }
-}
-
-pub fn pin_open_windows(mut store: ResMut<ActiveBlockEntities>, windows: Query<(&BlockWindow, Option<&PairedWith>)>) {
-    store.replace_pins(windows.iter().flat_map(|(block, paired)| std::iter::once(block.0).chain(paired.map(|paired| paired.0))));
 }

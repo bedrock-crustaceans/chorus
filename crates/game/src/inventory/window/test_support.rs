@@ -1,7 +1,10 @@
+use crate::block::component::furnace_component::FurnaceComponent;
+use crate::block::component::inventory_component::InventoryComponent;
 use crate::chat::PlayerTextRequest;
 use crate::core::config::NetworkLimitsConfig;
 use crate::entity::components::transform::Transform;
 use crate::inventory::block_window::{self, BlockWindowRequest, open_block_windows};
+use crate::inventory::container::{ChestPair, Container, StoredExperience, drop_container_items, unpair_destroyed_chest};
 use crate::inventory::window::{
     BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowClosed, WindowOpened, close_invalid_windows, close_leaving_windows,
     despawn_closed_windows, handle_window_close_requests, settle_closed_ui, settle_closed_windows,
@@ -9,6 +12,7 @@ use crate::inventory::window::{
 use crate::inventory::{EnderChest, Inventory, InventoryActivity, PlayerInventory, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
 use crate::level::Dimension;
+use crate::level::block_entity::{BlockEntityPlugin, reconcile_block_entities, track_block_entity_chunks};
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
@@ -21,10 +25,11 @@ use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityBehaviors};
+use crate::server::ServerState;
 use bedrock::network::login::{LoginOptions, NetworkSettings};
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType};
+use bevy_app::App;
 use bevy_ecs::message::{Message, MessageWriter, Messages};
 use bevy_ecs::prelude::{Entity, IntoScheduleConfigs, Query, Schedule, World};
 use bevy_ecs::system::RunSystemOnce;
@@ -109,18 +114,26 @@ fn init<T: Message>(world: &mut World) {
 }
 
 impl Harness {
-    pub fn new(level: impl FnOnce(&BlockRegistry) -> Dimension, windows: WindowBehaviors, behaviors: BlockEntityBehaviors) -> Self {
+    pub fn new(level: impl FnOnce(&BlockRegistry) -> Dimension, windows: WindowBehaviors) -> Self {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut world = World::new();
+        let mut app = App::new();
+        app.add_plugins((
+            BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+            BlockEntityPlugin::<InventoryComponent, ChestPair>::new(ChestPair::load, ChestPair::save),
+            BlockEntityPlugin::<FurnaceComponent, StoredExperience>::new(StoredExperience::load, StoredExperience::save),
+        ))
+        .add_observer(drop_container_items)
+        .add_observer(unpair_destroyed_chest);
+        let mut world = std::mem::take(app.world_mut());
+        world.insert_resource(ServerState::new());
         world.run_system_once(ItemRegistry::init).expect("item registry loads");
         let recipes = RecipeRegistry::vanilla(world.resource::<ItemRegistry>());
         crate::block_edit::tests::spawn_level(&mut world, level(&blocks));
         world.insert_resource(blocks);
         world.insert_resource(recipes);
         world.insert_resource(windows);
-        world.insert_resource(behaviors);
-        world.init_resource::<ActiveBlockEntities>();
+        track_block_entity_chunks(&mut world);
         init::<BlockWindowRequest>(&mut world);
         init::<WindowOpened>(&mut world);
         init::<WindowClosed>(&mut world);
@@ -136,7 +149,17 @@ impl Harness {
         let mut requests = Schedule::default();
         requests.add_systems(handle_window_close_requests);
         let mut update = Schedule::default();
-        update.add_systems((close_leaving_windows, close_invalid_windows, open_block_windows, settle_closed_windows, settle_closed_ui).chain());
+        update.add_systems(
+            (
+                reconcile_block_entities,
+                close_leaving_windows,
+                close_invalid_windows,
+                open_block_windows,
+                settle_closed_windows,
+                settle_closed_ui,
+            )
+                .chain(),
+        );
         let mut cleanup = Schedule::default();
         cleanup.add_systems(despawn_closed_windows);
         Self { world, requests, update, cleanup }

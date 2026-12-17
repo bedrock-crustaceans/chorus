@@ -303,7 +303,7 @@ mod tests {
         save_all_actors(&mut world);
 
         let mut dimension = levels::dimension_mut(&mut world, DimensionId(0)).expect("overworld dimension not initialised");
-        dimension.unload_candidates(&mut HashSet::from([(1, -1)]), |_, _| false, 8);
+        dimension.unload_candidates(&mut HashSet::from([(1, -1)]), |_, _| false, 8, &mut Default::default());
         load(&mut dimension, 1, -1);
         assert!(dimension.has_available() && dimension.has_unloaded());
 

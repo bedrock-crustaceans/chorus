@@ -4,6 +4,7 @@ use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
+use chorus_block::component::brewing_stand_component::BrewingStandComponent;
 use chorus_block::component::collision_boxes_component::{CollisionBoxesComponent, CollisionVolume};
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -30,6 +31,7 @@ pub static BREWING_STAND: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         BlockEntityComponent::movable("BrewingStand"),
+        BrewingStandComponent,
         WindowComponent { window: window_kind::BREWING_STAND, opening: None },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightEmissionComponent { emission: 1 },

@@ -3,6 +3,7 @@ use crate::tick::{TickArea, TickGate};
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
 use glam::IVec3;
+use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,14 +22,39 @@ pub(crate) fn block_in(chunks: &Chunks, pos: IVec3, layer: usize) -> Option<i32>
     chunks.get(&(pos.x >> 4, pos.z >> 4))?.get_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, layer)
 }
 
-pub(crate) fn set_block_in(chunks: &mut Chunks, changes: &mut Vec<TickChange>, pos: IVec3, layer: usize, block: i32, notify: bool) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BlockSwap {
+    pub pos: IVec3,
+    pub old: i32,
+}
+
+#[derive(Default)]
+pub(crate) struct BlockSwaps {
+    pub blocks: Arc<FxHashSet<i32>>,
+    pub swaps: Vec<BlockSwap>,
+}
+
+impl BlockSwaps {
+    pub(crate) fn record(&mut self, pos: IVec3, layer: usize, old: Option<i32>, new: i32) {
+        if layer == 0
+            && let Some(old) = old
+            && (self.blocks.contains(&old) || self.blocks.contains(&new))
+        {
+            self.swaps.push(BlockSwap { pos, old });
+        }
+    }
+}
+
+pub(crate) fn set_block_in(chunks: &mut Chunks, changes: &mut Vec<TickChange>, swaps: &mut BlockSwaps, pos: IVec3, layer: usize, block: i32, notify: bool) -> bool {
     let Some(chunk) = chunks.get_mut(&(pos.x >> 4, pos.z >> 4)) else { return false };
     let (x, z) = ((pos.x & 15) as u8, (pos.z & 15) as u8);
-    if chunk.get_block(x, pos.y, z, layer) == Some(block) {
+    let old = chunk.get_block(x, pos.y, z, layer);
+    if old == Some(block) {
         return false;
     }
     let changed = Arc::make_mut(chunk).set_block(x, pos.y, z, layer, block);
     if changed {
+        swaps.record(pos, layer, old, block);
         changes.push(TickChange { pos, layer, block, notify });
     }
     changed

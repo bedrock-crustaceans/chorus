@@ -39,7 +39,7 @@ fn pending_ticks_survive_unloading_and_reloading_from_disk() {
     }
     let before = first.pending_ticks();
     assert!(before > 0);
-    assert_eq!(first.unload_chunks(|_, _| false), cells.len());
+    assert_eq!(first.unload_chunks(|_, _| false, &mut Default::default()), cells.len());
     assert_eq!(first.pending_ticks(), 0);
     storage.flush_blocking().expect("flushes");
     drop(first);

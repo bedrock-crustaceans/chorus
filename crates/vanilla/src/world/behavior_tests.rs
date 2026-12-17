@@ -599,7 +599,7 @@ fn chunk_events_and_candidate_unloading_follow_the_loaded_set() {
     assert!(events.contains(&ChunkEvent::Loaded(0, 0)));
     let cursor = dimension.chunk_event_cursor();
     let mut candidates = HashSet::from([(0, 0), (500, 500)]);
-    let report = dimension.unload_candidates(&mut candidates, |_, _| false, 8);
+    let report = dimension.unload_candidates(&mut candidates, |_, _| false, 8, &mut Default::default());
     assert_eq!(report.unloaded, 1);
     assert!(candidates.is_empty());
     assert!(dimension.get_chunk(0, 0).is_none());
@@ -614,7 +614,7 @@ fn unloading_a_chunk_forgets_its_ticks() {
     dimension.schedule_tick(IVec3::new(40, 10, 1), 5);
     assert_eq!(dimension.pending_ticks(), 2);
     let mut candidates = HashSet::from([(0, 0)]);
-    dimension.unload_candidates(&mut candidates, |_, _| false, 8);
+    dimension.unload_candidates(&mut candidates, |_, _| false, 8, &mut Default::default());
     assert_eq!(fixture.pending(), 1);
     fixture.level_mut().request_chunk(0, 0);
     while fixture.level().get_chunk(0, 0).is_none() {

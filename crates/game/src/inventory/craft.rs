@@ -127,7 +127,6 @@ mod tests {
     use crate::player::interaction::InteractionRules;
     use crate::registry::block_registry::BlockRegistry;
     use crate::registry::recipe_registry::RecipeRegistry;
-    use crate::world::block_entity::ActiveBlockEntities;
     use crate::world::block_entity::BlockEntityKey;
     use bedrock::protocol::v662::enums::ContainerID;
     use bevy_ecs::observer::On;
@@ -157,7 +156,6 @@ mod tests {
         world.run_system_once(BlockRegistry::init).unwrap();
         let level = world.spawn(Level::in_memory("craft_attempts", 0)).id();
         world.insert_resource(DefaultLevel(level));
-        world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<WindowBehaviors>();
         world.init_resource::<InteractionRules>();
         world.init_resource::<Seen>();

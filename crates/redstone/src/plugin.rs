@@ -1,13 +1,19 @@
 use super::collect::collect_dropped_items;
 use super::devices::{Contacts, Environment};
-use super::engine::{Cell, Collection, Ejection, Engine, Inbox, Limits, RedstoneState, Shove};
-use super::inventory::sync_active_containers;
-use super::pistons;
+use super::engine::{Arrival, Cell, Ejection, Engine, Inbox, Limits, RedstoneState, Relocation, Shove};
+use super::entities::{CarriedBy, Carries, ComparatorOutput, MovingBlock, Note, PistonArm, Staged, apply_staged};
+use super::hopper::{Collection, TransferCooldown};
+use super::inventory::{BlockEntityData, NoEntities};
 use super::power::{Grid, Registries};
 use super::reaction::SignalDispatch;
 use super::table::RedstoneBlocks;
 use crate::actor::item::spawn_item_at;
 use crate::actor::query::ActorView;
+use crate::block::component::comparator_component::ComparatorComponent;
+use crate::block::component::hopper_component::HopperComponent;
+use crate::block::component::moving_block_component::MovingBlockComponent;
+use crate::block::component::note_block_component::NoteBlockComponent;
+use crate::block::component::piston_arm_component::PistonArmComponent;
 use crate::block::component::signal_component::ContactArea;
 use crate::block_edit::block_use::BlockUsed;
 use crate::block_edit::{BlockBroken, BlockDestroyed};
@@ -16,25 +22,24 @@ use crate::core::config::AppConfigExt;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::recipe_registry::RecipeRegistry;
+use crate::level::block_entity::{BlockEntityPlugin, BlockEntitySyncPlugin, BlockEntityTickPlugin};
+use crate::level::block_entity::{attach_block_entity, block_entity_at, detach_block_entity, restore_block_entity, stored_nbt_as};
 use crate::level::world_state::{TICKS_PER_DAY, WorldState};
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
-use crate::level::{Dimension, DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, LevelStates};
+use crate::level::{Dimension, DimensionAccessMut, Dimensions, DimensionsMut, LevelStates};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::Health;
-use crate::player::persistence::item_stack;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{Actors, TickOrder};
 use crate::server::ServerState;
 use crate::world::behavior::BlockUpdates;
-use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use crate::world::tnt::Ignition;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, DetectChanges, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With};
+use bevy_ecs::prelude::{Commands, Component, DetectChanges, Entity, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, Resource, With, World};
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
 use chorus_game::inventory::container::BlockContainerChanged;
-use chorus_game::inventory::container::BlockEntityChanged;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -49,10 +54,27 @@ impl Plugin for RedstonePlugin {
         if !app.init_config::<RedstoneConfig>().world().resource::<RedstoneConfig>().enabled {
             return;
         }
-        app.init_resource::<SignalDispatch>().add_plugins(super::vanilla::VanillaSignalPlugin);
+        app.init_resource::<SignalDispatch>().add_plugins((
+            super::vanilla::VanillaSignalPlugin,
+            BlockEntityPlugin::<HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
+            BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
+            BlockEntityPlugin::<NoteBlockComponent, Note>::new(Note::load, Note::save),
+            BlockEntityPlugin::<ComparatorComponent, ComparatorOutput>::new(ComparatorOutput::load, ComparatorOutput::save),
+            BlockEntityPlugin::<PistonArmComponent, PistonArm>::new(PistonArm::load, PistonArm::save),
+            BlockEntityPlugin::<MovingBlockComponent, MovingBlock>::new(MovingBlock::load, MovingBlock::save),
+            BlockEntitySyncPlugin::<PistonArm>::default(),
+            BlockEntitySyncPlugin::<MovingBlock>::default(),
+        ));
         app.register_required_components::<Dimension, Redstone>()
             .register_required_components::<Dimension, Pistons>()
             .init_resource::<RedstoneState>()
+            .init_resource::<Relocations>()
+            .init_resource::<Arrivals>()
+            .init_resource::<InFlight>()
+            .init_resource::<Staged<Note>>()
+            .init_resource::<Staged<ComparatorOutput>>()
+            .init_resource::<Staged<PistonArm>>()
+            .init_resource::<Staged<MovingBlock>>()
             .init_resource::<RedstoneBlocks>()
             .init_resource::<super::push::ActivePistons>()
             .init_resource::<crate::actor::physics::MovingShapes>()
@@ -67,6 +89,12 @@ impl Plugin for RedstonePlugin {
                     sense_contacts,
                     break_piston_base,
                     run_redstone,
+                    carry_moved_block_entities,
+                    take_arrivals,
+                    crate::level::block_entity::reconcile_block_entities,
+                    (apply_staged::<Note>, apply_staged::<ComparatorOutput>, apply_staged::<PistonArm>, apply_staged::<MovingBlock>),
+                    link_carried,
+                    restore_arrivals,
                     collect_dropped_items,
                     spawn_ejections,
                     super::push::push_entities,
@@ -115,21 +143,89 @@ pub(crate) struct Inputs<'w, 's> {
 #[derive(SystemParam)]
 pub(crate) struct Outputs<'w> {
     ejections: MessageWriter<'w, Ejection>,
-    collections: MessageWriter<'w, Collection>,
     shoves: MessageWriter<'w, Shove>,
     ignitions: MessageWriter<'w, Ignition>,
     sounds: MessageWriter<'w, LevelSoundRequest>,
     destroyed: MessageWriter<'w, BlockDestroyed>,
-    entities: MessageWriter<'w, BlockEntityChanged>,
 }
 
 #[derive(SystemParam)]
-pub(crate) struct Storage<'w> {
+pub(crate) struct Storage<'w, 's> {
     updates: ResMut<'w, BlockUpdates>,
-    active: ResMut<'w, ActiveBlockEntities>,
-    items: Res<'w, ItemRegistry>,
-    recipes: Res<'w, RecipeRegistry>,
-    registry: Res<'w, BlockRegistry>,
+    relocations: ResMut<'w, Relocations>,
+    arrivals: ResMut<'w, Arrivals>,
+    containers: BlockEntityData<'w, 's>,
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Relocations(pub(crate) Vec<Relocation>);
+
+pub(crate) fn carry_moved_block_entities(world: &mut World) {
+    let moved = std::mem::take(&mut world.resource_mut::<Relocations>().0);
+    let mut carried = Vec::new();
+    for Relocation { dimension, from, to, block } in moved {
+        let Some(entity) = block_entity_at(world, dimension, from) else {
+            continue;
+        };
+        if let Some(nbt) = stored_nbt_as(world, entity, block) {
+            carried.push((dimension, to, nbt));
+        }
+        detach_block_entity(world, entity);
+        world.resource_mut::<InFlight>().0.push((dimension, to, entity));
+    }
+    let mut staged = world.resource_mut::<Staged<MovingBlock>>();
+    for (dimension, to, nbt) in carried {
+        if let Some(moving) = staged.0.get_mut(&(dimension, to)) {
+            moving.carried = Some(nbt);
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct InFlight(pub(crate) Vec<(DimensionId, IVec3, Entity)>);
+
+pub(crate) fn link_carried(world: &mut World) {
+    for (dimension, to, entity) in std::mem::take(&mut world.resource_mut::<InFlight>().0) {
+        match block_entity_at(world, dimension, to) {
+            Some(moving) => {
+                world.entity_mut(entity).insert(CarriedBy(moving));
+            }
+            None => {
+                world.despawn(entity);
+            }
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct Arrivals(pub(crate) Vec<(Arrival, Option<Entity>)>);
+
+pub(crate) fn take_arrivals(world: &mut World) {
+    let arrived = std::mem::take(&mut world.resource_mut::<Arrivals>().0);
+    let mut landing = Vec::with_capacity(arrived.len());
+    for (arrival, _) in arrived {
+        let live = block_entity_at(world, arrival.dimension, arrival.position)
+            .and_then(|moving| world.get::<Carries>(moving))
+            .and_then(Carries::first);
+        if let Some(live) = live {
+            world.entity_mut(live).remove::<CarriedBy>();
+        }
+        landing.push((arrival, live));
+    }
+    world.resource_mut::<Arrivals>().0 = landing;
+}
+
+pub(crate) fn restore_arrivals(world: &mut World) {
+    for (Arrival { dimension, position, nbt }, live) in std::mem::take(&mut world.resource_mut::<Arrivals>().0) {
+        match live {
+            Some(live) => attach_block_entity(world, live, position),
+            None => {
+                if let Some(entity) = block_entity_at(world, dimension, position) {
+                    restore_block_entity(world, entity, &nbt);
+                }
+            }
+        }
+    }
 }
 
 type Sensed = (ActorView, &'static DimensionId, Has<Health>);
@@ -144,7 +240,7 @@ fn sense_contacts(mut state: ResMut<RedstoneState>, level: Dimensions, sources: 
     state.clear_contacts();
     let mut found: FxHashMap<Cell, Contacts> = FxHashMap::default();
     for (actor, dimension, living) in &entities {
-        let grid = Grid::new(&level, sources.registries(), *dimension);
+        let grid = Grid::new(&level, &NoEntities, sources.registries(), *dimension);
         let half = actor.dimensions().unwrap_or_default().half_width;
         let feet = actor.feet();
         let cell_y = feet.y.floor() as i32;
@@ -242,45 +338,39 @@ pub(crate) fn run_redstone(
         wires: config.wires_per_tick,
     };
     let environments = level.iter().filter_map(|dimension| Some((dimension.id(), environment(states.state(dimension.id())?)))).collect();
-    let mut engine = Engine::new(&mut level, sources.registries(), &mut state, states.default().world_ticks, environments, limits).without_pistons(still);
+    let mut engine = Engine::new(
+        &mut level,
+        &mut storage.containers,
+        sources.registries(),
+        &mut state,
+        states.default().world_ticks,
+        environments,
+        limits,
+    )
+    .without_pistons(still);
     engine.process(inbox);
     engine.run();
     let Engine {
         changes: block_changes,
         structural,
-        entity_changes,
         ignitions,
         shoves,
         ejections,
-        collections,
         relocations,
+        arrivals,
         sounds,
         destroyed,
         ..
     } = engine;
-    for (dimension, from, to) in relocations {
-        let Some(block) = pistons::moving_block_id(&level, dimension, to) else {
-            continue;
-        };
-        if let Some(nbt) = storage
-            .active
-            .take_as_nbt(&level, &storage.registry, &storage.items, &storage.recipes, BlockEntityKey::new(dimension, from), block)
-        {
-            pistons::carry_entity(&mut level, dimension, to, nbt);
-        }
-    }
+    storage.relocations.0.extend(relocations);
+    storage.arrivals.0.extend(arrivals.into_iter().map(|arrival| (arrival, None)));
     changes.p1().write_batch(block_changes);
     for (dimension, position) in structural {
         storage.updates.notify(dimension, position);
     }
-    sync_active_containers(&level, &storage.registry, &storage.items, &mut storage.active, &entity_changes);
-    outputs
-        .entities
-        .write_batch(entity_changes.into_iter().map(|(dimension_id, position)| BlockEntityChanged { dimension_id, position }));
     outputs.ignitions.write_batch(ignitions);
     outputs.shoves.write_batch(shoves);
     outputs.ejections.write_batch(ejections);
-    outputs.collections.write_batch(collections);
     outputs.sounds.write_batch(sounds);
     outputs.destroyed.write_batch(destroyed.into_iter().map(|broken| BlockDestroyed {
         dimension: broken.dimension,
@@ -305,12 +395,11 @@ pub(crate) fn break_piston_base(
         if !players.get(message.entity).is_ok_and(|gamemode| *gamemode == Gamemode::Creative) {
             continue;
         }
-        let Some(base) = super::pistons::base_of_arm(&Grid::new(&level, sources.registries(), message.dimension), message.position, arm) else {
+        let Some(base) = super::pistons::base_of_arm(&Grid::new(&level, &NoEntities, sources.registries(), message.dimension), message.position, arm) else {
             continue;
         };
         let air = blocks.air();
         if level.set_block(message.dimension, base.into(), 0, air, &mut changes) {
-            level.remove_block_entity(message.dimension, base.into());
             storage.updates.notify(message.dimension, base);
         }
     }
@@ -319,11 +408,9 @@ pub(crate) fn break_piston_base(
 const EJECT_OFFSET: f32 = 0.7;
 const EJECT_SPEED: f32 = 0.3;
 
-fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegistry>, level: Dimensions, mut server_state: ResMut<ServerState>, mut commands: Commands) {
+fn spawn_ejections(mut ejections: MessageReader<Ejection>, mut server_state: ResMut<ServerState>, mut commands: Commands) {
     for ejection in ejections.read() {
-        let Some(stack) = item_stack(&ejection.item, &items, &|tag| level.resolve_block_tag(ejection.dimension, tag)) else {
-            continue;
-        };
+        let stack = ejection.item.clone();
         let direction = ejection.facing.offset().as_vec3();
         let position = ejection.from.as_vec3() + Vec3::splat(0.5) + direction * EJECT_OFFSET;
         spawn_item_at(&mut commands, &mut server_state, ItemEntity::new(stack), position, direction * EJECT_SPEED, ejection.dimension);

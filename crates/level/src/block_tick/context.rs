@@ -1,5 +1,7 @@
 use super::overlay::Overlay;
+use crate::block_entity::BlockEntityIndex;
 use crate::tick_world::supersedes;
+use bevy_ecs::component::{Component, Mutable};
 use bevy_ecs::prelude::{Commands, Entity, Message, Resource, World};
 use bevy_ecs::world::CommandQueue;
 use chorus_block::BlockId;
@@ -95,6 +97,26 @@ impl<'a> TickCtx<'a> {
     pub fn schedule(&mut self, pos: IVec3, block: BlockId, delay: u64, priority: i8) -> bool {
         let (registry, block) = (self.shared.registry, Some(block.raw()));
         self.overlay.schedule(pos, delay, priority, block, |scheduled| supersedes(registry, scheduled, block))
+    }
+
+    pub fn block_entity(&self, pos: IVec3) -> Option<Entity> {
+        if self.overlay.rewritten(pos) {
+            return None;
+        }
+        self.shared.world.get::<BlockEntityIndex>(self.shared.entity)?.get(pos)
+    }
+
+    pub fn get<C: Component>(&self, entity: Entity) -> Option<&C> {
+        self.overlay.staged::<C>(entity).or_else(|| self.shared.world.get::<C>(entity))
+    }
+
+    pub fn get_mut<C: Component<Mutability = Mutable> + Clone + PartialEq>(&mut self, entity: Entity) -> Option<&mut C> {
+        let world = self.shared.world;
+        self.overlay.stage::<C>(entity, || world.get::<C>(entity).cloned())
+    }
+
+    pub fn idle(&mut self, entity: Entity) {
+        self.overlay.idle(entity);
     }
 
     pub fn resource<R: Resource>(&self) -> &'a R {

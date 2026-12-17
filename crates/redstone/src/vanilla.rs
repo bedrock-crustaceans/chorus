@@ -31,11 +31,12 @@ use bevy_app::{App, Plugin};
 use glam::IVec3;
 
 fn record_signal(grid: &Grid, position: IVec3, _: &RecordPlayerComponent) -> u8 {
-    let record = match grid.level.get_block_entity(grid.dimension, position.into()) {
-        Some(nbtx::Value::Compound(tag)) => crate::world::jukebox::record_in(tag),
-        _ => None,
-    };
-    record.and_then(|name| grid.registries.items.record_signal(name)).unwrap_or(0)
+    let items = grid.registries.items;
+    grid.containers
+        .record(grid.dimension, position)
+        .and_then(|record| items.identifier(record.id))
+        .and_then(|name| items.record_signal(name))
+        .unwrap_or(0)
 }
 
 pub struct VanillaSignalPlugin;
@@ -81,7 +82,6 @@ impl Plugin for VanillaSignalPlugin {
             SignalUsedPlugin::<NoteBlockComponent>::new(notes::note_block_used),
             SignalChangedPlugin::<PoweredRailComponent>::new(rails::powered_rail_changed),
             SignalChangedPlugin::<HopperComponent>::new(hopper::hopper_changed),
-            SignalScheduledPlugin::<HopperComponent>::new(hopper::hopper_scheduled),
             SignalChangedPlugin::<DispenserComponent>::new(launcher::dispenser_changed),
             SignalScheduledPlugin::<DispenserComponent>::new(launcher::dispenser_scheduled),
         ));

@@ -324,7 +324,6 @@ mod tests {
     use crate::inventory::requests::RequestTag;
     use crate::inventory::window::WindowBehaviors;
     use crate::level::{DefaultLevel, Level};
-    use crate::world::block_entity::ActiveBlockEntities;
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::World;
     use bevy_ecs::system::RunSystemOnce;
@@ -337,7 +336,6 @@ mod tests {
         world.run_system_once(BlockRegistry::init).unwrap();
         let level = world.spawn(Level::in_memory("inventory_requests", 0)).id();
         world.insert_resource(DefaultLevel(level));
-        world.init_resource::<ActiveBlockEntities>();
         world.init_resource::<WindowBehaviors>();
         world.init_resource::<InteractionRules>();
         world.init_resource::<Messages<InventoryRequested>>();

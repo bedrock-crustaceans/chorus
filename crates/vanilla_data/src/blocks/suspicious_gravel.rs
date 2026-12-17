@@ -2,6 +2,7 @@ use crate::block_id;
 use crate::tick::{FALL_UPDATE, GRAVITY};
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -15,6 +16,7 @@ pub static SUSPICIOUS_GRAVEL: BlockDefinition = const_block! {
     identifier: block_id::SUSPICIOUS_GRAVEL,
     states: [BRUSHED_PROGRESS, HANGING],
     components: [
+        BlockEntityComponent::movable("BrushableBlock"),
         GRAVITY,
         ExplosionResistanceComponent { resistance: 0.25 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },

@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static MOB_SPAWNER: BlockDefinition = const_block! {
     identifier: block_id::MOB_SPAWNER,
     states: [],
     components: [
+        BlockEntityComponent::movable("MobSpawner"),
         ExplosionResistanceComponent { resistance: 5.0 },
         LightDampeningComponent { dampening: 1 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },

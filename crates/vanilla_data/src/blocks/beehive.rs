@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::flammable_component::FlammableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -15,6 +16,7 @@ pub static BEEHIVE: BlockDefinition = const_block! {
     identifier: block_id::BEEHIVE,
     states: [DIRECTION, HONEY_LEVEL],
     components: [
+        BlockEntityComponent::movable("Beehive"),
         ExplosionResistanceComponent { resistance: 0.6 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 20 },

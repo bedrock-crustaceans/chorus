@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::support_kind;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
@@ -17,6 +18,7 @@ pub static BEACON: BlockDefinition = const_block! {
     identifier: block_id::BEACON,
     states: [],
     components: [
+        BlockEntityComponent::movable("Beacon"),
         RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 3.0 },
         NoteInstrumentComponent { instrument: Instrument::Hat },

@@ -3,14 +3,17 @@ use crate::permutation_tables;
 use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
+use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::sign_component::SignComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
@@ -25,6 +28,9 @@ pub static CRIMSON_HANGING_SIGN: BlockDefinition = const_block! {
     identifier: block_id::CRIMSON_HANGING_SIGN,
     states: [ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING],
     components: [
+        SignComponent,
+        InteractableComponent::always(),
+        BlockEntityComponent::movable("HangingSign"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.0 },

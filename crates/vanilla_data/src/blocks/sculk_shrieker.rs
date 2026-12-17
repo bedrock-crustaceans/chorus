@@ -1,6 +1,7 @@
 use crate::block_id;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -21,6 +22,7 @@ pub static SCULK_SHRIEKER: BlockDefinition = const_block! {
     identifier: block_id::SCULK_SHRIEKER,
     states: [ACTIVE, CAN_SUMMON],
     components: [
+        BlockEntityComponent::movable("SculkShrieker"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },

@@ -77,11 +77,6 @@ fn primitives() {
         sim.level.set_block(BlockPos::new(2, 6, 2), 0, block);
     }
     println!("set_block {:.1} ns", started.elapsed().as_nanos() as f64 / n as f64);
-    let started = Instant::now();
-    for _ in 0..n {
-        sim.level.get_block_entity(BlockPos::new(3, 4, 3));
-    }
-    println!("get_block_entity {:.1} ns", started.elapsed().as_nanos() as f64 / n as f64);
 }
 
 #[test]
