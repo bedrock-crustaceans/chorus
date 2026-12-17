@@ -98,15 +98,23 @@ impl Rule {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unmet {
+    Break,
+    Trim,
+    Keep,
+}
+
 #[derive(Clone, Debug)]
 pub struct SurvivalComponent {
     pub rule: Rule,
+    pub on_unmet: Unmet,
 }
 
 impl BlockComponent for SurvivalComponent {}
 
 impl SurvivalComponent {
-    pub const fn new(rule: Rule) -> Self {
-        Self { rule }
+    pub const fn new(rule: Rule, on_unmet: Unmet) -> Self {
+        Self { rule, on_unmet }
     }
 }

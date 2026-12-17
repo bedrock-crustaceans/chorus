@@ -1,7 +1,6 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
-use crate::tick::WATER_LIQUID;
+use crate::tick::{WATER_LIQUID, WATER_UPDATE};
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
@@ -33,7 +32,6 @@ pub static WATER: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 100.0 },
         FallDamageComponent { multiplier: 0.0 },
         WATER_LIQUID,
-        neighbor::FLUID,
         BucketComponent::new("minecraft:bucket", "minecraft:water_bucket", "bucket.fill_water", "bucket.empty_water", true, true),
         InternalFrictionComponent { internal_friction: 0.5 },
         LightDampeningComponent { dampening: 2 },
@@ -45,6 +43,7 @@ pub static WATER: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        WATER_UPDATE,
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

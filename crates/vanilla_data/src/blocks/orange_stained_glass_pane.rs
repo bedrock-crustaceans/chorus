@@ -11,6 +11,7 @@ use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST};
 use glam::Vec3;
@@ -29,6 +30,7 @@ pub static ORANGE_STAINED_GLASS_PANE: BlockDefinition = const_block! {
         ConnectionComponent::THIN_FENCE,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.4375, 0.0, 0.4375), Vec3::new(0.125, 1.0, 0.125)),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::pane::PERMUTATIONS,
 };

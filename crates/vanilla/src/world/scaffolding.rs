@@ -1,9 +1,10 @@
 use crate::block::BlockId;
+use crate::block::component::scaffolding_component::ScaffoldingComponent;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::core::math::enums::block_face::BlockFace;
+use crate::level::block_tick::{ScheduledTickPlugin, TickCtx};
 use crate::registry::block_registry::BlockRegistry;
-use crate::world::behavior::{NeighborContext, NeighborReactions};
 use bevy_app::{App, Plugin};
 use chorus_vanilla_data::block_id;
 use glam::IVec3;
@@ -16,12 +17,8 @@ pub struct ScaffoldingPlugin;
 
 impl Plugin for ScaffoldingPlugin {
     fn build(&self, app: &mut App) {
-        install(&mut app.world_mut().get_resource_or_init::<NeighborReactions>());
+        app.add_plugins(ScheduledTickPlugin::<ScaffoldingComponent>::new(update_scaffolding));
     }
-}
-
-pub fn install(reactions: &mut NeighborReactions) {
-    reactions.register(chorus_vanilla_data::neighbor::UPDATE_SCAFFOLDING, update_scaffolding);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,21 +80,21 @@ fn is_bottom(registry: &BlockRegistry, position: IVec3, stability: i32, block_at
     stability > 0 && stability_at(registry, position + IVec3::NEG_Y, block_at).is_none()
 }
 
-fn update_scaffolding(context: &mut NeighborContext) {
-    let registry = context.registry;
-    let Some(current) = ScaffoldingState::read(registry, context.block) else {
+pub fn update_scaffolding(tick: &mut TickCtx, _: &ScaffoldingComponent) {
+    let (pos, registry) = (tick.pos(), tick.registry());
+    let Some(current) = ScaffoldingState::read(registry, tick.id()) else {
         return;
     };
-    let block_at = |position: IVec3| context.block_at(position);
-    let stability = calculate_stability(registry, context.position, context.dimension.info().min_y, &block_at);
+    let block_at = |position: IVec3| tick.at(position, 0);
+    let stability = calculate_stability(registry, pos, tick.dimension().min_y, &block_at);
     let next = ScaffoldingState {
         stability,
-        bottom: is_bottom(registry, context.position, stability, &block_at),
+        bottom: is_bottom(registry, pos, stability, &block_at),
         ..current
     };
     if next != current
         && let Some(block) = next.block_id(registry)
     {
-        context.set_block(context.position, block);
+        tick.set(pos, 0, block);
     }
 }

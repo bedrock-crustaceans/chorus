@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
 use crate::signal;
 use crate::survival;
@@ -16,9 +15,10 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{DOOR_HINGE_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT, UPPER_BLOCK_BIT};
 use glam::Vec3;
@@ -32,8 +32,7 @@ pub static WEATHERED_COPPER_DOOR: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 6.0 },
         signal::DOOR,
         DoorComponent,
-        neighbor::DOOR,
-        SurvivalComponent::new(survival::DOOR),
+        SurvivalComponent::new(survival::DOOR, Unmet::Break),
         InteractableComponent::always(),
         MapColorComponent { r: 58, g: 142, b: 140, a: 255 },
         LightDampeningComponent { dampening: 0 },
@@ -43,6 +42,7 @@ pub static WEATHERED_COPPER_DOOR: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.1825, 1.0, 1.0)),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::door::PERMUTATIONS,
 };

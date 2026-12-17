@@ -15,6 +15,7 @@ use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{WALL_CONNECTION_TYPE_EAST, WALL_CONNECTION_TYPE_NORTH, WALL_CONNECTION_TYPE_SOUTH, WALL_CONNECTION_TYPE_WEST, WALL_POST_BIT};
 use glam::Vec3;
@@ -34,6 +35,7 @@ pub static PRISMARINE_WALL: BlockDefinition = const_block! {
         ConnectionComponent::WALL,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::WALL, ConnectionId::THIN_FENCE]), ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.9999, 1.0)),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::wall::PERMUTATIONS,
 };

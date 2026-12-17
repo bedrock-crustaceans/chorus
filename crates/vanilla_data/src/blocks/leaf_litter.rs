@@ -16,7 +16,7 @@ use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{GROWTH_8, MINECRAFT_CARDINAL_DIRECTION};
@@ -39,7 +39,7 @@ pub static LEAF_LITTER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        SurvivalComponent::new(survival::STURDY_FLOOR),
+        SurvivalComponent::new(survival::STURDY_FLOOR, Unmet::Keep),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0625, 1.0)),

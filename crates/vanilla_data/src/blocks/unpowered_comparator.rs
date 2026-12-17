@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -18,8 +17,9 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CARDINAL_DIRECTION, OUTPUT_LIT_BIT, OUTPUT_SUBTRACT_BIT};
 use glam::Vec3;
@@ -36,8 +36,7 @@ pub static UNPOWERED_COMPARATOR: BlockDefinition = const_block! {
         BlockEntityComponent::new("Comparator"),
         PlacedByItemComponent::new("minecraft:comparator"),
         signal::COMPARATOR,
-        SurvivalComponent::new(survival::FLOOR),
-        neighbor::NEEDS_SUPPORT,
+        SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.0),
@@ -47,6 +46,7 @@ pub static UNPOWERED_COMPARATOR: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.125, 1.0)),
+        UpdateComponent::Instant,
     ],
     permutations: [],
 };

@@ -16,6 +16,7 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{
     ATTACHED_BIT, DISARMED_BIT, MINECRAFT_CONNECTION_EAST, MINECRAFT_CONNECTION_NORTH, MINECRAFT_CONNECTION_SOUTH, MINECRAFT_CONNECTION_WEST, POWERED_BIT, SUSPENDED_BIT,
@@ -41,6 +42,7 @@ pub static TRIP_WIRE: BlockDefinition = const_block! {
         ConnectionComponent::TRIP_WIRE,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::TRIP_WIRE]), ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.09375, 1.0)),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::trip_wire::PERMUTATIONS,
 };

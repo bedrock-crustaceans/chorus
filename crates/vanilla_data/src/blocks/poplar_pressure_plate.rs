@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
 use crate::signal;
 use crate::survival;
@@ -16,9 +15,10 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::REDSTONE_SIGNAL;
 use glam::Vec3;
@@ -31,8 +31,7 @@ pub static POPLAR_PRESSURE_PLATE: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::WOODEN_PRESSURE_PLATE,
-        SurvivalComponent::new(survival::FLOOR),
-        neighbor::NEEDS_SUPPORT,
+        SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         MapColorComponent { r: 153, g: 153, b: 153, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
@@ -43,6 +42,7 @@ pub static POPLAR_PRESSURE_PLATE: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.03125, 0.875)),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::pressure_plate::PERMUTATIONS,
 };

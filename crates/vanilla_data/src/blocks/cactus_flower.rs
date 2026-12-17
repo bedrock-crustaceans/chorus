@@ -15,7 +15,7 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use glam::Vec3;
@@ -36,7 +36,7 @@ pub static CACTUS_FLOWER: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        SurvivalComponent::new(survival::CACTUS_FLOWER),
+        SurvivalComponent::new(survival::CACTUS_FLOWER, Unmet::Keep),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.875, 0.875)),

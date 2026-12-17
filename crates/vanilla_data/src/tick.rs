@@ -1,6 +1,9 @@
 use crate::block_id;
+use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::liquid_component::{DepthModel, FlowContext, FlowRate, FlowSpeed, Hardening, LiquidComponent};
 use chorus_block::component::liquid_detection_component::LiquidTouch;
+use chorus_block::component::update_component::{UpdateComponent, UpdateContext};
+use glam::IVec3;
 
 pub const VANILLA_DEPTHS: DepthModel = DepthModel {
     state: "liquid_depth",
@@ -16,6 +19,24 @@ fn lava_speed(context: &FlowContext) -> FlowSpeed {
         FlowSpeed { delay: 30, decay: 2 }
     }
 }
+
+pub const GRAVITY: GravityComponent = GravityComponent { delay: 2 };
+
+fn fall_delay(context: &UpdateContext) -> u64 {
+    if context.source == context.position + IVec3::NEG_Y { 1 } else { GRAVITY.delay }
+}
+
+fn water_delay(context: &UpdateContext) -> u64 {
+    WATER_LIQUID.speed_in(context.dimension).delay
+}
+
+fn lava_delay(context: &UpdateContext) -> u64 {
+    LAVA_LIQUID.speed_in(context.dimension).delay
+}
+
+pub const FALL_UPDATE: UpdateComponent = UpdateComponent::Dynamic(fall_delay);
+pub const WATER_UPDATE: UpdateComponent = UpdateComponent::Dynamic(water_delay);
+pub const LAVA_UPDATE: UpdateComponent = UpdateComponent::Dynamic(lava_delay);
 
 pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
     liquid_type: liquid::WATER,

@@ -231,9 +231,9 @@ impl<'t, 'a> Fluids<'t, 'a> {
             if found.component.hardening.is_some() {
                 self.harden(neighbour);
             }
-            if self.liquid_depth(neighbour, &found.component.liquid_type).is_some() {
-                let delay = self.speed(found.component).delay;
-                self.tick.schedule(neighbour, delay, 0);
+            if let Some((found, layer)) = self.liquid_layer(neighbour) {
+                let (block, delay) = (self.read_layer(neighbour, layer), self.speed(found.component).delay);
+                self.tick.schedule(neighbour, block, delay, 0);
             }
         }
     }
@@ -309,10 +309,11 @@ impl<'t, 'a> Fluids<'t, 'a> {
             let air = self.air();
             self.tick.set_quiet(pos, layer, air);
         } else {
-            self.tick.set_quiet(pos, layer, flowing.block(target));
+            let block = flowing.block(target);
+            self.tick.set_quiet(pos, layer, block);
             self.wake_neighbours(pos);
             let delay = self.speed(fluid).delay;
-            self.tick.schedule(pos, delay, 0);
+            self.tick.schedule(pos, block, delay, 0);
         }
         target
     }
@@ -379,9 +380,10 @@ impl<'t, 'a> Fluids<'t, 'a> {
         if Self::occupies(self.liquid_at(pos), liquid) || self.stops(pos, flowing.fluid) {
             return;
         }
-        self.place_liquid(pos, flowing.block(depth), liquid);
+        let block = flowing.block(depth);
+        self.place_liquid(pos, block, liquid);
         self.wake_neighbours(pos);
         let delay = self.speed(flowing.fluid).delay;
-        self.tick.schedule(pos, delay, 0);
+        self.tick.schedule(pos, block, delay, 0);
     }
 }

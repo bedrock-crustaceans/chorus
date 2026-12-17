@@ -15,7 +15,7 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::state::common::{PALE_MOSS_CARPET_SIDE_EAST, PALE_MOSS_CARPET_SIDE_NORTH, PALE_MOSS_CARPET_SIDE_SOUTH, PALE_MOSS_CARPET_SIDE_WEST, UPPER_BLOCK_BIT};
@@ -38,7 +38,7 @@ pub static PALE_MOSS_CARPET: BlockDefinition = const_block! {
         CollisionBoxComponent::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0625, 1.0)),
         liquid::BROKEN_BY_WATER_AND_LAVA,
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
-        SurvivalComponent::new(survival::ANY_FLOOR),
+        SurvivalComponent::new(survival::ANY_FLOOR, Unmet::Keep),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),

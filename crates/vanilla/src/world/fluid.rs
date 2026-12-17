@@ -6,7 +6,7 @@ use crate::level::generator::dimension::Dimension;
 use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{BlockStage, Blocks};
-use crate::world::behavior::{self, NEIGHBOR_OFFSETS, NeighborContext, NeighborReactions};
+use crate::world::behavior::{self, NEIGHBOR_OFFSETS};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::Res;
@@ -17,24 +17,13 @@ pub struct FluidPlugin;
 
 impl Plugin for FluidPlugin {
     fn build(&self, app: &mut App) {
-        install(&mut app.world_mut().get_resource_or_init::<NeighborReactions>());
         app.add_systems(Blocks, wake_drained_fluids.in_set(BlockStage::Tick).after(behavior::BlockTickSystems));
     }
-}
-
-pub fn install(reactions: &mut NeighborReactions) {
-    reactions.register(chorus_vanilla_data::neighbor::WAKE_FLUID, wake_on_neighbor_change);
 }
 
 pub fn liquid_at<'a>(dimension: &Dimension, registry: &'a BlockRegistry, pos: IVec3) -> Option<Liquid<'a>> {
     let block = dimension.get_block(pos.into(), 0)?;
     liquid_of(registry, block)
-}
-
-fn wake_on_neighbor_change(context: &mut NeighborContext) {
-    let Some(liquid) = liquid_of(context.registry, context.block) else { return };
-    let delay = liquid.component.speed_in(context.dimension.info()).delay;
-    context.schedule(delay);
 }
 
 pub fn wake_fluid(dimension: &mut Dimension, registry: &BlockRegistry, pos: IVec3) {

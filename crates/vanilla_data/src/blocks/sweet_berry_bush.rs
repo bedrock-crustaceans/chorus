@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -18,9 +17,10 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::component::velocity_scale_component::VelocityScaleComponent;
 use chorus_block::state::common::GROWTH_8;
 use chorus_block::{const_block, const_permutation};
@@ -35,7 +35,6 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
-        neighbor::NEEDS_SUPPORT,
         VelocityScaleComponent { scale: Vec3::new(0.8, 0.75, 0.8) },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
@@ -45,11 +44,12 @@ pub static SWEET_BERRY_BUSH: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_WATER_AND_LAVA,
-        SurvivalComponent::new(survival::VEGETATION),
+        SurvivalComponent::new(survival::VEGETATION, Unmet::Break),
         TagsComponent::new(&[CowArc::Static("minecraft:crop")]),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.1, 0.0, 0.1), Vec3::new(0.8, 1.0, 0.8)),
+        UpdateComponent::Instant,
     ],
     permutations: [
         const_permutation! {

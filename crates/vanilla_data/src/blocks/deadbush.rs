@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,8 +16,9 @@ use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use glam::Vec3;
 
@@ -31,7 +31,6 @@ pub static DEADBUSH: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
-        neighbor::NEEDS_SUPPORT,
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
@@ -40,10 +39,11 @@ pub static DEADBUSH: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
-        SurvivalComponent::new(survival::DRY_VEGETATION),
+        SurvivalComponent::new(survival::DRY_VEGETATION, Unmet::Break),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.1, 0.0, 0.1), Vec3::new(0.8, 1.0, 0.8)),
+        UpdateComponent::Instant,
     ],
     permutations: [],
 };

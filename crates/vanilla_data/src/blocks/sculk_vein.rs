@@ -17,7 +17,7 @@ use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
@@ -40,7 +40,7 @@ pub static SCULK_VEIN: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         TagsComponent::new(&[CowArc::Static("minecraft:is_hoe_item_destructible")]),
-        SurvivalComponent::new(survival::MULTIFACE),
+        SurvivalComponent::new(survival::MULTIFACE, Unmet::Keep),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),

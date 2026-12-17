@@ -17,7 +17,7 @@ use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use glam::Vec3;
@@ -40,7 +40,7 @@ pub static HANGING_ROOTS: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::BROKEN_BY_LAVA,
-        SurvivalComponent::new(survival::STURDY_CEILING),
+        SurvivalComponent::new(survival::STURDY_CEILING, Unmet::Keep),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(-0.033333, 0.7, 0.033333), Vec3::new(0.7, 0.3, 0.7)),

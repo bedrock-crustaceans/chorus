@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -16,8 +15,9 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::KELP_AGE;
 
@@ -30,7 +30,6 @@ pub static KELP: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
-        neighbor::NEEDS_SUPPORT,
         MapColorComponent { r: 64, g: 64, b: 255, a: 255 },
         InternalFrictionComponent { internal_friction: 0.95 },
         LightDampeningComponent { dampening: 0 },
@@ -38,10 +37,11 @@ pub static KELP: BlockDefinition = const_block! {
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::Disabled,
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
-        SurvivalComponent::new(survival::KELP),
+        SurvivalComponent::new(survival::KELP, Unmet::Break),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        UpdateComponent::Instant,
     ],
     permutations: [],
 };

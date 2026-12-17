@@ -16,6 +16,7 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CORNER, UPSIDE_DOWN_BIT, WEIRDO_DIRECTION};
 use chorus_core::math::enums::block_face::BlockFace;
@@ -37,6 +38,7 @@ pub static PINK_WOOL_STAIRS: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::Only(connection::BLOCK_CONNECTORS), ConnectionFaces::NONE.with(BlockFace::East)),
         SelectionBoxComponent::full(),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::stairs::PERMUTATIONS,
 };

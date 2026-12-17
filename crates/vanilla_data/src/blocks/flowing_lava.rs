@@ -1,7 +1,6 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
-use crate::tick::LAVA_LIQUID;
+use crate::tick::{LAVA_LIQUID, LAVA_UPDATE};
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -30,7 +29,6 @@ pub static FLOWING_LAVA: BlockDefinition = const_block! {
         ObstacleComponent::PASSABLE,
         ExplosionResistanceComponent { resistance: 100.0 },
         LAVA_LIQUID,
-        neighbor::FLUID,
         MapColorComponent { r: 255, g: 0, b: 0, a: 255 },
         InternalFrictionComponent { internal_friction: 0.3 },
         LightEmissionComponent { emission: 15 },
@@ -42,6 +40,7 @@ pub static FLOWING_LAVA: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        LAVA_UPDATE,
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

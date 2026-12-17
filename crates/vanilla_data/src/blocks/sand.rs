@@ -1,9 +1,8 @@
 use crate::block_id;
-use crate::neighbor;
+use crate::tick::{FALL_UPDATE, GRAVITY};
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
@@ -19,13 +18,13 @@ pub static SAND: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.5 },
         NoteInstrumentComponent { instrument: Instrument::Snare },
         NoteInstrumentComponent { instrument: Instrument::Snare },
-        GravityComponent { delay: 2 },
-        neighbor::FALLS,
+        GRAVITY,
         MapColorComponent { r: 247, g: 233, b: 163, a: 255 },
         MineableComponent::hardness(0.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_shovel_item_destructible"), CowArc::Static("sand")]),
         SupportComponent::ALL,
         SelectionBoxComponent::full(),
+        FALL_UPDATE,
     ],
     permutations: [],
 };

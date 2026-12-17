@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -18,9 +17,10 @@ use chorus_block::component::replaceable_component::ReplaceableComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
-use chorus_block::component::survival_component::SurvivalComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::state::common::VINE_DIRECTION_BITS;
 use chorus_block::{const_block, const_permutation};
 use glam::Vec3;
@@ -44,10 +44,10 @@ pub static VINE: BlockDefinition = const_block! {
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,
-        SurvivalComponent::new(survival::VINE),
-        neighbor::TRIMS,
+        SurvivalComponent::new(survival::VINE, Unmet::Trim),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        UpdateComponent::Instant,
     ],
     permutations: [
         const_permutation! {

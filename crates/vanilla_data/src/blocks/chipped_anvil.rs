@@ -1,12 +1,11 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
+use crate::tick::{FALL_UPDATE, GRAVITY};
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -27,8 +26,7 @@ pub static CHIPPED_ANVIL: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        GravityComponent { delay: 2 },
-        neighbor::FALLS,
+        GRAVITY,
         ExplosionResistanceComponent { resistance: 1200.0 },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },
         LightDampeningComponent { dampening: 0 },
@@ -38,6 +36,7 @@ pub static CHIPPED_ANVIL: BlockDefinition = const_block! {
         SupportComponent::NONE.with(BlockFace::Down, SupportFace::Inner),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.125, 0.0, 0.0), Vec3::new(0.75, 1.0, 1.0)),
+        FALL_UPDATE,
     ],
     permutations: permutation_tables::anvil::PERMUTATIONS,
 };

@@ -2,9 +2,11 @@ pub mod sync;
 
 use crate::actor::query::ActorView;
 use crate::actor::viewers::Presence;
+use crate::block::component::bed_component::BedComponent;
 use crate::block_edit::{BlockEditStage, BlockPlaced, placement_free, resync_block};
 use crate::chat::PlayerTranslatedRequest;
 use crate::entity::components::transform::Transform;
+use crate::level::block_tick::{ScheduledTickPlugin, TickCtx};
 use crate::level::world_state::WeatherKind;
 use crate::level::{BlockUpdated, DimensionId};
 use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut, LevelStates, LevelStatesMut};
@@ -16,7 +18,7 @@ use crate::player::spawn::{SpawnPoint, SpawnPointChanged};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{PlayerStage, Players};
-use crate::world::behavior::{BlockUpdates, NeighborContext, NeighborReactions};
+use crate::world::behavior::BlockUpdates;
 use crate::world::tnt::ExplosionRequest;
 use crate::world::weather::WeatherRng;
 
@@ -89,24 +91,21 @@ pub fn night_skip_ready(sleep_ticks: &[Option<u32>]) -> bool {
     !sleep_ticks.is_empty() && sleep_ticks.iter().all(|ticks| ticks.is_some_and(|ticks| ticks >= SLEEP_TICKS_TO_SKIP_NIGHT))
 }
 
-fn break_without_partner(context: &mut NeighborContext) {
-    let registry = context.registry;
-    let Some(state) = BedState::read(registry, context.block) else {
+pub fn break_without_partner(tick: &mut TickCtx, _: &BedComponent) {
+    let (pos, registry) = (tick.pos(), tick.registry());
+    let Some(state) = BedState::read(registry, tick.id()) else {
         return;
     };
-    let (foot, head) = state.halves(context.position);
+    let (foot, head) = state.halves(pos);
     let partner = if state.head { foot } else { head };
-    let intact = context
-        .block_at(partner)
+    let intact = tick
+        .at(partner, 0)
         .and_then(|block| BedState::read(registry, block))
         .is_some_and(|other| other.head != state.head && other.direction == state.direction);
     if !intact {
-        context.break_block();
+        let air = tick.air();
+        tick.set(pos, 0, air);
     }
-}
-
-pub fn install(reactions: &mut NeighborReactions) {
-    reactions.register(chorus_vanilla_data::neighbor::BREAK_WITHOUT_PARTNER, break_without_partner);
 }
 
 pub fn complete_bed_placement(
@@ -367,8 +366,8 @@ pub struct BedPlugin;
 
 impl Plugin for BedPlugin {
     fn build(&self, app: &mut App) {
-        install(&mut app.world_mut().get_resource_or_init::<NeighborReactions>());
-        app.add_message::<SleepRequest>()
+        app.add_plugins(ScheduledTickPlugin::<BedComponent>::new(break_without_partner))
+            .add_message::<SleepRequest>()
             .add_message::<ExplosionRequest>()
             .add_message::<SleepStateChanged>()
             .add_systems(

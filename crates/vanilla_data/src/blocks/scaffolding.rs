@@ -1,5 +1,4 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
 use crate::support_kind;
 use atomicow::CowArc;
@@ -14,11 +13,13 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::movement_component::MovementComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::scaffolding_component::ScaffoldingComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{BOTTOM, STABILITY, STABILITY_CHECK};
 use chorus_core::math::Aabb;
@@ -42,11 +43,12 @@ pub static SCAFFOLDING: BlockDefinition = const_block! {
             let cell = Aabb::new(context.position.as_vec3(), context.position.as_vec3() + Vec3::ONE);
             context.entity.is_some_and(|entity| !entity.descending && entity.bounds.rests_on(&cell)).then(|| Aabb::new(Vec3::ZERO, Vec3::ONE))
         }),
-        neighbor::SCAFFOLDING,
+        ScaffoldingComponent,
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::new(SupportFaces::TOP, support_kind::REFUSES_BUILDABLE),
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        UpdateComponent::Instant,
     ],
     permutations: permutation_tables::scaffolding::PERMUTATIONS,
 };

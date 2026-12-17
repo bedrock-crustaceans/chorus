@@ -1,7 +1,6 @@
 use crate::block_id;
-use crate::neighbor;
 use crate::permutation_tables;
-use crate::tick::WATER_LIQUID;
+use crate::tick::{WATER_LIQUID, WATER_UPDATE};
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -32,7 +31,6 @@ pub static FLOWING_WATER: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 100.0 },
         FallDamageComponent { multiplier: 0.0 },
         WATER_LIQUID,
-        neighbor::FLUID,
         InternalFrictionComponent { internal_friction: 0.5 },
         LightDampeningComponent { dampening: 2 },
         ReplaceableComponent { replaceable: true },
@@ -43,6 +41,7 @@ pub static FLOWING_WATER: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        WATER_UPDATE,
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

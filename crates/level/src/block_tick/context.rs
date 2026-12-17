@@ -1,5 +1,4 @@
 use super::overlay::Overlay;
-use super::runner::Dispatch;
 use crate::tick_world::supersedes;
 use bevy_ecs::prelude::{Commands, Entity, Message, Resource, World};
 use bevy_ecs::world::CommandQueue;
@@ -12,19 +11,8 @@ use glam::IVec3;
 pub(crate) struct Shared<'a> {
     pub world: &'a World,
     pub registry: &'a BlockRegistry,
-    pub dispatch: &'a Dispatch,
     pub dimension: &'a DimensionInfo,
     pub entity: Entity,
-}
-
-pub(crate) fn ticking_block(read: impl Fn(usize) -> Option<i32>, scheduled: Option<i32>, registry: &BlockRegistry, dispatch: &Dispatch) -> Option<i32> {
-    (0..2).find_map(|layer| {
-        let block = read(layer)?;
-        if scheduled.is_some_and(|scheduled| !registry.same_block_type(BlockId(scheduled), BlockId(block))) {
-            return None;
-        }
-        dispatch.ticks(block).then_some(block)
-    })
 }
 
 pub struct TickCtx<'a> {
@@ -104,9 +92,8 @@ impl<'a> TickCtx<'a> {
         self.overlay.set(pos, layer, block.raw(), notify)
     }
 
-    pub fn schedule(&mut self, pos: IVec3, delay: u64, priority: i8) -> bool {
-        let Shared { registry, dispatch, .. } = self.shared;
-        let block = ticking_block(|layer| self.overlay.block(pos, layer), None, registry, dispatch);
+    pub fn schedule(&mut self, pos: IVec3, block: BlockId, delay: u64, priority: i8) -> bool {
+        let (registry, block) = (self.shared.registry, Some(block.raw()));
         self.overlay.schedule(pos, delay, priority, block, |scheduled| supersedes(registry, scheduled, block))
     }
 

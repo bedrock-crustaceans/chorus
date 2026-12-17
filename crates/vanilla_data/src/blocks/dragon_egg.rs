@@ -1,10 +1,9 @@
 use crate::block_id;
-use crate::neighbor;
+use crate::tick::{FALL_UPDATE, GRAVITY};
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::light_emission_component::LightEmissionComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -22,8 +21,7 @@ pub static DRAGON_EGG: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
-        GravityComponent { delay: 2 },
-        neighbor::FALLS,
+        GRAVITY,
         ExplosionResistanceComponent { resistance: 9.0 },
         MapColorComponent { r: 25, g: 25, b: 25, a: 255 },
         LightEmissionComponent { emission: 1 },
@@ -34,6 +32,7 @@ pub static DRAGON_EGG: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
+        FALL_UPDATE,
     ],
     permutations: [],
 };

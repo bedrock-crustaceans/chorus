@@ -1,10 +1,12 @@
+use crate::block::component::door_component::DoorComponent;
 use crate::block_edit::{BlockEditStage, BlockPlaced, placement_free, resync_block};
 use crate::entity::components::transform::Transform;
+use crate::level::block_tick::{ScheduledTickPlugin, TickCtx};
 use crate::level::{BlockUpdated, DimensionId};
 use crate::level::{DimensionAccessMut, DimensionsMut};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::Players;
-use crate::world::behavior::{BlockUpdates, NeighborContext, NeighborReactions};
+use crate::world::behavior::BlockUpdates;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Query, Res, ResMut};
@@ -13,22 +15,19 @@ use glam::IVec3;
 
 pub use chorus_game::world::door::*;
 
-fn break_without_door_half(context: &mut NeighborContext) {
-    let registry = context.registry;
-    let Some(state) = DoorState::read(registry, context.block) else {
+pub fn break_without_door_half(tick: &mut TickCtx, _: &DoorComponent) {
+    let (pos, block, registry) = (tick.pos(), tick.id(), tick.registry());
+    let Some(state) = DoorState::read(registry, block) else {
         return;
     };
-    let partner = context.position + if state.upper { IVec3::NEG_Y } else { IVec3::Y };
-    let intact = context
-        .block_at(partner)
-        .is_some_and(|other| registry.same_block_type(context.block, other) && DoorState::read(registry, other).is_some_and(|other| other.upper != state.upper));
+    let partner = pos + if state.upper { IVec3::NEG_Y } else { IVec3::Y };
+    let intact = tick
+        .at(partner, 0)
+        .is_some_and(|other| registry.same_block_type(block, other) && DoorState::read(registry, other).is_some_and(|other| other.upper != state.upper));
     if !intact {
-        context.break_block();
+        let air = tick.air();
+        tick.set(pos, 0, air);
     }
-}
-
-pub fn install(reactions: &mut NeighborReactions) {
-    reactions.register(chorus_vanilla_data::neighbor::BREAK_WITHOUT_DOOR_HALF, break_without_door_half);
 }
 
 pub fn complete_door_placement(
@@ -77,8 +76,8 @@ pub struct DoorPlugin;
 
 impl Plugin for DoorPlugin {
     fn build(&self, app: &mut App) {
-        install(&mut app.world_mut().get_resource_or_init::<NeighborReactions>());
-        app.add_systems(Players, complete_door_placement.in_set(BlockEditStage::Done));
+        app.add_plugins(ScheduledTickPlugin::<DoorComponent>::new(break_without_door_half))
+            .add_systems(Players, complete_door_placement.in_set(BlockEditStage::Done));
     }
 }
 
@@ -87,11 +86,12 @@ mod tests {
     use super::*;
     use crate::block::BlockId;
     use crate::block::support;
-    use crate::level::{DimensionsMut, levels};
+    use crate::block_edit::BlockDestroyed;
+    use crate::level::levels;
     use crate::tests::flat_dimension;
-    use crate::world::behavior::process_block_behaviors;
+    use crate::world::behavior::{BlockBehaviorPlugin, run_neighbor_updates};
     use bevy_ecs::message::Messages;
-    use bevy_ecs::prelude::{Entity, Res, ResMut, World};
+    use bevy_ecs::prelude::Entity;
     use bevy_ecs::system::RunSystemOnce;
     use glam::Vec3;
 
@@ -100,7 +100,7 @@ mod tests {
     const DIMENSION: DimensionId = DimensionId(0);
 
     struct Harness {
-        world: World,
+        app: App,
         player: Entity,
     }
 
@@ -114,62 +114,60 @@ mod tests {
                 level.dimension_mut(DIMENSION).unwrap().set_block(IVec3::new(x, 9, z).into(), 0, stone);
             }
         }
-        let mut world = World::new();
-        world.insert_resource(blocks);
-        crate::tests::spawn_level(&mut world, level);
-        world.init_resource::<BlockUpdates>();
-        world.init_resource::<Messages<BlockPlaced>>();
-        world.init_resource::<Messages<BlockUpdated>>();
+        let mut app = App::new();
+        app.insert_resource(blocks)
+            .add_message::<BlockPlaced>()
+            .add_message::<BlockUpdated>()
+            .add_message::<BlockDestroyed>()
+            .add_plugins((BlockBehaviorPlugin, ScheduledTickPlugin::<DoorComponent>::new(break_without_door_half)));
+        let world = app.world_mut();
+        crate::tests::spawn_level(world, level);
         let player = world.spawn((Transform::at(Vec3::new(1.5, 10.0, 3.5)), DIMENSION)).id();
-        Harness { world, player }
+        Harness { app, player }
     }
 
     impl Harness {
         fn block(&self, name: &str) -> BlockId {
-            self.world.resource::<BlockRegistry>().get_block_id(name).expect(name)
+            self.app.world().resource::<BlockRegistry>().get_block_id(name).expect(name)
         }
 
         fn set(&mut self, position: IVec3, name: &str) {
             let block = self.block(name);
-            levels::dimension_mut(&mut self.world, DIMENSION).unwrap().set_block(position.into(), 0, block);
+            levels::dimension_mut(self.app.world_mut(), DIMENSION).unwrap().set_block(position.into(), 0, block);
         }
 
         fn at(&self, position: IVec3) -> BlockId {
-            levels::dimension(&self.world, DIMENSION).and_then(|dimension| dimension.get_block(position.into(), 0)).expect("loaded")
+            levels::dimension(self.app.world(), DIMENSION)
+                .and_then(|dimension| dimension.get_block(position.into(), 0))
+                .expect("loaded")
         }
 
         fn state(&self, position: IVec3) -> Option<DoorState> {
-            DoorState::read(self.world.resource::<BlockRegistry>(), self.at(position))
+            DoorState::read(self.app.world().resource::<BlockRegistry>(), self.at(position))
         }
 
         fn place(&mut self, yaw: f32) {
             self.set(LOWER, "minecraft:wooden_door");
-            self.world.get_mut::<Transform>(self.player).unwrap().rotation.y = yaw;
+            self.app.world_mut().get_mut::<Transform>(self.player).unwrap().rotation.y = yaw;
             let block_id = self.at(LOWER);
-            self.world.write_message(BlockPlaced {
+            self.app.world_mut().write_message(BlockPlaced {
                 entity: self.player,
                 position: LOWER,
                 block_id,
                 face: 1,
                 consumed_slot: None,
             });
-            self.world.run_system_once(complete_door_placement).expect("door placement runs");
+            self.app.world_mut().run_system_once(complete_door_placement).expect("door placement runs");
         }
 
         fn door(&mut self, position: IVec3, state: DoorState) {
-            let registry = self.world.resource::<BlockRegistry>();
+            let registry = self.app.world().resource::<BlockRegistry>();
             let id = state.block_id(registry, self.block("minecraft:wooden_door")).unwrap();
-            levels::dimension_mut(&mut self.world, DIMENSION).unwrap().set_block(position.into(), 0, id);
+            levels::dimension_mut(self.app.world_mut(), DIMENSION).unwrap().set_block(position.into(), 0, id);
         }
 
         fn react(&mut self) {
-            let mut reactions = NeighborReactions::default();
-            install(&mut reactions);
-            self.world
-                .run_system_once(move |mut level: DimensionsMut, registry: Res<BlockRegistry>, mut updates: ResMut<BlockUpdates>| {
-                    process_block_behaviors(&mut level, &registry, &reactions, &mut updates);
-                })
-                .unwrap();
+            run_neighbor_updates(self.app.world_mut());
         }
     }
 
@@ -188,7 +186,7 @@ mod tests {
         harness.place(0.0);
         assert_eq!(harness.state(LOWER), Some(lower_state(1)));
         assert_eq!(harness.state(UPPER), Some(DoorState { upper: true, ..lower_state(1) }));
-        assert!(harness.world.resource::<Messages<BlockUpdated>>().len() >= 2);
+        assert!(harness.app.world().resource::<Messages<BlockUpdated>>().len() >= 2);
     }
 
     #[test]
@@ -243,14 +241,14 @@ mod tests {
     #[test]
     fn a_door_needs_two_free_cells_below_the_build_limit() {
         let mut harness = harness();
-        let registry = harness.world.resource::<BlockRegistry>();
-        let level = levels::dimension(&harness.world, DIMENSION).unwrap();
+        let registry = harness.app.world().resource::<BlockRegistry>();
+        let level = levels::dimension(harness.app.world(), DIMENSION).unwrap();
         assert!(door_placeable(level, registry, DIMENSION, LOWER));
         assert!(!door_placeable(level, registry, DIMENSION, IVec3::new(1, 319, 1)));
         assert!(door_placeable(level, registry, DIMENSION, IVec3::new(1, 318, 1)));
         harness.set(UPPER, "minecraft:stone");
-        let registry = harness.world.resource::<BlockRegistry>();
-        let level = levels::dimension(&harness.world, DIMENSION).unwrap();
+        let registry = harness.app.world().resource::<BlockRegistry>();
+        let level = levels::dimension(harness.app.world(), DIMENSION).unwrap();
         assert!(!door_placeable(level, registry, DIMENSION, LOWER));
     }
 
@@ -258,11 +256,11 @@ mod tests {
     fn a_lower_half_needs_support_below_and_the_upper_half_does_not() {
         let mut harness = harness();
         let door = harness.block("minecraft:wooden_door");
-        let registry = harness.world.resource::<BlockRegistry>();
+        let registry = harness.app.world().resource::<BlockRegistry>();
         let upper = DoorState { upper: true, ..lower_state(0) }.block_id(registry, door).unwrap();
         let supported = |harness: &Harness, block: BlockId| {
-            let level = levels::dimension(&harness.world, DIMENSION).unwrap();
-            support::is_supported(harness.world.resource::<BlockRegistry>(), block, LOWER, |cell| level.get_block(cell.into(), 0))
+            let level = levels::dimension(harness.app.world(), DIMENSION).unwrap();
+            support::is_supported(harness.app.world().resource::<BlockRegistry>(), block, LOWER, |cell| level.get_block(cell.into(), 0))
         };
         assert!(supported(&harness, door));
         assert!(supported(&harness, upper));
@@ -281,7 +279,7 @@ mod tests {
             let mut harness = harness();
             harness.place(0.0);
             harness.process_break(broken);
-            let air = harness.world.resource::<BlockRegistry>().air();
+            let air = harness.app.world().resource::<BlockRegistry>().air();
             assert_eq!(harness.at(LOWER), air, "broken {broken}");
             assert_eq!(harness.at(UPPER), air, "broken {broken}");
         }
@@ -291,8 +289,8 @@ mod tests {
     fn an_intact_door_survives_neighbour_updates() {
         let mut harness = harness();
         harness.place(0.0);
-        harness.world.resource_mut::<BlockUpdates>().notify(DIMENSION, LOWER);
-        harness.world.resource_mut::<BlockUpdates>().notify(DIMENSION, UPPER);
+        harness.app.world_mut().resource_mut::<BlockUpdates>().notify(DIMENSION, LOWER);
+        harness.app.world_mut().resource_mut::<BlockUpdates>().notify(DIMENSION, UPPER);
         harness.react();
         assert!(harness.state(LOWER).is_some_and(|state| !state.upper));
         assert!(harness.state(UPPER).is_some_and(|state| state.upper));
@@ -301,7 +299,7 @@ mod tests {
     impl Harness {
         fn process_break(&mut self, position: IVec3) {
             self.set(position, "minecraft:air");
-            self.world.resource_mut::<BlockUpdates>().notify(DIMENSION, position);
+            self.app.world_mut().resource_mut::<BlockUpdates>().notify(DIMENSION, position);
             self.react();
         }
     }

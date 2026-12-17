@@ -13,6 +13,7 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::const_permutation;
 use chorus_block::state::common::{ATTACHED_BIT, DIRECTION, POWERED_BIT};
@@ -36,6 +37,7 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
         ConnectionComponent::TRIP_WIRE,
         ConnectionRuleComponent::new(Accepts::only(&[ConnectionId::TRIP_WIRE]), ConnectionFaces::NONE.with(BlockFace::South)),
         SelectionBoxComponent::new(Vec3::new(0.375, 0.0625, 0.0), Vec3::new(0.25, 0.5, 0.375)),
+        UpdateComponent::Instant,
     ],
     permutations: [
         const_permutation! {

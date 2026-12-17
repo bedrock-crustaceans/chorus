@@ -1,12 +1,16 @@
 use crate::block::BlockId;
 use crate::block::block_definition::BlockDefinition;
+use crate::block::component::bed_component::BedComponent;
+use crate::block::component::block_component::BlockComponent;
 use crate::block::component::liquid_detection_component::LiquidType;
-use crate::block::component::neighbor_reaction_component::NeighborReactionComponent;
+use crate::block::component::scaffolding_component::ScaffoldingComponent;
+use crate::block::component::update_component::UpdateComponent;
 use crate::block::state::block_state::BlockState;
+use crate::block_edit::BlockDestroyed;
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
-use crate::level::block_tick::BlockTicks;
+use crate::level::block_tick::{BlockTicks, ScheduledTickPlugin, TickCtx};
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::generator::dimension::Dimension;
@@ -18,8 +22,8 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::tests::flat_dimension;
 use crate::world::behavior::*;
 use crate::worldgen::flat::{FlatGenerator, FlatLayer};
-use atomicow::CowArc;
 use bevy_app::App;
+use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Entity, Mut, World};
 use chorus_vanilla_data::tick::liquid as vanilla_liquid;
 use glam::IVec3;
@@ -28,8 +32,6 @@ use std::collections::HashSet;
 struct Fixture {
     app: App,
     dimension: Entity,
-    reactions: NeighborReactions,
-    updates: BlockUpdates,
     rng: RandomTickRng,
 }
 
@@ -47,7 +49,11 @@ fn load_surroundings(dimension: &mut Dimension) {
 
 fn ticking_app(blocks: BlockRegistry) -> App {
     let mut app = App::new();
-    app.insert_resource(blocks).add_plugins(BlockBehaviorPlugin);
+    app.insert_resource(blocks).add_message::<BlockUpdated>().add_message::<BlockDestroyed>().add_plugins((
+        BlockBehaviorPlugin,
+        ScheduledTickPlugin::<BedComponent>::new(crate::world::bed::break_without_partner),
+        ScheduledTickPlugin::<ScaffoldingComponent>::new(crate::world::scaffolding::update_scaffolding),
+    ));
     app
 }
 
@@ -57,22 +63,27 @@ fn run_scheduled_ticks(world: &mut World, dimension: Entity, random: &mut u64) -
 
 impl Fixture {
     fn new() -> Self {
+        Self::with(flat_dimension)
+    }
+
+    fn in_nether() -> Self {
+        Self::with(|blocks| {
+            bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+            Dimension::new(DimensionType::Nether, flat_generator(blocks, DimensionType::Nether))
+        })
+    }
+
+    fn with(make: impl FnOnce(&BlockRegistry) -> Dimension) -> Self {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
-        let mut level = flat_dimension(&blocks);
+        let mut level = make(&blocks);
         load_surroundings(&mut level);
         let mut app = ticking_app(blocks);
         let owner = app.world_mut().spawn(Level::in_memory("test", 0)).id();
         let dimension = app.world_mut().spawn((level, InLevel(owner))).id();
-        let mut reactions = NeighborReactions::default();
-        crate::world::fluid::install(&mut reactions);
-        crate::world::bed::install(&mut reactions);
-        crate::world::scaffolding::install(&mut reactions);
         Self {
             app,
             dimension,
-            reactions,
-            updates: BlockUpdates::default(),
             rng: RandomTickRng::new(1),
         }
     }
@@ -110,30 +121,31 @@ impl Fixture {
         assert!(self.level_mut().set_block(position.into(), 0, id));
     }
 
+    fn updates(&mut self) -> Mut<'_, BlockUpdates> {
+        self.app.world_mut().resource_mut::<BlockUpdates>()
+    }
+
     fn place(&mut self, position: IVec3, identifier: &str) {
         self.put(position, identifier);
-        self.updates.notify(DimensionId(0), position);
+        let id = self.level().id();
+        self.updates().notify(id, position);
     }
 
-    fn behave(&mut self) -> BlockBehaviorOutput {
-        let Self {
-            app, dimension, reactions, updates, ..
-        } = self;
-        let dimension = *dimension;
-        app.world_mut().resource_scope(|world, blocks: Mut<BlockRegistry>| {
-            let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
-            process_block_behaviors(&mut *level, &blocks, reactions, updates)
-        })
+    fn behave(&mut self) -> Vec<BlockDestroyed> {
+        let world = self.app.world_mut();
+        run_neighbor_updates(world);
+        world.resource_mut::<Messages<BlockDestroyed>>().drain().collect()
     }
 
-    fn process(&mut self) -> Vec<BlockUpdated> {
-        self.behave().changes
+    fn process(&mut self) {
+        self.behave();
     }
 
     fn advance(&mut self) -> Vec<TickChange> {
         let changes = run_scheduled_ticks(self.app.world_mut(), self.dimension, self.rng.state_mut());
+        let id = self.level().id();
         for change in changes.iter().filter(|change| change.notify) {
-            self.updates.notify(DimensionId(0), change.pos);
+            self.updates().notify(id, change.pos);
         }
         changes
     }
@@ -163,17 +175,21 @@ impl Fixture {
     }
 }
 
-const TOWER: &str = "tower";
+#[derive(Clone, Copy, Debug)]
+struct Tower;
+
+impl BlockComponent for Tower {}
 
 static TOWER_BLOCK: BlockDefinition = crate::block::const_block! {
     identifier: "test:tower",
     states: [],
-    components: [NeighborReactionComponent::new(&[CowArc::Static(TOWER)])],
+    components: [Tower, UpdateComponent::Instant],
     permutations: [],
 };
 
-fn tower(context: &mut NeighborContext) {
-    context.set_block(context.position + IVec3::Y, context.block);
+fn tower(tick: &mut TickCtx, _: &Tower) {
+    let (pos, block) = (tick.pos(), tick.id());
+    tick.set(pos + IVec3::Y, 0, block);
 }
 
 #[test]
@@ -192,6 +208,56 @@ fn sand_over_air_falls_after_the_delay() {
     assert_eq!(fixture.at(0, 4, 0), Some(sand), "lands on the stone surface");
     assert_eq!(changes.len(), 2);
     assert!(changes.iter().all(|change| change.notify));
+}
+
+fn steps_until(fixture: &mut Fixture, limit: usize, done: impl Fn(&Fixture) -> bool) -> Option<usize> {
+    (1..=limit).find(|_| {
+        fixture.step();
+        done(fixture)
+    })
+}
+
+#[test]
+fn sand_falls_one_tick_after_the_block_below_changes() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    fixture.put(IVec3::new(0, 9, 0), "minecraft:stone");
+    fixture.put(IVec3::new(0, 10, 0), "minecraft:sand");
+    fixture.place(IVec3::new(0, 9, 0), "minecraft:air");
+    assert_eq!(steps_until(&mut fixture, 5, |fixture| fixture.at(0, 10, 0) == Some(air)), Some(1));
+}
+
+#[test]
+fn sand_falls_two_ticks_after_a_side_neighbour_changes() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    fixture.put(IVec3::new(0, 10, 0), "minecraft:sand");
+    fixture.place(IVec3::new(1, 10, 0), "minecraft:stone");
+    assert_eq!(steps_until(&mut fixture, 5, |fixture| fixture.at(0, 10, 0) == Some(air)), Some(2));
+}
+
+#[test]
+fn a_redstone_torch_breaks_in_the_same_update_that_removes_its_floor() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    fixture.put(IVec3::new(0, 4, 0), "minecraft:stone");
+    fixture.put(IVec3::new(0, 5, 0), "minecraft:redstone_torch");
+    fixture.place(IVec3::new(0, 4, 0), "minecraft:air");
+    let destroyed = fixture.behave();
+    assert_eq!(fixture.at(0, 5, 0), Some(air));
+    assert_eq!(destroyed.len(), 1);
+    assert_eq!(fixture.pending(), 0);
+}
+
+#[test]
+fn lava_in_an_ultrawarm_dimension_wakes_ten_ticks_after_a_neighbour_changes() {
+    let mut fixture = Fixture::in_nether();
+    let origin = IVec3::new(8, 4, 8);
+    assert_eq!(fixture.at(8, 3, 8), Some(fixture.id("minecraft:stone")));
+    fixture.put(origin, "minecraft:lava");
+    fixture.place(origin + IVec3::Z, "minecraft:stone");
+    let woke = steps_until(&mut fixture, 40, |fixture| liquid_at(fixture, origin + IVec3::X).is_some());
+    assert_eq!(woke, Some(10));
 }
 
 #[test]
@@ -254,15 +320,15 @@ fn dust_and_a_plate_pop_when_their_floor_cannot_hold_them() {
         .unwrap();
     fixture.level_mut().set_block(BlockPos::new(2, 10, 0), 0, top_slab);
     fixture.place(IVec3::new(2, 11, 0), "minecraft:stone_pressure_plate");
-    assert!(fixture.behave().destroyed.is_empty());
+    assert!(fixture.behave().is_empty());
 
     fixture.place(IVec3::new(0, 10, 0), "minecraft:air");
     fixture.level_mut().set_block(BlockPos::new(2, 10, 0), 0, bottom_slab);
-    fixture.updates.notify(DimensionId(0), IVec3::new(2, 10, 0));
-    let output = fixture.behave();
+    fixture.updates().notify(DimensionId(0), IVec3::new(2, 10, 0));
+    let destroyed = fixture.behave();
     assert_eq!(fixture.at(0, 11, 0), Some(air));
     assert_eq!(fixture.at(2, 11, 0), Some(air));
-    assert_eq!(output.destroyed.len(), 2);
+    assert_eq!(destroyed.len(), 2);
 }
 
 #[test]
@@ -276,15 +342,15 @@ fn a_lever_pops_and_is_reported_when_its_support_is_removed() {
     let stone = fixture.id("minecraft:stone");
     fixture.level_mut().set_block(BlockPos::new(0, 3, 0), 0, stone);
     assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 0), 0, lever));
-    fixture.updates.notify(DimensionId(0), IVec3::new(0, 4, 0));
-    assert!(fixture.behave().destroyed.is_empty());
+    fixture.updates().notify(DimensionId(0), IVec3::new(0, 4, 0));
+    assert!(fixture.behave().is_empty());
     assert_eq!(fixture.at(0, 4, 0), Some(lever), "a supported lever stays");
 
     fixture.place(IVec3::new(0, 3, 0), "minecraft:air");
-    let output = fixture.behave();
+    let destroyed = fixture.behave();
     assert_eq!(fixture.at(0, 4, 0), Some(air));
-    assert_eq!(output.destroyed.len(), 1);
-    assert_eq!(output.destroyed[0].block_id, lever);
+    assert_eq!(destroyed.len(), 1);
+    assert_eq!(destroyed[0].block_id, lever);
 }
 
 #[test]
@@ -312,7 +378,7 @@ fn a_bed_half_breaks_when_its_partner_is_gone() {
     let (foot, head) = (half(false), half(true));
     assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 0), 0, foot));
     assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 1), 0, head));
-    fixture.updates.notify(DimensionId(0), IVec3::new(0, 4, 0));
+    fixture.updates().notify(DimensionId(0), IVec3::new(0, 4, 0));
     fixture.step();
     assert_eq!(fixture.at(0, 4, 0), Some(foot), "an intact bed stays");
 
@@ -398,7 +464,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
 fn neighbor_chains_stop_at_the_depth_limit() {
     let mut fixture = Fixture::new();
     fixture.app.world_mut().resource_mut::<BlockRegistry>().register(&TOWER_BLOCK);
-    fixture.reactions.register(TOWER, tower);
+    fixture.app.add_plugins(ScheduledTickPlugin::<Tower>::new(tower));
     let glass = fixture.id("test:tower");
     let air = fixture.id("minecraft:air");
     let origin = IVec3::new(0, 4, 0);
@@ -415,14 +481,14 @@ fn neighbor_chains_stop_at_the_depth_limit() {
 fn neighbor_update_budget_leaves_the_rest_queued() {
     let mut fixture = Fixture::new();
     for index in 0..(MAX_NEIGHBOR_UPDATES_PER_TICK / 7 + 5) {
-        fixture.updates.notify(DimensionId(0), IVec3::new(0, 20 + index as i32, 0));
+        fixture.updates().notify(DimensionId(0), IVec3::new(0, 20 + index as i32, 0));
     }
-    let queued = fixture.updates.len();
+    let queued = fixture.updates().len();
     fixture.step();
-    assert_eq!(fixture.updates.len(), queued - MAX_NEIGHBOR_UPDATES_PER_TICK);
+    assert_eq!(fixture.updates().len(), queued - MAX_NEIGHBOR_UPDATES_PER_TICK);
 }
 
-fn flat_generator(blocks: &BlockRegistry) -> FlatGenerator {
+fn flat_generator(blocks: &BlockRegistry, dimension_type: DimensionType) -> FlatGenerator {
     FlatGenerator {
         layers: vec![FlatLayer {
             block_id: blocks.get_block_id("minecraft:stone").unwrap().raw(),
@@ -430,8 +496,8 @@ fn flat_generator(blocks: &BlockRegistry) -> FlatGenerator {
         }],
         biome: 1,
         air_id: blocks.air().raw(),
-        min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
-        sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+        min_sub_chunk_y: dimension_type.min_sub_chunk_y(),
+        sub_chunk_count: dimension_type.sub_chunk_count(),
     }
 }
 
@@ -440,7 +506,7 @@ fn storage_world(path: &std::path::Path, world_ticks: i64) -> (App, Entity) {
     let mut blocks = BlockRegistry::new();
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
     let (level, state) = Level::open(path, "test", 0, &blocks, 4);
-    let generator = flat_generator(&blocks);
+    let generator = flat_generator(&blocks, DimensionType::Overworld);
     let mut app = ticking_app(blocks);
     let world = app.world_mut();
     let level = world.spawn((level, WorldState { world_ticks, ..state })).id();
@@ -719,7 +785,7 @@ const FENCE_SIDES: [&str; 4] = ["minecraft:connection_north", "minecraft:connect
 impl Fixture {
     fn settle(&mut self) {
         for _ in 0..16 {
-            if self.updates.is_empty() {
+            if self.updates().is_empty() {
                 return;
             }
             self.process();
@@ -729,7 +795,7 @@ impl Fixture {
 
     fn place_id(&mut self, position: IVec3, id: BlockId) {
         assert!(self.level_mut().set_block(position.into(), 0, id));
-        self.updates.notify(DimensionId(0), position);
+        self.updates().notify(DimensionId(0), position);
     }
 
     fn state_of(&self, position: IVec3, name: &str) -> BlockState {
