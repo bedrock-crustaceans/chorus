@@ -1,7 +1,7 @@
 use crate::generator::dimension::Dimension;
 use crate::levels::DimensionIndex;
 use crate::light::LightTable;
-use crate::storage::{LevelData, LevelStorage, StorageResult, spawn_io};
+use crate::storage::{LevelData, LevelStorage, StorageResult};
 use crate::world_state::WorldState;
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::world::DeferredWorld;
@@ -68,7 +68,7 @@ impl DimensionSettings {
 }
 
 #[derive(Component)]
-#[component(on_add = ensure_dimension_index, on_despawn = save_level_in_background)]
+#[component(on_add = ensure_dimension_index, on_despawn = save_level_on_despawn)]
 #[require(WorldState)]
 pub struct Level {
     pub name: String,
@@ -93,17 +93,10 @@ fn ensure_dimension_index(mut world: DeferredWorld, _: HookContext) {
     }
 }
 
-fn save_level_in_background(world: DeferredWorld, context: HookContext) {
+fn save_level_on_despawn(world: DeferredWorld, context: HookContext) {
     let Some(level) = world.get::<Level>(context.entity) else { return };
-    let Some(storage) = level.storage.clone() else { return };
     let Some(state) = world.get::<WorldState>(context.entity) else { return };
-    let data = level.level_data(state);
-    spawn_io(move || {
-        if let Err(err) = storage.write_level_data(&data) {
-            error!("failed to write level data: {err}");
-        }
-        storage.schedule_flush();
-    });
+    level.save_level_data(state);
 }
 
 impl Level {

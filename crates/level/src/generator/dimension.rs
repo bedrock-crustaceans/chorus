@@ -102,7 +102,7 @@ pub trait WorldGenerator: Send + Sync {
 }
 
 #[derive(Component)]
-#[component(on_insert = join_level, on_discard = unindex_dimension, on_despawn = save_in_background)]
+#[component(on_insert = join_level, on_discard = unindex_dimension, on_despawn = save_on_despawn)]
 pub struct Dimension {
     pub dimension_type: DimensionType,
     definition: DimensionDefinition,
@@ -164,9 +164,9 @@ fn join_level(mut world: DeferredWorld, context: HookContext) {
     }
 }
 
-fn save_in_background(world: DeferredWorld, context: HookContext) {
+fn save_on_despawn(world: DeferredWorld, context: HookContext) {
     if let Some(dimension) = world.get::<Dimension>(context.entity) {
-        dimension.save_in_background();
+        dimension.save_dirty_chunks();
     }
 }
 
@@ -435,23 +435,14 @@ impl Dimension {
         saved
     }
 
-    pub fn save_in_background(&self) {
-        let Some(storage) = self.storage.clone() else { return };
-        let dirty: Vec<(Arc<Chunk>, Vec<PendingTick>)> = self
-            .chunks
-            .iter()
-            .filter(|(_, chunk)| chunk.is_dirty())
-            .map(|(&position, chunk)| (chunk.clone(), self.ticks.snapshot_chunk(position)))
-            .collect();
-        let (dimension_type, current_tick) = (self.dimension_type, self.current_tick);
-        spawn_io(move || {
-            for (chunk, ticks) in &dirty {
-                if let Err(err) = storage.save_chunk_with_ticks(dimension_type, chunk, ticks, current_tick) {
-                    error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, dimension_type.name());
-                }
+    pub fn save_dirty_chunks(&self) {
+        let Some(storage) = &self.storage else { return };
+        for (&position, chunk) in self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()) {
+            if let Err(err) = storage.save_chunk_with_ticks(self.dimension_type, chunk, &self.ticks.snapshot_chunk(position), self.current_tick) {
+                error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, self.name());
             }
-            storage.schedule_flush();
-        });
+        }
+        storage.schedule_flush();
     }
 
     pub fn write_dirty_chunks(&mut self) -> usize {
