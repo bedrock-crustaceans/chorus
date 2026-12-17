@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -34,6 +35,7 @@ pub static LEVER: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::LEVER,
+        placement::LEVER,
         SurvivalComponent::new(survival::LEVER, Unmet::Break),
         InteractableComponent::always(),
         InternalFrictionComponent { internal_friction: 0.95 },

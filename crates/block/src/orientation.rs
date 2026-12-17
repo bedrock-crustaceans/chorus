@@ -23,6 +23,31 @@ impl Orientation {
         }
     }
 
+    pub fn value_for(&self, face: BlockFace, nth: usize, current: &BlockState) -> Option<BlockState> {
+        match self {
+            Orientation::Indexed(_, faces) => {
+                let index = faces.iter().position(|candidate| *candidate == face)?;
+                match current {
+                    BlockState::Bool(_) => (index < 2).then_some(BlockState::Bool(index == 1)),
+                    _ => Some(BlockState::Int(i32::try_from(index).ok()?)),
+                }
+            }
+            Orientation::Named(_, table) => {
+                let mut candidates = table.iter().filter(|(_, candidate)| *candidate == face).map(|(name, _)| name);
+                let first = candidates.next()?;
+                let picked = if nth == 0 { first } else { candidates.nth(nth - 1).unwrap_or(first) };
+                Some(BlockState::Enum(picked.clone()))
+            }
+        }
+    }
+
+    pub fn faces(&self) -> Vec<BlockFace> {
+        match self {
+            Orientation::Indexed(_, faces) => faces.to_vec(),
+            Orientation::Named(_, table) => table.iter().map(|(_, face)| *face).collect(),
+        }
+    }
+
     pub fn state(&self) -> &str {
         match self {
             Orientation::Indexed(state, _) | Orientation::Named(state, _) => state,

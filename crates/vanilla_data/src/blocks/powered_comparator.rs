@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -34,6 +35,7 @@ pub static POWERED_COMPARATOR: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.0 },
         BlockEntityComponent::new("Comparator"),
         signal::POWERED_COMPARATOR,
+        placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),
         LightDampeningComponent { dampening: 0 },

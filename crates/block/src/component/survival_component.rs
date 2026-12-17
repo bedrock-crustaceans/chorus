@@ -13,6 +13,7 @@ pub enum At {
     Facing(Orientation),
     AwayFrom(Orientation),
     Attached,
+    Beside(BlockFace),
 }
 
 impl At {
@@ -31,6 +32,7 @@ pub enum Rule {
     Named {
         at: At,
         blocks: CowArc<'static, [CowArc<'static, str>]>,
+        state: Option<(CowArc<'static, BlockStateDefinition>, BlockState)>,
     },
     Tagged {
         at: At,
@@ -94,7 +96,19 @@ impl Rule {
     }
 
     pub const fn named(at: At, blocks: &'static [CowArc<'static, str>]) -> Self {
-        Self::Named { at, blocks: CowArc::Static(blocks) }
+        Self::Named {
+            at,
+            blocks: CowArc::Static(blocks),
+            state: None,
+        }
+    }
+
+    pub const fn named_in(at: At, blocks: &'static [CowArc<'static, str>], state: &'static BlockStateDefinition, value: BlockState) -> Self {
+        Self::Named {
+            at,
+            blocks: CowArc::Static(blocks),
+            state: Some((CowArc::Static(state), value)),
+        }
     }
 }
 

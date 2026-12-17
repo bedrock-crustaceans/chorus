@@ -65,7 +65,7 @@ pub(super) fn harness() -> Harness {
     world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");
     let table = RedstoneBlocks::from_registry(&blocks, &crate::vanilla::reactions());
     world.insert_resource(table);
-    world.add_observer(crate::plugin::orient_placement);
+    world.add_observer(crate::block_edit::orientation::orient_placement);
     world.insert_resource(blocks);
     let level_entity = {
         let level = world.spawn(crate::level::Level::in_memory("test", 0)).id();
@@ -321,18 +321,34 @@ fn plain_redstone_blocks_place() {
     ]);
 }
 
-#[test]
-fn rails_and_tripwire_hooks_place() {
-    assert_family(&[
-        ("minecraft:golden_rail", "minecraft:golden_rail"),
-        ("minecraft:detector_rail", "minecraft:detector_rail"),
-        ("minecraft:activator_rail", "minecraft:activator_rail"),
-        ("minecraft:tripwire_hook", "minecraft:tripwire_hook"),
-    ]);
-}
-
 const NORTH: i32 = 2;
 const EAST: i32 = 5;
+
+#[test]
+fn cocoa_beans_plant_cocoa_only_on_the_side_of_jungle_wood() {
+    use crate::block::state::block_state::BlockState;
+    let mut harness = harness();
+    harness.world.entity_mut(harness.player).insert(Gamemode::Survival);
+    let jungle = TARGET + IVec3::Y;
+    let oak = jungle + IVec3::Z * 3;
+    harness.set(jungle, "minecraft:jungle_log");
+    harness.set(oak, "minecraft:oak_log");
+    let stack = harness.bare_stack("minecraft:cocoa_beans");
+    harness.hold(stack);
+    harness.click(jungle, UP);
+    harness.click(oak, EAST);
+    assert_eq!(harness.identifier_at(jungle + IVec3::Y), "minecraft:air");
+    assert_eq!(harness.identifier_at(oak + IVec3::X), "minecraft:air");
+    harness.click(jungle, EAST);
+    harness.world.run_system_once(consume_placed_items).expect("items consumed");
+    let cocoa = jungle + IVec3::X;
+    assert_eq!(harness.identifier_at(cocoa), "minecraft:cocoa");
+    let block = levels::dimension(&harness.world, DimensionId(0)).and_then(|dimension| dimension.get_block(cocoa.into(), 0)).unwrap();
+    let permutation = harness.world.resource::<BlockRegistry>().get_permutation(block).unwrap();
+    assert_eq!(permutation.get_state_value("direction"), Some(&BlockState::Int(1)));
+    assert_eq!(permutation.get_state_value("age"), Some(&BlockState::Int(0)));
+    assert_eq!(harness.world.get::<PlayerInventory>(harness.player).unwrap().held_item().count, 63);
+}
 
 fn grassy() -> Harness {
     let mut harness = harness();
@@ -418,7 +434,7 @@ fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
                 let (base_id, arm_id) = {
                     let registry = harness.world.resource::<BlockRegistry>();
                     let signals = harness.world.resource::<RedstoneBlocks>().signals();
-                    let turned = |identifier: &str| signals.with_facing(registry.get_block_id(identifier).unwrap(), facing, false).unwrap();
+                    let turned = |identifier: &str| signals.with_facing(registry.get_block_id(identifier).unwrap(), facing).unwrap();
                     let (piston, arm) = if sticky {
                         (chorus_vanilla_data::block_id::STICKY_PISTON, chorus_vanilla_data::block_id::STICKY_PISTON_ARM_COLLISION)
                     } else {

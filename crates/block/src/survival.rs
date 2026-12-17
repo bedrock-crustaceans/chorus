@@ -80,10 +80,14 @@ fn face_of<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: &At) -> Opti
         At::Facing(orientation) => world.facing(frame.block, orientation).map(Some),
         At::AwayFrom(orientation) => world.facing(frame.block, orientation).map(|face| Some(face.get_opposite())),
         At::Attached => frame.attached.map(Some),
+        At::Beside(_) => Some(Some(BlockFace::Down)),
     }
 }
 
 fn locate<S: Surroundings>(world: &S, frame: &Frame<S::Block>, at: &At) -> Option<(IVec3, Option<BlockFace>)> {
+    if let At::Beside(side) = at {
+        return Some((side.step(frame.position), Some(BlockFace::Down)));
+    }
     let face = face_of(world, frame, at)?;
     Some((face.map_or(frame.position, |face| face.step(frame.position)), face))
 }
@@ -104,7 +108,9 @@ fn evaluate<'a, S: Surroundings>(world: &S, rule: &'a Rule, frame: Frame<'a, S::
         Rule::Held { at, need, kind } => at_block(world, &frame, at, |_, face, anchor| {
             face.is_some_and(|face| world.held(anchor, face.get_opposite(), *need, kind.as_ref()))
         }),
-        Rule::Named { at, blocks } => at_block(world, &frame, at, |_, _, block| world.named(block, blocks)),
+        Rule::Named { at, blocks, state } => at_block(world, &frame, at, |_, _, block| {
+            world.named(block, blocks) && state.as_ref().is_none_or(|(state, value)| world.state(block, state).as_ref() == Some(value))
+        }),
         Rule::Tagged { at, tags } => at_block(world, &frame, at, |_, _, block| tags.iter().any(|tag| world.tagged(block, tag))),
         Rule::Fluid { at, fluid } => at_block(world, &frame, at, |position, _, block| match (world.fluid(position, block), fluid) {
             (Some(own), Some(fluid)) => own == *fluid,

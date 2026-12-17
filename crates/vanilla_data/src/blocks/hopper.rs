@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::support_kind;
 use crate::tick::liquid;
@@ -33,6 +34,7 @@ pub static HOPPER: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Hopper"),
         InventoryComponent::storage(HOPPER_SLOTS, InventorySharing::Own),
         signal::HOPPER,
+        placement::HOPPER,
         WindowComponent { window: window_kind::HOPPER, opening: None },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 0 },

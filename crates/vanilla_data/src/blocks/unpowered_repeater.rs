@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -34,6 +35,7 @@ pub static UNPOWERED_REPEATER: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 0.0 },
         PlacedByItemComponent::new("minecraft:repeater"),
         signal::REPEATER,
+        placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),
         LightDampeningComponent { dampening: 0 },

@@ -1,4 +1,6 @@
 use crate::block_id;
+use crate::placement;
+use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -11,8 +13,10 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::state::common::MINECRAFT_BLOCK_FACE;
 use chorus_block::{const_block, const_permutation};
 use glam::Vec3;
@@ -33,6 +37,9 @@ pub static LARGE_AMETHYST_BUD: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.1875, 0.6875, 0.1875), Vec3::new(0.625, 0.3125, 0.625)),
+        placement::CRYSTAL_CLUSTER,
+        SurvivalComponent::new(survival::CRYSTAL_CLUSTER, Unmet::Break),
+        UpdateComponent::Instant,
     ],
     permutations: [
         const_permutation! {

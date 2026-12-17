@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ pub static OBSERVER: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 3.0 },
         signal::OBSERVER,
+        placement::OBSERVER,
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),

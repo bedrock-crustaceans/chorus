@@ -1,5 +1,7 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
+use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -12,6 +14,7 @@ use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
@@ -30,6 +33,8 @@ pub static TRIPWIRE_HOOK: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::TRIPWIRE_HOOK,
+        placement::TRIPWIRE_HOOK,
+        SurvivalComponent::new(survival::TRIPWIRE_HOOK, Unmet::Break),
         liquid::CONTAINS_AND_BROKEN_BY_WATER_AND_LAVA,
         LightDampeningComponent { dampening: 0 },
         CollisionBoxComponent::Disabled,

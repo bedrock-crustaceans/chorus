@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -33,6 +34,7 @@ pub static POWERED_REPEATER: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::POWERED_REPEATER,
+        placement::DIODE,
         SurvivalComponent::new(survival::FLOOR, Unmet::Break),
         InteractableComponent::always(),
         LightEmissionComponent { emission: 7 },

@@ -1,5 +1,5 @@
 use crate::block_id;
-use crate::signal::{FACING_DIRECTION, LEVER_MOUNT, TORCH_MOUNT};
+use crate::orientation::{BLOCK_FACE, DIRECTION, FACING_DIRECTION, LEVER_MOUNT, TORCH_MOUNT};
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::component::liquid_detection_component::LiquidType;
@@ -7,8 +7,20 @@ use chorus_block::component::support_component::SupportFace;
 use chorus_block::component::survival_component::{At, Rule};
 use chorus_block::orientation::Orientation;
 use chorus_block::state::block_state::BlockState;
-use chorus_block::state::common::{HANGING, MULTI_FACE_DIRECTION_BITS, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
+use chorus_block::state::common::{self, HANGING, MULTI_FACE_DIRECTION_BITS, RAIL_DIRECTION_10, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
 use chorus_core::math::enums::block_face::BlockFace;
+
+macro_rules! raised_side {
+    ($direction:expr, $face:expr) => {
+        Rule::Any(CowArc::Static(&[
+            Rule::Not(CowArc::Static(&Rule::State {
+                state: CowArc::Static(&RAIL_DIRECTION_10),
+                value: BlockState::Int($direction),
+            })),
+            Rule::held(At::Beside($face)),
+        ]))
+    };
+}
 
 const BELOW: At = At::BELOW;
 const ABOVE: At = At::ABOVE;
@@ -132,6 +144,23 @@ const VEGETATION_GROUND: &[CowArc<'static, str>] = &[
     CowArc::Static(block_id::PALE_MOSS_BLOCK),
     CowArc::Static(block_id::PODZOL),
 ];
+const NETHER_VEGETATION_GROUND: &[CowArc<'static, str>] = &[
+    CowArc::Static(block_id::COARSE_DIRT),
+    CowArc::Static(block_id::CRIMSON_NYLIUM),
+    CowArc::Static(block_id::DIRT),
+    CowArc::Static(block_id::DIRT_WITH_ROOTS),
+    CowArc::Static(block_id::FARMLAND),
+    CowArc::Static(block_id::GRASS_BLOCK),
+    CowArc::Static(block_id::MOSS_BLOCK),
+    CowArc::Static(block_id::MUD),
+    CowArc::Static(block_id::MUDDY_MANGROVE_ROOTS),
+    CowArc::Static(block_id::MYCELIUM),
+    CowArc::Static(block_id::PALE_MOSS_BLOCK),
+    CowArc::Static(block_id::PODZOL),
+    CowArc::Static(block_id::SOUL_SOIL),
+    CowArc::Static(block_id::WARPED_NYLIUM),
+];
+const NETHER_WART_GROUND: &[CowArc<'static, str>] = &[CowArc::Static(block_id::SOUL_SAND)];
 const WATERLILY_GROUND: &[CowArc<'static, str>] = &[CowArc::Static(block_id::FROSTED_ICE), CowArc::Static(block_id::ICE), CowArc::Static(block_id::WATER)];
 const KELP_REFUSED: &[CowArc<'static, str>] = &[CowArc::Static(block_id::MAGMA), CowArc::Static(block_id::SOUL_SAND)];
 const SEAGRASS_REFUSED: &[CowArc<'static, str>] = &[
@@ -166,12 +195,42 @@ const PROPAGULE_GROUND: &[CowArc<'static, str>] = &[
     CowArc::Static(block_id::PALE_MOSS_BLOCK),
     CowArc::Static(block_id::PODZOL),
 ];
+const JUNGLE_TRUNK: &[CowArc<'static, str>] = &[
+    CowArc::Static(block_id::JUNGLE_LOG),
+    CowArc::Static(block_id::JUNGLE_WOOD),
+    CowArc::Static(block_id::STRIPPED_JUNGLE_LOG),
+    CowArc::Static(block_id::STRIPPED_JUNGLE_WOOD),
+];
+const HOPPER: &[CowArc<'static, str>] = &[CowArc::Static(block_id::HOPPER)];
+const CHAINS: &[CowArc<'static, str>] = &[
+    CowArc::Static(block_id::COPPER_CHAIN),
+    CowArc::Static(block_id::EXPOSED_COPPER_CHAIN),
+    CowArc::Static(block_id::IRON_CHAIN),
+    CowArc::Static(block_id::OXIDIZED_COPPER_CHAIN),
+    CowArc::Static(block_id::WAXED_COPPER_CHAIN),
+    CowArc::Static(block_id::WAXED_EXPOSED_COPPER_CHAIN),
+    CowArc::Static(block_id::WAXED_OXIDIZED_COPPER_CHAIN),
+    CowArc::Static(block_id::WAXED_WEATHERED_COPPER_CHAIN),
+    CowArc::Static(block_id::WEATHERED_COPPER_CHAIN),
+];
+const HANGS: Rule = Rule::State {
+    state: CowArc::Static(&HANGING),
+    value: BlockState::Bool(true),
+};
 const PROPAGULE_CEILING: &[CowArc<'static, str>] = &[CowArc::Static(block_id::MANGROVE_LEAVES)];
 
 pub const FLOOR: Rule = Rule::held(BELOW);
+pub const RAIL: Rule = Rule::All(CowArc::Static(&[
+    FLOOR,
+    raised_side!(2, BlockFace::East),
+    raised_side!(3, BlockFace::West),
+    raised_side!(4, BlockFace::North),
+    raised_side!(5, BlockFace::South),
+]));
 pub const TORCH: Rule = Rule::held(At::Facing(TORCH_MOUNT));
 pub const LEVER: Rule = Rule::held(At::Facing(LEVER_MOUNT));
 pub const BUTTON: Rule = Rule::held(At::AwayFrom(FACING_DIRECTION));
+pub const TRIPWIRE_HOOK: Rule = Rule::held(At::AwayFrom(DIRECTION));
 pub const VINE: Rule = Rule::OnFaces {
     bits: CowArc::Static(&VINE_DIRECTION_BITS),
     faces: CowArc::Static(&[BlockFace::South, BlockFace::West, BlockFace::North, BlockFace::East]),
@@ -229,10 +288,7 @@ pub const SUGAR_CANE: Rule = Rule::Any(CowArc::Static(&[
                     at: At::Attached,
                     fluid: Some(LiquidType::WATER),
                 },
-                Rule::Named {
-                    at: At::Attached,
-                    blocks: CowArc::Static(&[CowArc::Static(block_id::FROSTED_ICE)]),
-                },
+                Rule::named(At::Attached, &[CowArc::Static(block_id::FROSTED_ICE)]),
             ]))))),
         },
     ])),
@@ -271,5 +327,30 @@ pub const PALE_HANGING_MOSS: Rule = Rule::Any(CowArc::Static(&[
         tags: CowArc::Static(&[CowArc::Static("minecraft:leaves")]),
     },
 ]));
+pub const SOLID_FLOOR: Rule = Rule::Solid { at: BELOW };
+pub const SOLID_BACKING: Rule = Rule::Solid { at: At::AwayFrom(FACING_DIRECTION) };
+pub const HANGING_SIGN: Rule = Rule::Any(CowArc::Static(&[
+    Rule::Not(CowArc::Static(&Rule::State {
+        state: CowArc::Static(&HANGING),
+        value: BlockState::Bool(true),
+    })),
+    Rule::needs(ABOVE, SupportFace::Inner),
+]));
+pub const LADDER: Rule = Rule::needs(At::AwayFrom(FACING_DIRECTION), SupportFace::All);
+pub const NETHER_WART: Rule = Rule::on(NETHER_WART_GROUND);
+pub const NETHER_FUNGUS: Rule = Rule::All(CowArc::Static(&[DRY, Rule::on(NETHER_VEGETATION_GROUND)]));
 pub const CORAL: Rule = STURDY_FLOOR;
 pub const WALL_CORAL: Rule = Rule::needs(At::AwayFrom(CORAL_FACING), SupportFace::All);
+pub const LANTERN: Rule = Rule::Any(CowArc::Static(&[
+    Rule::All(CowArc::Static(&[Rule::Not(CowArc::Static(&HANGS)), Rule::needs(BELOW, SupportFace::Inner)])),
+    Rule::All(CowArc::Static(&[
+        HANGS,
+        Rule::Any(CowArc::Static(&[
+            Rule::needs(ABOVE, SupportFace::Inner),
+            Rule::named(ABOVE, CHAINS),
+            Rule::named_in(ABOVE, HOPPER, &common::FACING_DIRECTION, BlockState::Int(0)),
+        ])),
+    ])),
+]));
+pub const COCOA: Rule = Rule::All(CowArc::Static(&[DRY, Rule::named(At::Facing(DIRECTION), JUNGLE_TRUNK)]));
+pub const CRYSTAL_CLUSTER: Rule = Rule::needs(At::AwayFrom(BLOCK_FACE), SupportFace::Inner);

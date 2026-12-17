@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -12,7 +13,6 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::note_instrument_component::{Instrument, NoteInstrumentComponent};
 use chorus_block::component::obstacle_component::ObstacleComponent;
-use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
@@ -34,7 +34,7 @@ pub static TRAPPED_CHEST: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Chest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Paired),
         WindowComponent { window: window_kind::CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds::new("chest.open", "chest.closed"))) },
-        PlacementComponent { orientation: PlacementOrientation::Cardinal },
+        placement::CHEST,
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.5),

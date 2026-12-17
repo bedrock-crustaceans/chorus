@@ -95,18 +95,6 @@ pub struct WireStates {
     pub values: [CowArc<'static, str>; 3],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Placement {
-    ClickedFace,
-    ClickedSide,
-    Mount,
-    StandingMount,
-    AwayFromClickedSide,
-    PlayerBehind,
-    TowardPlayer,
-    LookDirection,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContactArea {
     pub inset: f32,
@@ -128,7 +116,6 @@ pub struct SignalComponent {
     pub diode: bool,
     pub observes: bool,
     pub contact: Option<ContactArea>,
-    pub placement: Option<Placement>,
     pub reaction: Option<CowArc<'static, str>>,
     pub analog: Option<CowArc<'static, str>>,
 }
@@ -148,7 +135,6 @@ impl SignalComponent {
         diode: false,
         observes: false,
         contact: None,
-        placement: None,
         reaction: None,
         analog: None,
     };

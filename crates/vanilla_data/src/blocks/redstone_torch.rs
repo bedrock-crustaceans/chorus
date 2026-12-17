@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -34,6 +35,7 @@ pub static REDSTONE_TORCH: BlockDefinition = const_block! {
         PorousComponent,
         ExplosionResistanceComponent { resistance: 0.0 },
         signal::TORCH,
+        placement::TORCH,
         SurvivalComponent::new(survival::TORCH, Unmet::Break),
         InternalFrictionComponent { internal_friction: 0.95 },
         LightEmissionComponent { emission: 7 },

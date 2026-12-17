@@ -9,6 +9,7 @@ pub mod component;
 pub mod connection;
 pub mod hash;
 pub mod orientation;
+pub mod placement;
 pub mod shape;
 pub mod state;
 pub mod support;

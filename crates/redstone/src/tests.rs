@@ -181,7 +181,7 @@ impl Sim {
             .get_block_id_with_states(device.identifier, &device.states)
             .unwrap_or_else(|| panic!("no block for {device:?}"));
         match device.facing {
-            Some(facing) => self.blocks.signals().with_facing(block, facing, false).unwrap_or_else(|| panic!("{device:?} cannot face {facing:?}")),
+            Some(facing) => self.blocks.signals().with_facing(block, facing).unwrap_or_else(|| panic!("{device:?} cannot face {facing:?}")),
             None => block,
         }
     }
@@ -1163,6 +1163,8 @@ fn a_powered_rail_passes_power_along_the_track_up_to_eight_blocks() {
 fn a_tripwire_powers_both_hooks_while_something_stands_in_it() {
     use crate::block::state::block_state::BlockState;
     let mut sim = Sim::new();
+    sim.place(at(-1, 0), block_id::STONE);
+    sim.place(at(5, 0), block_id::STONE);
     place_with(&mut sim, at(0, 0), "minecraft:tripwire_hook", &[("direction", BlockState::Int(3))]);
     for x in 1..=3 {
         sim.place(at(x, 0), "minecraft:trip_wire");

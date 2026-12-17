@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::survival;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -9,7 +10,9 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
+use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::state::common::BITE_COUNTER;
 use chorus_block::{const_block, const_permutation};
 use glam::Vec3;
@@ -25,9 +28,11 @@ pub static CAKE: BlockDefinition = const_block! {
         MineableComponent::hardness(0.5),
         MoveableComponent { movement: Movement::Break, sticky: false },
         CollisionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875)),
+        SurvivalComponent::new(survival::SOLID_FLOOR, Unmet::Break),
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::new(Vec3::new(0.0625, 0.0, 0.0625), Vec3::new(0.875, 0.5, 0.875)),
+        UpdateComponent::Instant,
     ],
     permutations: [
         const_permutation! {

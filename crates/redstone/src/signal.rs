@@ -4,7 +4,7 @@ use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::obstacle_component::ObstacleComponent;
 use crate::block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use crate::block::component::signal_component::WireStates;
-use crate::block::component::signal_component::{Active, ContactArea, Output, Placement, Role, SignalComponent, face_bit};
+use crate::block::component::signal_component::{Active, ContactArea, Output, Role, SignalComponent, face_bit};
 use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
 use crate::core::math::enums::block_face::BlockFace;
@@ -119,7 +119,6 @@ pub struct Signal {
     pub level: u8,
     pub wire: WireState,
     pub contact: Option<ContactArea>,
-    pub placement: Option<Placement>,
     pub reaction: Option<u16>,
     pub analog: Option<u16>,
     pub toggle_window: i64,
@@ -143,7 +142,6 @@ pub const INERT: Signal = Signal {
     level: 0,
     wire: WireState::unconnected(0),
     contact: None,
-    placement: None,
     reaction: None,
     analog: None,
     toggle_window: 0,
@@ -311,7 +309,6 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         level,
         wire,
         contact: profile.contact,
-        placement: profile.placement,
         reaction: None,
         analog: None,
         toggle_window: 0,
@@ -475,7 +472,7 @@ impl SignalTable {
         let Role::Piston { arm, .. } = &self.family(piston)?.profile.role else {
             return None;
         };
-        self.with_facing(*self.first_blocks.get(arm.as_ref())?, facing, false)
+        self.with_facing(*self.first_blocks.get(arm.as_ref())?, facing)
     }
 
     pub fn moving(&self) -> Option<BlockId> {
@@ -511,16 +508,11 @@ impl SignalTable {
         self.twins.get(&block_id).copied()
     }
 
-    pub fn with_facing(&self, block_id: BlockId, facing: BlockFace, second: bool) -> Option<BlockId> {
+    pub fn with_facing(&self, block_id: BlockId, facing: BlockFace) -> Option<BlockId> {
         let signal = self.find(block_id)?;
         match self.family(signal)?.profile.orientation.as_ref()? {
             Orientation::Indexed(name, faces) => self.with_number(block_id, name, faces.iter().position(|face| *face == facing)? as i32),
-            Orientation::Named(name, table) => {
-                let mut candidates = table.iter().filter(|(_, face)| *face == facing);
-                let first = candidates.next()?;
-                let picked = if second { candidates.next().unwrap_or(first) } else { first };
-                self.with_value(block_id, name, &picked.0)
-            }
+            Orientation::Named(name, table) => self.with_value(block_id, name, &table.iter().find(|(_, face)| *face == facing)?.0),
         }
     }
 
@@ -539,7 +531,7 @@ impl SignalTable {
             twin = self.with_flag(twin, name, *wanted)?;
         }
         match signal.facing {
-            Some(facing) => self.with_facing(twin, facing, false),
+            Some(facing) => self.with_facing(twin, facing),
             None => Some(twin),
         }
     }

@@ -5,17 +5,14 @@ use super::inventory::sync_active_containers;
 use super::pistons;
 use super::power::{Grid, Registries};
 use super::reaction::SignalReactions;
-use super::signal::SignalTable;
 use super::table::RedstoneBlocks;
 use crate::actor::item::spawn_item_at;
-use crate::actor::query::{ActorView, ActorViewItem};
-use crate::block::BlockId;
-use crate::block::component::signal_component::{ContactArea, Placement};
+use crate::actor::query::ActorView;
+use crate::block::component::signal_component::ContactArea;
 use crate::block_edit::block_use::BlockUsed;
-use crate::block_edit::{BlockActionKind, BlockBroken, BlockDestroyed, BlockEdit};
+use crate::block_edit::{BlockBroken, BlockDestroyed};
 use crate::config::RedstoneConfig;
 use crate::core::config::AppConfigExt;
-use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::recipe_registry::RecipeRegistry;
@@ -33,7 +30,6 @@ use crate::world::block_entity::{ActiveBlockEntities, BlockEntityKey};
 use crate::world::tnt::Ignition;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::observer::On;
 use bevy_ecs::prelude::{Commands, Component, DetectChanges, Has, IntoScheduleConfigs, ParamSet, Query, Res, ResMut, With};
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
@@ -66,7 +62,6 @@ impl Plugin for RedstonePlugin {
             .add_message::<Ejection>()
             .add_message::<Collection>()
             .add_message::<Shove>()
-            .add_observer(orient_placement)
             .add_systems(
                 Circuits,
                 (
@@ -111,91 +106,6 @@ fn signal_inputs_changed(registry: Res<BlockRegistry>, reactions: Res<SignalReac
 
 fn redstone_enabled(config: Res<RedstoneConfig>) -> bool {
     config.enabled
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Vertical {
-    Level,
-    Below,
-    Above,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Stance {
-    player: BlockFace,
-    vertical: Vertical,
-}
-
-impl Stance {
-    fn of(actor: &ActorViewItem, position: IVec3) -> Stance {
-        Stance::new(actor.feet(), actor.dimensions().unwrap_or_default().height, actor.transform.rotation.y, position)
-    }
-
-    fn new(feet: Vec3, height: f32, yaw: f32, position: IVec3) -> Stance {
-        let near = (feet.x.floor() as i32 - position.x).abs() < 2 && (feet.z.floor() as i32 - position.z).abs() < 2;
-        let vertical = if !near {
-            Vertical::Level
-        } else if (position.y as f32) < feet.y {
-            Vertical::Below
-        } else if feet.y + height < position.y as f32 {
-            Vertical::Above
-        } else {
-            Vertical::Level
-        };
-        Stance {
-            player: BlockFace::from_yaw(yaw),
-            vertical,
-        }
-    }
-
-    fn toward_player(self) -> BlockFace {
-        match self.vertical {
-            Vertical::Below => BlockFace::Up,
-            Vertical::Above => BlockFace::Down,
-            Vertical::Level => self.player.get_opposite(),
-        }
-    }
-
-    fn observer(self) -> BlockFace {
-        match self.vertical {
-            Vertical::Below => BlockFace::Down,
-            Vertical::Above => BlockFace::Up,
-            Vertical::Level => self.player.get_opposite(),
-        }
-    }
-}
-
-fn placed(signals: &SignalTable, block: BlockId, face: BlockFace, stance: Stance) -> BlockId {
-    let signal = signals.get(block);
-    let Some(rule) = signal.placement else {
-        return block;
-    };
-    let (facing, second) = match rule {
-        Placement::ClickedFace => (face, false),
-        Placement::ClickedSide if face.is_horizontal() => (face, false),
-        Placement::Mount => (face.get_opposite(), !face.is_horizontal() && !matches!(stance.player, BlockFace::East | BlockFace::West)),
-        Placement::StandingMount if face != BlockFace::Down => (face.get_opposite(), false),
-        Placement::AwayFromClickedSide if face.is_horizontal() => (face.get_opposite(), false),
-        Placement::AwayFromClickedSide => (BlockFace::Down, false),
-        Placement::PlayerBehind => (stance.player.get_opposite(), false),
-        Placement::TowardPlayer => (stance.toward_player(), false),
-        Placement::LookDirection => (stance.observer(), false),
-        Placement::ClickedSide | Placement::StandingMount => return block,
-    };
-    if rule != Placement::Mount && signal.facing == Some(facing) {
-        return block;
-    }
-    signals.with_facing(block, facing, second).unwrap_or(block)
-}
-
-pub(crate) fn orient_placement(mut edit: On<BlockEdit>, signals: Res<RedstoneBlocks>, players: Query<ActorView>) {
-    if edit.kind != BlockActionKind::Place || signals.signals().find(edit.block_id).is_none() {
-        return;
-    }
-    let (Ok(actor), Ok(face)) = (players.get(edit.entity), BlockFace::from_index(edit.face as usize)) else {
-        return;
-    };
-    edit.block_id = placed(signals.signals(), edit.block_id, face, Stance::of(&actor, edit.position));
 }
 
 #[derive(SystemParam)]
@@ -425,6 +335,9 @@ fn spawn_ejections(mut ejections: MessageReader<Ejection>, items: Res<ItemRegist
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::BlockId;
+    use crate::block::placement::{Elevation, Placer, orient};
+    use crate::core::math::enums::block_face::BlockFace;
     use crate::player::PLAYER_HEIGHT;
     use chorus_vanilla_data::block_id;
 
@@ -443,16 +356,28 @@ mod tests {
 
         fn facing_down(&self, identifier: &str) -> BlockId {
             let block = self.registry.get_block_id(identifier).unwrap();
-            self.blocks.signals().with_facing(block, BlockFace::Down, false).unwrap()
+            self.blocks.signals().with_facing(block, BlockFace::Down).unwrap()
         }
 
-        fn place_as(&self, block: BlockId, face: BlockFace, stance: Stance) -> BlockFace {
-            let signals = self.blocks.signals();
-            signals.get(placed(signals, block, face, stance)).facing.unwrap()
+        fn place_as(&self, block: BlockId, placer: Placer) -> BlockFace {
+            self.blocks.signals().get(orient(&self.registry, block, &placer, |_| None).unwrap()).facing.unwrap()
         }
 
         fn place(&self, identifier: &str, face: BlockFace, feet: Vec3, yaw: f32, position: IVec3) -> BlockFace {
-            self.place_as(self.facing_down(identifier), face, Stance::new(feet, PLAYER_HEIGHT, yaw, position))
+            self.place_as(self.facing_down(identifier), Placer::new(face, position, feet, PLAYER_HEIGHT, yaw, 0.0))
+        }
+    }
+
+    fn clicking(face: BlockFace) -> Placer {
+        Placer::new(face, IVec3::new(0, 64, 3), Vec3::new(0.5, 64.0, 0.5), PLAYER_HEIGHT, 0.0, 0.0)
+    }
+
+    fn looking(player: BlockFace) -> f32 {
+        match player {
+            BlockFace::South => 0.0,
+            BlockFace::West => 90.0,
+            BlockFace::North => 180.0,
+            _ => 270.0,
         }
     }
 
@@ -494,12 +419,7 @@ mod tests {
     #[test]
     fn hopper_points_away_from_the_clicked_face() {
         let vanilla = Vanilla::new();
-        let stance = Stance::new(Vec3::new(0.5, 64.0, 0.5), PLAYER_HEIGHT, 0.0, IVec3::new(0, 64, 3));
-        let hopper = vanilla
-            .blocks
-            .signals()
-            .with_facing(vanilla.registry.get_block_id(block_id::HOPPER).unwrap(), BlockFace::Up, false)
-            .unwrap();
+        let hopper = vanilla.blocks.signals().with_facing(vanilla.registry.get_block_id(block_id::HOPPER).unwrap(), BlockFace::Up).unwrap();
         for (face, expected) in [
             (BlockFace::Down, BlockFace::Down),
             (BlockFace::Up, BlockFace::Down),
@@ -508,20 +428,20 @@ mod tests {
             (BlockFace::West, BlockFace::East),
             (BlockFace::East, BlockFace::West),
         ] {
-            assert_eq!(vanilla.place_as(hopper, face, stance), expected);
+            assert_eq!(vanilla.place_as(hopper, clicking(face)), expected);
         }
     }
 
     #[test]
     fn a_tripwire_hook_faces_the_clicked_side() {
         let vanilla = Vanilla::new();
-        let stance = Stance::new(Vec3::new(0.5, 64.0, 0.5), PLAYER_HEIGHT, 0.0, IVec3::new(0, 64, 3));
         let hook = vanilla.registry.get_block_id(block_id::TRIPWIRE_HOOK).unwrap();
-        let resting = vanilla.blocks.signals().get(hook).facing.unwrap();
         for face in BlockFace::HORIZONTAL {
-            assert_eq!(vanilla.place_as(hook, face, stance), face);
+            assert_eq!(vanilla.place_as(hook, clicking(face)), face);
         }
-        assert_eq!(vanilla.place_as(hook, BlockFace::Up, stance), resting);
+        for face in [BlockFace::Up, BlockFace::Down] {
+            assert_eq!(orient(&vanilla.registry, hook, &clicking(face), |_| None), None);
+        }
     }
 
     #[test]
@@ -530,8 +450,14 @@ mod tests {
         let lever = vanilla.registry.get_block_id(block_id::LEVER).unwrap();
         let direction = |block: BlockId| vanilla.registry.get_permutation(block).unwrap().get_state_value("lever_direction").cloned();
         let place = |face: BlockFace, player: BlockFace| {
-            let stance = Stance { player, vertical: Vertical::Level };
-            direction(placed(vanilla.blocks.signals(), lever, face, stance))
+            let placer = Placer {
+                position: IVec3::ZERO,
+                clicked: face,
+                yaw: looking(player),
+                pitch: 0.0,
+                elevation: Elevation::Level,
+            };
+            direction(orient(&vanilla.registry, lever, &placer, |_| None).unwrap())
         };
         assert_eq!(place(BlockFace::Up, BlockFace::East), Some("up_east_west".into()));
         assert_eq!(place(BlockFace::Up, BlockFace::North), Some("up_north_south".into()));

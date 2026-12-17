@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -13,7 +14,6 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
-use chorus_block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
@@ -34,7 +34,7 @@ pub static ENDER_CHEST: BlockDefinition = const_block! {
         BlockEntityComponent::movable("EnderChest"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::PerPlayer),
         WindowComponent { window: window_kind::ENDER_CHEST, opening: Some(OpeningFeedback::Lid(OpeningSounds::new("enderchest.open", "enderchest.closed"))) },
-        PlacementComponent { orientation: PlacementOrientation::Cardinal },
+        placement::CHEST,
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 7 },
         LightDampeningComponent { dampening: 0 },

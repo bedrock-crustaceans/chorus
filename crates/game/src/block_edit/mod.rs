@@ -2,6 +2,7 @@ use crate::actor::physics::{BlocksBuilding, Physics, collision_volumes_of};
 use crate::block::BlockId;
 use crate::block::component::interactable_component::InteractableComponent;
 use crate::block::component::mineable_component::MineableComponent;
+use crate::block::component::placement_component::PlacementComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
 use crate::block::shape;
 use crate::block::support;
@@ -43,6 +44,7 @@ use tracing::{debug, warn};
 pub mod block_use;
 pub mod breaking;
 pub mod net;
+pub mod orientation;
 #[cfg(test)]
 mod veto_tests;
 
@@ -832,7 +834,8 @@ fn place_block(
         debug!("block Place ignored: player={:?} cell={} already holds the block", player_entity, position);
         return;
     }
-    let occupied = current.is_none_or(|current| current != air_id && !is_replaceable(registry, current));
+    let needs_empty_cell = registry.component::<PlacementComponent>(block_id).is_some_and(|placement| placement.needs_empty_cell);
+    let occupied = current.is_none_or(|current| current != air_id && (needs_empty_cell || !is_replaceable(registry, current)));
     if occupied {
         trace.reject(rejected, RejectReason::Occupied);
         return;

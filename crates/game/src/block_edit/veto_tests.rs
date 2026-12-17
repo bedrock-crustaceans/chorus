@@ -438,3 +438,18 @@ fn a_target_claim_matching_the_empty_extra_layer_is_accepted() {
     assert!(harness.rejections().is_empty());
     assert_eq!(harness.at(ABOVE), harness.block("minecraft:stone"));
 }
+
+#[test]
+fn cocoa_beans_do_not_plant_into_a_replaceable_cell() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:cocoa_beans", 2);
+    harness.set(TARGET, "minecraft:jungle_log");
+    harness.set(TARGET + IVec3::NEG_Z, "minecraft:short_grass");
+    let mut request = harness.request(BlockAction::Place, TARGET);
+    request.face = 2;
+    harness.send(request);
+
+    assert_eq!(harness.at(TARGET + IVec3::NEG_Z), harness.block("minecraft:short_grass"));
+    assert_eq!(harness.rejections(), vec![(TARGET + IVec3::NEG_Z, BlockActionKind::Place, RejectReason::Occupied)]);
+    assert_eq!(harness.held_count(), 2);
+}

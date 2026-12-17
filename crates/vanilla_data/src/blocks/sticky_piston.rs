@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -23,6 +24,7 @@ pub static STICKY_PISTON: BlockDefinition = const_block! {
         ExplosionResistanceComponent { resistance: 1.5 },
         BlockEntityComponent::movable("PistonArm"),
         signal::STICKY_PISTON,
+        placement::PISTON,
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightDampeningComponent { dampening: 15 },
         MineableComponent::hardness(1.5),

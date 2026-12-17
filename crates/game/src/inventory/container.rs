@@ -2,19 +2,17 @@ use crate::actor::item::spawn_item;
 use crate::block::BlockId;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::component::inventory_component::{CHEST_SLOTS, InventoryComponent, InventorySharing};
-use crate::block::component::placement_component::{PlacementComponent, PlacementOrientation};
 use crate::block::component::window_component::{OpeningFeedback, WindowComponent};
 use crate::block::state::block_state::BlockState;
 use crate::block_edit::{BlockBroken, BlockEditStage, BlockPlaced};
-use crate::entity::components::transform::Transform;
 use crate::inventory::block_window::{self, BlockWindow, PairedWith};
 use crate::inventory::net::inventory_content_packet;
 use crate::inventory::window::{WindowBehavior, WindowBehaviors, WindowEffect, WindowOf};
 use crate::inventory::{EnderChest, Inventory};
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
+use crate::level::DimensionId;
 use crate::level::player_data::{slots_from_nbt, slots_to_nbt};
-use crate::level::{BlockUpdated, DimensionId};
 use crate::level::{DimensionAccess, DimensionAccessMut, DimensionsMut, levels};
 use crate::player::persistence::{restore_slots, stored_slots};
 use crate::protocol::BedrockProtocol;
@@ -23,7 +21,6 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::schedule::{BlockStage, Blocks, Players};
 use crate::server::ServerState;
-use crate::world::bed::direction_from_yaw;
 use crate::world::block_entity::{
     Activation, ActiveBlockEntities, BlockEntityBehavior, BlockEntityBehaviors, BlockEntityContext, BlockEntityKey, BlockEntityOutcome, BlockEntityState, BlockEntitySystems,
 };
@@ -46,14 +43,11 @@ const LID_EVENT: i32 = 1;
 const CARDINAL_DIRECTION: &str = "minecraft:cardinal_direction";
 const FACING_DIRECTION: &str = "facing_direction";
 const OPEN_BIT: &str = "open_bit";
-const CARDINALS: [&str; 4] = ["south", "west", "north", "east"];
-const STEEP_PITCH: f32 = 45.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContainerKind {
     block: BlockId,
     sharing: InventorySharing,
-    placement: Option<PlacementOrientation>,
 }
 
 impl ContainerKind {
@@ -66,7 +60,6 @@ impl ContainerKind {
         Some(Self {
             block: definition,
             sharing: inventory.sharing,
-            placement: blocks.component::<PlacementComponent>(block).map(|component| component.orientation),
         })
     }
 
@@ -189,25 +182,6 @@ fn resolve_keys(level: &dyn DimensionAccess, blocks: &BlockRegistry, dimension: 
     })
 }
 
-pub fn chest_facing(yaw: f32) -> &'static str {
-    CARDINALS[(direction_from_yaw(yaw) + 2).rem_euclid(4) as usize]
-}
-
-pub fn barrel_facing(pitch: f32, yaw: f32) -> i32 {
-    if pitch > STEEP_PITCH {
-        return 1;
-    }
-    if pitch < -STEEP_PITCH {
-        return 0;
-    }
-    match chest_facing(yaw) {
-        "north" => 2,
-        "south" => 3,
-        "west" => 4,
-        _ => 5,
-    }
-}
-
 pub fn pair_sides(facing: &str) -> [IVec3; 2] {
     match facing {
         "north" | "south" => [IVec3::X, IVec3::NEG_X],
@@ -219,15 +193,6 @@ fn facing_of(blocks: &BlockRegistry, block: BlockId) -> Option<String> {
     match blocks.get_permutation(block)?.get_state_value(CARDINAL_DIRECTION)? {
         BlockState::Enum(value) => Some(value.as_ref().to_string()),
         _ => None,
-    }
-}
-
-fn oriented_block(blocks: &BlockRegistry, block: BlockId, kind: ContainerKind, pitch: f32, yaw: f32) -> Option<BlockId> {
-    let identifier = blocks.get_permutation(block)?.get_identifier().to_owned();
-    match kind.placement {
-        None => None,
-        Some(PlacementOrientation::PitchFacing) => blocks.get_block_id_with_states(&identifier, &[(FACING_DIRECTION, BlockState::Int(barrel_facing(pitch, yaw))), (OPEN_BIT, BlockState::Bool(false))]),
-        Some(PlacementOrientation::Cardinal) => blocks.get_block_id_with_states(&identifier, &[(CARDINAL_DIRECTION, BlockState::Enum(chest_facing(yaw).into()))]),
     }
 }
 
@@ -656,28 +621,9 @@ fn pair_with(level: &mut dyn DimensionAccessMut, blocks: &BlockRegistry, dimensi
     Some(())
 }
 
-pub fn orient_placed_containers(
-    mut reader: MessageReader<BlockPlaced>,
-    players: Query<(&Transform, &DimensionId)>,
-    mut level: DimensionsMut,
-    blocks: Res<BlockRegistry>,
-    mut block_writer: MessageWriter<BlockUpdated>,
-) {
-    for message in reader.read() {
-        let Some(kind) = ContainerKind::of(&blocks, message.block_id) else { continue };
-        let Ok((transform, dimension)) = players.get(message.entity) else { continue };
-        let (dimension, position) = (*dimension, message.position);
-        if let Some(oriented) = oriented_block(&blocks, message.block_id, kind, transform.rotation.x, transform.rotation.y)
-            && level.get_block(dimension, position.into(), 0) == Some(message.block_id)
-        {
-            level.set_block_keeping_entity(dimension, position.into(), 0, oriented, &mut block_writer);
-        }
-    }
-}
-
 pub fn pair_placed_containers(
     mut reader: MessageReader<BlockPlaced>,
-    players: Query<(&Transform, &DimensionId)>,
+    players: Query<&DimensionId>,
     mut level: DimensionsMut,
     blocks: Res<BlockRegistry>,
     items: Res<ItemRegistry>,
@@ -689,12 +635,13 @@ pub fn pair_placed_containers(
         let Some(kind) = ContainerKind::of(&blocks, message.block_id).filter(|kind| kind.pairs()) else {
             continue;
         };
-        let Ok((transform, dimension)) = players.get(message.entity) else { continue };
+        let Ok(dimension) = players.get(message.entity) else { continue };
         let (dimension, position) = (*dimension, message.position);
         let Some(placed) = level.get_block(dimension, position.into(), 0).filter(|&block| ContainerKind::of(&blocks, block) == Some(kind)) else {
             continue;
         };
-        let Some(neighbour) = pair_partner(&level, &blocks, dimension, kind, position, chest_facing(transform.rotation.y)) else {
+        let Some(facing) = facing_of(&blocks, placed) else { continue };
+        let Some(neighbour) = pair_partner(&level, &blocks, dimension, kind, position, &facing) else {
             continue;
         };
         let neighbour_key = BlockEntityKey::new(dimension, neighbour);
@@ -724,7 +671,7 @@ impl Plugin for ContainerPlugin {
             behaviors.register(id, behavior.clone());
         }
         app.add_systems(Blocks, unpair_broken_chests.in_set(BlockStage::Entities).before(BlockEntitySystems))
-            .add_systems(Players, (orient_placed_containers, pair_placed_containers).in_set(BlockEditStage::Done));
+            .add_systems(Players, pair_placed_containers.in_set(BlockEditStage::Done));
     }
 }
 
@@ -732,6 +679,8 @@ impl Plugin for ContainerPlugin {
 mod tests {
     use super::*;
     use crate::block::component::window_component::WindowComponent;
+    use crate::block::placement::{Elevation, Placer, orient};
+    use crate::core::math::enums::block_face::BlockFace;
     use crate::inventory::window::test_support::Harness;
     use crate::level::level::resolve_block_tag;
     use crate::level::{Dimension, levels};
@@ -896,6 +845,30 @@ mod tests {
         assert_eq!(chest_from_nbt(&follower, &items).slots(), follower_inventory.slots());
     }
 
+    fn placed(blocks: &BlockRegistry, name: &str, pitch: f32, yaw: f32) -> BlockId {
+        let placer = Placer {
+            position: IVec3::ZERO,
+            clicked: BlockFace::Up,
+            yaw,
+            pitch,
+            elevation: Elevation::Level,
+        };
+        orient(blocks, blocks.get_block_id(name).unwrap(), &placer, |_| None).unwrap()
+    }
+
+    fn chest_facing(yaw: f32) -> String {
+        let (_, blocks) = registries();
+        facing_of(&blocks, placed(&blocks, "minecraft:chest", 0.0, yaw)).unwrap()
+    }
+
+    fn barrel_facing(pitch: f32, yaw: f32) -> i32 {
+        let (_, blocks) = registries();
+        match blocks.get_permutation(placed(&blocks, "minecraft:barrel", pitch, yaw)).unwrap().get_state_value(FACING_DIRECTION) {
+            Some(BlockState::Int(facing)) => *facing,
+            _ => panic!("barrel has no facing"),
+        }
+    }
+
     #[test]
     fn chests_face_the_player_and_pair_across_their_front() {
         assert_eq!(chest_facing(0.0), "north");
@@ -925,13 +898,13 @@ mod tests {
             let block = blocks.get_block_id(name).unwrap();
             let kind = ContainerKind::of(&blocks, block).unwrap();
             for yaw in [0.0, 90.0, 180.0, 270.0] {
-                let id = oriented_block(&blocks, block, kind, 0.0, yaw).expect("oriented block");
+                let id = placed(&blocks, name, 0.0, yaw);
                 assert_eq!(ContainerKind::of(&blocks, id), Some(kind));
-                assert_eq!(facing_of(&blocks, id).as_deref(), Some(chest_facing(yaw)));
+                assert_eq!(facing_of(&blocks, id), Some(chest_facing(yaw)));
             }
         }
         let block = blocks.get_block_id("minecraft:barrel").unwrap();
-        let barrel = oriented_block(&blocks, block, ContainerKind::of(&blocks, block).unwrap(), 80.0, 0.0).expect("barrel");
+        let barrel = placed(&blocks, "minecraft:barrel", 80.0, 0.0);
         assert_eq!(ContainerKind::of(&blocks, barrel), ContainerKind::of(&blocks, block));
     }
 
@@ -950,14 +923,7 @@ mod tests {
 
     fn paired_dimension(blocks: &BlockRegistry) -> Dimension {
         let mut level = crate::block_edit::tests::flat_dimension(blocks);
-        let chest = oriented_block(
-            blocks,
-            blocks.get_block_id("minecraft:chest").unwrap(),
-            ContainerKind::of(blocks, blocks.get_block_id("minecraft:chest").unwrap()).unwrap(),
-            0.0,
-            0.0,
-        )
-        .unwrap();
+        let chest = placed(blocks, "minecraft:chest", 0.0, 0.0);
         for position in [LEAD, FOLLOWER] {
             assert!(level.set_block(position.into(), 0, chest));
         }
@@ -1177,8 +1143,7 @@ mod tests {
     #[test]
     fn barrels_swap_their_open_bit_and_play_their_sounds() {
         let (_, blocks) = registries();
-        let barrel = blocks.get_block_id("minecraft:barrel").unwrap();
-        let closed = oriented_block(&blocks, barrel, ContainerKind::of(&blocks, barrel).unwrap(), 0.0, 0.0).unwrap();
+        let closed = placed(&blocks, "minecraft:barrel", 0.0, 0.0);
         let mut harness = chest_harness(|_, level| {
             assert!(level.set_block(SPOT.into(), 0, closed));
         });

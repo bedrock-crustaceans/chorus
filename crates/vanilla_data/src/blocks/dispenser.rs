@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::window_kind;
 use atomicow::CowArc;
@@ -23,6 +24,7 @@ pub static DISPENSER: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Dispenser"),
         InventoryComponent::storage(DISPENSER_SLOTS, InventorySharing::Own),
         signal::DISPENSER,
+        placement::LAUNCHER,
         WindowComponent { window: window_kind::DISPENSER, opening: None },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),

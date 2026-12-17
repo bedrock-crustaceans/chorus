@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -32,6 +33,7 @@ pub static STONE_BUTTON: BlockDefinition = const_block! {
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         signal::STONE_BUTTON,
+        placement::BUTTON,
         SurvivalComponent::new(survival::BUTTON, Unmet::Break),
         InteractableComponent::always(),
         InternalFrictionComponent { internal_friction: 0.95 },
