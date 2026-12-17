@@ -423,7 +423,6 @@ mod startup_tests {
             door::DoorPlugin,
             bucket::BucketPlugin,
             containers::ContainerWindowsPlugin,
-            fluid::FluidPlugin,
             workbench::WorkbenchPlugin,
             inventory::window::WindowPlugin,
             furnace::FurnacePlugin,
@@ -581,6 +580,7 @@ mod startup_tests {
         #[test]
         fn embedded_mode_runs_scheduler_tasks_in_every_update() {
             let mut app = app_with(1, RunMode::Embedded);
+            app.world_mut().resource_mut::<TickClock>().interval = Duration::MAX;
             app.finish();
             app.cleanup();
             app.update();

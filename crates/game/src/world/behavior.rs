@@ -10,26 +10,21 @@ use crate::block::support;
 use crate::block::tick::{FeedsBubbleColumn, SpreadsOnto};
 use crate::block_edit::BlockDestroyed;
 use crate::core::config::LevelConfig;
-use crate::level::block_tick::{BlockTicks, RandomTickPlugin, ScheduledTickPlugin, TickCtx};
+use crate::level::block_tick::{BlockTicks, RandomTickPlugin, ScheduledTickPlugin, TickCtx, TickLimits};
 use crate::level::generator::dimension::Dimension;
 use crate::level::tick_world::TickChange;
 use crate::level::{BlockUpdated, DimensionId, DimensionIndex, LevelStates};
-use crate::schedule::{BlockStage, Blocks, PlayerStage, Players};
+use crate::schedule::{PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::{Component, Entity, Mut, Resource, World};
 use bevy_ecs::query::QueryState;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemState;
 use glam::IVec3;
-use std::collections::VecDeque;
-use tracing::debug;
 
-pub const MAX_NEIGHBOR_UPDATES_PER_TICK: usize = 1024;
-pub const MAX_NEIGHBOR_DEPTH: u32 = 64;
-pub const MAX_QUEUED_NEIGHBOR_UPDATES: usize = 16384;
+pub use crate::level::block_tick::{BlockUpdates, MAX_NEIGHBOR_DEPTH, MAX_NEIGHBOR_UPDATES_PER_CHANGE, MAX_NEIGHBOR_UPDATES_PER_TICK, MAX_QUEUED_NEIGHBOR_UPDATES, NEIGHBOR_ORDER, NeighborUpdate};
+
 pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
-
-pub const NEIGHBOR_OFFSETS: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 #[derive(Resource, Clone, Debug)]
 pub struct RandomTickRng {
@@ -119,62 +114,6 @@ pub fn reshape<D>(tick: &mut TickCtx, _: &D) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NeighborUpdate {
-    pub dimension: DimensionId,
-    pub position: IVec3,
-    pub source: IVec3,
-    pub depth: u32,
-}
-
-#[derive(Resource, Default)]
-pub struct BlockUpdates {
-    queue: VecDeque<NeighborUpdate>,
-}
-
-impl BlockUpdates {
-    pub fn notify(&mut self, dimension: DimensionId, position: IVec3) {
-        self.enqueue(dimension, position, 0);
-    }
-
-    fn enqueue(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
-        if depth > MAX_NEIGHBOR_DEPTH {
-            debug!("dropping neighbor updates at {position} in dimension {dimension}: chain deeper than {MAX_NEIGHBOR_DEPTH}");
-            return;
-        }
-        for target in std::iter::once(position).chain(NEIGHBOR_OFFSETS.iter().map(|offset| position + offset)) {
-            if self.queue.len() >= MAX_QUEUED_NEIGHBOR_UPDATES {
-                debug!("dropping neighbor updates at {position} in dimension {dimension}: queue full");
-                return;
-            }
-            self.queue.push_back(NeighborUpdate {
-                dimension,
-                position: target,
-                source: position,
-                depth,
-            });
-        }
-    }
-
-    pub fn pop(&mut self) -> Option<NeighborUpdate> {
-        self.queue.pop_front()
-    }
-
-    pub fn len(&self) -> usize {
-        self.queue.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.queue.is_empty()
-    }
-}
-
-fn notify_neighbours(dimension: DimensionId, changes: &[TickChange], updates: &mut BlockUpdates) {
-    for change in changes.iter().filter(|change| change.notify) {
-        updates.notify(dimension, change.pos);
-    }
-}
-
 fn block_updates(dimension: DimensionId, changes: &[TickChange]) -> impl Iterator<Item = BlockUpdated> + '_ {
     changes.iter().map(move |change| BlockUpdated {
         dimension,
@@ -200,31 +139,34 @@ fn dimensions_by_id(world: &mut World, dimensions: &mut QueryState<(Entity, &Dim
 }
 
 fn publish_changes(world: &mut World, id: DimensionId, changes: &[TickChange]) {
-    notify_neighbours(id, changes, &mut world.resource_mut::<BlockUpdates>());
     world.write_message_batch(block_updates(id, changes));
 }
 
-pub fn run_scheduled_ticks(world: &mut World, dimensions: &mut QueryState<(Entity, &Dimension)>) {
+pub fn run_block_ticks(world: &mut World, dimensions: &mut QueryState<(Entity, &Dimension)>, states: &mut SystemState<LevelStates>) {
     let order = dimensions_by_id(world, dimensions);
     let per_chunk = world.resource::<LevelConfig>().scheduled_ticks_per_chunk;
+    let limits: Vec<(DimensionId, Entity, TickLimits)> = {
+        let levels = states.get(world).ok();
+        order
+            .into_iter()
+            .map(|(id, entity)| {
+                let random_speed = levels.as_ref().map_or(0, |levels| levels.state_or_default(id).rules.random_tick_speed);
+                (
+                    id,
+                    entity,
+                    TickLimits {
+                        per_chunk,
+                        random_speed,
+                        random_budget: MAX_RANDOM_TICKS_PER_TICK,
+                    },
+                )
+            })
+            .collect()
+    };
     let mut random = *world.resource_mut::<RandomTickRng>().state_mut();
     world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
-        for (id, entity) in order {
-            let changes = ticks.run_scheduled(world, entity, per_chunk, &mut random);
-            publish_changes(world, id, &changes);
-        }
-    });
-    *world.resource_mut::<RandomTickRng>().state_mut() = random;
-}
-
-pub fn run_random_ticks(world: &mut World, dimensions: &mut QueryState<(Entity, &Dimension)>, states: &mut SystemState<LevelStates>) {
-    let order = dimensions_by_id(world, dimensions);
-    let Ok(levels) = states.get(world) else { return };
-    let speeds: Vec<(DimensionId, Entity, i32)> = order.into_iter().map(|(id, entity)| (id, entity, levels.state_or_default(id).rules.random_tick_speed)).collect();
-    let mut random = *world.resource_mut::<RandomTickRng>().state_mut();
-    world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
-        for (id, entity, speed) in speeds.into_iter().filter(|&(_, _, speed)| speed > 0) {
-            let changes = ticks.run_random(world, entity, speed, MAX_RANDOM_TICKS_PER_TICK, &mut random);
+        for (id, entity, limits) in limits {
+            let changes = ticks.run(world, entity, limits, &mut random);
             publish_changes(world, id, &changes);
         }
     });
@@ -234,23 +176,20 @@ pub fn run_random_ticks(world: &mut World, dimensions: &mut QueryState<(Entity, 
 pub fn run_neighbor_updates(world: &mut World) {
     let mut random = *world.resource_mut::<RandomTickRng>().state_mut();
     world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
-        for _ in 0..MAX_NEIGHBOR_UPDATES_PER_TICK {
-            let Some(update) = world.resource_mut::<BlockUpdates>().pop() else {
-                break;
-            };
-            let Some(entity) = world.get_resource::<DimensionIndex>().and_then(|index| index.get(update.dimension)) else {
-                continue;
-            };
-            let changes = ticks.run_update(world, entity, update.position, update.source, &mut random);
-            if changes.is_empty() {
-                continue;
+        world.resource_scope(|world, mut updates: Mut<BlockUpdates>| {
+            for _ in 0..MAX_NEIGHBOR_UPDATES_PER_TICK {
+                let Some(update) = updates.pop() else {
+                    break;
+                };
+                let Some(entity) = world.get_resource::<DimensionIndex>().and_then(|index| index.get(update.dimension)) else {
+                    continue;
+                };
+                let changes = ticks.run_update(world, entity, update, &mut updates, &mut random);
+                if !changes.is_empty() {
+                    world.write_message_batch(block_updates(update.dimension, &changes));
+                }
             }
-            let mut updates = world.resource_mut::<BlockUpdates>();
-            for change in changes.iter().filter(|change| change.notify) {
-                updates.enqueue(update.dimension, change.pos, update.depth + 1);
-            }
-            world.write_message_batch(block_updates(update.dimension, &changes));
-        }
+        });
     });
     *world.resource_mut::<RandomTickRng>().state_mut() = random;
 }
@@ -277,7 +216,6 @@ impl Plugin for BlockBehaviorPlugin {
                 ScheduledTickPlugin::<ConnectionComponent>::new(reshape::<ConnectionComponent>),
                 RandomTickPlugin::<SpreadsOnto>::new(super::grass::spread).when::<RandomTicks>(),
             ))
-            .add_systems(Blocks, run_random_ticks.in_set(BlockStage::Tick).in_set(BlockTickSystems).before(run_scheduled_ticks))
             .add_systems(Players, run_neighbor_updates.in_set(PlayerStage::Move).before(crate::player::movement::MovementStage::Simulate));
     }
 }
@@ -334,7 +272,7 @@ mod switch_tests {
         let entity = app.world_mut().spawn((dimension, InLevel(level))).id();
         let mut ran = Vec::new();
         for _ in 0..3 {
-            app.world_mut().run_system_once(run_scheduled_ticks).unwrap();
+            app.world_mut().run_system_once(run_block_ticks).unwrap();
             ran.push(app.world().get::<Dimension>(entity).unwrap().due_ticks().count());
         }
         assert_eq!(ran, [2, 2, 1]);

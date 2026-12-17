@@ -49,11 +49,27 @@ pub fn chunk_of(pos: IVec3) -> ChunkPos {
     (pos.x >> 4, pos.z >> 4)
 }
 
+pub const SHUFFLE_INTERVAL: u64 = 20;
+
+fn shuffle(items: &mut [ChunkPos], seed: u64) {
+    let mut state = seed;
+    for index in 1..items.len() {
+        let swap = chorus_block::tick::random_below(&mut state, index as u32 + 1);
+        items.swap(index, swap as usize);
+    }
+}
+
+fn square(distance: i32) -> Vec<ChunkPos> {
+    (-distance..=distance).flat_map(|dx| (-distance..=distance).map(move |dz| (dx, dz))).collect()
+}
+
 #[derive(Default)]
 pub struct TickArea {
     chunks: Option<FxHashSet<ChunkPos>>,
     centres: Vec<ChunkPos>,
     distance: i32,
+    offsets: Vec<ChunkPos>,
+    seed: u64,
 }
 
 impl TickArea {
@@ -63,6 +79,10 @@ impl TickArea {
         sorted.sort_unstable();
         if self.chunks.is_some() && self.distance == distance && self.centres == sorted {
             return;
+        }
+        if self.chunks.is_none() || self.distance != distance {
+            self.offsets = square(distance);
+            shuffle(&mut self.offsets, self.seed);
         }
         self.centres = sorted;
         self.distance = distance;
@@ -84,8 +104,29 @@ impl TickArea {
         self.chunks.as_ref().is_none_or(|chunks| chunks.contains(&chunk))
     }
 
-    pub fn chunks(&self) -> Option<impl Iterator<Item = ChunkPos> + '_> {
-        self.chunks.as_ref().map(|chunks| chunks.iter().copied())
+    pub fn reshuffle(&mut self, random: &mut u64) {
+        self.seed = chorus_block::tick::splitmix64(random);
+        self.offsets = square(self.distance);
+        shuffle(&mut self.offsets, self.seed);
+    }
+
+    pub fn order(&self, loaded: impl Iterator<Item = ChunkPos>, tickable: impl Fn(ChunkPos) -> bool, out: &mut Vec<ChunkPos>) {
+        out.clear();
+        if self.chunks.is_none() {
+            out.extend(loaded.filter(|&chunk| tickable(chunk)));
+            out.sort_unstable();
+            shuffle(out, self.seed);
+            return;
+        }
+        let mut seen = FxHashSet::default();
+        for &(cx, cz) in &self.centres {
+            for &(dx, dz) in &self.offsets {
+                let chunk = (cx + dx, cz + dz);
+                if tickable(chunk) && seen.insert(chunk) {
+                    out.push(chunk);
+                }
+            }
+        }
     }
 }
 
@@ -366,6 +407,12 @@ impl TickScheduler {
 
     pub fn due_at(&self, index: usize) -> Option<ScheduledTick> {
         self.due.get(index).copied()
+    }
+
+    pub fn due_in(&self, chunk: ChunkPos) -> std::ops::Range<usize> {
+        let start = self.due.partition_point(|tick| chunk_of(tick.pos) < chunk);
+        let end = self.due.partition_point(|tick| chunk_of(tick.pos) <= chunk);
+        start..end
     }
 }
 
@@ -650,8 +697,50 @@ mod tests {
         area.set(&[(0, 0)], 1);
         assert!(area.contains((1, -1)));
         assert!(!area.contains((2, 0)));
-        assert_eq!(area.chunks().unwrap().count(), 9);
+        let mut order = Vec::new();
+        area.order(std::iter::empty(), |chunk| area.contains(chunk), &mut order);
+        assert_eq!(order.len(), 9);
         area.set(&[(0, 0)], 0);
         assert!(!area.contains((0, 0)));
+    }
+
+    fn ordered(area: &TickArea, loaded: &[ChunkPos]) -> Vec<ChunkPos> {
+        let mut order = Vec::new();
+        area.order(loaded.iter().copied(), |chunk| area.contains(chunk), &mut order);
+        order
+    }
+
+    #[test]
+    fn each_centre_visits_its_shuffled_offsets_once_and_shared_chunks_go_to_the_first_centre() {
+        let mut area = TickArea::default();
+        area.set(&[(0, 0), (1, 0)], 1);
+        area.reshuffle(&mut 7);
+        let order = ordered(&area, &[]);
+        assert_eq!(order.len(), 12);
+        assert_eq!(order.iter().copied().collect::<FxHashSet<_>>().len(), 12);
+        assert!(order[..9].iter().all(|&(x, z)| x.abs() <= 1 && z.abs() <= 1));
+        assert!(order[9..].iter().all(|&(x, _)| x == 2));
+        let positions: Vec<ChunkPos> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).collect();
+        assert_ne!(order[..9], positions[..], "the offsets are shuffled");
+    }
+
+    #[test]
+    fn the_order_holds_until_the_next_reshuffle_and_follows_the_seed() {
+        let loaded: Vec<ChunkPos> = (0..6).flat_map(|x| (0..6).map(move |z| (x, z))).collect();
+        let mut random = 3;
+        let mut area = TickArea::default();
+        area.reshuffle(&mut random);
+        let first = ordered(&area, &loaded);
+        assert_eq!(ordered(&area, &loaded), first);
+        area.reshuffle(&mut random);
+        let second = ordered(&area, &loaded);
+        assert_ne!(second, first);
+        let mut sorted = second.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, loaded);
+        let mut replay = TickArea::default();
+        let mut random = 3;
+        replay.reshuffle(&mut random);
+        assert_eq!(ordered(&replay, &loaded), first);
     }
 }

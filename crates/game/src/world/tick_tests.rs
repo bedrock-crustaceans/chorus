@@ -1,6 +1,6 @@
 use crate::block::BlockId;
 use crate::core::config::LevelConfig;
-use crate::level::block_tick::BlockTicks;
+use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::Dimension;
 use crate::level::generator::stock::void::VoidGenerator;
@@ -95,7 +95,7 @@ impl TickWorld {
         let dimension = self.dimension;
         self.app
             .world_mut()
-            .resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run_scheduled(world, dimension, LevelConfig::default().scheduled_ticks_per_chunk, &mut 1))
+            .resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run(world, dimension, TickLimits::scheduled(LevelConfig::default().scheduled_ticks_per_chunk), &mut 1))
     }
 
     fn random_tick(&mut self, pos: IVec3, seed: u64) -> Vec<TickChange> {
@@ -397,7 +397,7 @@ mod generated {
         let entity = app.world_mut().spawn(dimension).id();
         app.world_mut().resource_scope(|world, mut ticks: Mut<BlockTicks>| {
             for _ in 0..=TICKS {
-                ticks.run_scheduled(world, entity, NonZeroUsize::MAX, &mut 0);
+                ticks.run(world, entity, TickLimits::scheduled(NonZeroUsize::MAX), &mut 0);
             }
         });
         let dimension = app.world().get::<Dimension>(entity).expect("the dimension");

@@ -468,7 +468,6 @@ session_without! {
     the_session_runs_without_bed: crate::world::bed::BedPlugin,
     the_session_runs_without_door: crate::world::door::DoorPlugin,
     the_session_runs_without_bucket: crate::world::bucket::BucketPlugin,
-    the_session_runs_without_fluid: crate::world::fluid::FluidPlugin,
     the_session_runs_without_workbench: crate::world::workbench::WorkbenchPlugin,
     the_session_runs_without_furnace: crate::world::furnace::FurnacePlugin,
     the_session_runs_without_brewing: crate::world::brewing::BrewingPlugin,

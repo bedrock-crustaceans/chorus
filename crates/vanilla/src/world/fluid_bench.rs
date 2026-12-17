@@ -1,5 +1,5 @@
 use crate::core::config::LevelConfig;
-use crate::level::block_tick::BlockTicks;
+use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::generator::dimension::Dimension;
 use crate::level::{InLevel, Level};
 use crate::math::BlockPos;
@@ -73,7 +73,7 @@ fn water_flow_throughput() {
     let started = Instant::now();
     world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
         for _ in 0..TICKS {
-            ticks.run_scheduled(world, entity, LevelConfig::default().scheduled_ticks_per_chunk, &mut random);
+            ticks.run(world, entity, TickLimits::scheduled(LevelConfig::default().scheduled_ticks_per_chunk), &mut random);
             processed += world.get::<Dimension>(entity).expect("the dimension").due_ticks().count();
         }
     });

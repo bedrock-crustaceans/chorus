@@ -119,7 +119,7 @@ impl Plugin for WorldPlugin {
                     )
                         .chain()
                         .in_set(BlockStage::Load),
-                    behavior::run_scheduled_ticks.in_set(BlockStage::Tick).in_set(behavior::BlockTickSystems),
+                    behavior::run_block_ticks.in_set(BlockStage::Tick).in_set(behavior::BlockTickSystems),
                     crate::actor::ticking::update_ticking.in_set(BlockStage::Flag),
                 ),
             )

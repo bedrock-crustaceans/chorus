@@ -1,4 +1,5 @@
-use crate::level::block_tick::BlockTicks;
+use crate::core::config::LevelConfig;
+use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::generator::dimension::Dimension;
 use crate::level::light::LightTable;
 use crate::level::{InLevel, Level};
@@ -66,7 +67,18 @@ fn grass_spread_throughput() {
     let started = Instant::now();
     world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
         for _ in 0..TICKS {
-            changes += ticks.run_random(world, entity, SPEED, MAX_RANDOM_TICKS_PER_TICK, &mut random).len();
+            changes += ticks
+                .run(
+                    world,
+                    entity,
+                    TickLimits {
+                        per_chunk: LevelConfig::default().scheduled_ticks_per_chunk,
+                        random_speed: SPEED,
+                        random_budget: MAX_RANDOM_TICKS_PER_TICK,
+                    },
+                    &mut random,
+                )
+                .len();
         }
     });
     let elapsed = started.elapsed();

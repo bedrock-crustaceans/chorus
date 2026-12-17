@@ -198,7 +198,7 @@ impl<'t, 'a> Fluids<'t, 'a> {
     }
 
     fn replace_cell(&mut self, pos: IVec3, block: BlockId) {
-        self.tick.set_quiet(pos, 0, block);
+        self.tick.set(pos, 0, block);
         if self.liquid(self.read_layer(pos, 1)).is_some() {
             let air = self.air();
             self.tick.set_quiet(pos, 1, air);
@@ -307,7 +307,7 @@ impl<'t, 'a> Fluids<'t, 'a> {
         }
         if target < 0 {
             let air = self.air();
-            self.tick.set_quiet(pos, layer, air);
+            self.tick.set(pos, layer, air);
         } else {
             let block = flowing.block(target);
             self.tick.set_quiet(pos, layer, block);

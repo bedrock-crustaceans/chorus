@@ -59,7 +59,6 @@ use crate::world::bucket::BucketPlugin;
 use crate::world::containers::ContainerWindowsPlugin;
 use crate::world::door::DoorPlugin;
 use crate::world::enchanting::EnchantingPlugin;
-use crate::world::fluid::FluidPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
 use crate::world::scaffolding::ScaffoldingPlugin;
@@ -158,7 +157,6 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(DoorPlugin)
             .add(BucketPlugin)
             .add(ContainerWindowsPlugin)
-            .add(FluidPlugin)
             .add(WorkbenchPlugin)
             .add(FurnacePlugin)
             .add(BrewingPlugin)

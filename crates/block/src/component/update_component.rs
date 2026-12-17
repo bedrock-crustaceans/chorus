@@ -1,8 +1,12 @@
+use crate::BlockId;
+use crate::block_registry::BlockRegistry;
 use crate::component::block_component::BlockComponent;
 use crate::tick::DimensionInfo;
 use glam::IVec3;
 
 pub struct UpdateContext<'a> {
+    pub registry: &'a BlockRegistry,
+    pub block: BlockId,
     pub position: IVec3,
     pub source: IVec3,
     pub dimension: &'a DimensionInfo,

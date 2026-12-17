@@ -1,6 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::tick::{WATER_LIQUID, WATER_UPDATE};
+use crate::tick::{FLOW_UPDATE, WATER_LIQUID};
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::bucket_component::BucketComponent;
@@ -43,7 +43,7 @@ pub static WATER: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
-        WATER_UPDATE,
+        FLOW_UPDATE,
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

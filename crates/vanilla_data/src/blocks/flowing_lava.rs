@@ -1,6 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
-use crate::tick::{LAVA_LIQUID, LAVA_UPDATE};
+use crate::tick::{FLOW_UPDATE, LAVA_LIQUID};
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -40,7 +40,7 @@ pub static FLOWING_LAVA: BlockDefinition = const_block! {
         SupportComponent::NONE,
         ConnectionRuleComponent::new(Accepts::None, ConnectionFaces::HORIZONTAL),
         SelectionBoxComponent::full(),
-        LAVA_UPDATE,
+        FLOW_UPDATE,
     ],
     permutations: permutation_tables::liquid::PERMUTATIONS,
 };

@@ -10,7 +10,7 @@ use crate::block_edit::BlockDestroyed;
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
-use crate::level::block_tick::{BlockTicks, ScheduledTickPlugin, TickCtx};
+use crate::level::block_tick::{BlockTicks, ScheduledTickPlugin, TickCtx, TickLimits};
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::generator::dimension::Dimension;
@@ -58,7 +58,7 @@ fn ticking_app(blocks: BlockRegistry) -> App {
 }
 
 fn run_scheduled_ticks(world: &mut World, dimension: Entity, random: &mut u64) -> Vec<TickChange> {
-    world.resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run_scheduled(world, dimension, LevelConfig::default().scheduled_ticks_per_chunk, random))
+    world.resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run(world, dimension, TickLimits::scheduled(LevelConfig::default().scheduled_ticks_per_chunk), random))
 }
 
 impl Fixture {
@@ -142,12 +142,7 @@ impl Fixture {
     }
 
     fn advance(&mut self) -> Vec<TickChange> {
-        let changes = run_scheduled_ticks(self.app.world_mut(), self.dimension, self.rng.state_mut());
-        let id = self.level().id();
-        for change in changes.iter().filter(|change| change.notify) {
-            self.updates().notify(id, change.pos);
-        }
-        changes
+        run_scheduled_ticks(self.app.world_mut(), self.dimension, self.rng.state_mut())
     }
 
     fn step(&mut self) -> Vec<TickChange> {
@@ -170,8 +165,18 @@ impl Fixture {
     fn random_ticks(&mut self, speed: i32) -> Vec<TickChange> {
         let Self { app, dimension, rng, .. } = self;
         let dimension = *dimension;
-        app.world_mut()
-            .resource_scope(|world, mut ticks: Mut<BlockTicks>| ticks.run_random(world, dimension, speed, MAX_RANDOM_TICKS_PER_TICK, rng.state_mut()))
+        app.world_mut().resource_scope(|world, mut ticks: Mut<BlockTicks>| {
+            ticks.run(
+                world,
+                dimension,
+                TickLimits {
+                    per_chunk: LevelConfig::default().scheduled_ticks_per_chunk,
+                    random_speed: speed,
+                    random_budget: MAX_RANDOM_TICKS_PER_TICK,
+                },
+                rng.state_mut(),
+            )
+        })
     }
 }
 
@@ -457,7 +462,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
     fixture.level_mut().set_tick_area(&[(0, 0)], 1);
     fixture.step();
     assert_eq!(fixture.at(1, 10, 1), Some(air));
-    assert_eq!(fixture.pending(), 0);
+    assert_eq!(fixture.pending(), 1, "the landed sand re-checks its support in the same change");
 }
 
 #[test]
@@ -472,9 +477,45 @@ fn neighbor_chains_stop_at_the_depth_limit() {
 
     fixture.step();
 
-    let top = origin.y + 2 * (MAX_NEIGHBOR_DEPTH as i32 + 1);
+    let top = origin.y + MAX_NEIGHBOR_DEPTH as i32 + 2;
     assert_eq!(fixture.at(0, top, 0), Some(glass), "the self and above entries of the last allowed depth still place");
     assert_eq!(fixture.at(0, top + 1, 0), Some(air), "deeper updates are dropped");
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Relay;
+
+impl BlockComponent for Relay {}
+
+static RELAY_BLOCK: BlockDefinition = crate::block::const_block! {
+    identifier: "test:relay",
+    states: [],
+    components: [Relay, UpdateComponent::Instant],
+    permutations: [],
+};
+
+#[derive(bevy_ecs::message::Message, Clone, Copy, Debug, PartialEq, Eq)]
+struct Relayed(IVec3);
+
+fn relay(tick: &mut TickCtx, _: &Relay) {
+    let (pos, air) = (tick.pos(), tick.air());
+    tick.write(Relayed(pos));
+    tick.set(pos, 0, air);
+}
+
+#[test]
+fn neighbor_updates_run_depth_first_in_vanilla_order() {
+    let mut fixture = Fixture::new();
+    fixture.app.world_mut().resource_mut::<BlockRegistry>().register(&RELAY_BLOCK);
+    fixture.app.add_message::<Relayed>().add_plugins(ScheduledTickPlugin::<Relay>::new(relay));
+    let origin = IVec3::new(0, 10, 0);
+    for offset in [IVec3::NEG_X, IVec3::NEG_X * 2, IVec3::X, IVec3::X * 2, IVec3::Y] {
+        fixture.put(origin + offset, "test:relay");
+    }
+    fixture.updates().notify(DimensionId(0), origin);
+    fixture.process();
+    let order: Vec<IVec3> = fixture.app.world_mut().resource_mut::<Messages<Relayed>>().drain().map(|Relayed(pos)| pos - origin).collect();
+    assert_eq!(order, [IVec3::NEG_X, IVec3::NEG_X * 2, IVec3::X, IVec3::X * 2, IVec3::Y]);
 }
 
 #[test]
@@ -626,18 +667,12 @@ fn pending_ticks_survive_a_reload_with_their_remaining_delay() {
 
 fn run_fluids(fixture: &mut Fixture, ticks: usize) {
     for _ in 0..ticks {
-        fixture.process();
-        let changed = fixture.advance();
-        fixture.with_level(|level, blocks| {
-            for change in changed {
-                crate::world::fluid::wake_fluids_around_drain(level, blocks, change.pos);
-            }
-        });
+        fixture.step();
     }
 }
 
 fn liquid_at(fixture: &Fixture, position: IVec3) -> Option<(LiquidType, u8)> {
-    let liquid = crate::world::fluid::liquid_at(fixture.level(), fixture.blocks(), position)?;
+    let liquid = crate::block::component::liquid_component::liquid_of(fixture.blocks(), fixture.at(position.x, position.y, position.z)?)?;
     Some((liquid.component.liquid_type.clone(), liquid.depth))
 }
 
@@ -653,6 +688,21 @@ fn a_placed_source_spreads_through_the_levels_fluid_ticks() {
     assert_eq!(liquid_at(&fixture, origin + IVec3::X * 7), Some((vanilla_liquid::WATER, 7)));
     assert_eq!(liquid_at(&fixture, origin + IVec3::NEG_Z * 7), Some((vanilla_liquid::WATER, 7)));
     assert_eq!(fixture.pending(), 0);
+}
+
+#[test]
+fn the_water_in_a_waterlogged_block_reacts_to_a_neighbour_change() {
+    let mut fixture = Fixture::new();
+    let origin = IVec3::new(8, 4, 8);
+    let water = fixture.id("minecraft:water");
+    fixture.put(origin, "minecraft:oak_fence");
+    assert!(fixture.level_mut().set_block(origin.into(), 1, water));
+    run_fluids(&mut fixture, 20);
+    assert_eq!(liquid_at(&fixture, origin + IVec3::X), None);
+
+    fixture.updates().notify(DimensionId(0), origin + IVec3::X);
+    run_fluids(&mut fixture, 20);
+    assert_eq!(liquid_at(&fixture, origin + IVec3::X), Some((vanilla_liquid::WATER, 1)));
 }
 
 #[test]
@@ -1150,5 +1200,75 @@ fn random_ticks_evolve_a_mixed_grass_field_deterministically() {
             mix(i64::from(fixture.at(x, 4, z).expect("loaded").raw()));
         }
     }
-    assert_eq!((format!("{digest:016x}"), changes), ("ee34bd209254b86c".to_string(), 94));
+    assert_eq!((format!("{digest:016x}"), changes), ("89efcef2bca34d14".to_string(), 286));
+}
+
+fn wide_fixture(seed: u64) -> Fixture {
+    let mut fixture = Fixture::with(|blocks| {
+        let mut dimension = flat_dimension(blocks);
+        for x in -3..=3 {
+            for z in -3..=3 {
+                dimension.request_chunk(x, z);
+            }
+        }
+        while dimension.loaded_chunks().count() < 49 {
+            dimension.tick();
+            std::thread::yield_now();
+        }
+        dimension
+    });
+    fixture.rng = RandomTickRng::new(seed);
+    fixture
+}
+
+fn chunk_orders(fixture: &mut Fixture, ticks: usize) -> Vec<Vec<(i32, i32)>> {
+    (0..ticks)
+        .map(|_| {
+            fixture.advance();
+            let mut order = Vec::new();
+            fixture.level().tickable_chunks(&mut order);
+            order
+        })
+        .collect()
+}
+
+#[test]
+fn chunk_order_holds_for_twenty_ticks_and_reshuffles_at_the_boundary() {
+    let orders = chunk_orders(&mut wide_fixture(5), 40);
+    assert_eq!(orders[0].len(), 25);
+    assert!(orders[..20].iter().all(|order| *order == orders[0]));
+    assert!(orders[20..].iter().all(|order| *order == orders[20]));
+    assert_ne!(orders[0], orders[20]);
+    let mut sorted = orders[20].clone();
+    sorted.sort_unstable();
+    assert_ne!(orders[0], sorted, "chunks do not tick in position order");
+}
+
+#[test]
+fn the_same_seed_gives_the_same_chunk_order() {
+    let orders = chunk_orders(&mut wide_fixture(9), 25);
+    assert_eq!(chunk_orders(&mut wide_fixture(9), 25), orders);
+    assert_ne!(chunk_orders(&mut wide_fixture(10), 25), orders);
+}
+
+#[test]
+fn random_ticks_run_before_scheduled_ticks_inside_a_chunk() {
+    let mut fixture = Fixture::new();
+    grass_field(&mut fixture);
+    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    let grass = fixture.id("minecraft:grass_block");
+    for x in 0..16 {
+        let sand = IVec3::new(x, 12, 12);
+        fixture.put(sand, "minecraft:sand");
+        assert!(fixture.schedule(sand, 1));
+        let changes = fixture.random_ticks(4096);
+        let spread = changes.iter().position(|change| change.pos.z == 1 && change.block == grass.raw());
+        let fell = changes.iter().position(|change| change.pos.x == x && change.pos.z == 12);
+        assert!(fell.is_some(), "the scheduled sand falls this tick");
+        if let Some(spread) = spread {
+            assert!(spread < fell.unwrap());
+            return;
+        }
+    }
+    panic!("grass never spread");
 }

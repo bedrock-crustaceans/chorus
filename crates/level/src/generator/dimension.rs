@@ -691,8 +691,8 @@ impl Dimension {
         self.ticks.scheduled_block(pos)
     }
 
-    pub(crate) fn due_tick_count(&self) -> usize {
-        self.ticks.due_len()
+    pub(crate) fn due_ticks_in(&self, chunk: (i32, i32)) -> std::ops::Range<usize> {
+        self.ticks.due_in(chunk)
     }
 
     pub(crate) fn due_tick(&self, index: usize) -> Option<crate::tick::ScheduledTick> {
@@ -715,7 +715,10 @@ impl Dimension {
         self.tick_changes.clear();
     }
 
-    pub(crate) fn advance_due_ticks(&mut self, per_chunk: NonZeroUsize) {
+    pub(crate) fn advance_due_ticks(&mut self, per_chunk: NonZeroUsize, random: &mut u64) {
+        if self.ticks.now().is_multiple_of(crate::tick::SHUFFLE_INTERVAL) {
+            self.area.reshuffle(random);
+        }
         self.ticks.advance(
             &Gate {
                 chunks: &self.chunks,
@@ -727,6 +730,10 @@ impl Dimension {
 
     pub(crate) fn commit_tick(&mut self, log: &WriteLog) {
         log.commit(&mut self.chunks, &mut self.ticks, &mut self.tick_changes);
+    }
+
+    pub(crate) fn tick_changes(&self) -> &[TickChange] {
+        &self.tick_changes
     }
 
     pub(crate) fn finish_ticks(&mut self) -> &[TickChange] {
@@ -769,26 +776,22 @@ impl Dimension {
         }
     }
 
-    pub(crate) fn select_random_ticks(&self, speed: i32, budget: usize, random: &mut u64, out: &mut Vec<glam::IVec3>) {
+    pub(crate) fn select_random_ticks(&self, (x, z): (i32, i32), speed: i32, budget: usize, random: &mut u64, out: &mut Vec<glam::IVec3>) {
         out.clear();
-        let mut chunks = Vec::new();
-        self.tickable_chunks(&mut chunks);
+        let Some(chunk) = self.chunks.get(&(x, z)) else { return };
         let picks = speed.max(0) as usize;
-        'collect: for (x, z) in chunks {
-            let Some(chunk) = self.chunks.get(&(x, z)) else { continue };
-            for (offset, sub_chunk) in chunk.sub_chunks().iter().enumerate() {
-                if sub_chunk.is_all_air() {
-                    continue;
+        for (offset, sub_chunk) in chunk.sub_chunks().iter().enumerate() {
+            if sub_chunk.is_all_air() {
+                continue;
+            }
+            let base_y = (chunk.min_sub_chunk_y() as i32 + offset as i32) * 16;
+            for _ in 0..picks {
+                if out.len() >= budget {
+                    return;
                 }
-                let base_y = (chunk.min_sub_chunk_y() as i32 + offset as i32) * 16;
-                for _ in 0..picks {
-                    if out.len() >= budget {
-                        break 'collect;
-                    }
-                    let mut below = |bound: u64| ((chorus_block::tick::splitmix64(random) >> 32) * bound) >> 32;
-                    let (dx, dy, dz) = (below(16) as i32, below(16) as i32, below(16) as i32);
-                    out.push(glam::IVec3::new(x * 16 + dx, base_y + dy, z * 16 + dz));
-                }
+                let mut below = || chorus_block::tick::random_below(random, 16) as i32;
+                let (dx, dy, dz) = (below(), below(), below());
+                out.push(glam::IVec3::new(x * 16 + dx, base_y + dy, z * 16 + dz));
             }
         }
     }
@@ -798,13 +801,7 @@ impl Dimension {
     }
 
     pub fn tickable_chunks(&self, out: &mut Vec<(i32, i32)>) {
-        out.clear();
-        let tickable = |&(cx, cz): &(i32, i32)| chunk_is_tickable(&self.chunks, &self.area, cx, cz);
-        match self.area.chunks() {
-            Some(area) => out.extend(area.filter(tickable)),
-            None => out.extend(self.chunks.keys().copied().filter(tickable)),
-        }
-        out.sort_unstable();
+        self.area.order(self.chunks.keys().copied(), |(cx, cz)| chunk_is_tickable(&self.chunks, &self.area, cx, cz), out);
     }
 
     pub fn schedule_tick(&mut self, pos: glam::IVec3, delay: u64) -> bool {

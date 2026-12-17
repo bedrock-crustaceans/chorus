@@ -23,20 +23,19 @@ fn lava_speed(context: &FlowContext) -> FlowSpeed {
 pub const GRAVITY: GravityComponent = GravityComponent { delay: 2 };
 
 fn fall_delay(context: &UpdateContext) -> u64 {
-    if context.source == context.position + IVec3::NEG_Y { 1 } else { GRAVITY.delay }
+    let delay = context.registry.component::<GravityComponent>(context.block).map_or(GRAVITY.delay, |gravity| gravity.delay);
+    if context.source == context.position + IVec3::NEG_Y { delay.min(1) } else { delay }
 }
 
-fn water_delay(context: &UpdateContext) -> u64 {
-    WATER_LIQUID.speed_in(context.dimension).delay
-}
-
-fn lava_delay(context: &UpdateContext) -> u64 {
-    LAVA_LIQUID.speed_in(context.dimension).delay
+fn flow_delay(context: &UpdateContext) -> u64 {
+    context
+        .registry
+        .component::<LiquidComponent>(context.block)
+        .map_or(0, |liquid| liquid.speed_in(context.dimension).delay)
 }
 
 pub const FALL_UPDATE: UpdateComponent = UpdateComponent::Dynamic(fall_delay);
-pub const WATER_UPDATE: UpdateComponent = UpdateComponent::Dynamic(water_delay);
-pub const LAVA_UPDATE: UpdateComponent = UpdateComponent::Dynamic(lava_delay);
+pub const FLOW_UPDATE: UpdateComponent = UpdateComponent::Dynamic(flow_delay);
 
 pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
     liquid_type: liquid::WATER,

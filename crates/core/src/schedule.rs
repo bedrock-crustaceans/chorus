@@ -339,6 +339,13 @@ impl Scheduler {
         Some((slot, self.slots[slot].system, sharers))
     }
 
+    fn next_task(&mut self, now: Instant, deadline: Instant) -> Option<(usize, TaskSystem, Budget)> {
+        self.promote_due(now);
+        let (slot, system, sharers) = self.pop_ready()?;
+        let share = deadline.saturating_duration_since(now) / sharers;
+        Some((slot, system, Budget::until(now + share)))
+    }
+
     fn finish(&mut self, slot: usize, wake: Wake, elapsed: Duration) {
         self.slots[slot].runtime += elapsed;
         self.slots[slot].runs += 1;
@@ -364,16 +371,15 @@ impl Scheduler {
 }
 
 pub fn run_tasks(world: &mut World, deadline: Instant) {
-    while Instant::now() < deadline {
-        let next = {
-            let mut scheduler = world.resource_mut::<Scheduler>();
-            scheduler.promote_due(Instant::now());
-            scheduler.pop_ready()
-        };
-        let Some((slot, system, sharers)) = next else { break };
+    loop {
         let now = Instant::now();
-        let share = deadline.saturating_duration_since(now) / sharers;
-        let wake = world.run_system_with(system, Budget::until(now + share)).unwrap_or_else(|err| {
+        if now >= deadline {
+            break;
+        }
+        let Some((slot, system, budget)) = world.resource_mut::<Scheduler>().next_task(now, deadline) else {
+            break;
+        };
+        let wake = world.run_system_with(system, budget).unwrap_or_else(|err| {
             warn!("task failed to run: {err}");
             Wake::Done
         });
@@ -540,52 +546,52 @@ mod tests {
         assert_eq!(scheduler.next_wake(), Some(early));
     }
 
-    fn spinner() -> impl FnMut(In<Budget>) -> Wake {
-        move |budget| {
-            while !budget.is_exhausted() {}
-            Wake::Now
+    fn idle(_: In<Budget>) -> Wake {
+        Wake::Now
+    }
+
+    fn scheduler_with_two_ready_tasks() -> Scheduler {
+        let mut world = World::new();
+        Scheduler::register::<First, _>(&mut world, Priority::Background, idle);
+        Scheduler::register::<Second, _>(&mut world, Priority::Background, idle);
+        let mut scheduler = world.remove_resource::<Scheduler>().expect("registering adds the scheduler");
+        scheduler.wake::<First>();
+        scheduler.wake::<Second>();
+        scheduler
+    }
+
+    fn run_for(scheduler: &mut Scheduler, length: Duration, mut cost: impl FnMut(usize, Instant, Budget) -> Duration) {
+        let mut now = Instant::now();
+        let deadline = now + length;
+        while now < deadline {
+            let (slot, _, budget) = scheduler.next_task(now, deadline).expect("both tasks stay ready");
+            let elapsed = cost(slot, now, budget);
+            scheduler.finish(slot, Wake::Now, elapsed);
+            now += elapsed;
         }
     }
 
     #[test]
     fn tasks_that_use_their_whole_budget_end_up_with_equal_time() {
-        let mut world = World::new();
-        Scheduler::register::<First, _>(&mut world, Priority::Background, spinner());
-        Scheduler::register::<Second, _>(&mut world, Priority::Background, spinner());
-        let mut scheduler = world.resource_mut::<Scheduler>();
-        scheduler.wake::<First>();
-        scheduler.wake::<Second>();
-        run_tasks(&mut world, Instant::now() + Duration::from_millis(120));
-        let scheduler = world.resource::<Scheduler>();
+        let overrun = Duration::from_micros(10);
+        let mut scheduler = scheduler_with_two_ready_tasks();
+        run_for(&mut scheduler, Duration::from_millis(120), |_, now, budget| budget.deadline() - now + overrun);
         let (first, second) = (scheduler.stats::<First>(), scheduler.stats::<Second>());
         assert!(first.runs >= 1 && second.runs >= 1, "{first:?} {second:?}");
-        let larger = first.runtime.max(second.runtime);
-        assert!(first.runtime.abs_diff(second.runtime) < larger / 3, "{first:?} {second:?}");
-    }
-
-    fn busy_for(duration: Duration) -> impl FnMut(In<Budget>) -> Wake {
-        move |_| {
-            let start = Instant::now();
-            while start.elapsed() < duration {}
-            Wake::Now
-        }
+        assert!(first.runtime.abs_diff(second.runtime) < Duration::from_millis(1), "{first:?} {second:?}");
     }
 
     #[test]
     fn tasks_with_different_run_lengths_get_equal_time() {
-        let mut world = World::new();
-        Scheduler::register::<First, _>(&mut world, Priority::Background, busy_for(Duration::from_micros(1500)));
-        Scheduler::register::<Second, _>(&mut world, Priority::Background, busy_for(Duration::from_micros(100)));
-        let mut scheduler = world.resource_mut::<Scheduler>();
-        scheduler.wake::<First>();
-        scheduler.wake::<Second>();
-        run_tasks(&mut world, Instant::now() + Duration::from_millis(200));
-        let scheduler = world.resource::<Scheduler>();
+        let long_run = Duration::from_micros(1500);
+        let short_run = Duration::from_micros(100);
+        let mut scheduler = scheduler_with_two_ready_tasks();
+        let long_slot = scheduler.slot_of::<First>();
+        run_for(&mut scheduler, Duration::from_millis(300), |slot, _, _| if slot == long_slot { long_run } else { short_run });
         let (long, short) = (scheduler.stats::<First>(), scheduler.stats::<Second>());
-        assert!(short.runs > long.runs * 5, "{short:?} {long:?}");
-        let difference = long.runtime.abs_diff(short.runtime);
-        assert!(difference < Duration::from_millis(10), "long ran {:?} and short {:?}", long.runtime, short.runtime);
-        assert!(long.average() > short.average());
+        assert_eq!(short.runs, long.runs * 15, "{short:?} {long:?}");
+        assert!(long.runtime.abs_diff(short.runtime) <= long_run, "long ran {:?} and short {:?}", long.runtime, short.runtime);
+        assert_eq!((long.average(), short.average()), (long_run, short_run));
     }
 
     #[test]
