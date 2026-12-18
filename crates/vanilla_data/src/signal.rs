@@ -326,6 +326,35 @@ pub const WIRE_CONNECTED: SignalComponent = SignalComponent {
     ..SignalComponent::DEVICE
 };
 
+pub const SOURCE: SignalComponent = SignalComponent {
+    source: true,
+    ..SignalComponent::DEVICE
+};
+
+pub const CONNECTING_SOURCE: SignalComponent = SignalComponent { wire_connects: Faces::ALL, ..SOURCE };
+
+pub const EMITTING_SOURCE: SignalComponent = SignalComponent {
+    output: Output::Emitted,
+    weak: Faces::ALL,
+    ..CONNECTING_SOURCE
+};
+
+pub const LECTERN: SignalComponent = SignalComponent {
+    active: Active::Flag(CowArc::Static("powered_bit")),
+    output: FULL,
+    weak: Faces::ALL,
+    strong: Faces::only(BlockFace::Down),
+    notifies: true,
+    ..CONNECTING_SOURCE
+};
+
+pub const TRAPPED_CHEST: SignalComponent = SignalComponent {
+    output: Output::Emitted,
+    weak: Faces::ALL,
+    strong: Faces::only(BlockFace::Down),
+    ..SOURCE
+};
+
 pub const RAIL: SignalComponent = SignalComponent {
     notifies: true,
     ..SignalComponent::DEVICE

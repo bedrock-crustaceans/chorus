@@ -8,7 +8,7 @@ use crate::core::math::enums::block_face::BlockFace;
 use crate::registry::block_registry::BlockRegistry;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::Resource;
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use std::sync::Arc;
 
 pub trait SignalEvent: Sized + Send + Sync + 'static {
@@ -26,6 +26,14 @@ pub struct Scheduled;
 pub struct Used;
 pub struct Touched;
 pub struct Observed;
+pub struct Struck;
+pub struct Viewed;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strike {
+    pub point: Vec3,
+    pub lingers: bool,
+}
 
 impl SignalEvent for Changed {
     type Input = ();
@@ -97,6 +105,34 @@ impl SignalEvent for Observed {
     }
 }
 
+impl SignalEvent for Struck {
+    type Input = Strike;
+    type Output = ();
+    type Function<D: 'static> = fn(&mut SignalContext, &D, Strike);
+
+    fn call<D: 'static>(function: Self::Function<D>, cx: &mut SignalContext, data: &D, strike: Strike) {
+        function(cx, data, strike)
+    }
+
+    fn handlers(dispatch: &mut SignalDispatch) -> &mut Vec<Arc<Handler<Self>>> {
+        &mut dispatch.struck
+    }
+}
+
+impl SignalEvent for Viewed {
+    type Input = usize;
+    type Output = ();
+    type Function<D: 'static> = fn(&mut SignalContext, &D, usize);
+
+    fn call<D: 'static>(function: Self::Function<D>, cx: &mut SignalContext, data: &D, viewers: usize) {
+        function(cx, data, viewers)
+    }
+
+    fn handlers(dispatch: &mut SignalDispatch) -> &mut Vec<Arc<Handler<Self>>> {
+        &mut dispatch.viewed
+    }
+}
+
 type Run<E> = Box<dyn Fn(&mut SignalContext, <E as SignalEvent>::Input) -> <E as SignalEvent>::Output + Send + Sync>;
 
 pub struct Handler<E: SignalEvent> {
@@ -142,6 +178,8 @@ pub type SignalScheduledPlugin<D> = SignalPlugin<Scheduled, D>;
 pub type SignalUsedPlugin<D> = SignalPlugin<Used, D>;
 pub type SignalTouchedPlugin<D> = SignalPlugin<Touched, D>;
 pub type SignalObservedPlugin<D> = SignalPlugin<Observed, D>;
+pub type SignalStruckPlugin<D> = SignalPlugin<Struck, D>;
+pub type SignalViewedPlugin<D> = SignalPlugin<Viewed, D>;
 
 type Level = Box<dyn Fn(&Grid, IVec3, BlockId) -> Option<u8> + Send + Sync>;
 
@@ -175,6 +213,31 @@ impl<D: BlockComponent> Plugin for AnalogOutputPlugin<D> {
     }
 }
 
+pub struct EmissionOutputPlugin<D: BlockComponent> {
+    level: fn(&Grid, IVec3, &D) -> u8,
+}
+
+impl<D: BlockComponent> EmissionOutputPlugin<D> {
+    pub fn new(level: fn(&Grid, IVec3, &D) -> u8) -> Self {
+        Self { level }
+    }
+}
+
+impl<D: BlockComponent> Plugin for EmissionOutputPlugin<D> {
+    fn build(&self, app: &mut App) {
+        let level = self.level;
+        let handler = AnalogHandler {
+            has_data: BlockRegistry::has_component::<D>,
+            level: Box::new(move |grid: &Grid, position: IVec3, block: BlockId| Some(level(grid, position, grid.registries.blocks.component::<D>(block)?))),
+        };
+        app.world_mut().get_resource_or_init::<SignalDispatch>().emission.push(Arc::new(handler));
+    }
+
+    fn is_unique(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct SignalDispatch {
     changed: Vec<Arc<Handler<Changed>>>,
@@ -182,7 +245,10 @@ pub struct SignalDispatch {
     used: Vec<Arc<Handler<Used>>>,
     touched: Vec<Arc<Handler<Touched>>>,
     observed: Vec<Arc<Handler<Observed>>>,
+    struck: Vec<Arc<Handler<Struck>>>,
+    viewed: Vec<Arc<Handler<Viewed>>>,
     analog: Vec<Arc<AnalogHandler>>,
+    emission: Vec<Arc<AnalogHandler>>,
 }
 
 type Matching<H> = Box<[Arc<H>]>;
@@ -197,7 +263,7 @@ fn matching<H>(handlers: &[Arc<H>], has_data: impl Fn(&H) -> fn(&BlockRegistry, 
     (indices.into_boxed_slice(), matched.into_boxed_slice())
 }
 
-pub type ReactionKey = [Box<[usize]>; 6];
+pub type ReactionKey = [Box<[usize]>; 9];
 
 impl SignalDispatch {
     pub fn resolve(&self, registry: &BlockRegistry, block: BlockId) -> Option<(ReactionKey, BlockReaction)> {
@@ -206,8 +272,11 @@ impl SignalDispatch {
         let (used_key, used) = matching(&self.used, |handler| handler.has_data, registry, block);
         let (touched_key, touched) = matching(&self.touched, |handler| handler.has_data, registry, block);
         let (observed_key, observed) = matching(&self.observed, |handler| handler.has_data, registry, block);
+        let (struck_key, struck) = matching(&self.struck, |handler| handler.has_data, registry, block);
+        let (viewed_key, viewed) = matching(&self.viewed, |handler| handler.has_data, registry, block);
         let (analog_key, analog) = matching(&self.analog, |handler| handler.has_data, registry, block);
-        let key = [changed_key, scheduled_key, used_key, touched_key, observed_key, analog_key];
+        let (emission_key, emission) = matching(&self.emission, |handler| handler.has_data, registry, block);
+        let key = [changed_key, scheduled_key, used_key, touched_key, observed_key, struck_key, viewed_key, analog_key, emission_key];
         if key.iter().all(|indices| indices.is_empty()) {
             return None;
         }
@@ -217,7 +286,10 @@ impl SignalDispatch {
             used,
             touched,
             observed,
+            struck,
+            viewed,
             analog,
+            emission,
         };
         Some((key, reaction))
     }
@@ -229,7 +301,10 @@ pub struct BlockReaction {
     used: Matching<Handler<Used>>,
     touched: Matching<Handler<Touched>>,
     observed: Matching<Handler<Observed>>,
+    struck: Matching<Handler<Struck>>,
+    viewed: Matching<Handler<Viewed>>,
     analog: Matching<AnalogHandler>,
+    emission: Matching<AnalogHandler>,
 }
 
 impl BlockReaction {
@@ -257,9 +332,22 @@ impl BlockReaction {
         self.observed.iter().for_each(|handler| (handler.run)(cx, ()));
     }
 
+    pub fn struck(&self, cx: &mut SignalContext, strike: Strike) {
+        self.struck.iter().for_each(|handler| (handler.run)(cx, strike));
+    }
+
+    pub fn viewed(&self, cx: &mut SignalContext, viewers: usize) {
+        self.viewed.iter().for_each(|handler| (handler.run)(cx, viewers));
+    }
+
     pub fn analog(&self, grid: &Grid, position: IVec3) -> Option<u8> {
         let block = grid.block(position)?;
         self.analog.iter().filter_map(|handler| (handler.level)(grid, position, block)).max()
+    }
+
+    pub fn emission(&self, grid: &Grid, position: IVec3) -> Option<u8> {
+        let block = grid.block(position)?;
+        self.emission.iter().filter_map(|handler| (handler.level)(grid, position, block)).max()
     }
 }
 

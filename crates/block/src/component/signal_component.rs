@@ -77,6 +77,7 @@ pub enum Output {
     Constant(u8),
     Level(CowArc<'static, str>),
     Stored,
+    Emitted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,9 +117,14 @@ pub struct SignalComponent {
     pub diode: bool,
     pub observes: bool,
     pub contact: Option<ContactArea>,
+    pub source: bool,
 }
 
 impl SignalComponent {
+    pub fn is_source(&self) -> bool {
+        self.source || (self.output != Output::None && (self.weak != Faces::NONE || self.strong != Faces::NONE))
+    }
+
     pub const DEVICE: SignalComponent = SignalComponent {
         role: Role::Device,
         orientation: None,
@@ -133,6 +139,7 @@ impl SignalComponent {
         diode: false,
         observes: false,
         contact: None,
+        source: false,
     };
 }
 

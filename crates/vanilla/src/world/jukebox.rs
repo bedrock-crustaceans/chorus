@@ -7,8 +7,9 @@ use crate::inventory::container::BlockContainerChanged;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_registry::ItemRegistry;
 use crate::item::item_stack::ItemStack;
-use crate::level::block_entity::{BlockEntity, BlockEntityAt, BlockEntityOf, BlockEntityPlugin, Destroyed};
-use crate::level::{Dimension, DimensionAccess, Dimensions, LevelSoundRequest};
+use crate::level::block_entity::{BlockEntity, BlockEntityAt, BlockEntityOf, BlockEntityPlugin, BlockEntityTickPlugin, Destroyed};
+use crate::level::block_tick::TickCtx;
+use crate::level::{Dimension, DimensionAccess, DimensionId, Dimensions, LevelSoundRequest};
 use crate::player::gamemode::Gamemode;
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{PlayerStage, Players};
@@ -16,7 +17,7 @@ use crate::server::ServerState;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::observer::On;
-use bevy_ecs::prelude::{Commands, Insert, Query, Res, ResMut};
+use bevy_ecs::prelude::{Commands, Entity, Insert, Query, Res, ResMut};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{IVec3, Vec3};
 
@@ -28,9 +29,23 @@ pub struct JukeboxPlugin;
 
 impl Plugin for JukeboxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(BlockEntityPlugin::<RecordPlayerComponent, Record>::new(Record::load, Record::save))
-            .add_observer(drop_record)
-            .add_systems(Players, use_jukebox.in_set(PlayerStage::Act));
+        app.add_plugins((
+            BlockEntityPlugin::<RecordPlayerComponent, Record>::new(Record::load, Record::save),
+            BlockEntityTickPlugin::<Record>::new(play),
+        ))
+        .add_observer(drop_record)
+        .add_systems(Players, use_jukebox.in_set(PlayerStage::Act));
+    }
+}
+
+pub fn play(tick: &mut TickCtx, jukebox: Entity, record: &Record, items: Res<ItemRegistry>) {
+    let Some(duration) = items.identifier(record.disc.id).and_then(|name| items.record_duration_ticks(name)) else {
+        return;
+    };
+    let (dimension, position) = (DimensionId(tick.dimension().id), tick.pos());
+    let Some(playing) = tick.get_mut::<Record>(jukebox) else { return };
+    if playing.advance(duration) {
+        tick.write(BlockContainerChanged { dimension_id: dimension, position });
     }
 }
 
@@ -110,6 +125,10 @@ mod tests {
     const AT: IVec3 = IVec3::new(4, 10, 4);
 
     fn jukebox_world(record: Option<&str>) -> World {
+        jukebox_world_with(record, |_| {})
+    }
+
+    fn jukebox_world_with(record: Option<&str>, extra: impl FnOnce(&mut nbtx::Compound)) -> World {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let mut level = crate::tests::flat_dimension(&blocks);
@@ -125,6 +144,7 @@ mod tests {
             disc.insert("Count".into(), nbtx::Value::Byte(1));
             disc.insert("Damage".into(), nbtx::Value::Short(0));
             tag.insert("RecordItem".into(), nbtx::Value::Compound(disc));
+            extra(&mut tag);
             crate::tests::store_block_entity(&mut level, AT, tag);
         }
         let mut app = App::new();
@@ -153,6 +173,45 @@ mod tests {
         reconcile_block_entities(&mut world);
         let mut dropped = world.query::<&ItemEntity>();
         assert_eq!(dropped.iter(&world).map(|item| item.stack().id).collect::<Vec<_>>(), vec![cat]);
+    }
+
+    #[test]
+    fn playback_progress_is_saved_and_loaded() {
+        let mut world = jukebox_world(Some("minecraft:music_disc_cat"));
+        let jukebox = block_entity_at(&world, crate::level::DimensionId(0), AT).unwrap();
+        let mut record = world.get_mut::<Record>(jukebox).unwrap();
+        record.ticks_playing = 400;
+        record.playlist_position = Some(3);
+        let saved = stored_nbt(&mut world, jukebox).unwrap();
+        assert_eq!(saved.get("TicksPlaying".as_bytes()), Some(&nbtx::Value::Long(400)));
+        assert_eq!(saved.get("PlaylistPosition".as_bytes()), Some(&nbtx::Value::Int(3)));
+    }
+
+    #[test]
+    fn a_loaded_jukebox_resumes_from_its_saved_progress() {
+        let world = jukebox_world_with(Some("minecraft:music_disc_cat"), |tag| {
+            tag.insert("TicksPlaying".into(), nbtx::Value::Long(1234));
+            tag.insert("PlaylistPosition".into(), nbtx::Value::Int(2));
+        });
+        let jukebox = block_entity_at(&world, crate::level::DimensionId(0), AT).unwrap();
+        let record = world.get::<Record>(jukebox).unwrap();
+        assert_eq!((record.ticks_playing, record.playlist_position), (1234, Some(2)));
+    }
+
+    #[test]
+    fn a_disc_plays_for_exactly_its_duration() {
+        let items = ItemRegistry::vanilla();
+        let cat = items.get("minecraft:music_disc_cat").unwrap();
+        let duration = items.record_duration_ticks("minecraft:music_disc_cat").unwrap();
+        assert_eq!(duration, 185 * 20);
+        let mut record = Record::new(ItemStack {
+            id: cat,
+            count: 1,
+            ..ItemStack::default()
+        });
+        let finishing = (0..duration).filter(|_| record.advance(duration)).count();
+        assert_eq!((finishing, record.finished(duration), record.advance(duration)), (1, true, false));
+        assert_eq!(record.ticks_playing, duration);
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub enum WindowEffect {
     BlockEvent { at: BlockEntityKey, event: i32, value: i32 },
     ReplaceBlock { at: BlockEntityKey, block: BlockId },
     Sound { at: BlockEntityKey, name: CowArc<'static, str>, data: i32 },
+    Viewers { at: BlockEntityKey, viewers: usize },
 }
 
 pub trait WindowBehavior: Send + Sync {
@@ -90,6 +91,10 @@ pub trait WindowBehavior: Send + Sync {
     }
 
     fn co_viewers(&self, _world: &World, _window: Entity) -> Vec<Entity> {
+        Vec::new()
+    }
+
+    fn viewing(&self, _world: &World, _window: Entity, _viewers: usize) -> Vec<WindowEffect> {
         Vec::new()
     }
 
@@ -197,6 +202,13 @@ pub struct CraftingGridChanged {
     pub entity: Entity,
 }
 
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContainerViewed {
+    pub dimension_id: DimensionId,
+    pub position: glam::IVec3,
+    pub viewers: usize,
+}
+
 #[derive(Message, Clone, Copy, Debug)]
 pub struct BlockEventRequest {
     pub dimension_id: DimensionId,
@@ -267,6 +279,7 @@ fn apply_effects(
     In(effects): In<Vec<WindowEffect>>,
     mut level: DimensionsMut,
     mut events: MessageWriter<BlockEventRequest>,
+    mut viewed: MessageWriter<ContainerViewed>,
     mut updated: MessageWriter<BlockUpdated>,
     mut sounds: MessageWriter<LevelSoundRequest>,
 ) {
@@ -278,6 +291,13 @@ fn apply_effects(
                     position: at.position,
                     event_type: event,
                     value,
+                });
+            }
+            WindowEffect::Viewers { at, viewers } => {
+                viewed.write(ContainerViewed {
+                    dimension_id: at.dimension,
+                    position: at.position,
+                    viewers,
                 });
             }
             WindowEffect::ReplaceBlock { at, block } => {
@@ -334,10 +354,13 @@ pub fn open_window(world: &mut World, viewer: Entity, kind: WindowKind, init: im
         }
         return None;
     }
-    if live_co_viewers(world, &*behavior, window).is_empty() {
+    let others = live_co_viewers(world, &*behavior, window).len();
+    if others == 0 {
         let effects = behavior.effects(world, window, true);
         run_effects(world, effects);
     }
+    let effects = behavior.viewing(world, window, others + 1);
+    run_effects(world, effects);
     world.write_message(WindowOpened { viewer, window, kind, id });
     world.write_message(InventoryActivity::Opened {
         entity: viewer,
@@ -406,10 +429,13 @@ pub fn settle_closed_windows(world: &mut World, mut cursor: Local<MessageCursor<
         if world.get_entity(message.window).is_err() {
             continue;
         }
-        if live_co_viewers(world, &*behavior, message.window).is_empty() {
+        let others = live_co_viewers(world, &*behavior, message.window).len();
+        if others == 0 {
             let effects = behavior.effects(world, message.window, false);
             run_effects(world, effects);
         }
+        let effects = behavior.viewing(world, message.window, others);
+        run_effects(world, effects);
         world.entity_mut(message.window).insert(WindowSettled);
     }
 }
@@ -530,6 +556,7 @@ impl Plugin for WindowPlugin {
             .add_message::<ContainerChanged>()
             .add_plugins(crate::inventory::virtual_container::VirtualContainerPlugin)
             .add_message::<BlockEventRequest>()
+            .add_message::<ContainerViewed>()
             .add_message::<WindowOpened>()
             .add_message::<WindowRefreshRequest>()
             .add_message::<WindowCloseRequest>()

@@ -73,6 +73,13 @@ impl WindowBehavior for DummyWindow {
         block_window::co_viewers(world, window)
     }
 
+    fn viewing(&self, world: &World, window: Entity, viewers: usize) -> Vec<WindowEffect> {
+        let Some(BlockWindow(at)) = world.get::<BlockWindow>(window) else {
+            return Vec::new();
+        };
+        vec![WindowEffect::Viewers { at: *at, viewers }]
+    }
+
     fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
         block_window::open_packets(self.container_type(), world, window)
     }
@@ -319,6 +326,24 @@ fn two_windows_closing_together_lower_the_lid_once() {
     }
     harness.tick();
     assert_eq!(harness.events(), vec![(SPOT, 1), (SPOT, 0)]);
+}
+
+#[test]
+fn every_open_and_close_reports_how_many_viewers_the_container_has() {
+    let mut harness = dummy(true);
+    let first = harness.viewer_near(SPOT);
+    let second = harness.viewer_near(SPOT);
+    harness.open(first, SPOT).unwrap();
+    harness.open(second, SPOT).unwrap();
+    assert_eq!(harness.viewers(), vec![1, 2]);
+    let id = harness.open_window(first).unwrap().id.0 as u32;
+    harness.world.write_message(WindowCloseRequest { entity: first, window: id });
+    harness.tick();
+    assert_eq!(harness.viewers(), vec![1, 2, 1]);
+    let id = harness.open_window(second).unwrap().id.0 as u32;
+    harness.world.write_message(WindowCloseRequest { entity: second, window: id });
+    harness.tick();
+    assert_eq!(harness.viewers(), vec![1, 2, 1, 0]);
 }
 
 #[test]

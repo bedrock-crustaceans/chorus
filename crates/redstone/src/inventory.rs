@@ -1,4 +1,4 @@
-use super::entities::{ComparatorOutput, MovingBlock, Note, PistonArm, Staged};
+use super::entities::{ComparatorOutput, Emission, Emissions, MovingBlock, Note, PistonArm, Staged};
 use crate::block::component::furnace_component::FurnaceComponent;
 use crate::block::component::inventory_component::{InsertFrom, InventoryComponent, InventorySharing, ItemRole, SlotAccess};
 use crate::core::math::enums::block_face::BlockFace;
@@ -15,6 +15,7 @@ use bevy_ecs::system::SystemParam;
 use chorus_game::inventory::Inventory;
 use chorus_game::inventory::container::{ChestPair, Container, StoredExperience};
 use chorus_game::world::jukebox::Record;
+use chorus_game::world::lectern::Lectern;
 use glam::IVec3;
 
 pub trait BlockEntityStore {
@@ -26,7 +27,11 @@ pub trait BlockEntityStore {
 
     fn bank_experience(&mut self, dimension: DimensionId, position: IVec3, amount: i32);
 
-    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack>;
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&Record>;
+
+    fn lectern(&self, _: DimensionId, _: IVec3) -> Option<&Lectern> {
+        None
+    }
 
     fn note(&self, _: DimensionId, _: IVec3) -> Option<Note> {
         None
@@ -39,6 +44,12 @@ pub trait BlockEntityStore {
     }
 
     fn set_comparator_output(&mut self, _: DimensionId, _: IVec3, _: i32) {}
+
+    fn emitted(&self, _: DimensionId, _: IVec3) -> Option<Emission> {
+        None
+    }
+
+    fn set_emitted(&mut self, _: DimensionId, _: IVec3, _: Emission) {}
 
     fn piston(&self, _: DimensionId, _: IVec3) -> Option<&PistonArm> {
         None
@@ -68,7 +79,11 @@ impl BlockEntityStore for NoEntities {
 
     fn bank_experience(&mut self, _: DimensionId, _: IVec3, _: i32) {}
 
-    fn record(&self, _: DimensionId, _: IVec3) -> Option<&ItemStack> {
+    fn record(&self, _: DimensionId, _: IVec3) -> Option<&Record> {
+        None
+    }
+
+    fn lectern(&self, _: DimensionId, _: IVec3) -> Option<&Lectern> {
         None
     }
 }
@@ -79,8 +94,10 @@ pub struct BlockEntityData<'w, 's> {
     containers: Query<'w, 's, (&'static mut Container, Option<&'static ChestPair>)>,
     experience: Query<'w, 's, &'static mut StoredExperience>,
     records: Query<'w, 's, &'static Record>,
+    lecterns: Query<'w, 's, &'static Lectern>,
     notes: Staging<'w, 's, Note>,
     comparators: Staging<'w, 's, ComparatorOutput>,
+    emissions: ResMut<'w, Emissions>,
     pistons: Staging<'w, 's, PistonArm>,
     moving: Staging<'w, 's, MovingBlock>,
 }
@@ -124,8 +141,12 @@ impl BlockEntityStore for BlockEntityData<'_, '_> {
         }
     }
 
-    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack> {
-        self.records.get(self.at.get(dimension, position)?).ok().map(|record| &record.disc)
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&Record> {
+        self.records.get(self.at.get(dimension, position)?).ok()
+    }
+
+    fn lectern(&self, dimension: DimensionId, position: IVec3) -> Option<&Lectern> {
+        self.lecterns.get(self.at.get(dimension, position)?).ok()
     }
 
     fn note(&self, dimension: DimensionId, position: IVec3) -> Option<Note> {
@@ -138,6 +159,18 @@ impl BlockEntityStore for BlockEntityData<'_, '_> {
 
     fn comparator_output(&self, dimension: DimensionId, position: IVec3) -> Option<i32> {
         self.comparators.get(&self.at, dimension, position).map(|output| output.0)
+    }
+
+    fn emitted(&self, dimension: DimensionId, position: IVec3) -> Option<Emission> {
+        self.emissions.0.get(&(dimension, position)).copied()
+    }
+
+    fn set_emitted(&mut self, dimension: DimensionId, position: IVec3, emission: Emission) {
+        if emission.level == 0 {
+            self.emissions.0.remove(&(dimension, position));
+        } else {
+            self.emissions.0.insert((dimension, position), emission);
+        }
     }
 
     fn set_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: i32) {
@@ -414,8 +447,12 @@ impl BlockEntityStore for LevelEntities<'_> {
         self.containers.bank_experience(dimension, position, amount);
     }
 
-    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&ItemStack> {
+    fn record(&self, dimension: DimensionId, position: IVec3) -> Option<&Record> {
         self.containers.record(dimension, position)
+    }
+
+    fn lectern(&self, dimension: DimensionId, position: IVec3) -> Option<&Lectern> {
+        self.containers.lectern(dimension, position)
     }
 
     fn note(&self, dimension: DimensionId, position: IVec3) -> Option<Note> {
@@ -432,6 +469,14 @@ impl BlockEntityStore for LevelEntities<'_> {
 
     fn set_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: i32) {
         self.containers.set_comparator_output(dimension, position, signal);
+    }
+
+    fn emitted(&self, dimension: DimensionId, position: IVec3) -> Option<Emission> {
+        self.containers.emitted(dimension, position)
+    }
+
+    fn set_emitted(&mut self, dimension: DimensionId, position: IVec3, emission: Emission) {
+        self.containers.set_emitted(dimension, position, emission);
     }
 
     fn piston(&self, dimension: DimensionId, position: IVec3) -> Option<&PistonArm> {

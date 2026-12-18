@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::placement;
+use crate::signal;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -17,6 +18,7 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFace};
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::trapped_chest_component::TrappedChestComponent;
 use chorus_block::component::window_component::{OpeningFeedback, OpeningSounds, WindowComponent};
 use chorus_block::const_block;
 use chorus_block::state::common::MINECRAFT_CARDINAL_DIRECTION;
@@ -27,6 +29,8 @@ pub static TRAPPED_CHEST: BlockDefinition = const_block! {
     identifier: block_id::TRAPPED_CHEST,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        signal::TRAPPED_CHEST,
+        TrappedChestComponent,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 2.5 },

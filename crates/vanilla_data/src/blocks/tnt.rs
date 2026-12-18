@@ -9,7 +9,6 @@ use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::placed_by_item_component::PlacedByItemComponent;
-use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::signal_component::SignalComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
@@ -20,7 +19,6 @@ pub static TNT: BlockDefinition = const_block! {
     identifier: block_id::TNT,
     states: [EXPLODE_BIT],
     components: [
-        RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 0.0 },
         ExplosiveComponent { radius: 4.0, fuse: 80 },
         PlacedByItemComponent::new("minecraft:tnt"),

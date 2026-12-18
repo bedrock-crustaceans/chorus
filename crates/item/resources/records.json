@@ -1,25 +1,94 @@
 {
-  "minecraft:music_disc_13": 1,
-  "minecraft:music_disc_cat": 2,
-  "minecraft:music_disc_blocks": 3,
-  "minecraft:music_disc_chirp": 4,
-  "minecraft:music_disc_far": 5,
-  "minecraft:music_disc_mall": 6,
-  "minecraft:music_disc_mellohi": 7,
-  "minecraft:music_disc_stal": 8,
-  "minecraft:music_disc_strad": 9,
-  "minecraft:music_disc_ward": 10,
-  "minecraft:music_disc_11": 11,
-  "minecraft:music_disc_wait": 12,
-  "minecraft:music_disc_creator": 12,
-  "minecraft:music_disc_creator_music_box": 11,
-  "minecraft:music_disc_precipice": 13,
-  "minecraft:music_disc_otherside": 14,
-  "minecraft:music_disc_relic": 14,
-  "minecraft:music_disc_5": 15,
-  "minecraft:music_disc_pigstep": 13,
-  "minecraft:music_disc_tears": 10,
-  "minecraft:music_disc_bounce": 12,
-  "minecraft:music_disc_lava_chicken": 9,
-  "minecraft:music_disc_flurry": 7
+  "minecraft:music_disc_13": {
+    "signal": 1,
+    "duration": 178
+  },
+  "minecraft:music_disc_cat": {
+    "signal": 2,
+    "duration": 185
+  },
+  "minecraft:music_disc_blocks": {
+    "signal": 3,
+    "duration": 345
+  },
+  "minecraft:music_disc_chirp": {
+    "signal": 4,
+    "duration": 185
+  },
+  "minecraft:music_disc_far": {
+    "signal": 5,
+    "duration": 174
+  },
+  "minecraft:music_disc_mall": {
+    "signal": 6,
+    "duration": 197
+  },
+  "minecraft:music_disc_mellohi": {
+    "signal": 7,
+    "duration": 96
+  },
+  "minecraft:music_disc_stal": {
+    "signal": 8,
+    "duration": 150
+  },
+  "minecraft:music_disc_strad": {
+    "signal": 9,
+    "duration": 188
+  },
+  "minecraft:music_disc_ward": {
+    "signal": 10,
+    "duration": 251
+  },
+  "minecraft:music_disc_11": {
+    "signal": 11,
+    "duration": 71
+  },
+  "minecraft:music_disc_wait": {
+    "signal": 12,
+    "duration": 238
+  },
+  "minecraft:music_disc_creator": {
+    "signal": 12,
+    "duration": 176
+  },
+  "minecraft:music_disc_creator_music_box": {
+    "signal": 11,
+    "duration": 73
+  },
+  "minecraft:music_disc_precipice": {
+    "signal": 13,
+    "duration": 299
+  },
+  "minecraft:music_disc_otherside": {
+    "signal": 14,
+    "duration": 195
+  },
+  "minecraft:music_disc_relic": {
+    "signal": 14,
+    "duration": 218
+  },
+  "minecraft:music_disc_5": {
+    "signal": 15,
+    "duration": 178
+  },
+  "minecraft:music_disc_pigstep": {
+    "signal": 13,
+    "duration": 149
+  },
+  "minecraft:music_disc_tears": {
+    "signal": 10,
+    "duration": 175
+  },
+  "minecraft:music_disc_bounce": {
+    "signal": 8,
+    "duration": 234
+  },
+  "minecraft:music_disc_lava_chicken": {
+    "signal": 9,
+    "duration": 134
+  },
+  "minecraft:music_disc_flurry": {
+    "signal": 7,
+    "duration": 154
+  }
 }

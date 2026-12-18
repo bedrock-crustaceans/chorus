@@ -37,6 +37,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use crate::world::explosion::{ExplosionRequest, ExplosionSource};
 use crate::world::presentation::{Audience, PlaySoundRequest};
+use crate::world::strike::BlockStruck;
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -844,6 +845,20 @@ pub fn launch_fireball(
     fireball
 }
 
+pub fn strike_blocks(mut hits: MessageReader<ProjectileHit>, definitions: Res<Projectiles>, mut struck: MessageWriter<BlockStruck>) {
+    for hit in hits.read() {
+        let ProjectileTarget::Block { position, .. } = hit.target else {
+            continue;
+        };
+        struck.write(BlockStruck {
+            dimension: hit.dimension,
+            position,
+            point: hit.position,
+            lingers: definitions.definitions.get(&hit.identifier).is_some_and(|definition| definition.stick_ticks.is_some()),
+        });
+    }
+}
+
 pub fn explode_on_hit(mut hits: MessageReader<ProjectileHit>, definitions: Res<Projectiles>, blasts: Query<&ProjectileBlast>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
     for hit in hits.read() {
         let Some(explode) = definitions.definitions.get(&hit.identifier).and_then(|definition| definition.explode) else {
@@ -1342,6 +1357,7 @@ impl Plugin for ProjectilePlugin {
             .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
             .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, explode_on_hit.after(ProjectileSystems).before(DamageStage::Request))
+            .add_systems(crate::schedule::Actors, strike_blocks.after(ProjectileSystems).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, teleport_on_hit.after(ProjectileSystems).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, play_hit_sounds.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Actors, grant_experience_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
@@ -1570,6 +1586,66 @@ mod tests {
         world.run_system_once(play_hit_sounds).unwrap();
         let names: Vec<String> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().map(|sound| sound.name.to_string()).collect();
         assert_eq!(names, vec!["bow.hit", "bow.hit", "item.trident.hit_ground"]);
+    }
+
+    #[test]
+    fn only_the_abstract_arrows_stick_in_blocks_so_only_they_make_targets_linger() {
+        let projectiles = super::sync::vanilla_projectiles();
+        let mut sticking: Vec<&str> = projectiles
+            .definitions
+            .iter()
+            .filter(|(_, definition)| definition.stick_ticks.is_some())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        sticking.sort_unstable();
+        assert_eq!(sticking, ["minecraft:arrow", "minecraft:thrown_trident"]);
+    }
+
+    #[test]
+    fn a_block_hit_strikes_the_block_and_sticking_projectiles_linger() {
+        use bevy_ecs::message::Messages;
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = bevy_ecs::world::World::new();
+        world.insert_resource(sync::vanilla_projectiles());
+        world.init_resource::<Messages<ProjectileHit>>();
+        world.init_resource::<Messages<BlockStruck>>();
+        let target = world.spawn_empty().id();
+        let projectile = world.spawn_empty().id();
+        for (identifier, target) in [
+            (
+                "minecraft:arrow",
+                ProjectileTarget::Block {
+                    position: IVec3::new(1, 2, 3),
+                    block: BlockId(0),
+                },
+            ),
+            (
+                "minecraft:snowball",
+                ProjectileTarget::Block {
+                    position: IVec3::new(4, 5, 6),
+                    block: BlockId(0),
+                },
+            ),
+            ("minecraft:arrow", ProjectileTarget::Actor(target)),
+        ] {
+            world.write_message(ProjectileHit {
+                projectile,
+                identifier: identifier.to_owned(),
+                owner: None,
+                item: ItemStack::default(),
+                dimension: DimensionId(0),
+                position: Vec3::ONE,
+                velocity: Vec3::ZERO,
+                age: 0,
+                target,
+            });
+        }
+        world.run_system_once(strike_blocks).unwrap();
+        let struck: Vec<BlockStruck> = world.resource_mut::<Messages<BlockStruck>>().drain().collect();
+        assert_eq!(
+            struck.iter().map(|strike| (strike.position, strike.lingers)).collect::<Vec<_>>(),
+            vec![(IVec3::new(1, 2, 3), true), (IVec3::new(4, 5, 6), false)]
+        );
     }
 
     #[test]

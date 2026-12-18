@@ -10,7 +10,6 @@ use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
-use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::support_component::SupportFaces;
@@ -24,7 +23,6 @@ pub static AZALEA_LEAVES_FLOWERED: BlockDefinition = const_block! {
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
         TransparentComponent { transparent: true },
-        RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 0.2 },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },
         LightDampeningComponent { dampening: 1 },

@@ -6,8 +6,8 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::block_window::{self, BlockWindowRequest, open_block_windows};
 use crate::inventory::container::{ChestPair, Container, StoredExperience, drop_container_items, unpair_destroyed_chest};
 use crate::inventory::window::{
-    BlockEventRequest, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowClosed, WindowOpened, close_invalid_windows, close_leaving_windows,
-    despawn_closed_windows, handle_window_close_requests, settle_closed_ui, settle_closed_windows,
+    BlockEventRequest, ContainerViewed, CraftingGridChanged, OpenWindows, Window, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowClosed, WindowOpened, close_invalid_windows,
+    close_leaving_windows, despawn_closed_windows, handle_window_close_requests, settle_closed_ui, settle_closed_windows,
 };
 use crate::inventory::{EnderChest, Inventory, InventoryActivity, PlayerInventory, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
@@ -142,6 +142,7 @@ impl Harness {
         init::<CraftingGridChanged>(&mut world);
         init::<PlayerTextRequest>(&mut world);
         init::<BlockEventRequest>(&mut world);
+        init::<ContainerViewed>(&mut world);
         init::<BlockUpdated>(&mut world);
         init::<LevelSoundRequest>(&mut world);
         init::<PlayerConnectionChanged>(&mut world);
@@ -244,6 +245,10 @@ impl Harness {
             .iter_current_update_messages()
             .map(|event| (event.position, event.value))
             .collect()
+    }
+
+    pub fn viewers(&self) -> Vec<usize> {
+        self.world.resource::<Messages<ContainerViewed>>().iter_current_update_messages().map(|viewed| viewed.viewers).collect()
     }
 
     pub fn stack(&self, name: &str, count: u16) -> ItemStack {

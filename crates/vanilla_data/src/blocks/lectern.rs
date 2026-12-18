@@ -1,11 +1,15 @@
 use crate::block_id;
+use crate::signal;
 use crate::tick::liquid;
+use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
+use chorus_block::component::interactable_component::InteractableComponent;
+use chorus_block::component::lectern_component::LecternComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -14,6 +18,7 @@ use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::window_component::WindowComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{MINECRAFT_CARDINAL_DIRECTION, POWERED_BIT};
 use glam::Vec3;
@@ -22,6 +27,10 @@ pub static LECTERN: BlockDefinition = const_block! {
     identifier: block_id::LECTERN,
     states: [MINECRAFT_CARDINAL_DIRECTION, POWERED_BIT],
     components: [
+        signal::LECTERN,
+        LecternComponent,
+        InteractableComponent::always(),
+        WindowComponent { window: window_kind::LECTERN, opening: None },
         BlockEntityComponent::movable("Lectern"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

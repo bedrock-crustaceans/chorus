@@ -29,10 +29,8 @@ fn side_input(grid: &Grid, position: IVec3, side: BlockFace, gates_only: bool) -
         0
     } else if signal.is_wire() {
         signal.wire.power
-    } else if signal.conducts {
-        grid.weak_output(neighbour, side.get_opposite(), Wires::Included)
     } else {
-        grid.strong_output(neighbour, side.get_opposite(), Wires::Included)
+        grid.emitted(neighbour, side.get_opposite(), Wires::Included)
     }
 }
 

@@ -23,8 +23,10 @@ pub mod grass;
 pub mod hanging_sign;
 pub mod instances;
 pub mod jukebox;
+pub mod lectern;
 pub mod presentation;
 pub mod scoreboard;
+pub mod strike;
 #[cfg(test)]
 pub(crate) mod test_levels;
 pub mod tick_area;
@@ -67,6 +69,7 @@ impl Plugin for WorldPlugin {
             .add_message::<block_edit::BlockEditRejected>()
             .add_message::<block_edit::BlockDestroyed>()
             .add_message::<block_edit::block_use::BlockUsed>()
+            .add_message::<strike::BlockStruck>()
             .add_message::<chunks::ViewChanged>()
             .add_message::<chunks::DimensionSwitched>()
             .add_message::<block_edit::BlockBroken>()

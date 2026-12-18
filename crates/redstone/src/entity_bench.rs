@@ -73,11 +73,15 @@ fn block_entity_throughput() {
         }
     }
     let mut app = bevy_app::App::new();
-    app.add_message::<BlockContainerChanged>().add_message::<Collection>().add_plugins((
-        BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
-        BlockEntityPlugin::<HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
-        BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
-    ));
+    app.add_message::<BlockContainerChanged>()
+        .add_message::<crate::world::strike::BlockStruck>()
+        .add_message::<chorus_game::inventory::window::ContainerViewed>()
+        .add_message::<Collection>()
+        .add_plugins((
+            BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+            BlockEntityPlugin::<HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
+            BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
+        ));
     let mut world = std::mem::take(app.world_mut());
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");

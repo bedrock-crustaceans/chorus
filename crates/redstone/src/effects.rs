@@ -1,4 +1,4 @@
-use super::entities::{Note, PistonArm};
+use super::entities::{Emission, Note, PistonArm};
 use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
 use glam::IVec3;
@@ -12,6 +12,7 @@ pub enum Effect {
     Schedule { position: IVec3, delay: i64, priority: i8 },
     Sound { position: IVec3, name: &'static str, data: SoundData },
     ComparatorOutput { position: IVec3, signal: u8 },
+    Emit { position: IVec3, emission: Emission },
     Shove(PistonMotion),
     Ignite(IVec3),
     SetMoving(Moving),
@@ -79,6 +80,13 @@ impl Effects {
 
     pub fn comparator_output(&mut self, position: IVec3, signal: u8) {
         self.list.push(Effect::ComparatorOutput { position, signal });
+    }
+
+    pub fn emit(&mut self, position: IVec3, level: u8, until: i64) {
+        self.list.push(Effect::Emit {
+            position,
+            emission: Emission { level, until },
+        });
     }
 
     pub fn shove(&mut self, motion: PistonMotion) {

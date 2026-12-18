@@ -1,9 +1,10 @@
 use super::devices::{Contacts, Environment};
 use super::effects::{Effect, Effects, Moving, PistonMotion, SoundData};
+use super::entities::Emission;
 use super::inventory::{self, BlockEntityStore, Contents, LevelEntities};
 use super::pistons;
 use super::power::{Grid, Registries};
-use super::reaction::{BlockReaction, SignalContext};
+use super::reaction::{BlockReaction, SignalContext, Strike};
 use super::signal::{Kind, Signal, WireState};
 use super::sound;
 use super::table::RedstoneBlocks;
@@ -69,6 +70,8 @@ pub struct Inbox {
     pub uses: Vec<BlockUsed>,
     pub contacts: Vec<(Cell, Contacts)>,
     pub containers: Vec<Cell>,
+    pub strikes: Vec<(Cell, Strike)>,
+    pub views: Vec<(Cell, usize)>,
 }
 
 #[derive(Resource, Default)]
@@ -282,6 +285,7 @@ impl<'a> Engine<'a> {
     }
 
     pub fn block_changed(&mut self, dimension: DimensionId, position: IVec3) {
+        self.release_emission(dimension, position);
         self.announce(dimension, position, true);
     }
 
@@ -350,6 +354,34 @@ impl<'a> Engine<'a> {
         }
     }
 
+    pub fn strike(&mut self, dimension: DimensionId, position: IVec3, strike: Strike) {
+        if self
+            .react(dimension, position, |reaction, cx| {
+                reaction.struck(cx, strike);
+                true
+            })
+            .is_some()
+        {
+            self.apply(dimension);
+        }
+    }
+
+    pub fn container_changed(&mut self, dimension: DimensionId, position: IVec3) {
+        self.notify_around(dimension, position, false);
+    }
+
+    pub fn view(&mut self, dimension: DimensionId, position: IVec3, viewers: usize) {
+        if self
+            .react(dimension, position, |reaction, cx| {
+                reaction.viewed(cx, viewers);
+                true
+            })
+            .is_some()
+        {
+            self.apply(dimension);
+        }
+    }
+
     pub fn process(&mut self, inbox: Inbox) {
         self.state.contacts.extend(inbox.contacts.iter().copied());
         for (dimension, position) in inbox.changes {
@@ -366,6 +398,12 @@ impl<'a> Engine<'a> {
         }
         for ((dimension, position), contacts) in inbox.contacts {
             self.contact(dimension, position, contacts);
+        }
+        for ((dimension, position), strike) in inbox.strikes {
+            self.strike(dimension, position, strike);
+        }
+        for ((dimension, position), viewers) in inbox.views {
+            self.view(dimension, position, viewers);
         }
     }
 
@@ -474,6 +512,7 @@ impl<'a> Engine<'a> {
                     });
                 }
                 Effect::ComparatorOutput { position, signal } => self.store_comparator_output(dimension, position, signal),
+                Effect::Emit { position, emission } => self.store_emission(dimension, position, emission),
                 Effect::Shove(motion) => self.shoves.push(Shove { dimension, motion }),
                 Effect::Ignite(position) => self.light(dimension, position),
                 Effect::SetMoving(moving) => self.set_moving(dimension, moving),
@@ -690,6 +729,21 @@ impl<'a> Engine<'a> {
         };
         self.replace_block(dimension, position, self.blocks.air());
         self.ignitions.push(Ignition { dimension, position, explosive });
+    }
+
+    fn release_emission(&mut self, dimension: DimensionId, position: IVec3) {
+        let signal = Grid::new(self.level, &*self.containers, self.registries, dimension).signal(position);
+        if signal.emitted_weak | signal.emitted_strong == 0 && self.containers.emitted(dimension, position).is_some() {
+            self.containers.set_emitted(dimension, position, Emission::default());
+        }
+    }
+
+    fn store_emission(&mut self, dimension: DimensionId, position: IVec3, emission: Emission) {
+        let previous = self.containers.emitted(dimension, position).map_or(0, |emitted| emitted.level);
+        self.containers.set_emitted(dimension, position, emission);
+        if previous != emission.level {
+            self.notify_around(dimension, position, false);
+        }
     }
 
     fn store_comparator_output(&mut self, dimension: DimensionId, position: IVec3, signal: u8) {

@@ -8,7 +8,6 @@ use chorus_block::component::friction_component::FrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::tags_component::TagsComponent;
@@ -25,7 +24,6 @@ pub static ICE: BlockDefinition = const_block! {
             block: block_id::FLOWING_WATER,
             in_nether: chorus_block::block_id::AIR,
         },
-        RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 0.5 },
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },
         FrictionComponent { friction: 0.98 },

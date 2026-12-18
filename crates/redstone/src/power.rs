@@ -94,9 +94,19 @@ impl<'a> Grid<'a> {
         }
     }
 
-    fn output(&self, source: IVec3, signal: &Signal, toward: BlockFace, wires: Wires, values: &[u8; 6]) -> u8 {
+    fn emission_level(&self, position: IVec3) -> u8 {
+        if let Some(level) = self.blocks.signals().emission(self, position) {
+            return level;
+        }
+        self.containers.emitted(self.dimension, position).map_or(0, |emission| emission.level)
+    }
+
+    fn output(&self, source: IVec3, signal: &Signal, toward: BlockFace, wires: Wires, values: &[u8; 6], emits: bool) -> u8 {
         if signal.stores_toward(toward) {
             return self.comparator_signal(source);
+        }
+        if emits {
+            return self.emission_level(source);
         }
         if wires == Wires::Excluded && signal.is_wire() {
             return 0;
@@ -106,12 +116,12 @@ impl<'a> Grid<'a> {
 
     pub fn weak_output(&self, source: IVec3, toward: BlockFace, wires: Wires) -> u8 {
         let signal = self.signal(source);
-        self.output(source, signal, toward, wires, &signal.weak)
+        self.output(source, signal, toward, wires, &signal.weak, signal.emits_weakly_toward(toward))
     }
 
     pub fn strong_output(&self, source: IVec3, toward: BlockFace, wires: Wires) -> u8 {
         let signal = self.signal(source);
-        self.output(source, signal, toward, wires, &signal.strong)
+        self.output(source, signal, toward, wires, &signal.strong, signal.emits_strongly_toward(toward))
     }
 
     pub fn strong_received(&self, position: IVec3, wires: Wires) -> u8 {
@@ -127,7 +137,7 @@ impl<'a> Grid<'a> {
             return 0;
         };
         let signal = self.blocks.signals().get(block);
-        let weak = self.output(source, signal, toward, wires, &signal.weak);
+        let weak = self.output(source, signal, toward, wires, &signal.weak, signal.emits_weakly_toward(toward));
         if weak == MAX_POWER || !signal.conducts {
             return weak;
         }

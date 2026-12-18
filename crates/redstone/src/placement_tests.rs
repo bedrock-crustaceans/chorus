@@ -81,6 +81,7 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<crate::entities::Staged<crate::entities::ComparatorOutput>>();
     world.init_resource::<crate::entities::Staged<crate::entities::PistonArm>>();
     world.init_resource::<crate::entities::Staged<crate::entities::MovingBlock>>();
+    world.init_resource::<crate::entities::Emissions>();
     world.insert_resource(BlockUpdates::default());
     world.init_resource::<Messages<BlockActionRequest>>();
     world.init_resource::<Messages<BlockEffectRequest>>();
@@ -92,6 +93,8 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<BlockWindowRequest>>();
     world.init_resource::<Messages<SleepRequest>>();
     world.init_resource::<Messages<BlockUsed>>();
+    world.init_resource::<Messages<crate::world::strike::BlockStruck>>();
+    world.init_resource::<Messages<chorus_game::inventory::window::ContainerViewed>>();
     world.init_resource::<Messages<BlockContainerChanged>>();
     world.init_resource::<Messages<crate::engine::Ejection>>();
     world.init_resource::<Messages<crate::hopper::Collection>>();

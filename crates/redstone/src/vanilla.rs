@@ -5,7 +5,10 @@ use super::launcher;
 use super::notes;
 use super::power::Grid;
 use super::rails;
-use super::reaction::{AnalogOutputPlugin, SignalChangedPlugin, SignalObservedPlugin, SignalScheduledPlugin, SignalTouchedPlugin, SignalUsedPlugin};
+use super::reaction::{
+    AnalogOutputPlugin, EmissionOutputPlugin, SignalChangedPlugin, SignalObservedPlugin, SignalScheduledPlugin, SignalStruckPlugin, SignalTouchedPlugin, SignalUsedPlugin, SignalViewedPlugin,
+};
+use super::signal::MAX_POWER;
 use super::tripwire;
 use crate::block::component::bell_component::BellComponent;
 use crate::block::component::button_component::ButtonComponent;
@@ -16,6 +19,7 @@ use crate::block::component::dispenser_component::DispenserComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::hopper_component::HopperComponent;
 use crate::block::component::lamp_component::LampComponent;
+use crate::block::component::lectern_component::LecternComponent;
 use crate::block::component::lever_component::LeverComponent;
 use crate::block::component::note_block_component::NoteBlockComponent;
 use crate::block::component::observer_component::ObserverComponent;
@@ -24,19 +28,35 @@ use crate::block::component::powered_rail_component::PoweredRailComponent;
 use crate::block::component::pressure_plate_component::PressurePlateComponent;
 use crate::block::component::record_player_component::RecordPlayerComponent;
 use crate::block::component::repeater_component::RepeaterComponent;
+use crate::block::component::target_component::TargetComponent;
 use crate::block::component::torch_component::TorchComponent;
+use crate::block::component::trapped_chest_component::TrappedChestComponent;
 use crate::block::component::tripwire_component::TripwireComponent;
 use crate::block::component::tripwire_hook_component::TripwireHookComponent;
 use bevy_app::{App, Plugin};
+use chorus_game::world::lectern::Lectern;
 use glam::IVec3;
 
 fn record_signal(grid: &Grid, position: IVec3, _: &RecordPlayerComponent) -> u8 {
     let items = grid.registries.items;
     grid.containers
         .record(grid.dimension, position)
-        .and_then(|record| items.identifier(record.id))
+        .and_then(|record| items.identifier(record.disc.id))
         .and_then(|name| items.record_signal(name))
         .unwrap_or(0)
+}
+
+fn lectern_signal(grid: &Grid, position: IVec3, _: &LecternComponent) -> u8 {
+    grid.containers.lectern(grid.dimension, position).map_or(0, Lectern::comparator_signal)
+}
+
+fn record_emission(grid: &Grid, position: IVec3, _: &RecordPlayerComponent) -> u8 {
+    let items = grid.registries.items;
+    let playing = grid.containers.record(grid.dimension, position).filter(|record| {
+        let duration = items.identifier(record.disc.id).and_then(|name| items.record_duration_ticks(name));
+        duration.is_none_or(|duration| !record.finished(duration))
+    });
+    if playing.is_some() { MAX_POWER } else { 0 }
 }
 
 pub struct VanillaSignalPlugin;
@@ -59,6 +79,9 @@ impl Plugin for VanillaSignalPlugin {
             SignalScheduledPlugin::<ObserverComponent>::new(devices::observer_scheduled),
         ))
         .add_plugins((
+            AnalogOutputPlugin::<LecternComponent>::new(lectern_signal),
+            SignalScheduledPlugin::<LecternComponent>::new(devices::lectern_scheduled),
+            EmissionOutputPlugin::<RecordPlayerComponent>::new(record_emission),
             SignalUsedPlugin::<LeverComponent>::new(devices::lever_used),
             SignalUsedPlugin::<ButtonComponent>::new(devices::button_used),
             SignalScheduledPlugin::<ButtonComponent>::new(devices::button_scheduled),
@@ -84,6 +107,9 @@ impl Plugin for VanillaSignalPlugin {
             SignalChangedPlugin::<HopperComponent>::new(hopper::hopper_changed),
             SignalChangedPlugin::<DispenserComponent>::new(launcher::dispenser_changed),
             SignalScheduledPlugin::<DispenserComponent>::new(launcher::dispenser_scheduled),
+            SignalStruckPlugin::<TargetComponent>::new(devices::target_struck),
+            SignalScheduledPlugin::<TargetComponent>::new(devices::target_scheduled),
+            SignalViewedPlugin::<TrappedChestComponent>::new(devices::trapped_chest_viewed),
         ));
     }
 }

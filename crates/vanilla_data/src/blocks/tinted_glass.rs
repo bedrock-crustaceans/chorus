@@ -5,7 +5,6 @@ use chorus_block::component::explosion_resistance_component::ExplosionResistance
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
-use chorus_block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::{SupportComponent, SupportFaces};
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -16,7 +15,6 @@ pub static TINTED_GLASS: BlockDefinition = const_block! {
     states: [],
     components: [
         TransparentComponent { transparent: true },
-        RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 0.3 },
         MapColorComponent { r: 76, g: 76, b: 76, a: 255 },
         LightDampeningComponent { dampening: 15 },

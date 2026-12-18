@@ -692,7 +692,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                 })
             });
             let interaction = clicked.filter(|_| !places_instead && !yields).and_then(|block| {
-                let interaction = if has_window(&registry, block) {
+                let interaction = if has_window(&registry, block) && !responds_to_use(&registry, block, held) {
                     Interaction::Window(BlockWindowRequest {
                         entity: action.entity,
                         dimension,

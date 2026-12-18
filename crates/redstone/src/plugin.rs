@@ -1,11 +1,11 @@
 use super::collect::collect_dropped_items;
 use super::devices::{Contacts, Environment};
 use super::engine::{Arrival, Cell, Ejection, Engine, Inbox, Limits, RedstoneState, Relocation, Shove};
-use super::entities::{CarriedBy, Carries, ComparatorOutput, MovingBlock, Note, PistonArm, Staged, apply_staged};
+use super::entities::{CarriedBy, Carries, ComparatorOutput, Emissions, MovingBlock, Note, PistonArm, Staged, apply_staged};
 use super::hopper::{Collection, TransferCooldown};
 use super::inventory::{BlockEntityData, NoEntities};
 use super::power::{Grid, Registries};
-use super::reaction::SignalDispatch;
+use super::reaction::{SignalDispatch, Strike};
 use super::table::RedstoneBlocks;
 use crate::actor::item::spawn_item_at;
 use crate::actor::query::ActorView;
@@ -33,6 +33,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{Actors, TickOrder};
 use crate::server::ServerState;
 use crate::world::behavior::BlockUpdates;
+use crate::world::strike::BlockStruck;
 use crate::world::tnt::Ignition;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
@@ -40,6 +41,7 @@ use bevy_ecs::prelude::{Commands, Component, DetectChanges, Entity, Has, IntoSch
 use bevy_ecs::schedule::ScheduleLabel;
 use bevy_ecs::system::SystemParam;
 use chorus_game::inventory::container::BlockContainerChanged;
+use chorus_game::inventory::window::ContainerViewed;
 use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
@@ -75,6 +77,7 @@ impl Plugin for RedstonePlugin {
             .init_resource::<Staged<ComparatorOutput>>()
             .init_resource::<Staged<PistonArm>>()
             .init_resource::<Staged<MovingBlock>>()
+            .init_resource::<Emissions>()
             .init_resource::<RedstoneBlocks>()
             .init_resource::<super::push::ActivePistons>()
             .init_resource::<crate::actor::physics::MovingShapes>()
@@ -138,6 +141,8 @@ fn redstone_enabled(config: Res<RedstoneConfig>) -> bool {
 pub(crate) struct Inputs<'w, 's> {
     uses: MessageReader<'w, 's, BlockUsed>,
     containers: MessageReader<'w, 's, BlockContainerChanged>,
+    strikes: MessageReader<'w, 's, BlockStruck>,
+    views: MessageReader<'w, 's, ContainerViewed>,
 }
 
 #[derive(SystemParam)]
@@ -327,12 +332,28 @@ pub(crate) fn run_redstone(
         uses: inputs.uses.read().copied().collect(),
         contacts: state.take_sensed(),
         containers: inputs.containers.read().map(|message| (message.dimension_id, message.position)).collect(),
+        views: inputs.views.read().map(|message| ((message.dimension_id, message.position), message.viewers)).collect(),
+        strikes: inputs
+            .strikes
+            .read()
+            .map(|message| {
+                (
+                    (message.dimension, message.position),
+                    Strike {
+                        point: message.point,
+                        lingers: message.lingers,
+                    },
+                )
+            })
+            .collect(),
     };
     inbox.changes.retain(|(dimension, _)| powered.contains(dimension));
     inbox.due.retain(|(dimension, _)| powered.contains(dimension));
     inbox.uses.retain(|message| powered.contains(&message.dimension));
     inbox.contacts.retain(|((dimension, _), _)| powered.contains(dimension));
     inbox.containers.retain(|(dimension, _)| powered.contains(dimension));
+    inbox.strikes.retain(|((dimension, _), _)| powered.contains(dimension));
+    inbox.views.retain(|((dimension, _), _)| powered.contains(dimension));
     let limits = Limits {
         updates: config.updates_per_tick,
         wires: config.wires_per_tick,

@@ -430,6 +430,7 @@ mod startup_tests {
             anvil::AnvilPlugin,
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
+            lectern::LecternPlugin,
             sign::SignPlugin,
             banner::BannerPlugin,
             scaffolding::ScaffoldingPlugin,

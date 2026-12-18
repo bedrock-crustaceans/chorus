@@ -349,6 +349,22 @@ fn container_feedback(world: &World, window: Entity, open: bool) -> Vec<WindowEf
     effects
 }
 
+fn container_viewing(world: &World, window: Entity, viewers: usize) -> Vec<WindowEffect> {
+    let Some(anchor) = container_anchor(world, window) else {
+        return Vec::new();
+    };
+    let Some((lead, follower)) = resolve_halves(world, anchor) else {
+        return Vec::new();
+    };
+    std::iter::once(lead)
+        .chain(follower)
+        .map(|position| WindowEffect::Viewers {
+            at: BlockEntityKey::new(anchor.dimension, position),
+            viewers,
+        })
+        .collect()
+}
+
 pub struct ChestWindow;
 
 impl WindowBehavior for ChestWindow {
@@ -390,6 +406,10 @@ impl WindowBehavior for ChestWindow {
 
     fn co_viewers(&self, world: &World, window: Entity) -> Vec<Entity> {
         block_window::co_viewers(world, window)
+    }
+
+    fn viewing(&self, world: &World, window: Entity, viewers: usize) -> Vec<WindowEffect> {
+        container_viewing(world, window, viewers)
     }
 
     fn open_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {

@@ -1,7 +1,7 @@
 use super::diode::REDSTONE_TICK;
 use super::effects::SoundData;
 use super::power::Wires;
-use super::reaction::SignalContext;
+use super::reaction::{SignalContext, Strike};
 use super::signal::MAX_POWER;
 use crate::block::component::bell_component::BellComponent;
 use crate::block::component::button_component::ButtonComponent;
@@ -9,12 +9,20 @@ use crate::block::component::copper_bulb_component::CopperBulbComponent;
 use crate::block::component::daylight_detector_component::DaylightDetectorComponent;
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block::component::lamp_component::LampComponent;
+use crate::block::component::lectern_component::LecternComponent;
 use crate::block::component::lever_component::LeverComponent;
 use crate::block::component::observer_component::ObserverComponent;
 use crate::block::component::openable_component::OpenableComponent;
 use crate::block::component::pressure_plate_component::{PressurePlateComponent, Weighting};
+use crate::block::component::target_component::TargetComponent;
 use crate::block::component::torch_component::TorchComponent;
+use crate::block::component::trapped_chest_component::TrappedChestComponent;
 use crate::core::math::enums::block_face::BlockFace;
+use glam::Vec3;
+
+const TARGET_PULSE: i64 = 8;
+const TARGET_LINGER: i64 = 20;
+const TARGET_REACH: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Contacts {
@@ -270,6 +278,46 @@ pub fn observer_observed(cx: &mut SignalContext, _: &ObserverComponent) {
 }
 
 pub fn observer_scheduled(cx: &mut SignalContext, _: &ObserverComponent) {
+    let active = cx.signal.active;
+    cx.switch(!active);
+    if !active {
+        cx.schedule(REDSTONE_TICK);
+    }
+}
+
+pub fn target_struck(cx: &mut SignalContext, _: &TargetComponent, strike: Strike) {
+    let offset = strike.point - (cx.position.as_vec3() + Vec3::splat(0.5));
+    let level = target_level(offset);
+    let lasts = if strike.lingers { TARGET_LINGER } else { TARGET_PULSE };
+    let until = cx.now + lasts;
+    cx.fx.emit(cx.position, level, until);
+    cx.schedule(lasts);
+}
+
+pub fn target_scheduled(cx: &mut SignalContext, _: &TargetComponent) {
+    let Some(emission) = cx.grid.containers.emitted(cx.grid.dimension, cx.position) else {
+        return;
+    };
+    if emission.until > cx.now {
+        cx.schedule(emission.until - cx.now);
+    } else {
+        cx.fx.emit(cx.position, 0, 0);
+    }
+}
+
+fn target_level(offset: Vec3) -> u8 {
+    let mut components = offset.abs().to_array();
+    components.sort_by(f32::total_cmp);
+    let distance = (components[0] * components[0] + components[1] * components[1]).sqrt();
+    let scaled = ((TARGET_REACH - distance) * 16.0 / TARGET_REACH) as i32;
+    scaled.clamp(1, MAX_POWER as i32) as u8
+}
+
+pub fn trapped_chest_viewed(cx: &mut SignalContext, _: &TrappedChestComponent, viewers: usize) {
+    cx.fx.emit(cx.position, viewers.min(MAX_POWER as usize) as u8, 0);
+}
+
+pub fn lectern_scheduled(cx: &mut SignalContext, _: &LecternComponent) {
     let active = cx.signal.active;
     cx.switch(!active);
     if !active {

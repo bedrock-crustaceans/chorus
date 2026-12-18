@@ -61,6 +61,7 @@ use crate::world::door::DoorPlugin;
 use crate::world::enchanting::EnchantingPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
+use crate::world::lectern::LecternPlugin;
 use crate::world::scaffolding::ScaffoldingPlugin;
 use crate::world::sign::SignPlugin;
 use crate::world::structure::StructurePlugin;
@@ -164,6 +165,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(AnvilPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
+            .add(LecternPlugin)
             .add(SignPlugin)
             .add(BannerPlugin)
             .add(ScaffoldingPlugin)

@@ -48,12 +48,18 @@ pub struct Sim {
 }
 
 #[derive(Default)]
-pub struct TestEntities(FxHashMap<IVec3, TestContainer>, FxHashMap<IVec3, ItemStack>, TestRedstone);
+pub struct TestEntities(
+    FxHashMap<IVec3, TestContainer>,
+    FxHashMap<IVec3, chorus_game::world::jukebox::Record>,
+    TestRedstone,
+    FxHashMap<IVec3, chorus_game::world::lectern::Lectern>,
+);
 
 #[derive(Default)]
 pub struct TestRedstone {
     notes: FxHashMap<IVec3, super::entities::Note>,
     comparators: FxHashMap<IVec3, i32>,
+    emissions: FxHashMap<IVec3, super::entities::Emission>,
     pistons: FxHashMap<IVec3, super::entities::PistonArm>,
     moving: FxHashMap<IVec3, super::entities::MovingBlock>,
 }
@@ -85,8 +91,12 @@ impl BlockEntityStore for TestEntities {
         }
     }
 
-    fn record(&self, _: DimensionId, position: IVec3) -> Option<&ItemStack> {
+    fn record(&self, _: DimensionId, position: IVec3) -> Option<&chorus_game::world::jukebox::Record> {
         self.1.get(&position)
+    }
+
+    fn lectern(&self, _: DimensionId, position: IVec3) -> Option<&chorus_game::world::lectern::Lectern> {
+        self.3.get(&position)
     }
 
     fn note(&self, _: DimensionId, position: IVec3) -> Option<super::entities::Note> {
@@ -103,6 +113,18 @@ impl BlockEntityStore for TestEntities {
 
     fn set_comparator_output(&mut self, _: DimensionId, position: IVec3, signal: i32) {
         self.2.comparators.insert(position, signal);
+    }
+
+    fn emitted(&self, _: DimensionId, position: IVec3) -> Option<super::entities::Emission> {
+        self.2.emissions.get(&position).copied()
+    }
+
+    fn set_emitted(&mut self, _: DimensionId, position: IVec3, emission: super::entities::Emission) {
+        if emission.level == 0 {
+            self.2.emissions.remove(&position);
+        } else {
+            self.2.emissions.insert(position, emission);
+        }
     }
 
     fn piston(&self, _: DimensionId, position: IVec3) -> Option<&super::entities::PistonArm> {
@@ -490,6 +512,21 @@ impl Sim {
         self.settle();
     }
 
+    pub fn container_changed(&mut self, position: IVec3) {
+        self.with_engine(|engine| engine.container_changed(DIMENSION, position));
+        self.settle();
+    }
+
+    pub fn view(&mut self, position: IVec3, viewers: usize) {
+        self.with_engine(|engine| engine.view(DIMENSION, position, viewers));
+        self.settle();
+    }
+
+    pub fn strike(&mut self, position: IVec3, point: glam::Vec3, lingers: bool) {
+        self.with_engine(|engine| engine.strike(DIMENSION, position, super::reaction::Strike { point, lingers }));
+        self.settle();
+    }
+
     pub fn contact(&mut self, position: IVec3, contacts: Contacts) {
         self.with_engine(|engine| engine.contact(DIMENSION, position, contacts));
         self.settle();
@@ -740,6 +777,110 @@ fn a_strongly_powered_block_powers_the_wire_beside_it() {
     sim.settle();
     sim.use_block(at(0, 0));
     assert_eq!(sim.power(at(2, 0)), 15);
+}
+
+#[test]
+fn a_signal_source_block_does_not_conduct_power_to_the_wire_beside_it() {
+    let mut sim = Sim::new();
+    sim.place_device(at(0, 0), lever("west", false));
+    sim.place_device(at(1, 0), observer(BlockFace::Up, false));
+    sim.place_device(at(2, 0), wire(0));
+    sim.settle();
+    sim.use_block(at(0, 0));
+    assert_eq!(sim.power(at(2, 0)), 0);
+}
+
+#[test]
+fn blocks_that_are_signal_sources_without_emitting_do_not_conduct_either() {
+    for source in [block_id::BARREL, block_id::TRAPPED_CHEST, block_id::TARGET, block_id::LECTERN, block_id::JUKEBOX] {
+        let mut sim = Sim::new();
+        sim.place_device(at(0, 0), lever("west", false));
+        sim.place(at(1, 0), source);
+        sim.place_device(at(2, 0), wire(0));
+        sim.settle();
+        sim.use_block(at(0, 0));
+        assert_eq!(sim.power(at(2, 0)), 0, "{source}");
+    }
+}
+
+fn target_hit(position: IVec3, offset: glam::Vec3) -> glam::Vec3 {
+    position.as_vec3() + glam::Vec3::splat(0.5) + offset
+}
+
+#[test]
+fn a_target_powers_the_wire_beside_it_by_how_close_the_hit_is_to_its_centre() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::TARGET);
+    sim.place_device(at(2, 0), wire(0));
+    sim.settle();
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.0, 0.0)), false);
+    assert_eq!(sim.power(at(2, 0)), 15);
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.5, 0.0)), false);
+    assert_eq!(sim.power(at(2, 0)), 4);
+}
+
+#[test]
+fn a_target_stops_emitting_after_eight_ticks_or_twenty_when_the_hit_lingers() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::TARGET);
+    sim.place_device(at(2, 0), wire(0));
+    sim.settle();
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.0, 0.0)), false);
+    sim.run(7);
+    assert_eq!(sim.power(at(2, 0)), 15);
+    sim.run(2);
+    assert_eq!(sim.power(at(2, 0)), 0);
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.0, 0.0)), true);
+    sim.run(19);
+    assert_eq!(sim.power(at(2, 0)), 15);
+    sim.run(2);
+    assert_eq!(sim.power(at(2, 0)), 0);
+}
+
+#[test]
+fn a_second_hit_restarts_the_targets_timer() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::TARGET);
+    sim.place_device(at(2, 0), wire(0));
+    sim.settle();
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.0, 0.0)), false);
+    sim.run(5);
+    sim.strike(at(1, 0), target_hit(at(1, 0), glam::Vec3::new(0.5, 0.0, 0.0)), false);
+    sim.run(5);
+    assert_eq!(sim.power(at(2, 0)), 15);
+    sim.run(4);
+    assert_eq!(sim.power(at(2, 0)), 0);
+}
+
+#[test]
+fn a_trapped_chest_powers_the_wire_beside_it_by_its_viewer_count_up_to_fifteen() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::TRAPPED_CHEST);
+    sim.place_device(at(2, 0), wire(0));
+    sim.settle();
+    sim.view(at(1, 0), 3);
+    assert_eq!(sim.power(at(2, 0)), 3);
+    sim.view(at(1, 0), 40);
+    assert_eq!(sim.power(at(2, 0)), 15);
+    sim.view(at(1, 0), 0);
+    assert_eq!(sim.power(at(2, 0)), 0);
+}
+
+#[test]
+fn a_trapped_chest_strongly_powers_only_the_block_below_it() {
+    let mut sim = Sim::new();
+    sim.place(at(1, 0), block_id::STONE);
+    sim.place(above(at(1, 0)), block_id::TRAPPED_CHEST);
+    sim.place_device(at(2, 0), wire(0));
+    sim.place(at(4, 0), block_id::TRAPPED_CHEST);
+    sim.place(above(at(4, 0)), block_id::STONE);
+    sim.place(at(5, 0), block_id::STONE);
+    sim.place_device(above(at(5, 0)), wire(0));
+    sim.settle();
+    sim.view(above(at(1, 0)), 5);
+    assert_eq!(sim.power(at(2, 0)), 5);
+    sim.view(at(4, 0), 5);
+    assert_eq!(sim.power(above(at(5, 0))), 0);
 }
 
 #[test]
@@ -1373,11 +1514,91 @@ fn a_comparator_reads_the_disc_in_a_jukebox() {
     let mut sim = Sim::new();
     sim.place(at(0, 0), block_id::JUKEBOX);
     let record = sim.item("minecraft:music_disc_cat", 1);
+    sim.containers.1.insert(at(0, 0), chorus_game::world::jukebox::Record::new(record));
+    sim.place_device(at(1, 0), comparator(BlockFace::West, false, false));
+    sim.place_device(at(2, 0), wire(0));
+    sim.run(6);
+    assert_eq!(sim.power(at(2, 0)), 2);
+}
+
+#[test]
+fn a_jukebox_powers_the_wire_beside_it_for_as_long_as_it_holds_a_disc() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::JUKEBOX);
+    sim.place_device(at(1, 0), wire(0));
+    sim.settle();
+    assert_eq!(sim.power(at(1, 0)), 0);
+    let record = sim.item("minecraft:music_disc_cat", 1);
+    sim.containers.1.insert(at(0, 0), chorus_game::world::jukebox::Record::new(record));
+    sim.container_changed(at(0, 0));
+    assert_eq!(sim.power(at(1, 0)), 15);
+    sim.containers.1.remove(&at(0, 0));
+    sim.container_changed(at(0, 0));
+    assert_eq!(sim.power(at(1, 0)), 0);
+}
+
+#[test]
+fn a_comparator_still_reads_a_disc_that_has_played_out() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::JUKEBOX);
+    let mut record = chorus_game::world::jukebox::Record::new(sim.item("minecraft:music_disc_cat", 1));
+    record.ticks_playing = sim.items.record_duration_ticks("minecraft:music_disc_cat").unwrap();
     sim.containers.1.insert(at(0, 0), record);
     sim.place_device(at(1, 0), comparator(BlockFace::West, false, false));
     sim.place_device(at(2, 0), wire(0));
     sim.run(6);
     assert_eq!(sim.power(at(2, 0)), 2);
+}
+
+#[test]
+fn a_jukebox_stops_powering_the_wire_once_its_disc_has_played_out() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::JUKEBOX);
+    sim.place_device(at(1, 0), wire(0));
+    let mut record = chorus_game::world::jukebox::Record::new(sim.item("minecraft:music_disc_cat", 1));
+    sim.containers.1.insert(at(0, 0), record.clone());
+    sim.container_changed(at(0, 0));
+    assert_eq!(sim.power(at(1, 0)), 15);
+    let duration = sim.items.record_duration_ticks("minecraft:music_disc_cat").unwrap();
+    record.ticks_playing = duration - 1;
+    sim.containers.1.insert(at(0, 0), record.clone());
+    sim.container_changed(at(0, 0));
+    assert_eq!(sim.power(at(1, 0)), 15);
+    record.ticks_playing = duration;
+    sim.containers.1.insert(at(0, 0), record);
+    sim.container_changed(at(0, 0));
+    assert_eq!(sim.power(at(1, 0)), 0);
+}
+
+#[test]
+fn a_turned_page_pulses_the_lectern_for_one_redstone_tick() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::LECTERN);
+    sim.place_device(at(1, 0), wire(0));
+    sim.settle();
+    assert_eq!(sim.power(at(1, 0)), 0);
+    sim.level.schedule_tick_with_priority(at(0, 0), 1, 0);
+    sim.run(2);
+    assert_eq!(sim.flag(at(0, 0), "powered_bit"), Some(true));
+    assert_eq!(sim.power(at(1, 0)), 15);
+    sim.run(4);
+    assert_eq!(sim.flag(at(0, 0), "powered_bit"), Some(false));
+    assert_eq!(sim.power(at(1, 0)), 0);
+}
+
+#[test]
+fn a_comparator_reads_the_page_fraction_of_a_lectern() {
+    let mut sim = Sim::new();
+    sim.place(at(0, 0), block_id::LECTERN);
+    let book = sim.item("minecraft:written_book", 1);
+    let mut lectern = chorus_game::world::lectern::Lectern::new(book);
+    lectern.total_pages = 8;
+    lectern.page = 3;
+    sim.containers.3.insert(at(0, 0), lectern);
+    sim.place_device(at(1, 0), comparator(BlockFace::West, false, false));
+    sim.place_device(at(2, 0), wire(0));
+    sim.run(6);
+    assert_eq!(sim.power(at(2, 0)), 15);
 }
 
 #[test]
@@ -1925,11 +2146,15 @@ fn a_ticking_hopper_entity_drains_the_chest_above_and_keeps_its_cooldown_when_sa
     assert!(level.set_block(bottom.into(), 0, chest));
 
     let mut app = bevy_app::App::new();
-    app.add_message::<BlockContainerChanged>().add_message::<Collection>().add_plugins((
-        BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
-        BlockEntityPlugin::<crate::block::component::hopper_component::HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
-        BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
-    ));
+    app.add_message::<BlockContainerChanged>()
+        .add_message::<crate::world::strike::BlockStruck>()
+        .add_message::<chorus_game::inventory::window::ContainerViewed>()
+        .add_message::<Collection>()
+        .add_plugins((
+            BlockEntityPlugin::<InventoryComponent, Container>::new(Container::load, Container::save),
+            BlockEntityPlugin::<crate::block::component::hopper_component::HopperComponent, TransferCooldown>::new(TransferCooldown::load, TransferCooldown::save),
+            BlockEntityTickPlugin::<TransferCooldown>::new(super::hopper::transfer),
+        ));
     let mut world = std::mem::take(app.world_mut());
     world.run_system_once(ItemRegistry::init).expect("item registry loads");
     world.run_system_once(RecipeRegistry::init).expect("recipe registry loads");

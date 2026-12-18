@@ -305,6 +305,16 @@ fn an_unvetoed_interaction_is_routed_to_the_block() {
 }
 
 #[test]
+fn a_window_block_that_also_responds_to_use_is_routed_to_use_not_to_the_window() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.set(ABOVE, "minecraft:lectern");
+    harness.hold("minecraft:stone", 3);
+    harness.act(BlockAction::Place, ABOVE);
+    assert_eq!(harness.world.resource::<Messages<BlockUsed>>().len(), 1);
+    assert!(harness.world.resource::<Messages<BlockWindowRequest>>().is_empty());
+}
+
+#[test]
 fn a_vetoed_window_open_is_dropped() {
     let mut harness = harness(Gamemode::Survival);
     harness.set(ABOVE, "minecraft:chest");

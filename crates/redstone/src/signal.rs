@@ -2,15 +2,16 @@ use super::power::Grid;
 use super::reaction::{BlockReaction, ReactionKey, SignalDispatch};
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
-use crate::block::component::obstacle_component::ObstacleComponent;
-use crate::block::component::redstone_conductivity_component::RedstoneConductivityComponent;
 use crate::block::component::signal_component::WireStates;
 use crate::block::component::signal_component::{Active, ContactArea, Output, Role, SignalComponent, face_bit};
+use crate::block::component::support_component::SupportFace;
 use crate::block::component::torch_component::TorchComponent;
 use crate::block::orientation::Orientation;
 use crate::block::state::block_state::BlockState;
+use crate::block::support;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::registry::block_registry::BlockRegistry;
+use chorus_vanilla_data::support_kind;
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
@@ -110,6 +111,8 @@ pub struct Signal {
     pub weak: [u8; 6],
     pub strong: [u8; 6],
     pub stored: u8,
+    pub emitted_weak: u8,
+    pub emitted_strong: u8,
     pub wire_mask: u8,
     pub facing: Option<BlockFace>,
     pub conducts: bool,
@@ -132,6 +135,8 @@ pub const INERT: Signal = Signal {
     weak: [0; 6],
     strong: [0; 6],
     stored: 0,
+    emitted_weak: 0,
+    emitted_strong: 0,
     wire_mask: 0,
     facing: None,
     conducts: false,
@@ -167,6 +172,14 @@ impl Signal {
 
     pub fn stores_toward(&self, toward: BlockFace) -> bool {
         self.stored & face_bit(toward) != 0
+    }
+
+    pub fn emits_weakly_toward(&self, toward: BlockFace) -> bool {
+        self.emitted_weak & face_bit(toward) != 0
+    }
+
+    pub fn emits_strongly_toward(&self, toward: BlockFace) -> bool {
+        self.emitted_strong & face_bit(toward) != 0
     }
 
     pub fn connects_wire(&self, from_wire: BlockFace) -> bool {
@@ -241,10 +254,12 @@ fn decode_wire(permutation: &BlockPermutation, states: &WireStates) -> Option<Wi
 }
 
 pub fn is_conductor(registry: &BlockRegistry, block_id: BlockId) -> bool {
-    match registry.component::<RedstoneConductivityComponent>(block_id) {
-        Some(conductivity) => conductivity.conductor,
-        None => registry.component::<ObstacleComponent>(block_id).copied().unwrap_or_default() == ObstacleComponent::FULL,
+    if registry.component::<SignalComponent>(block_id).is_some_and(SignalComponent::is_source) {
+        return false;
     }
+    BlockFace::ALL
+        .into_iter()
+        .all(|face| support::anchor_holds(registry, Some(SupportFace::All), Some(&support_kind::BUILDABLE), block_id, face))
 }
 
 fn faces_with(mask: u8, value: u8) -> [u8; 6] {
@@ -271,7 +286,7 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         _ => 0,
     };
     let output = match &profile.output {
-        Output::None | Output::Stored => 0,
+        Output::None | Output::Stored | Output::Emitted => 0,
         Output::Constant(value) if active => *value,
         Output::Constant(_) => 0,
         Output::Level(_) => level,
@@ -297,6 +312,8 @@ fn compile(permutation: &BlockPermutation, profile: &SignalComponent, family: u3
         weak,
         strong,
         stored: if matches!(profile.output, Output::Stored) && active { weak_mask } else { 0 },
+        emitted_weak: if matches!(profile.output, Output::Emitted) { weak_mask } else { 0 },
+        emitted_strong: if matches!(profile.output, Output::Emitted) { strong_mask } else { 0 },
         wire_mask: profile.wire_connects.mask(facing),
         facing,
         conducts,
@@ -450,6 +467,10 @@ impl SignalTable {
 
     pub fn analog(&self, grid: &Grid, position: IVec3) -> Option<u8> {
         self.reaction(grid.signal(position))?.analog(grid, position)
+    }
+
+    pub fn emission(&self, grid: &Grid, position: IVec3) -> Option<u8> {
+        self.reaction(grid.signal(position))?.emission(grid, position)
     }
 
     pub fn arm_block(&self, piston: &Signal, facing: BlockFace) -> Option<BlockId> {

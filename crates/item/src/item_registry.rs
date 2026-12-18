@@ -191,10 +191,16 @@ pub struct ItemRegistry {
     block_runtime_ids: HashMap<i16, i32>,
 
     tags: HashMap<String, Box<[i16]>>,
-    records: HashMap<String, u8>,
+    records: HashMap<String, RecordDisc>,
     armor: HashMap<i16, Armor>,
     repair: HashMap<i16, Box<[i16]>>,
     server_components: FxHashMap<i16, ItemComponents>,
+}
+
+#[derive(Deserialize)]
+struct RecordDisc {
+    signal: u8,
+    duration: u32,
 }
 
 #[derive(Default)]
@@ -615,7 +621,11 @@ impl ItemRegistry {
     }
 
     pub fn record_signal(&self, identifier: &str) -> Option<u8> {
-        self.records.get(identifier).copied()
+        self.records.get(identifier).map(|disc| disc.signal)
+    }
+
+    pub fn record_duration_ticks(&self, identifier: &str) -> Option<i64> {
+        self.records.get(identifier).map(|disc| i64::from(disc.duration) * TICKS_PER_SECOND as i64)
     }
 
     pub fn to_creative_packet(&self) -> <BedrockProtocol as ProtoVersionPackets>::CreativeContentPacket {

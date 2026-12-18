@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::placement;
+use crate::signal;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,6 +20,7 @@ pub static BARREL: BlockDefinition = const_block! {
     identifier: block_id::BARREL,
     states: [FACING_DIRECTION, OPEN_BIT],
     components: [
+        signal::SOURCE,
         ExplosionResistanceComponent { resistance: 2.5 },
         BlockEntityComponent::movable("Barrel"),
         InventoryComponent::storage(CHEST_SLOTS, InventorySharing::Own),

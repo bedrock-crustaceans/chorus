@@ -5,7 +5,6 @@ use crate::block::BlockId;
 use crate::block::component::hopper_component::HopperComponent;
 use crate::core::math::BlockPos;
 use crate::core::math::enums::block_face::BlockFace;
-use crate::item::item_stack::ItemStack;
 use crate::level::block_entity::Stored;
 use crate::level::block_tick::TickCtx;
 use crate::level::{Dimension, DimensionAccess, DimensionId};
@@ -124,8 +123,8 @@ impl BlockEntityStore for TickContainers<'_, '_> {
         }
     }
 
-    fn record(&self, _: DimensionId, position: IVec3) -> Option<&ItemStack> {
-        self.tick.get::<Record>(self.entity(position)?).map(|record| &record.disc)
+    fn record(&self, _: DimensionId, position: IVec3) -> Option<&Record> {
+        self.tick.get::<Record>(self.entity(position)?)
     }
 }
 

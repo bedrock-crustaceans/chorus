@@ -87,6 +87,15 @@ impl Note {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Emission {
+    pub level: u8,
+    pub until: i64,
+}
+
+#[derive(Resource, Default)]
+pub struct Emissions(pub FxHashMap<(DimensionId, IVec3), Emission>);
+
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ComparatorOutput(pub i32);
 
