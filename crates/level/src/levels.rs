@@ -339,15 +339,17 @@ pub fn dimensions(world: &World) -> Vec<&Dimension> {
     world.try_query::<&Dimension>().map(|mut query| query.iter(world).collect()).unwrap_or_default()
 }
 
+pub fn save_dimension(world: &mut World, entity: Entity) -> usize {
+    let dirty: std::collections::HashSet<crate::tick::ChunkPos> = world.get::<Dimension>(entity).map(|dimension| dimension.dirty_chunks().collect()).unwrap_or_default();
+    let stored = crate::block_entity::stored_block_entities(world, entity, |chunk| dirty.contains(&chunk));
+    world.get_mut::<Dimension>(entity).map_or(0, |mut dimension| dimension.save(&stored))
+}
+
 pub fn save_levels(world: &mut World) -> usize {
     let dimensions: Vec<Entity> = world.query_filtered::<Entity, bevy_ecs::prelude::With<Dimension>>().iter(world).collect();
     let mut saved = 0;
     for entity in dimensions {
-        let dirty: std::collections::HashSet<crate::tick::ChunkPos> = world.get::<Dimension>(entity).map(|dimension| dimension.dirty_chunks().collect()).unwrap_or_default();
-        let stored = crate::block_entity::stored_block_entities(world, entity, |chunk| dirty.contains(&chunk));
-        if let Some(mut dimension) = world.get_mut::<Dimension>(entity) {
-            saved += dimension.save(&stored);
-        }
+        saved += save_dimension(world, entity);
     }
     for (level, state) in world.query::<(&Level, &WorldState)>().iter(world) {
         level.save_level_data(state);
