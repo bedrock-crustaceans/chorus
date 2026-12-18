@@ -1,17 +1,20 @@
 use crate::actor::net::send_to_viewers;
 use crate::actor::viewers::Viewers;
-use crate::chat::net::translated_text;
+use crate::chat::net::raw_text;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::item::item_data::enchantment;
 use crate::level::DimensionId;
+use crate::level::Dimensions;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::combat::{AttackOutcome, Attacked, MagicCriticalEnchantments};
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealt, DamageSource, Dead, DeathAnnounced, Health, HealthChanged, PlayerRespawned, PlayerVanished, RespawnPointFound};
+use crate::player::spawn::SpawnPointChanged;
 use crate::protocol::BedrockProtocol;
+use crate::world::announce::{player_spawn_changed, player_spawn_cleared};
 use crate::world::bed::NOT_VALID;
 use bedrock::protocol::v662::enums::PlayerRespawnState;
 use bedrock::protocol::v662::packets::DeathInfoPacket;
@@ -231,7 +234,8 @@ pub fn send_respawns(mut reader: MessageReader<PlayerRespawned>, mut players: Qu
             continue;
         };
         if respawned.bed_missing {
-            session.send(translated_text(NOT_VALID, Vec::new()));
+            session.send(player_spawn_cleared());
+            session.send(raw_text(&serde_json::json!({ "rawtext": [{ "translate": NOT_VALID }] })));
         }
         session.send(health_attribute_packet(actor, health));
         session.send(gamemode.actor_data_packet(actor));
@@ -247,6 +251,14 @@ fn respawn_packet(actor: &ActorId, eye: Vec3, state: PlayerRespawnState) -> Bedr
         }
         .into(),
     )
+}
+
+pub fn send_spawn_point_changes(mut reader: MessageReader<SpawnPointChanged>, level: Dimensions, mut sessions: Query<&mut Session>) {
+    for change in reader.read() {
+        if let Ok(mut session) = sessions.get_mut(change.entity) {
+            session.send(player_spawn_changed(&level, change.position, change.dimension));
+        }
+    }
 }
 
 pub fn send_respawn_points(mut reader: MessageReader<RespawnPointFound>, mut players: Query<(&mut Session, &ActorId)>) {

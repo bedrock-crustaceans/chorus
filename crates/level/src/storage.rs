@@ -148,6 +148,8 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             do_weather_cycle: flag("doweathercycle").unwrap_or(defaults.rules.do_weather_cycle),
             natural_regeneration: flag("naturalregeneration").unwrap_or(defaults.rules.natural_regeneration),
             recipes_unlock: flag("recipesunlock").unwrap_or(defaults.rules.recipes_unlock),
+            players_sleeping_percentage: int("playerssleepingpercentage").unwrap_or(defaults.rules.players_sleeping_percentage),
+            respawn_blocks_explode: flag("respawnblocksexplode").unwrap_or(defaults.rules.respawn_blocks_explode),
         },
         time_sync_pending: false,
         weather: Weather::from_saved(
@@ -222,6 +224,8 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("doweathercycle".into(), flag(state.rules.do_weather_cycle));
     tag.insert("naturalregeneration".into(), flag(state.rules.natural_regeneration));
     tag.insert("recipesunlock".into(), flag(state.rules.recipes_unlock));
+    tag.insert("playerssleepingpercentage".into(), nbtx::Value::Int(state.rules.players_sleeping_percentage));
+    tag.insert("respawnblocksexplode".into(), flag(state.rules.respawn_blocks_explode));
     tag.insert("rainLevel".into(), nbtx::Value::Float(state.weather.rain_level));
     tag.insert("rainTime".into(), nbtx::Value::Int(state.weather.rain_time));
     tag.insert("lightningLevel".into(), nbtx::Value::Float(state.weather.lightning_level));

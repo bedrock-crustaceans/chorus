@@ -18,6 +18,7 @@ pub(crate) struct Shared<'a> {
 
 pub struct TickCtx<'a> {
     pos: IVec3,
+    changed_neighbour: Option<IVec3>,
     id: BlockId,
     random: u64,
     shared: Shared<'a>,
@@ -29,12 +30,22 @@ impl<'a> TickCtx<'a> {
     pub(crate) fn new(shared: Shared<'a>, pos: IVec3, id: BlockId, random: u64, overlay: Overlay<'a>, commands: &'a mut CommandQueue) -> Self {
         Self {
             pos,
+            changed_neighbour: None,
             id,
             random,
             shared,
             overlay,
             commands,
         }
+    }
+
+    pub(crate) fn changed_by(mut self, neighbour: IVec3) -> Self {
+        self.changed_neighbour = Some(neighbour);
+        self
+    }
+
+    pub fn changed_neighbour(&self) -> Option<IVec3> {
+        self.changed_neighbour
     }
 
     pub(crate) fn touched(&self) -> bool {

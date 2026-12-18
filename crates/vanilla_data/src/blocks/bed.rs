@@ -8,6 +8,7 @@ use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::fall_damage_component::FallDamageComponent;
+use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -32,6 +33,7 @@ pub static BED: BlockDefinition = const_block! {
         FallDamageComponent { multiplier: 0.5 },
         PlacedByItemComponent::new("minecraft:bed"),
         BedComponent,
+        InteractableComponent::always(),
         BounceComponent { bounciness: 0.75 },
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(0.2),

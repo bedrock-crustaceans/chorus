@@ -1603,6 +1603,7 @@ dependencies = [
  "chorus_worldgen",
  "glam 0.34.3",
  "nbtx",
+ "serde_json",
  "toml",
  "tracing",
  "uuid",

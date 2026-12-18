@@ -33,6 +33,12 @@ pub struct PlayerTextRequest {
 }
 
 #[derive(Message, Clone, Debug)]
+pub struct PlayerRawTextRequest {
+    pub entity: Entity,
+    pub rawtext: serde_json::Value,
+}
+
+#[derive(Message, Clone, Debug)]
 pub struct PlayerTranslatedRequest {
     pub entity: Entity,
     pub key: String,
@@ -207,6 +213,7 @@ impl bevy_app::Plugin for ChatPlugin {
             .add_message::<AnnouncementRequest>()
             .add_message::<PlayerTextRequest>()
             .add_message::<PlayerTranslatedRequest>()
+            .add_message::<PlayerRawTextRequest>()
             .configure_sets(
                 crate::schedule::Players,
                 (ChatStage::Request, ChatStage::Resolve, ChatStage::Apply, ChatStage::Done)
@@ -223,7 +230,14 @@ impl bevy_app::Plugin for ChatPlugin {
             )
             .add_systems(
                 crate::schedule::Players,
-                (net::broadcast_chat, net::broadcast_announcements, net::send_player_text, net::send_player_translated).in_set(ChatStage::Done),
+                (
+                    net::broadcast_chat,
+                    net::broadcast_announcements,
+                    net::send_player_text,
+                    net::send_player_translated,
+                    net::send_player_raw_text,
+                )
+                    .in_set(ChatStage::Done),
             )
             .add_systems(crate::schedule::Players, net::broadcast_message.in_set(ChatStage::Done).after(AnnouncementSystems));
     }

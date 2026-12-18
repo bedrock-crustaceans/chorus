@@ -32,7 +32,7 @@ use crate::player::wear::{ItemWearRequest, block_break_wear, held_wear};
 use crate::player::{PLAYER_EYE_HEIGHT, Player, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
+use crate::world::bed::{bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
 use crate::world::door::{door_placeable, is_door};
 use crate::world::hanging_sign;
@@ -67,6 +67,7 @@ pub enum BlockEditStage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockEffect {
     Destroyed,
+    DestroyedSilently,
     CrackingStarted,
     CrackingStopped,
     Cracking { face: i32 },
@@ -694,12 +695,6 @@ pub fn handle_block_actions(params: BlockActionParams) {
             let interaction = clicked.filter(|_| !places_instead && !yields).and_then(|block| {
                 let interaction = if has_window(&registry, block) && !responds_to_use(&registry, block, held) {
                     Interaction::Window(BlockWindowRequest {
-                        entity: action.entity,
-                        dimension,
-                        position: action.position,
-                    })
-                } else if is_bed(&registry, block) {
-                    Interaction::Sleep(SleepRequest {
                         entity: action.entity,
                         dimension,
                         position: action.position,

@@ -270,6 +270,8 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
     }
 }
 
+const PLAYER_FLAG_SLEEP: i8 = 1 << 1;
+
 fn flag_items(gamemode: &Gamemode, flags: &PlayerFlags) -> Vec<DataItem<BedrockProtocol>> {
     let (low, high) = flags.actor_flags();
     let mut items = vec![
@@ -282,6 +284,10 @@ fn flag_items(gamemode: &Gamemode, flags: &PlayerFlags) -> Vec<DataItem<BedrockP
             data_item_type: DataItemType::Int64(high),
         },
     ];
+    items.push(DataItem {
+        data_item_id: ActorDataIDs::PlayerFlags,
+        data_item_type: DataItemType::Byte(if flags.sleeping.is_some() { PLAYER_FLAG_SLEEP } else { 0 }),
+    });
     items.push(DataItem {
         data_item_id: ActorDataIDs::NametagAlwaysShow,
         data_item_type: DataItemType::Byte(i8::from(flags.nametag == NametagVisibility::Always)),
@@ -783,6 +789,26 @@ mod tests {
             (ActorDataIDs::NametagAlwaysShow, DataItemType::Byte(value)) => Some(value),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_sleeping_player_carries_the_sleep_player_flag_and_its_bed() {
+        let items = |flags: PlayerFlags| {
+            flag_items(&Gamemode::Survival, &flags)
+                .into_iter()
+                .filter_map(|item| match (item.data_item_id, item.data_item_type) {
+                    (ActorDataIDs::PlayerFlags, DataItemType::Byte(value)) => Some((26, value as i32, 0)),
+                    (ActorDataIDs::BedPosition, DataItemType::Pos(bed)) => Some((28, bed.x, bed.z)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(items(PlayerFlags::default()), vec![(26, 0, 0)]);
+        let asleep = PlayerFlags {
+            sleeping: Some(glam::IVec3::new(4, 64, -2)),
+            ..PlayerFlags::default()
+        };
+        assert_eq!(items(asleep), vec![(26, 2, 0), (28, 4, -2)]);
     }
 
     #[test]

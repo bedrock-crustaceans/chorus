@@ -18,7 +18,7 @@ use crate::player::spawn::{SpawnPoint, respawn_target};
 use crate::player::{Player, PlayerFlags, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use crate::schedule::{ActorStage, Actors};
+use crate::schedule::{ActorStage, Actors, Finish};
 use crate::server::ServerState;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -660,7 +660,8 @@ impl Plugin for HealthPlugin {
                     sync::send_respawn_points.in_set(DamageStage::Apply).after(HealthSystems::RespawnPoints),
                     sync::send_death_info.in_set(DamageStage::Done).after(HealthSystems::Announce),
                 ),
-            );
+            )
+            .add_systems(Finish, sync::send_spawn_point_changes);
     }
 }
 

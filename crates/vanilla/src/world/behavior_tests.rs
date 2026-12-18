@@ -6,7 +6,7 @@ use crate::block::component::liquid_detection_component::LiquidType;
 use crate::block::component::scaffolding_component::ScaffoldingComponent;
 use crate::block::component::update_component::UpdateComponent;
 use crate::block::state::block_state::BlockState;
-use crate::block_edit::BlockDestroyed;
+use crate::block_edit::{BlockDestroyed, BlockEffect, BlockEffectRequest};
 use crate::core::config::LevelConfig;
 use crate::level::BlockUpdated;
 use crate::level::DimensionId;
@@ -49,11 +49,15 @@ fn load_surroundings(dimension: &mut Dimension) {
 
 fn ticking_app(blocks: BlockRegistry) -> App {
     let mut app = App::new();
-    app.insert_resource(blocks).add_message::<BlockUpdated>().add_message::<BlockDestroyed>().add_plugins((
-        BlockBehaviorPlugin,
-        ScheduledTickPlugin::<BedComponent>::new(crate::world::bed::break_without_partner),
-        ScheduledTickPlugin::<ScaffoldingComponent>::new(crate::world::scaffolding::update_scaffolding),
-    ));
+    app.insert_resource(blocks)
+        .add_message::<BlockUpdated>()
+        .add_message::<BlockDestroyed>()
+        .add_message::<BlockEffectRequest>()
+        .add_plugins((
+            BlockBehaviorPlugin,
+            ScheduledTickPlugin::<BedComponent>::new(crate::world::bed::break_without_partner),
+            ScheduledTickPlugin::<ScaffoldingComponent>::new(crate::world::scaffolding::update_scaffolding),
+        ));
     app
 }
 
@@ -369,7 +373,7 @@ fn flower_on_a_block_its_filter_rejects_breaks() {
 }
 
 #[test]
-fn a_bed_half_breaks_when_its_partner_is_gone() {
+fn a_bed_half_breaks_with_silent_particles_in_the_update_that_removes_its_partner() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");
     let half = |head: bool| {
@@ -389,7 +393,39 @@ fn a_bed_half_breaks_when_its_partner_is_gone() {
     assert_eq!(fixture.at(0, 4, 0), Some(foot), "an intact bed stays");
 
     fixture.place(IVec3::new(0, 4, 1), "minecraft:air");
-    fixture.step();
+    fixture.behave();
+    assert_eq!(fixture.at(0, 4, 0), Some(air));
+    let effects: Vec<BlockEffectRequest> = fixture.app.world_mut().resource_mut::<Messages<BlockEffectRequest>>().drain().collect();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect.effect, BlockEffect::DestroyedSilently) && effect.data == foot.raw() && effect.position == glam::Vec3::new(0.0, 4.0, 0.0))
+    );
+}
+
+#[test]
+fn a_lone_bed_half_breaks_only_when_its_partner_cell_changes() {
+    let mut fixture = Fixture::new();
+    let air = fixture.id("minecraft:air");
+    let foot = fixture
+        .blocks()
+        .get_block_id_with_states(
+            "minecraft:bed",
+            &[
+                ("direction", BlockState::Int(0)),
+                ("head_piece_bit", BlockState::Bool(false)),
+                ("occupied_bit", BlockState::Bool(false)),
+            ],
+        )
+        .unwrap();
+    assert!(fixture.level_mut().set_block(BlockPos::new(0, 4, 0), 0, foot));
+
+    fixture.place(IVec3::new(1, 4, 0), "minecraft:stone");
+    fixture.behave();
+    assert_eq!(fixture.at(0, 4, 0), Some(foot), "a change beside it leaves the half alone");
+
+    fixture.place(IVec3::new(0, 4, 1), "minecraft:stone");
+    fixture.behave();
     assert_eq!(fixture.at(0, 4, 0), Some(air));
 }
 

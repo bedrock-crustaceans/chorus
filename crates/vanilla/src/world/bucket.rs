@@ -385,6 +385,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     continue;
                 };
                 let block = fluid.source;
+                let held = inventory.held_item().clone();
                 let waterlogging = waterlogs(&level, &registry, dimension, position, kind);
                 let blocked = !waterlogging && (current == Some(block) || !can_hold(&level, &registry, dimension, position, kind));
                 if blocked || (survival && !exchange_held(&mut inventory, stack_of(fluid.empty_item), &items)) {
@@ -418,7 +419,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     block_id: block,
                     face: 1,
                     consumed_slot: None,
-                    item: ItemStack::air(),
+                    item: held,
                 });
             }
         }

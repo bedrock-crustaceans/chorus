@@ -7,8 +7,6 @@ use crate::level::DimensionAccess;
 use crate::level::DimensionId;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
-use bevy_ecs::message::Message;
-use bevy_ecs::prelude::Entity;
 use glam::{IVec3, Vec3};
 
 pub const NOT_VALID: &str = "tile.bed.notValid";
@@ -36,28 +34,46 @@ pub fn bed_placeable(level: &dyn DimensionAccess, registry: &BlockRegistry, dime
 }
 
 pub fn bed_spawn_feet(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> Option<Vec3> {
+    stand_up_cell(level, registry, dimension, position, None).map(|cell| cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+}
+
+pub fn stand_up_cell(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, entered_from: Option<Vec3>) -> Option<IVec3> {
     let block = level.get_block(dimension, position.into(), 0)?;
-    let (foot, head) = BedState::read(registry, block)?.halves(position);
-    let standable = |cell: IVec3| is_passable(level, registry, dimension, cell) && is_passable(level, registry, dimension, cell + IVec3::Y) && is_support(level, registry, dimension, cell - IVec3::Y);
-    let beside = [head, foot]
+    let state = BedState::read(registry, block)?;
+    let (_, head) = state.halves(position);
+    let direction = state.direction.rem_euclid(4);
+    let left = entered_from.is_some_and(|entered| {
+        let (entered, centre) = if direction % 2 == 0 { (entered.x, head.x as f32 + 0.5) } else { (entered.z, head.z as f32 + 0.5) };
+        if direction < 2 { entered > centre } else { entered < centre }
+    });
+    let turns = STAND_UP_TURNS[direction as usize];
+    STAND_UP_OFFSETS
         .into_iter()
-        .flat_map(|half| BED_SIDES.map(|side| half + side))
-        .find(|cell| *cell != foot && *cell != head && standable(*cell));
-    let cell = beside.or_else(|| {
-        let top = head + IVec3::Y;
-        (is_passable(level, registry, dimension, top) && is_passable(level, registry, dimension, top + IVec3::Y)).then_some(top)
-    })?;
-    Some(cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+        .map(|offset| if left { IVec3::new(-offset.x, offset.y, offset.z) } else { offset })
+        .map(|offset| head + (0..turns).fold(offset, |offset, _| IVec3::new(-offset.z, offset.y, offset.x)))
+        .find(|cell| can_stand_up(level, registry, dimension, *cell))
 }
 
-#[derive(Message, Clone, Copy, Debug)]
-pub struct SleepRequest {
-    pub entity: Entity,
-    pub dimension: DimensionId,
-    pub position: IVec3,
+fn can_stand_up(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+    is_passable(level, registry, dimension, cell) && is_passable(level, registry, dimension, cell + IVec3::Y) && is_support(level, registry, dimension, cell - IVec3::Y)
 }
 
-const BED_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+const STAND_UP_TURNS: [i32; 4] = [2, 3, 0, 1];
+
+const STAND_UP_OFFSETS: [IVec3; 12] = [
+    IVec3::new(1, 0, 0),
+    IVec3::new(1, 0, 1),
+    IVec3::new(1, 0, 2),
+    IVec3::new(0, 0, 2),
+    IVec3::new(-1, 0, 2),
+    IVec3::new(-1, 0, 1),
+    IVec3::new(-1, 0, 0),
+    IVec3::new(-1, 0, -1),
+    IVec3::new(0, 0, -1),
+    IVec3::new(1, 0, -1),
+    IVec3::new(0, 1, 0),
+    IVec3::new(0, 1, 1),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BedState {

@@ -277,6 +277,7 @@ pub fn translate_block_effects(mut reader: MessageReader<BlockEffectRequest>, mu
     for message in reader.read() {
         let (event, data) = match message.effect {
             BlockEffect::Destroyed => (LevelEvent::ParticlesDestroyBlock, message.data),
+            BlockEffect::DestroyedSilently => (LevelEvent::ParticlesDestroyBlockNoSound, message.data),
             BlockEffect::CrackingStarted => (LevelEvent::StartBlockCracking, message.data),
             BlockEffect::CrackingStopped => (LevelEvent::StopBlockCracking, message.data),
             BlockEffect::Cracking { face } => (LevelEvent::ParticlesCrackBlock, message.data | (face << 24)),

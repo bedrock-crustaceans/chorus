@@ -66,6 +66,8 @@ pub struct GameRules {
     pub do_weather_cycle: bool,
     pub natural_regeneration: bool,
     pub recipes_unlock: bool,
+    pub players_sleeping_percentage: i32,
+    pub respawn_blocks_explode: bool,
 }
 
 impl Default for GameRules {
@@ -81,11 +83,13 @@ impl Default for GameRules {
             do_weather_cycle: true,
             natural_regeneration: true,
             recipes_unlock: true,
+            players_sleeping_percentage: 100,
+            respawn_blocks_explode: true,
         }
     }
 }
 
-pub const RULE_NAMES: [&str; 11] = [
+pub const RULE_NAMES: [&str; 13] = [
     "dodaylightcycle",
     "randomtickspeed",
     "keepinventory",
@@ -97,6 +101,8 @@ pub const RULE_NAMES: [&str; 11] = [
     "doweathercycle",
     "naturalregeneration",
     "recipesunlock",
+    "playerssleepingpercentage",
+    "respawnblocksexplode",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +222,19 @@ impl Weather {
         self.rain_time = duration;
         self.lightning_time = duration;
     }
+
+    pub fn is_active(&self) -> bool {
+        self.raining || self.thundering || self.rain_level > 0.0 || self.lightning_level > 0.0
+    }
+
+    pub fn stop(&mut self, rng: &mut impl Rng) {
+        self.raining = false;
+        self.thundering = false;
+        self.rain_level = 0.0;
+        self.lightning_level = 0.0;
+        self.lightning_time = rng.random_range(CLEAR_DURATION);
+        self.rain_time = rng.random_range(CLEAR_DURATION);
+    }
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -280,6 +299,8 @@ impl WorldState {
             "doweathercycle" => RuleValue::Bool(self.rules.do_weather_cycle),
             "naturalregeneration" => RuleValue::Bool(self.rules.natural_regeneration),
             "recipesunlock" => RuleValue::Bool(self.rules.recipes_unlock),
+            "playerssleepingpercentage" => RuleValue::Int(self.rules.players_sleeping_percentage),
+            "respawnblocksexplode" => RuleValue::Bool(self.rules.respawn_blocks_explode),
             _ => return None,
         })
     }
@@ -301,6 +322,8 @@ impl WorldState {
             "doweathercycle" => self.rules.do_weather_cycle = parse_bool(raw)?,
             "naturalregeneration" => self.rules.natural_regeneration = parse_bool(raw)?,
             "recipesunlock" => self.rules.recipes_unlock = parse_bool(raw)?,
+            "playerssleepingpercentage" => self.rules.players_sleeping_percentage = parse_count(raw)?,
+            "respawnblocksexplode" => self.rules.respawn_blocks_explode = parse_bool(raw)?,
             _ => return Err(RuleError::Unknown),
         }
         self.rule(name).ok_or(RuleError::Unknown)
@@ -391,6 +414,17 @@ mod tests {
         assert!(CLEAR_DURATION.contains(&weather.rain_time));
         assert!(CLEAR_DURATION.contains(&weather.lightning_time));
         assert!(!weather.is_raining());
+    }
+
+    #[test]
+    fn stopping_a_storm_clears_it_at_once_and_schedules_clear_skies() {
+        let mut rng = rng();
+        let mut weather = Weather::from_saved(1.0, 500, 0.6, 500);
+        assert!(weather.is_active());
+        weather.stop(&mut rng);
+        assert!(!weather.is_active());
+        assert!(CLEAR_DURATION.contains(&weather.rain_time));
+        assert!(CLEAR_DURATION.contains(&weather.lightning_time));
     }
 
     #[test]
@@ -489,6 +523,14 @@ mod tests {
         assert_eq!(state.rule("recipesunlock"), Some(RuleValue::Bool(true)));
         assert_eq!(state.set_rule("recipesunlock", "false"), Ok(RuleValue::Bool(false)));
         assert!(!state.rules.recipes_unlock);
+    }
+
+    #[test]
+    fn respawn_blocks_explode_by_default_and_can_be_switched_off() {
+        let mut state = WorldState::default();
+        assert_eq!(state.rule("respawnblocksexplode"), Some(RuleValue::Bool(true)));
+        assert_eq!(state.set_rule("respawnblocksexplode", "false"), Ok(RuleValue::Bool(false)));
+        assert!(!state.rules.respawn_blocks_explode);
     }
 
     #[test]

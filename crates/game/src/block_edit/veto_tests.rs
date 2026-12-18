@@ -49,7 +49,6 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.init_resource::<Messages<BlockPlaced>>();
     world.init_resource::<Messages<BlockEditRejected>>();
     world.init_resource::<Messages<BlockWindowRequest>>();
-    world.init_resource::<Messages<SleepRequest>>();
     world.init_resource::<Messages<BlockUsed>>();
     world.init_resource::<Messages<PlayerTextRequest>>();
     world.init_resource::<Messages<SessionStateChanged>>();

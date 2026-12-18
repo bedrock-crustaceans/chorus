@@ -118,7 +118,6 @@ impl PlayerFlags {
             PlayerActionType::StopGliding => self.gliding = false,
             PlayerActionType::StartCrawling => self.crawling = true,
             PlayerActionType::StopCrawling => self.crawling = false,
-            PlayerActionType::StopSleeping => self.sleeping = None,
             _ => {}
         }
     }

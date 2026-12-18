@@ -128,7 +128,7 @@ impl Behaviors {
                 world: &Overlay::new(View::Dimension(dimension), &mut log),
                 random: Cell::new(seed),
             });
-            let mut context = TickCtx::new(shared, pos, BlockId(block), seed, Overlay::new(View::Dimension(dimension), &mut log), commands);
+            let mut context = TickCtx::new(shared, pos, BlockId(block), seed, Overlay::new(View::Dimension(dimension), &mut log), commands).changed_by(source);
             match reaction {
                 UpdateReaction::Queue(tick) => {
                     context.schedule_in(tick.queue, pos, BlockId(block), tick.delay, 0);

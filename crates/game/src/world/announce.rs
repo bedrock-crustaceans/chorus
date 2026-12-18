@@ -130,6 +130,8 @@ pub fn default_gamemode_changed(gamemode: Gamemode) -> BedrockProtocol {
     )
 }
 
+const UNDEFINED_DIMENSION: i32 = 3;
+
 fn spawn_position(level: &dyn DimensionAccess, spawn_position_type: SpawnPositionType, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     let block = || NetworkBlockPosition {
         x: position.x,
@@ -149,6 +151,23 @@ fn spawn_position(level: &dyn DimensionAccess, spawn_position_type: SpawnPositio
 
 pub fn world_spawn_changed(level: &dyn DimensionAccess, position: IVec3, dimension: DimensionId) -> BedrockProtocol {
     spawn_position(level, SpawnPositionType::WorldSpawn, position, dimension)
+}
+
+pub fn player_spawn_cleared() -> BedrockProtocol {
+    let block = || NetworkBlockPosition {
+        x: i32::MIN,
+        y: i32::MIN,
+        z: i32::MIN,
+    };
+    BedrockProtocol::SetSpawnPositionPacket(
+        SetSpawnPositionPacket {
+            spawn_position_type: SpawnPositionType::PlayerRespawn,
+            block_position: block(),
+            dimension_type: UNDEFINED_DIMENSION,
+            spawn_block_pos: block(),
+        }
+        .into(),
+    )
 }
 
 pub fn player_spawn_changed(level: &dyn DimensionAccess, position: IVec3, dimension: DimensionId) -> BedrockProtocol {

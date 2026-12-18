@@ -5,6 +5,7 @@ pub mod enchantment {
     pub const FIRE_PROTECTION: u16 = 1;
     pub const FEATHER_FALLING: u16 = 2;
     pub const BLAST_PROTECTION: u16 = 3;
+    pub const RESPIRATION: u16 = 6;
     pub const DEPTH_STRIDER: u16 = 7;
     pub const SHARPNESS: u16 = 9;
     pub const SMITE: u16 = 10;

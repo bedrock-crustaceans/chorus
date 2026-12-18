@@ -26,7 +26,6 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::table::RedstoneBlocks;
 use crate::tests::flat_dimension;
-use crate::world::bed::SleepRequest;
 use crate::world::behavior::BlockUpdates;
 use bedrock::network::login::{LoginOptions, NetworkSettings};
 use bedrock::protocol::v662::packets::BlockPickRequestPacket;
@@ -91,7 +90,6 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<BlockDestroyed>>();
     world.init_resource::<Messages<BlockEditRejected>>();
     world.init_resource::<Messages<BlockWindowRequest>>();
-    world.init_resource::<Messages<SleepRequest>>();
     world.init_resource::<Messages<BlockUsed>>();
     world.init_resource::<Messages<crate::world::strike::BlockStruck>>();
     world.init_resource::<Messages<chorus_game::inventory::window::ContainerViewed>>();

@@ -4,7 +4,6 @@ use crate::chat::PlayerTextRequest;
 use crate::inventory::block_window::BlockWindowRequest;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
-use crate::world::bed::SleepRequest;
 use bevy_ecs::message::Message;
 use bevy_ecs::prelude::{Entity, EntityEvent, World};
 use bevy_ecs::system::Command;
@@ -57,7 +56,6 @@ impl BlockInteractAttempt {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Interaction {
     Window(BlockWindowRequest),
-    Sleep(SleepRequest),
     Use(BlockUsed),
 }
 
@@ -67,9 +65,6 @@ pub(crate) fn interact_command(mut attempt: BlockInteractAttempt, interaction: I
         let Some(reason) = attempt.cancelled else {
             match interaction {
                 Interaction::Window(request) => {
-                    world.write_message(request);
-                }
-                Interaction::Sleep(request) => {
                     world.write_message(request);
                 }
                 Interaction::Use(used) => {

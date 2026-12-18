@@ -499,3 +499,5 @@ mod explosions;
 mod teleport;
 
 mod flight;
+
+mod beds;

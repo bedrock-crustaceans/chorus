@@ -1,4 +1,4 @@
-use crate::chat::{AnnouncementRequest, BroadcastRequest, ChatIds, ChatRequest, PlayerChatted, PlayerTextRequest, PlayerTranslatedRequest, exceeds_length};
+use crate::chat::{AnnouncementRequest, BroadcastRequest, ChatIds, ChatRequest, PlayerChatted, PlayerRawTextRequest, PlayerTextRequest, PlayerTranslatedRequest, exceeds_length};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
@@ -43,6 +43,19 @@ pub fn translated_text(key: &str, parameters: Vec<String>) -> BedrockProtocol {
                 parameter_list: parameters,
                 queue: false,
             },
+            sender_xuid: String::new(),
+            platform_id: String::new(),
+            filtered_message: None,
+        }
+        .into(),
+    )
+}
+
+pub fn raw_text(rawtext: &serde_json::Value) -> BedrockProtocol {
+    BedrockProtocol::TextPacket(
+        TextPacket {
+            localize: false,
+            message_type: TextPacketType::TextObject(rawtext.to_string()),
             sender_xuid: String::new(),
             platform_id: String::new(),
             filtered_message: None,
@@ -132,6 +145,14 @@ pub fn send_player_text(mut reader: MessageReader<PlayerTextRequest>, mut sessio
             continue;
         };
         session.send(system_text(message.text.clone()));
+    }
+}
+
+pub fn send_player_raw_text(mut reader: MessageReader<PlayerRawTextRequest>, mut sessions: Query<&mut Session>) {
+    for message in reader.read() {
+        if let Ok(mut session) = sessions.get_mut(message.entity) {
+            session.send(raw_text(&message.rawtext));
+        }
     }
 }
 
