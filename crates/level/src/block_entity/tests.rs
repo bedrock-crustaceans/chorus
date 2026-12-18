@@ -223,7 +223,7 @@ fn an_unloaded_chunk_keeps_its_entities_as_nbt_and_brings_them_back() {
         chunk.mark_saved();
         let mut dimension = dimension(registry);
         dimension.set_chunk_cache(1.0);
-        dimension.set_focus(&[(0, 0)], 4);
+        dimension.set_focus(&[(0, 0)], 4, 50);
         dimension.insert_chunk(0, 0, Arc::new(chunk));
         dimension
     });

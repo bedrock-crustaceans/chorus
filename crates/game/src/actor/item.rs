@@ -2,7 +2,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, around, bucket, buckets, for_each_nearby_pair};
-use crate::actor::ticking::{Persistent, Ticking};
+use crate::actor::ticking::{Active, Persistent};
 use crate::actor::viewers::{ActorHidden, ActorShown, Despawn, NetworkOffset, Viewers};
 use crate::block::BlockId;
 use crate::block::component::loot_component::LootComponent;
@@ -323,7 +323,7 @@ pub fn block_drop(blocks: &BlockRegistry, items: &ItemRegistry, block_id: BlockI
     })
 }
 
-pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity, Has<Persistent>), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
+pub fn tick_item_entities(mut items: Query<(Entity, &mut ItemEntity, Has<Persistent>), (Without<Despawn>, With<Active>)>, mut commands: Commands) {
     for (entity, mut item, persistent) in &mut items {
         item.tick_pickup_delay();
         if !persistent && item.tick_age() {
@@ -336,7 +336,7 @@ type MergeItem<'a> = (Entity, &'a mut ItemEntity, &'a ActorId, &'a Transform, &'
 type MergingItem<'a> = (Entity, Mut<'a, ItemEntity>, &'a ActorId, &'a Transform, &'a DimensionId);
 
 pub fn merge_item_entities(
-    mut items: Query<MergeItem, (Without<Despawn>, With<Ticking>)>,
+    mut items: Query<MergeItem, (Without<Despawn>, With<Active>)>,
     registry: Res<ItemRegistry>,
     mut changed: MessageWriter<ItemStackChanged>,
     mut commands: Commands,
@@ -566,7 +566,7 @@ mod tests {
                 ActorId { unique_id: 0, runtime_id: 0 },
                 Transform::at(position),
                 dimension,
-                crate::actor::ticking::Ticking,
+                crate::actor::ticking::Active,
             ))
             .id()
     }

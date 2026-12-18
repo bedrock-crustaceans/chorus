@@ -1,7 +1,7 @@
 use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::orb::ExperienceOrb;
 use crate::actor::physics::{BlockCollision, MovingShapes, OwnMotion, Physics};
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::actor::viewers::{Despawn, NetworkOffset};
 use crate::block::component::explosive_component::ExplosiveComponent;
 use crate::block_edit::block_use::BlockUsed;
@@ -205,7 +205,7 @@ pub fn tnt_step(collision: &BlockCollision, physics: &mut Physics, position: &mu
 }
 
 pub fn move_primed_tnt(
-    mut primed: Query<(&mut Transform, &mut Physics, &DimensionId), (With<PrimedTnt>, With<Ticking>)>,
+    mut primed: Query<(&mut Transform, &mut Physics, &DimensionId), (With<PrimedTnt>, With<Active>)>,
     level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,
@@ -241,7 +241,7 @@ pub fn light_ignitions(mut ignitions: MessageReader<Ignition>, mut server_state:
 
 type Fused<'a> = (Entity, &'a mut PrimedTnt, &'a Transform, &'a DimensionId, Option<&'a TntOwner>);
 
-pub fn burn_fuses(mut primed: Query<Fused, With<Ticking>>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
+pub fn burn_fuses(mut primed: Query<Fused, With<Active>>, mut explosions: MessageWriter<ExplosionRequest>, mut commands: Commands) {
     for (entity, mut tnt, transform, dimension, owner) in &mut primed {
         if tnt.fuse > 0 {
             tnt.fuse -= 1;

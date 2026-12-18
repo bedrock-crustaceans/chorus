@@ -81,6 +81,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "approx"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1265,6 +1274,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy_math"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "17b8450e5d05ddd0cbba76e439c769f030a354a685630b919301071943487294"
+dependencies = [
+ "approx",
+ "bevy_reflect",
+ "derive_more",
+ "glam",
+ "rand",
+ "serde",
+ "thiserror 2.0.21",
+ "variadics_please",
+]
+
+[[package]]
 name = "bevy_platform"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1307,7 +1332,7 @@ dependencies = [
  "downcast-rs",
  "erased-serde",
  "foldhash",
- "glam 0.33.12",
+ "glam",
  "indexmap",
  "serde",
  "smallvec 1.16.6",
@@ -1601,7 +1626,7 @@ dependencies = [
  "chorus_vanilla",
  "chorus_vanilla_data",
  "chorus_worldgen",
- "glam 0.34.3",
+ "glam",
  "nbtx",
  "serde_json",
  "toml",
@@ -1617,7 +1642,7 @@ dependencies = [
  "bevy_ecs",
  "chorus_level",
  "chorus_network",
- "glam 0.34.3",
+ "glam",
  "nbtx",
  "rustc-hash 2.1.4",
 ]
@@ -1631,7 +1656,7 @@ dependencies = [
  "chorus_block_schema",
  "chorus_core",
  "chorus_vanilla_data",
- "glam 0.34.3",
+ "glam",
  "nbtx",
  "rand",
  "rustc-hash 2.1.4",
@@ -1655,7 +1680,7 @@ dependencies = [
  "bevy_app",
  "bevy_ecs",
  "chorus_math",
- "glam 0.34.3",
+ "glam",
  "humantime",
  "rand",
  "serde",
@@ -1675,6 +1700,7 @@ dependencies = [
  "bedrock",
  "bevy_app",
  "bevy_ecs",
+ "bevy_math",
  "bevy_tasks",
  "chorus_actor",
  "chorus_block",
@@ -1692,7 +1718,7 @@ dependencies = [
  "crossbeam-channel",
  "facet",
  "facet-json",
- "glam 0.34.3",
+ "glam",
  "indexmap",
  "indicatif",
  "nbtx",
@@ -1713,7 +1739,7 @@ name = "chorus_interaction"
 version = "0.0.1"
 dependencies = [
  "chorus_math",
- "glam 0.34.3",
+ "glam",
 ]
 
 [[package]]
@@ -1726,7 +1752,7 @@ dependencies = [
  "chorus_block",
  "chorus_core",
  "chorus_vanilla_data",
- "glam 0.34.3",
+ "glam",
  "indexmap",
  "nbtx",
  "rustc-hash 2.1.4",
@@ -1749,7 +1775,7 @@ dependencies = [
  "chorus_core",
  "chorus_vanilla_data",
  "crossbeam-channel",
- "glam 0.34.3",
+ "glam",
  "indexmap",
  "nbtx",
  "rand",
@@ -1773,7 +1799,7 @@ dependencies = [
 name = "chorus_math"
 version = "0.0.1"
 dependencies = [
- "glam 0.34.3",
+ "glam",
 ]
 
 [[package]]
@@ -1781,7 +1807,7 @@ name = "chorus_movement"
 version = "0.0.1"
 dependencies = [
  "chorus_math",
- "glam 0.34.3",
+ "glam",
 ]
 
 [[package]]
@@ -1823,7 +1849,7 @@ dependencies = [
  "chorus_game",
  "chorus_vanilla_data",
  "chorus_worldgen",
- "glam 0.34.3",
+ "glam",
  "nbtx",
  "rustc-hash 2.1.4",
  "serde",
@@ -1882,7 +1908,7 @@ dependencies = [
  "chorus_game",
  "chorus_vanilla_data",
  "chorus_worldgen",
- "glam 0.34.3",
+ "glam",
  "nbtx",
  "rand",
  "serde",
@@ -1901,7 +1927,7 @@ dependencies = [
  "chorus_block",
  "chorus_core",
  "chorus_item",
- "glam 0.34.3",
+ "glam",
  "tracing",
 ]
 
@@ -1918,7 +1944,7 @@ dependencies = [
  "chorus_level",
  "chorus_structure_data",
  "chorus_vanilla_data",
- "glam 0.34.3",
+ "glam",
  "md-5 0.11.0",
  "molang",
  "nbtx",
@@ -2785,14 +2811,9 @@ version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 dependencies = [
+ "bytemuck",
  "serde_core",
 ]
-
-[[package]]
-name = "glam"
-version = "0.34.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 
 [[package]]
 name = "group"

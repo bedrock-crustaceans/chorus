@@ -1,22 +1,26 @@
 pub mod blob_cache;
+pub mod loader;
 pub mod net;
 
 use crate::block_edit::BlockBreaking;
+use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::block_entity::{StoredBlockEntities, stored_block_entities};
 use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
-use crate::level::{DimensionAccessMut, DimensionsMut};
-use crate::player::chunk_view::ChunkView;
+use crate::level::{DimensionAccessMut, Dimensions, DimensionsMut};
+use crate::player::chunk_view::{ChunkView, ViewLoader};
 use crate::protocol::version::CANONICAL_PALETTE_VERSION;
-use bevy_ecs::change_detection::ResMut;
+use bevy_ecs::change_detection::{Res, ResMut};
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{Entity, Local, Query, Resource, SystemSet, World};
+use bevy_ecs::prelude::{ChildOf, Children, Commands, Entity, Has, Local, Query, Resource, SystemSet, With, World};
 use bevy_ecs::system::SystemState;
 use bevy_tasks::AsyncComputeTaskPool;
 use chorus_core::schedule::Scheduler;
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use glam::IVec2;
+use loader::{ChunkArea, ChunkLoader, ChunkLoaders, LoaderOf, Ticking, kept_areas};
 use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Weak};
@@ -219,16 +223,18 @@ impl ChunkPipeline {
 }
 
 pub fn update_chunk_order(
-    mut query: Query<(Entity, &Transform, &mut ChunkView, &mut BlockBreaking, &DimensionId)>,
-    mut level: DimensionsMut,
+    mut query: Query<(Entity, &Transform, &mut ChunkView, &mut BlockBreaking, &DimensionId, Option<&Children>)>,
+    level: Dimensions,
+    config: Res<LevelConfig>,
+    view_loaders: Query<(&ChunkLoader, &LoaderOf, Has<Ticking>), With<ViewLoader>>,
     mut switched: MessageWriter<DimensionSwitched>,
     mut changed: MessageWriter<ViewChanged>,
+    mut commands: Commands,
 ) {
-    let mut left_view: HashMap<DimensionId, Vec<(i32, i32)>> = HashMap::new();
-    for (entity, transform, mut view, mut breaking, dimension) in query.iter_mut() {
+    for (entity, transform, mut view, mut breaking, dimension, children) in query.iter_mut() {
         if view.dimension != *dimension {
             breaking.current = None;
-            abandon_view(&mut view, *dimension, &mut left_view);
+            abandon_view(&mut view, *dimension);
             switched.write(DimensionSwitched { entity, world: *dimension });
         }
 
@@ -236,55 +242,57 @@ pub fn update_chunk_order(
             continue;
         }
 
-        let center = (transform.position.x.floor() as i32 >> 4, transform.position.z.floor() as i32 >> 4);
-        if view.center == Some(center) {
-            continue;
-        }
-
-        view.center = Some(center);
-
-        let radius = view.load_radius();
-        let mut wanted: Vec<(i32, i32)> = Vec::new();
-
-        for dx in -radius..=radius {
-            for dz in -radius..=radius {
-                if dx * dx + dz * dz > radius * radius {
-                    continue;
+        let center = IVec2::new(transform.position.x.floor() as i32 >> 4, transform.position.z.floor() as i32 >> 4);
+        let loaded = ChunkArea::circle(center, view.load_radius());
+        let ticked = (config.tick_distance > 0).then(|| ChunkArea::diamond(center, config.tick_distance));
+        let dimension = level.entity(view.dimension);
+        for (ticks, area) in [(false, Some(loaded)), (true, ticked)] {
+            let existing = children.and_then(|children| {
+                children.iter().find_map(|&child| {
+                    let (loader, of, ticking) = view_loaders.get(child).ok()?;
+                    (ticking == ticks).then_some((child, loader.0, of.0))
+                })
+            });
+            match (dimension.zip(area), existing) {
+                (Some((dimension, area)), Some((loader, held, of))) if of == dimension => {
+                    if held != area {
+                        commands.entity(loader).insert(ChunkLoader(area));
+                    }
                 }
-
-                wanted.push((center.0 + dx, center.1 + dz));
+                (Some((dimension, area)), Some((loader, ..))) => {
+                    commands.entity(loader).insert((ChunkLoader(area), LoaderOf(dimension)));
+                }
+                (Some((dimension, area)), None) if ticks => {
+                    commands.spawn((ChunkLoader(area), LoaderOf(dimension), ViewLoader, Ticking, ChildOf(entity)));
+                }
+                (Some((dimension, area)), None) => {
+                    commands.spawn((ChunkLoader(area), LoaderOf(dimension), ViewLoader, ChildOf(entity)));
+                }
+                (None, Some((loader, ..))) => {
+                    commands.entity(loader).despawn();
+                }
+                (None, None) => {}
             }
         }
 
-        wanted.sort_unstable_by_key(|&(x, z)| (x - center.0).pow(2) + (z - center.1).pow(2));
+        if view.center == Some((center.x, center.y)) {
+            continue;
+        }
+        view.center = Some((center.x, center.y));
+
+        let mut wanted: Vec<(i32, i32)> = loaded.chunks().map(|chunk| (chunk.x, chunk.y)).collect();
+        wanted.sort_unstable_by_key(|&(x, z)| (x - center.x).pow(2) + (z - center.y).pow(2));
 
         let in_view: HashSet<(i32, i32)> = wanted.iter().copied().collect();
         view.sent.retain(|position| in_view.contains(position));
-        let keep_radius = radius + UNLOAD_MARGIN;
-        let kept = |&(x, z): &(i32, i32)| (x - center.0).pow(2) + (z - center.1).pow(2) <= keep_radius * keep_radius;
-        let left = view.requested.iter().copied().filter(|position| !kept(position));
-        left_view.entry(view.dimension).or_default().extend(left);
-        view.requested.retain(kept);
-
         let pending: VecDeque<(i32, i32)> = wanted.into_iter().filter(|position| !view.sent.contains(position)).collect();
         view.pending = pending;
 
         changed.write(ViewChanged { entity });
     }
-
-    for (id, mut positions) in left_view {
-        positions.retain(|position| query.iter().all(|(_, _, view, _, _)| view.dimension != id || !view.requested.contains(position)));
-        if let Some(dimension) = level.dimension_mut(id)
-            && !positions.is_empty()
-        {
-            dimension.cancel_chunks(&positions);
-        }
-    }
 }
 
-fn abandon_view(view: &mut ChunkView, target: DimensionId, abandoned: &mut HashMap<DimensionId, Vec<(i32, i32)>>) {
-    let requested = std::mem::take(&mut view.requested);
-    abandoned.entry(view.dimension).or_default().extend(requested);
+fn abandon_view(view: &mut ChunkView, target: DimensionId) {
     view.sent.clear();
     view.pending.clear();
     view.center = None;
@@ -292,18 +300,17 @@ fn abandon_view(view: &mut ChunkView, target: DimensionId, abandoned: &mut HashM
     view.switches += 1;
 }
 
-const UNLOAD_MARGIN: i32 = 2;
 const MAX_NEW_REQUESTS_PER_TICK: usize = 256;
 const MAX_OUTSTANDING_REQUESTS: usize = 128;
 pub const SCAN_WINDOW: usize = MAX_OUTSTANDING_REQUESTS * 2;
-const UNLOAD_INTERVAL_TICKS: u32 = 20;
+pub(crate) const UNLOAD_INTERVAL_TICKS: u32 = 20;
 const UNLOAD_BACKLOG_INTERVAL_TICKS: u32 = 2;
 const MAX_SAVES_PER_UNLOAD: usize = 64;
 
 #[derive(Default)]
 struct DimensionUnload {
     cursor: u64,
-    regions: Vec<((i32, i32), i32)>,
+    regions: Vec<ChunkArea>,
     candidates: HashSet<(i32, i32)>,
     backlog: bool,
 }
@@ -314,16 +321,16 @@ pub struct UnloadState {
     dimensions: HashMap<DimensionId, DimensionUnload>,
 }
 
-fn inside_regions(regions: &[((i32, i32), i32)], x: i32, z: i32) -> bool {
-    regions.iter().any(|&((center_x, center_z), radius)| (x - center_x).pow(2) + (z - center_z).pow(2) <= radius * radius)
+fn inside_regions(regions: &[ChunkArea], x: i32, z: i32) -> bool {
+    regions.iter().any(|region| region.contains(IVec2::new(x, z)))
 }
 
-type UnloadParams<'w, 's> = (Query<'w, 's, &'static ChunkView>, DimensionsMut<'w, 's>);
+type UnloadParams<'w, 's> = (Query<'w, 's, &'static ChunkLoaders>, Query<'w, 's, (&'static ChunkLoader, Has<Ticking>)>, DimensionsMut<'w, 's>);
 
 struct DueUnload {
     id: DimensionId,
     entity: Entity,
-    regions: Vec<((i32, i32), i32)>,
+    regions: Vec<ChunkArea>,
     leaving: HashSet<(i32, i32)>,
 }
 
@@ -332,7 +339,7 @@ pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadP
     let ticks = state.ticks;
     let mut due = Vec::new();
     {
-        let Ok((views, mut level)) = params.get_mut(world) else { return };
+        let Ok((members, loaders, mut level)) = params.get_mut(world) else { return };
         let mut ids: Vec<DimensionId> = level.iter().map(Dimension::id).collect();
         ids.sort();
         for id in ids {
@@ -353,24 +360,13 @@ pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadP
             }
             tracked.cursor = end;
 
-            let regions: Vec<((i32, i32), i32)> = views
-                .iter()
-                .filter(|view| view.dimension == id)
-                .filter_map(|view| Some((view.center?, view.radius + UNLOAD_MARGIN)))
-                .collect();
+            let regions = kept_areas(members.get(entity).ok(), &loaders);
             if regions != tracked.regions {
-                for &((center_x, center_z), radius) in tracked.regions.iter().filter(|region| !regions.contains(region)) {
-                    let overlapping: Vec<((i32, i32), i32)> = regions
-                        .iter()
-                        .copied()
-                        .filter(|&((x, z), other)| (x - center_x).abs() <= radius + other && (z - center_z).abs() <= radius + other)
-                        .collect();
-                    for dx in -radius..=radius {
-                        for dz in -radius..=radius {
-                            let position = (center_x + dx, center_z + dz);
-                            if dx * dx + dz * dz <= radius * radius && !inside_regions(&overlapping, position.0, position.1) && dimension.get_chunk(position.0, position.1).is_some() {
-                                tracked.candidates.insert(position);
-                            }
+                for gone in tracked.regions.iter().filter(|region| !regions.contains(region)) {
+                    let overlapping: Vec<ChunkArea> = regions.iter().copied().filter(|region| region.overlaps(gone)).collect();
+                    for chunk in gone.chunks() {
+                        if !inside_regions(&overlapping, chunk.x, chunk.y) && dimension.get_chunk(chunk.x, chunk.y).is_some() {
+                            tracked.candidates.insert((chunk.x, chunk.y));
                         }
                     }
                 }
@@ -387,7 +383,7 @@ pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadP
         }
     }
     let stored: Vec<StoredBlockEntities> = due.iter().map(|due| stored_block_entities(world, due.entity, |chunk| due.leaving.contains(&chunk))).collect();
-    let Ok((_, mut level)) = params.get_mut(world) else { return };
+    let Ok((_, _, mut level)) = params.get_mut(world) else { return };
     for (DueUnload { id, regions, .. }, mut stored) in due.into_iter().zip(stored) {
         let tracked = state.dimensions.entry(id).or_default();
         let Some(dimension) = level.dimension_mut(id) else {
@@ -403,50 +399,13 @@ pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadP
     }
 }
 
-pub fn request_view_chunks(mut query: Query<&mut ChunkView>, mut level: DimensionsMut, mut pipeline: ResMut<ChunkPipeline>, mut scheduler: ResMut<Scheduler>) {
-    let mut focus: HashMap<DimensionId, (Vec<(i32, i32)>, i32)> = HashMap::new();
-    let mut to_request: HashMap<DimensionId, Vec<(i32, i32)>> = HashMap::new();
-
-    for mut view in query.iter_mut() {
-        let Some(center) = view.center else { continue };
-
-        let (centers, radius) = focus.entry(view.dimension).or_default();
-        centers.push(center);
-        *radius = (*radius).max(view.load_radius());
-
-        let room = MAX_OUTSTANDING_REQUESTS.saturating_sub(view.requested.len()).min(MAX_NEW_REQUESTS_PER_TICK);
-        let mut new_requests = Vec::new();
-        for &(x, z) in view.pending.iter().take(SCAN_WINDOW) {
-            if new_requests.len() >= room {
-                break;
-            }
-
-            if (x - center.0).pow(2) + (z - center.1).pow(2) <= view.load_radius().pow(2) && !view.requested.contains(&(x, z)) {
-                new_requests.push((x, z));
-            }
-        }
-        view.requested.extend(new_requests.iter().copied());
-        to_request.entry(view.dimension).or_default().extend(new_requests);
-    }
-
-    for (id, (centers, radius)) in focus {
-        if let Some(dimension) = level.dimension_mut(id) {
-            dimension.set_focus(&centers, radius);
-        }
-    }
-
-    for (id, positions) in to_request {
-        if let Some(dimension) = level.dimension_mut(id) {
-            dimension.request_chunks(&positions);
-        }
-    }
-
+pub fn queue_chunk_sends(views: Query<&ChunkView>, mut pipeline: ResMut<ChunkPipeline>, mut scheduler: ResMut<Scheduler>) {
     if pipeline.has_ready() {
-        let wanted: HashSet<ChunkKey> = query
+        let wanted: HashSet<ChunkKey> = views
             .iter()
             .flat_map(|view| {
                 let dimension_id = view.dimension;
-                view.requested.iter().map(move |&(x, z)| (dimension_id, x, z))
+                view.pending.iter().map(move |&(x, z)| (dimension_id, x, z))
             })
             .collect();
         pipeline.retain_wanted(&wanted);
@@ -618,17 +577,15 @@ mod tests {
         let mut view = ChunkView {
             radius: 4,
             pending: (0..5).map(|x| (x, 0)).collect(),
-            requested: HashSet::from([(0, 0), (1, 0), (2, 0)]),
             ..Default::default()
         };
         view.commit_sent(&[(0, 0), (1, 0)]);
         assert_eq!(view.pending.iter().copied().collect::<Vec<_>>(), vec![(2, 0), (3, 0), (4, 0)]);
-        assert_eq!(view.requested, HashSet::from([(2, 0)]));
         assert_eq!(view.sent, HashSet::from([(0, 0), (1, 0)]));
     }
 
     #[test]
-    fn chunks_unload_once_no_view_keeps_them() {
+    fn chunks_unload_once_no_loader_keeps_them() {
         use crate::level::dimension_type::DimensionType;
         use crate::worldgen::flat::{FlatGenerator, FlatLayer};
         use bevy_ecs::world::World;
@@ -653,15 +610,8 @@ mod tests {
             world.insert_resource(DefaultLevel(level));
             level
         };
-        world.spawn((dimension, InLevel(level)));
-        let view = world
-            .spawn(ChunkView {
-                dimension: dimension_id,
-                radius: 1,
-                center: Some((0, 0)),
-                ..Default::default()
-            })
-            .id();
+        let dimension = world.spawn((dimension, InLevel(level))).id();
+        let loader = world.spawn((ChunkLoader(ChunkArea::circle(IVec2::ZERO, 2)), LoaderOf(dimension))).id();
         let system = world.register_system(unload_distant_chunks);
         let loaded = |world: &World| -> Vec<i32> {
             let mut loaded: Vec<i32> = levels::dimension(world, dimension_id).unwrap().loaded_chunks().map(|((x, _), _)| x).collect();
@@ -680,7 +630,7 @@ mod tests {
         for x in 0..12 {
             levels::dimension_mut(&mut world, dimension_id).unwrap().insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
         }
-        world.get_mut::<ChunkView>(view).unwrap().center = Some((8, 0));
+        world.entity_mut(loader).insert(ChunkLoader(ChunkArea::circle(IVec2::new(8, 0), 2)));
         run_interval(&mut world);
         assert_eq!(loaded(&world), (5..=11).collect::<Vec<_>>());
     }

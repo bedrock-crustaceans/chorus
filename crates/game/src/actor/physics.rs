@@ -1,5 +1,5 @@
 use crate::actor::locomotion::MobMovement;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::block::BlockId;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
@@ -258,7 +258,7 @@ impl BlockCollision<'_> {
 }
 
 pub fn apply_physics(
-    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, Without<OwnMotion>, With<Ticking>)>,
+    mut entities: Query<(&mut Transform, &mut Physics, &DimensionId), (Without<MobMovement>, Without<OwnMotion>, With<Active>)>,
     level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     moving: Option<Res<MovingShapes>>,

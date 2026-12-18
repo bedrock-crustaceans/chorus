@@ -3,7 +3,7 @@ pub mod sync;
 use crate::actor::item::spawn_item;
 use crate::actor::projectile::{ProjectileHit, ProjectileTarget};
 use crate::actor::query::ActorView;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
@@ -420,7 +420,7 @@ pub fn shatter_potions(
 }
 
 pub fn tick_potion_clouds(
-    mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Ticking>)>,
+    mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Active>)>,
     targets: Query<Splashed, SplashedFilter>,
     mut requests: MessageWriter<EffectRequest>,
     potions: Res<Potions>,

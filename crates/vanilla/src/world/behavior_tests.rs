@@ -14,6 +14,7 @@ use crate::level::block_tick::{BlockTicks, ScheduledTickPlugin, TickCtx, TickLim
 use crate::level::dimension_type::DimensionType;
 use crate::level::generator::dimension::ChunkEvent;
 use crate::level::generator::dimension::Dimension;
+use crate::level::tick::tick_offsets;
 use crate::level::tick_world::TickChange;
 use crate::level::world_state::WorldState;
 use crate::level::{DefaultLevel, InLevel, Level, LevelEventRequest, LevelSoundRequest, levels};
@@ -487,7 +488,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");
     let position = IVec3::new(1, 10, 1);
-    fixture.level_mut().set_tick_area(&[(5, 5)], 1);
+    fixture.level_mut().set_tick_area(&[((5, 5), tick_offsets(1))]);
     fixture.put(position, "minecraft:sand");
     fixture.schedule(position, 1);
     for _ in 0..5 {
@@ -496,7 +497,7 @@ fn scheduled_blocks_outside_the_tick_area_wait_for_it() {
     assert_eq!(fixture.pending(), 1);
     assert_ne!(fixture.at(1, 10, 1), Some(air));
 
-    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[((0, 0), tick_offsets(1))]);
     fixture.step();
     assert_eq!(fixture.at(1, 10, 1), Some(air));
     assert_eq!(fixture.pending(), 1, "the landed sand re-checks its support in the same change");
@@ -668,7 +669,7 @@ fn random_ticks_spread_grass_inside_the_tick_area_only() {
     let run = |seed: u64, area: (i32, i32)| {
         let mut fixture = Fixture::new();
         grass_field(&mut fixture);
-        fixture.level_mut().set_tick_area(&[area], 1);
+        fixture.level_mut().set_tick_area(&[(area, tick_offsets(1))]);
         fixture.rng = RandomTickRng::new(seed);
         for _ in 0..20 {
             fixture.random_ticks(4096);
@@ -684,7 +685,7 @@ fn random_ticks_spread_grass_inside_the_tick_area_only() {
 #[test]
 fn only_chunks_with_loaded_neighbours_are_tickable() {
     let mut fixture = Fixture::new();
-    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[((0, 0), tick_offsets(1))]);
     let mut ticking = Vec::new();
     fixture.level().tickable_chunks(&mut ticking);
     assert_eq!(ticking, vec![(0, 0)]);
@@ -1366,7 +1367,7 @@ fn magma_random_ticks_melt_ice_and_snow_above_it() {
     let mut fixture = Fixture::new();
     let dimension = fixture.dimension;
     fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
-    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[((0, 0), tick_offsets(1))]);
     let snow = fixture.id("minecraft:snow_layer");
     let deep_snow = fixture.blocks().with_state(snow, "height", BlockState::Int(3)).expect("snow has a height");
     let ice = fixture.id("minecraft:ice");
@@ -1395,7 +1396,7 @@ fn magma_random_ticks_melt_ice_and_snow_above_it() {
 #[test]
 fn magma_melts_ice_into_nothing_in_the_nether() {
     let mut fixture = Fixture::in_nether();
-    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[((0, 0), tick_offsets(1))]);
     let (ice, air) = (fixture.id("minecraft:ice"), fixture.id("minecraft:air"));
     for x in 0..16 {
         for z in 0..16 {
@@ -1524,7 +1525,7 @@ fn the_same_seed_gives_the_same_chunk_order() {
 fn random_ticks_run_before_scheduled_ticks_inside_a_chunk() {
     let mut fixture = Fixture::new();
     grass_field(&mut fixture);
-    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    fixture.level_mut().set_tick_area(&[((0, 0), tick_offsets(1))]);
     let grass = fixture.id("minecraft:grass_block");
     for x in 0..16 {
         let sand = IVec3::new(x, 12, 12);

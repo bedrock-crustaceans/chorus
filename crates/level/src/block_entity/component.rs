@@ -1,3 +1,4 @@
+use crate::generator::dimension::{ChunkEvent, Dimension};
 use crate::tick::{ChunkPos, chunk_of};
 use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::prelude::{Component, Entity};
@@ -96,6 +97,14 @@ impl BlockEntityIndex {
 
     pub fn chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
         self.chunks.keys().copied()
+    }
+
+    pub fn has_spawned(&self, dimension: &Dimension, chunk: ChunkPos) -> bool {
+        dimension.get_chunk(chunk.0, chunk.1).is_some()
+            && self
+                .cursor
+                .and_then(|cursor| dimension.chunk_events_since(cursor))
+                .is_some_and(|events| !events.contains(&ChunkEvent::Loaded(chunk.0, chunk.1)))
     }
 
     pub fn len(&self) -> usize {

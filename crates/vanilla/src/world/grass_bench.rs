@@ -2,6 +2,7 @@ use crate::core::config::LevelConfig;
 use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::generator::dimension::Dimension;
 use crate::level::light::LightTable;
+use crate::level::tick::tick_offsets;
 use crate::level::{InLevel, Level};
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
@@ -48,7 +49,7 @@ fn grass_spread_throughput() {
     blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
     let mut dimension = flat_dimension_on(&blocks, "minecraft:dirt");
     load(&mut dimension);
-    dimension.set_tick_area(&[(CHUNKS / 2, CHUNKS / 2)], CHUNKS / 2);
+    dimension.set_tick_area(&[((CHUNKS / 2, CHUNKS / 2), tick_offsets(CHUNKS / 2))]);
     let grass = blocks.get_block_id("minecraft:grass_block").expect("grass");
     for x in (0..CHUNKS * 16).step_by(SPACING as usize) {
         for z in (0..CHUNKS * 16).step_by(SPACING as usize) {

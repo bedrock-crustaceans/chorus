@@ -134,6 +134,7 @@ impl Plugin for WorldPlugin {
                     )
                         .chain()
                         .in_set(BlockStage::Load),
+                    chunks::loader::mark_loaded_loaders.in_set(BlockStage::Spawn),
                     behavior::run_block_ticks.in_set(BlockStage::Tick).in_set(behavior::BlockTickSystems),
                     crate::actor::ticking::update_ticking.in_set(BlockStage::Flag),
                 ),
@@ -145,7 +146,7 @@ impl Plugin for WorldPlugin {
                         .chain()
                         .in_set(DimensionStage::World),
                     chunks::update_chunk_order.in_set(chunks::ChunkStage::Order),
-                    chunks::request_view_chunks.in_set(chunks::ChunkStage::Request),
+                    (chunks::loader::request_loader_chunks, chunks::queue_chunk_sends).chain().in_set(chunks::ChunkStage::Request),
                     (chunks::unload_distant_chunks, crate::level::block_entity::track_block_entity_chunks)
                         .chain()
                         .in_set(chunks::ChunkStage::Unload),

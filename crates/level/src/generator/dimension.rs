@@ -19,7 +19,7 @@ use crate::levels::{DimensionIndex, InLevel};
 use crate::light::{Chunks, Light, LightEngine, LightTable};
 use crate::storage::{LevelStorage, StorageResult, spawn_io};
 use crate::tick::ChunkPos;
-use crate::tick::{PendingTick, TickArea, TickScheduler};
+use crate::tick::{PendingTick, TickArea, TickRegion, TickScheduler};
 use crate::tick_world::{BlockSwap, BlockSwaps, Gate, TickChange, block_in, chunk_is_tickable};
 use crate::world_state::WorldState;
 use bevy_ecs::lifecycle::HookContext;
@@ -544,9 +544,8 @@ impl Dimension {
         }
     }
 
-    pub fn set_focus(&mut self, focus: &[(i32, i32)], radius: i32) {
-        let view_chunks = std::f64::consts::PI * (radius as f64).powi(2);
-        self.cold_capacity = (self.chunk_cache * view_chunks) as usize * focus.len();
+    pub fn set_focus(&mut self, focus: &[(i32, i32)], radius: i32, held: usize) {
+        self.cold_capacity = (self.chunk_cache * held as f64) as usize;
         self.trim_cold();
         self.generator.set_focus(focus, radius);
     }
@@ -889,8 +888,8 @@ impl Dimension {
         }
     }
 
-    pub fn set_tick_area(&mut self, centres: &[(i32, i32)], distance: i32) {
-        self.area.set(centres, distance);
+    pub fn set_tick_area(&mut self, regions: &[TickRegion]) {
+        self.area.set(regions);
     }
 
     pub fn tickable_chunks(&self, out: &mut Vec<(i32, i32)>) {
@@ -1040,7 +1039,7 @@ mod tests {
         AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut dimension = Dimension::new(DimensionType::Overworld, Toy);
         dimension.set_chunk_cache(1.0);
-        dimension.set_focus(&[(WATCHED, 0)], 4);
+        dimension.set_focus(&[(WATCHED, 0)], 4, 50);
         load(&mut dimension, WATCHED, 0);
         dimension.take_available();
         let generated = GENERATED.load(Ordering::Relaxed);
@@ -1060,7 +1059,7 @@ mod tests {
         AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut dimension = Dimension::new(DimensionType::Overworld, Toy);
         dimension.set_chunk_cache(1.0);
-        dimension.set_focus(&[(2000, 0)], 4);
+        dimension.set_focus(&[(2000, 0)], 4, 50);
         load(&mut dimension, 2000, 0);
         let at = glam::IVec3::new(2000 * 16 + 3, 10, 5);
         dimension.schedule_tick(at, 7);
@@ -1078,14 +1077,14 @@ mod tests {
         AsyncComputeTaskPool::get_or_init(TaskPool::default);
         let mut dimension = Dimension::new(DimensionType::Overworld, Toy);
         dimension.set_chunk_cache(0.1);
-        dimension.set_focus(&[(0, 0)], 10);
+        dimension.set_focus(&[(0, 0)], 10, 314);
         for x in 0..40 {
             load(&mut dimension, x, 0);
         }
         dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default());
         assert_eq!(dimension.cached_count(), (0.1 * std::f64::consts::PI * 100.0) as usize);
 
-        dimension.set_focus(&[], 10);
+        dimension.set_focus(&[], 10, 0);
         assert_eq!(dimension.cached_count(), 0);
     }
 }

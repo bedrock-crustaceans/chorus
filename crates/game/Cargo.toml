@@ -26,6 +26,7 @@ base64.workspace = true
 bedrock.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
+bevy_math.workspace = true
 bevy_tasks.workspace = true
 crossbeam-channel.workspace = true
 facet.workspace = true

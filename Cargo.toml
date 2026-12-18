@@ -46,6 +46,7 @@ chorus_nethernet = { path = "crates/nethernet" }
 
 bevy_app = "0.20.1"
 bevy_ecs = { version = "0.20.1", features = ["debug", "multi_threaded"] }
+bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
 
 bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259", "auth-ureq"] }
@@ -75,7 +76,7 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-log = "0.2"
 
 chrono = "0.4.45"
-glam = "0.34.3"
+glam = "0.33"
 md-5 = "0.11.0"
 sha2 = "0.11.1"
 rand = "0.10.3"

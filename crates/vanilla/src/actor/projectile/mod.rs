@@ -8,7 +8,7 @@ use crate::actor::orb::spawn_orbs;
 use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
-use crate::actor::ticking::{Persistent, Ticking};
+use crate::actor::ticking::{Active, Persistent};
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
 use crate::actor::wetness::{Wetness, WetnessRules};
@@ -1023,7 +1023,7 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
 
 #[allow(clippy::type_complexity)]
 pub fn tick_projectiles(
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>, Has<Persistent>, Has<Flaming>), (Without<Despawn>, With<Ticking>)>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform, &DimensionId, Option<&Retrievable>, Has<Spent>, Has<Persistent>, Has<Flaming>), (Without<Despawn>, With<Active>)>,
     targets: Query<Target, TargetFilter>,
     players: Query<(), With<Player>>,
     shields: Query<&Shield>,

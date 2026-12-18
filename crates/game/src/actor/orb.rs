@@ -3,7 +3,7 @@ use crate::actor::kind::{ActorKind, SpawnContext, base_tag, read_spawn_context};
 use crate::actor::physics::Physics;
 use crate::actor::query::ActorView;
 use crate::actor::spatial::{Bucket, bucket, for_each_nearby_pair};
-use crate::actor::ticking::{Persistent, Ticking};
+use crate::actor::ticking::{Active, Persistent};
 use crate::actor::viewers::Despawn;
 use crate::block::BlockId;
 use crate::block::component::experience_drop_component::ExperienceDropComponent;
@@ -191,7 +191,7 @@ pub fn load_orb(world: &mut World, nbt: &nbtx::Value, dimension: DimensionId) ->
     Some(entity)
 }
 
-pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb, Has<Persistent>), (Without<Despawn>, With<Ticking>)>, mut commands: Commands) {
+pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb, Has<Persistent>), (Without<Despawn>, With<Active>)>, mut commands: Commands) {
     for (entity, mut orb, persistent) in &mut orbs {
         if !persistent && orb.tick() {
             commands.entity(entity).insert(Despawn);
@@ -201,7 +201,7 @@ pub fn tick_orbs(mut orbs: Query<(Entity, &mut ExperienceOrb, Has<Persistent>), 
 
 type Attracting = (ActorView, &'static ChunkView, &'static Gamemode);
 type Drifting = (&'static mut Transform, &'static DimensionId);
-type Attractable = (With<ExperienceOrb>, Without<Despawn>, With<Ticking>);
+type Attractable = (With<ExperienceOrb>, Without<Despawn>, With<Active>);
 type Attractor = (With<Player>, Without<Dead>, Without<ExperienceOrb>, Without<NoPickup>);
 
 pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attracting, Attractor>) {
@@ -225,7 +225,7 @@ pub fn attract_orbs(mut orbs: Query<Drifting, Attractable>, players: Query<Attra
 
 type MergeOrb<'a> = (Entity, &'a mut ExperienceOrb, &'a Transform, &'a DimensionId);
 
-pub fn merge_orbs(mut orbs: Query<MergeOrb, (Without<Despawn>, With<Ticking>)>, mut changes: MessageWriter<ExperienceOrbChanged>, mut commands: Commands, mut ticks: Local<u32>) {
+pub fn merge_orbs(mut orbs: Query<MergeOrb, (Without<Despawn>, With<Active>)>, mut changes: MessageWriter<ExperienceOrbChanged>, mut commands: Commands, mut ticks: Local<u32>) {
     *ticks += 1;
     if *ticks < MERGE_INTERVAL_TICKS {
         return;
@@ -458,14 +458,14 @@ mod tests {
                 ExperienceOrb::new(1),
                 Transform::at(Vec3::new(index as f32 * 4.0, 64.0, 0.0)),
                 DimensionId(0),
-                crate::actor::ticking::Ticking,
+                crate::actor::ticking::Active,
             ));
         }
         let first = world
-            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.0, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Ticking))
+            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.0, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Active))
             .id();
         let second = world
-            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.2, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Ticking))
+            .spawn((ExperienceOrb::new(1), Transform::at(Vec3::new(-10.2, 64.0, 0.0)), DimensionId(0), crate::actor::ticking::Active))
             .id();
 
         let mut schedule = bevy_ecs::schedule::Schedule::default();
@@ -482,8 +482,8 @@ mod tests {
         use bevy_ecs::system::RunSystemOnce;
         let mut world = World::new();
         let old = || ExperienceOrb::restore(1, ORB_DESPAWN_TICKS - 1);
-        let expiring = world.spawn((old(), crate::actor::ticking::Ticking)).id();
-        let kept = world.spawn((old(), crate::actor::ticking::Ticking, Persistent)).id();
+        let expiring = world.spawn((old(), crate::actor::ticking::Active)).id();
+        let kept = world.spawn((old(), crate::actor::ticking::Active, Persistent)).id();
         world.run_system_once(tick_orbs).unwrap();
         assert!(world.get::<Despawn>(expiring).is_some());
         assert!(world.get::<Despawn>(kept).is_none());

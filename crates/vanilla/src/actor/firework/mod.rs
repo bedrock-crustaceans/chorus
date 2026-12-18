@@ -4,7 +4,7 @@ use crate::actor::ai::AiRng;
 use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
 use crate::actor::query::ActorView;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
 use crate::entity::components::actor_id::ActorId;
@@ -185,7 +185,7 @@ pub fn spawn_rocket(
 type Flying = (Entity, &'static mut Rocket, &'static mut Transform, &'static DimensionId);
 
 pub fn tick_rockets(
-    mut rockets: Query<Flying, (Without<Despawn>, With<Ticking>)>,
+    mut rockets: Query<Flying, (Without<Despawn>, With<Active>)>,
     owners: Query<(&Transform, Option<&AuthoritativeMovement>), Without<Rocket>>,
     definitions: Res<Projectiles>,
     level: Option<Dimensions>,
@@ -607,7 +607,7 @@ mod tests {
                         rotation: glam::Vec2::ZERO,
                     },
                     DimensionId(0),
-                    crate::actor::ticking::Ticking,
+                    crate::actor::ticking::Active,
                 ))
                 .id();
             let mut schedule = Schedule::default();

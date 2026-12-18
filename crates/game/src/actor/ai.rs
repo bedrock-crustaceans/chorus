@@ -2,7 +2,7 @@ use crate::actor::hostile::{AttackDamage, MobAttacked, Target, TargetCandidate};
 use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::block::component::liquid_component::LiquidComponent;
 use crate::block::tick::splitmix64;
@@ -384,7 +384,7 @@ pub struct BrainEnvironment<'w, 's> {
     attacks: MessageWriter<'w, MobAttacked>,
 }
 
-pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, (Without<Dead>, With<Ticking>)>, mut cursor: Local<usize>) {
+pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, (Without<Dead>, With<Active>)>, mut cursor: Local<usize>) {
     let BrainEnvironment {
         budget,
         level,
@@ -721,7 +721,7 @@ mod tests {
         };
         mob(&mut world, Vec3::new(4.5, 4.0, 4.5));
         let near = mob(&mut world, Vec3::new(4.5, 4.0, 4.5));
-        world.entity_mut(near).insert(Ticking);
+        world.entity_mut(near).insert(Active);
         for _ in 0..4 {
             world.run_system_once(run_brains).expect("brains run");
         }
@@ -741,7 +741,7 @@ mod tests {
         world.insert_resource(blocks);
         world.init_resource::<crate::actor::locomotion::MobSimulator>();
         let mob = world
-            .spawn((Transform::at(Vec3::new(1.5, 4.0, 8.5)), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0), Ticking))
+            .spawn((Transform::at(Vec3::new(1.5, 4.0, 8.5)), MobMovement::new(0.9, 0.9, 0.25, 0.0), DimensionId(0), Active))
             .id();
         (world, mob)
     }

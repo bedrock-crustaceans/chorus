@@ -3,7 +3,7 @@ use crate::actor::fire::SetOnFireRequest;
 use crate::actor::hostile::{BurnsInDaylight, Hostile};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
-use crate::actor::ticking::{Persistent, Ticking};
+use crate::actor::ticking::{Active, Persistent};
 use crate::actor::viewers::Despawn;
 use crate::actor::viewers::Presence;
 use crate::block::BlockId;
@@ -205,7 +205,7 @@ pub fn burn_in_daylight(
     level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut ignitions: MessageWriter<SetOnFireRequest>,
-    burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>, With<Ticking>)>,
+    burners: Query<Burner, (With<BurnsInDaylight>, Without<Dead>, With<Active>)>,
 ) {
     if !advance(&mut clock, BURN_INTERVAL) {
         return;

@@ -1,5 +1,5 @@
 use crate::actor::physics::{MovingShapes, Physics};
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::entity::components::transform::Transform;
 use crate::level::{DimensionId, Dimensions};
 use crate::movement::parameters::ActorSize;
@@ -204,7 +204,7 @@ type MovingMob = (
     Option<&'static MovementAbilities>,
 );
 
-pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Dimensions>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, (Without<Dead>, With<Ticking>)>) {
+pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Dimensions>, blocks: Res<BlockRegistry>, moving: Option<Res<MovingShapes>>, mut mobs: Query<MovingMob, (Without<Dead>, With<Active>)>) {
     let Some(level) = level else { return };
     let air = Some(blocks.air());
     for (mut mob, mut transform, dimension, physics, abilities) in &mut mobs {
@@ -236,7 +236,7 @@ pub fn move_mobs(simulator: Res<MobSimulator>, level: Option<Dimensions>, blocks
     }
 }
 
-pub fn control_mobs(simulator: Res<MobSimulator>, mut mobs: Query<(&mut MobMovement, &mut Transform), (Without<Dead>, With<Ticking>)>) {
+pub fn control_mobs(simulator: Res<MobSimulator>, mut mobs: Query<(&mut MobMovement, &mut Transform), (Without<Dead>, With<Active>)>) {
     for (mut mob, mut transform) in &mut mobs {
         let mob = &mut *mob;
         let body = mob.body(&simulator.0, transform.rotation.y);

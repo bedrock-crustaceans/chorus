@@ -2,7 +2,7 @@ pub mod sync;
 
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use crate::actor::viewers::Despawn;
 use crate::chat::BroadcastRequest;
 use crate::entity::components::transform::Transform;
@@ -14,15 +14,16 @@ use crate::player::combat::{armor_of, reduce_for_armor, reduce_for_enchantments}
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
 use crate::player::identity::PlayerIdentity;
-use crate::player::spawn::{SpawnPoint, respawn_target};
+use crate::player::spawn::{RespawnTarget, SpawnPoint, bed_area, bed_area_loaded, respawn_target};
 use crate::player::{Player, PlayerFlags, TeleportOptions};
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::{ActorStage, Actors, Finish};
 use crate::server::ServerState;
+use crate::world::chunks::loader::{ChunkLoader, ChunksLoaded, LoaderOf};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, EntityCommands, EntityEvent, EntityWorldMut, Local, Query, Res, ResMut, Resource, With, Without, World};
+use bevy_ecs::prelude::{Added, ChildOf, Commands, Component, Entity, EntityCommands, EntityEvent, EntityWorldMut, Local, Query, Res, ResMut, Resource, With, Without, World};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::SystemParam;
 use glam::Vec3;
@@ -577,6 +578,12 @@ pub struct RespawnPointFound {
     pub feet: Vec3,
 }
 
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RespawnSearch;
+
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ResolvedRespawn(pub RespawnTarget);
+
 #[derive(Message, Clone, Copy, Debug)]
 pub struct HealthChanged {
     pub entity: Entity,
@@ -634,7 +641,11 @@ impl Plugin for HealthPlugin {
                     tick_death_time.in_set(DamageStage::Request),
                     resolve_damage.in_set(DamageStage::Compute),
                     review_damage.run_if(bevy_ecs::schedule::common_conditions::on_message::<DamageResolved>).in_set(DamageStage::Review),
-                    (apply_damage, find_respawn_points.in_set(HealthSystems::RespawnPoints), handle_respawn.in_set(HealthSystems::Respawn))
+                    (
+                        apply_damage,
+                        (find_respawn_points, resolve_respawn_searches).chain().in_set(HealthSystems::RespawnPoints),
+                        handle_respawn.in_set(HealthSystems::Respawn),
+                    )
                         .chain()
                         .in_set(DamageStage::Apply),
                     (
@@ -666,7 +677,14 @@ impl Plugin for HealthPlugin {
 }
 
 type VoidTarget = (Entity, ActorView, &'static DimensionId, &'static Gamemode);
-type Respawning = (&'static mut Health, Actor, &'static mut DimensionId, Option<&'static SpawnPoint>, Option<&'static mut PlayerFlags>);
+type Respawning = (
+    &'static mut Health,
+    Actor,
+    &'static mut DimensionId,
+    Option<&'static SpawnPoint>,
+    Option<&'static ResolvedRespawn>,
+    Option<&'static mut PlayerFlags>,
+);
 type Assessed = (
     &'static Health,
     &'static HurtTime,
@@ -850,30 +868,76 @@ pub fn apply_damage(params: ApplyDamageParams) {
     }
 }
 
-pub fn find_respawn_points(
-    mut requests: MessageReader<RespawnPointRequest>,
-    players: Query<Option<&SpawnPoint>, (With<Player>, With<Dead>)>,
-    levels: Levels,
-    dimensions: Dimensions,
-    registry: Res<BlockRegistry>,
-    mut found: MessageWriter<RespawnPointFound>,
-) {
-    for request in requests.read() {
-        let Ok(spawn) = players.get(request.entity) else {
-            continue;
-        };
-        let target = respawn_target(spawn, levels.default(), &dimensions, &registry);
-        found.write(RespawnPointFound {
-            entity: request.entity,
+#[derive(SystemParam)]
+pub struct RespawnPointParams<'w, 's> {
+    levels: Levels<'w, 's>,
+    dimensions: Dimensions<'w, 's>,
+    registry: Res<'w, BlockRegistry>,
+    found: MessageWriter<'w, RespawnPointFound>,
+    commands: Commands<'w, 's>,
+}
+
+impl RespawnPointParams<'_, '_> {
+    fn answer(&mut self, entity: Entity, spawn: Option<&SpawnPoint>) {
+        let target = respawn_target(spawn, self.levels.default(), &self.dimensions, &self.registry);
+        self.commands.entity(entity).insert(ResolvedRespawn(target));
+        self.found.write(RespawnPointFound {
+            entity,
             dimension: target.dimension,
             feet: target.feet,
         });
     }
 }
 
+pub fn find_respawn_points(
+    mut requests: MessageReader<RespawnPointRequest>,
+    players: Query<(Option<&SpawnPoint>, Option<&ResolvedRespawn>), (With<Player>, With<Dead>)>,
+    searches: Query<&ChildOf, With<RespawnSearch>>,
+    mut params: RespawnPointParams,
+    mut searching: Local<HashSet<Entity>>,
+) {
+    searching.clear();
+    searching.extend(searches.iter().map(ChildOf::parent));
+    for request in requests.read() {
+        let Ok((spawn, resolved)) = players.get(request.entity) else {
+            continue;
+        };
+        if let Some(ResolvedRespawn(target)) = resolved {
+            params.found.write(RespawnPointFound {
+                entity: request.entity,
+                dimension: target.dimension,
+                feet: target.feet,
+            });
+            continue;
+        }
+        if bed_area_loaded(spawn, &params.dimensions) {
+            params.answer(request.entity, spawn);
+            continue;
+        }
+        let Some((dimension, area)) = bed_area(spawn, &params.dimensions) else { continue };
+        let Some(dimension) = params.dimensions.entity(dimension) else { continue };
+        if searching.insert(request.entity) {
+            params.commands.spawn((ChunkLoader(area), LoaderOf(dimension), RespawnSearch, ChildOf(request.entity)));
+        }
+    }
+}
+
+pub fn resolve_respawn_searches(
+    searches: Query<&ChildOf, (With<RespawnSearch>, Added<ChunksLoaded>)>,
+    players: Query<Option<&SpawnPoint>, (With<Player>, With<Dead>, Without<ResolvedRespawn>)>,
+    mut params: RespawnPointParams,
+) {
+    for search in &searches {
+        if let Ok(spawn) = players.get(search.parent()) {
+            params.answer(search.parent(), spawn);
+        }
+    }
+}
+
 pub fn handle_respawn(
     mut requests: MessageReader<RespawnRequest>,
     mut players: Query<Respawning, With<Dead>>,
+    searches: Query<(Entity, &ChildOf), With<RespawnSearch>>,
     levels: Levels,
     dimensions: Dimensions,
     registry: Res<BlockRegistry>,
@@ -881,17 +945,24 @@ pub fn handle_respawn(
     mut commands: Commands,
 ) {
     for request in requests.read() {
-        let Ok((mut health, mut actor, mut dimension, spawn, flags)) = players.get_mut(request.entity) else {
+        let Ok((mut health, mut actor, mut dimension, spawn, resolved, flags)) = players.get_mut(request.entity) else {
             continue;
+        };
+        let target = match resolved {
+            Some(ResolvedRespawn(target)) => *target,
+            None if bed_area_loaded(spawn, &dimensions) => respawn_target(spawn, levels.default(), &dimensions, &registry),
+            None => continue,
         };
 
         health.restore();
-        commands.entity(request.entity).remove::<(Dead, DeathTime)>();
+        commands.entity(request.entity).remove::<(Dead, DeathTime, ResolvedRespawn)>();
+        for (search, _) in searches.iter().filter(|(_, parent)| parent.parent() == request.entity) {
+            commands.entity(search).despawn();
+        }
         if let Some(mut flags) = flags {
             flags.invisible = false;
         }
 
-        let target = respawn_target(spawn, levels.default(), &dimensions, &registry);
         *dimension = target.dimension;
         actor.teleport(target.feet, TeleportOptions::default());
         if target.bed_missing {
@@ -904,7 +975,7 @@ pub fn handle_respawn(
     }
 }
 
-pub fn tick_death_time(mut dead: Query<&mut DeathTime, (With<Dead>, With<Ticking>)>) {
+pub fn tick_death_time(mut dead: Query<&mut DeathTime, (With<Dead>, With<Active>)>) {
     for mut time in &mut dead {
         time.0 = time.0.saturating_add(1);
     }
@@ -1069,6 +1140,119 @@ mod tests {
     fn request(app: &mut App, entity: Entity, amount: f32, source: DamageSource) {
         let id = app.world_mut().resource_mut::<DamageIds>().allocate();
         app.world_mut().write_message(DamageRequest::new(id, entity, amount, source));
+    }
+
+    fn bed_world(app: &mut App) -> (Entity, Entity, DimensionId) {
+        use crate::level::dimension_type::DimensionType;
+        use crate::level::{Dimension, InLevel};
+        use crate::worldgen::void::VoidGenerator;
+        app.add_message::<BroadcastRequest>();
+        let level = app.world().resource::<DefaultLevel>().0;
+        let dimension = Dimension::new(
+            DimensionType::Overworld,
+            VoidGenerator {
+                biome: 1,
+                air_id: 0,
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            },
+        );
+        let id = dimension.id();
+        let dimension = app.world_mut().spawn((dimension, InLevel(level))).id();
+        let player = spawn_player(app, Gamemode::Survival);
+        app.world_mut().entity_mut(player).insert((
+            Player,
+            PlayerFlags::default(),
+            Transform::at(Vec3::new(0.0, 80.0, 0.0)),
+            id,
+            PendingTeleport::default(),
+            SpawnPoint {
+                dimension: id,
+                position: BED,
+                forced: false,
+            },
+        ));
+        request(app, player, 100.0, DamageSource::Generic);
+        app.world_mut().run_schedule(Actors);
+        app.world_mut().resource_mut::<Messages<RespawnPointFound>>().clear();
+        (dimension, player, id)
+    }
+
+    const BED: glam::IVec3 = glam::IVec3::new(5000, 64, 5000);
+
+    fn search_of(app: &mut App, player: Entity) -> Option<Entity> {
+        let world = app.world_mut();
+        world
+            .query_filtered::<(Entity, &ChildOf), With<RespawnSearch>>()
+            .iter(world)
+            .find(|(_, parent)| parent.parent() == player)
+            .map(|(search, _)| search)
+    }
+
+    fn load_bed_area(app: &mut App, id: DimensionId) {
+        let mut dimension = crate::level::levels::dimension_mut(app.world_mut(), id).unwrap();
+        for x in (BED.x >> 4) - 1..=(BED.x >> 4) + 1 {
+            for z in (BED.z >> 4) - 1..=(BED.z >> 4) + 1 {
+                dimension.insert_chunk(x, z, std::sync::Arc::new(crate::level::chunk::Chunk::new(x, z, -4, 24, 0, 1)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_bed_in_an_unloaded_chunk_holds_the_respawn_until_its_chunks_are_loaded() {
+        let mut app = test_app();
+        let (_, player, id) = bed_world(&mut app);
+
+        app.world_mut().write_message(RespawnPointRequest { entity: player });
+        app.world_mut().run_schedule(Actors);
+        assert_eq!(app.world().resource::<Messages<RespawnPointFound>>().len(), 0);
+        let search = search_of(&mut app, player).expect("a respawn search holds the bed chunks");
+        assert_eq!(app.world().get::<ChunkLoader>(search).unwrap().0.chunks().count(), 9);
+
+        app.world_mut().write_message(RespawnRequest { entity: player });
+        app.world_mut().write_message(RespawnPointRequest { entity: player });
+        app.world_mut().run_schedule(Actors);
+        assert!(app.world().get::<Dead>(player).is_some());
+        assert!(app.world().get::<SpawnPoint>(player).is_some());
+        assert_eq!(search_of(&mut app, player), Some(search));
+
+        load_bed_area(&mut app, id);
+        app.world_mut().entity_mut(search).insert(ChunksLoaded);
+        app.world_mut().run_schedule(Actors);
+        let found: Vec<RespawnPointFound> = app.world_mut().resource_mut::<Messages<RespawnPointFound>>().drain().collect();
+        assert_eq!(found.len(), 1);
+        assert!(app.world().get::<ResolvedRespawn>(player).unwrap().0.bed_missing);
+
+        app.world_mut().write_message(RespawnRequest { entity: player });
+        app.world_mut().run_schedule(Actors);
+        assert!(app.world().get::<Dead>(player).is_none());
+        assert!(app.world().get::<SpawnPoint>(player).is_none());
+        assert!(app.world().get_entity(search).is_err());
+    }
+
+    #[test]
+    fn a_player_leaving_while_waiting_for_a_bed_releases_its_chunks() {
+        let mut app = test_app();
+        let (_, player, id) = bed_world(&mut app);
+        app.world_mut().write_message(RespawnPointRequest { entity: player });
+        app.world_mut().run_schedule(Actors);
+        let search = search_of(&mut app, player).unwrap();
+        load_bed_area(&mut app, id);
+
+        let unload = app.world_mut().register_system(crate::world::chunks::unload_distant_chunks);
+        let unload_pass = |app: &mut App| {
+            for _ in 0..crate::world::chunks::UNLOAD_INTERVAL_TICKS {
+                app.world_mut().run_system(unload).unwrap();
+            }
+        };
+        let bed_chunk_loaded = |app: &App| crate::level::levels::dimension(app.world(), id).unwrap().get_chunk(BED.x >> 4, BED.z >> 4).is_some();
+        unload_pass(&mut app);
+        assert!(bed_chunk_loaded(&app));
+
+        app.world_mut().despawn(player);
+        assert!(app.world().get_entity(search).is_err());
+        unload_pass(&mut app);
+        assert!(!bed_chunk_loaded(&app));
     }
 
     fn test_app() -> App {
@@ -1401,7 +1585,7 @@ mod tests {
                 Transform::at(Vec3::new(0.0, 64.0, 0.0)),
                 DimensionId(0),
                 crate::actor::orb::ExperienceReward::new(5, 5),
-                crate::actor::ticking::Ticking,
+                crate::actor::ticking::Active,
             ))
             .id()
     }
@@ -1458,7 +1642,7 @@ mod tests {
             Transform::at(Vec3::new(0.0, 64.0, 0.0)),
             DimensionId(0),
             PendingTeleport::default(),
-            crate::actor::ticking::Ticking,
+            crate::actor::ticking::Active,
         ));
         request(&mut app, player, 100.0, DamageSource::Generic);
         app.world_mut().run_schedule(Actors);

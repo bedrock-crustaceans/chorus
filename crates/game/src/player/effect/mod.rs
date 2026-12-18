@@ -6,7 +6,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health, HealthChanged};
 use crate::player::hunger::Hunger;
 
-use crate::actor::ticking::Ticking;
+use crate::actor::ticking::Active;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageCursor, MessageWriter, Messages};
 use bevy_ecs::prelude::{Added, Commands, Component, Entity, EntityEvent, Has, Local, Query, ResMut, With, Without, World};
@@ -799,7 +799,7 @@ pub fn apply_instant_effects(mut targets: Query<(Instant, Has<Dead>)>, mut ids: 
 type EffectHolder = (Entity, &'static mut Effects, &'static mut Health, Option<&'static Gamemode>, Option<&'static mut Hunger>);
 
 pub fn tick_effects(
-    mut targets: Query<EffectHolder, (Without<Dead>, With<Ticking>)>,
+    mut targets: Query<EffectHolder, (Without<Dead>, With<Active>)>,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
     mut healed: MessageWriter<HealthChanged>,

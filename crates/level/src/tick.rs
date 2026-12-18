@@ -61,7 +61,7 @@ fn shuffle(items: &mut [ChunkPos], seed: u64) {
     }
 }
 
-fn offsets(distance: i32) -> Vec<ChunkPos> {
+pub fn tick_offsets(distance: i32) -> Vec<ChunkPos> {
     let mut offsets = Vec::new();
     for row in 0..distance {
         for x in -(row + 1)..=row + 1 {
@@ -75,35 +75,39 @@ fn offsets(distance: i32) -> Vec<ChunkPos> {
     offsets
 }
 
+pub type TickRegion = (ChunkPos, Vec<ChunkPos>);
+
 #[derive(Default)]
 pub struct TickArea {
     chunks: Option<FxHashSet<ChunkPos>>,
-    centres: Vec<ChunkPos>,
-    distance: i32,
-    offsets: Vec<ChunkPos>,
+    regions: Vec<TickRegion>,
+    orders: Vec<Vec<ChunkPos>>,
     seed: u64,
 }
 
 impl TickArea {
-    pub fn set(&mut self, centres: &[ChunkPos], distance: i32) {
-        let distance = distance.max(0);
-        let mut sorted = centres.to_vec();
+    pub fn set(&mut self, regions: &[TickRegion]) {
+        let mut sorted = regions.to_vec();
         sorted.sort_unstable();
-        if self.chunks.is_some() && self.distance == distance && self.centres == sorted {
+        if self.chunks.is_some() && self.regions == sorted {
             return;
         }
-        if self.chunks.is_none() || self.distance != distance {
-            self.offsets = offsets(distance);
-            shuffle(&mut self.offsets, self.seed);
-        }
-        self.centres = sorted;
-        self.distance = distance;
-        let mut chunks = FxHashSet::default();
-        chunks.reserve(centres.len() * self.offsets.len());
-        for &(cx, cz) in centres {
-            chunks.extend(self.offsets.iter().map(|&(dx, dz)| (cx + dx, cz + dz)));
-        }
-        self.chunks = Some(chunks);
+        self.chunks = Some(sorted.iter().flat_map(|((cx, cz), offsets)| offsets.iter().map(move |(dx, dz)| (cx + dx, cz + dz))).collect());
+        self.regions = sorted;
+        self.shuffle_orders();
+    }
+
+    fn shuffle_orders(&mut self) {
+        let seed = self.seed;
+        self.orders = self
+            .regions
+            .iter()
+            .map(|(_, offsets)| {
+                let mut order = offsets.clone();
+                shuffle(&mut order, seed);
+                order
+            })
+            .collect();
     }
 
     pub fn contains(&self, chunk: ChunkPos) -> bool {
@@ -112,8 +116,7 @@ impl TickArea {
 
     pub fn reshuffle(&mut self, random: &mut u64) {
         self.seed = chorus_block::tick::splitmix64(random);
-        self.offsets = offsets(self.distance);
-        shuffle(&mut self.offsets, self.seed);
+        self.shuffle_orders();
     }
 
     pub fn order(&self, loaded: impl Iterator<Item = ChunkPos>, tickable: impl Fn(ChunkPos) -> bool, out: &mut Vec<ChunkPos>) {
@@ -125,8 +128,8 @@ impl TickArea {
             return;
         }
         let mut seen = FxHashSet::default();
-        for &(cx, cz) in &self.centres {
-            for &(dx, dz) in &self.offsets {
+        for (&((cx, cz), _), order) in self.regions.iter().zip(&self.orders) {
+            for &(dx, dz) in order {
                 let chunk = (cx + dx, cz + dz);
                 if tickable(chunk) && seen.insert(chunk) {
                     out.push(chunk);
@@ -151,7 +154,7 @@ fn is_current(scheduled: &FxHashMap<ChunkPos, Slots>, tick: &ScheduledTick) -> b
 
 #[derive(Clone, Copy)]
 enum Access {
-    Ticking,
+    Active,
     Waiting,
     Unloaded,
 }
@@ -159,7 +162,7 @@ enum Access {
 impl Access {
     fn of<G: TickGate>(grid: &G, pos: IVec3) -> Self {
         if grid.can_tick(pos) {
-            Self::Ticking
+            Self::Active
         } else if grid.is_loaded(pos) {
             Self::Waiting
         } else {
@@ -440,7 +443,7 @@ impl TickScheduler {
                 continue;
             }
             match *self.access.entry(chunk).or_insert_with(|| Access::of(grid, tick.pos)) {
-                Access::Ticking => self.ready.entry(chunk).or_default().push(tick),
+                Access::Active => self.ready.entry(chunk).or_default().push(tick),
                 Access::Waiting => self.parked.entry(chunk).or_default().push(tick),
                 Access::Unloaded => {
                     slots.remove(&tick.sequence);
@@ -884,13 +887,13 @@ mod tests {
     fn the_tick_area_gates_by_chunk_and_is_open_until_set() {
         let mut area = TickArea::default();
         assert!(area.contains((100, 100)));
-        area.set(&[(0, 0)], 1);
+        area.set(&[((0, 0), tick_offsets(1))]);
         assert!(area.contains((1, -1)));
         assert!(!area.contains((2, 0)));
         let mut order = Vec::new();
         area.order(std::iter::empty(), |chunk| area.contains(chunk), &mut order);
         assert_eq!(order.len(), 9);
-        area.set(&[(0, 0)], 0);
+        area.set(&[((0, 0), tick_offsets(0))]);
         assert!(!area.contains((0, 0)));
     }
 
@@ -942,7 +945,7 @@ mod tests {
     #[test]
     fn the_tick_area_follows_the_bds_offset_list() {
         assert_eq!(
-            offsets(2),
+            tick_offsets(2),
             [
                 (-1, 2),
                 (-1, -2),
@@ -968,18 +971,31 @@ mod tests {
             ]
         );
         for distance in 1..=8 {
-            let listed: FxHashSet<ChunkPos> = offsets(distance).into_iter().collect();
+            let listed: FxHashSet<ChunkPos> = tick_offsets(distance).into_iter().collect();
             let shape: FxHashSet<ChunkPos> = (-distance..=distance)
                 .flat_map(|x| (-distance..=distance).map(move |z| (x, z)))
                 .filter(|&(x, z)| x.abs() + z.abs() <= distance + 1)
                 .collect();
             assert_eq!(listed, shape);
-            assert_eq!(offsets(distance).len(), (2 * distance * distance + 6 * distance + 1) as usize);
+            assert_eq!(tick_offsets(distance).len(), (2 * distance * distance + 6 * distance + 1) as usize);
         }
         let mut area = TickArea::default();
-        area.set(&[(0, 0)], 4);
+        area.set(&[((0, 0), tick_offsets(4))]);
         assert!(area.contains((4, 1)) && area.contains((1, 4)) && area.contains((3, 2)));
         assert!(!area.contains((4, 2)) && !area.contains((2, 4)) && !area.contains((3, 3)));
+    }
+
+    #[test]
+    fn a_region_ticks_its_own_offsets_around_its_centre() {
+        let mut area = TickArea::default();
+        area.set(&[((50, 50), vec![(0, 0), (1, 0)])]);
+        assert!(area.contains((50, 50)));
+        assert!(!area.contains((52, 50)));
+        let mut order = ordered(&area, &[]);
+        order.sort_unstable();
+        assert_eq!(order, vec![(50, 50), (51, 50)]);
+        area.set(&[((0, 0), tick_offsets(0))]);
+        assert!(!area.contains((50, 50)));
     }
 
     fn ordered(area: &TickArea, loaded: &[ChunkPos]) -> Vec<ChunkPos> {
@@ -991,7 +1007,7 @@ mod tests {
     #[test]
     fn each_centre_visits_its_shuffled_offsets_once_and_shared_chunks_go_to_the_first_centre() {
         let mut area = TickArea::default();
-        area.set(&[(0, 0), (1, 0)], 1);
+        area.set(&[((0, 0), tick_offsets(1)), ((1, 0), tick_offsets(1))]);
         area.reshuffle(&mut 7);
         let order = ordered(&area, &[]);
         assert_eq!(order.len(), 12);
