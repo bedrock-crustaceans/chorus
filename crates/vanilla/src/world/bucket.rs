@@ -418,6 +418,7 @@ pub fn apply_bucket_requests(params: ApplyBucketRequestsParams) {
                     block_id: block,
                     face: 1,
                     consumed_slot: None,
+                    item: ItemStack::air(),
                 });
             }
         }

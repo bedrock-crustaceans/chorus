@@ -32,6 +32,16 @@ pub enum SmeltGroup {
     Misc,
 }
 
+impl SmeltGroup {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ore => "ore",
+            Self::Food => "food",
+            Self::Misc => "misc",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SmeltingRecipe {
     pub group: SmeltGroup,

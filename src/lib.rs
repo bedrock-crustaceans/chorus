@@ -431,6 +431,7 @@ mod startup_tests {
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
             sign::SignPlugin,
+            banner::BannerPlugin,
             scaffolding::ScaffoldingPlugin,
             structure::StructurePlugin,
             WorldPlugin,

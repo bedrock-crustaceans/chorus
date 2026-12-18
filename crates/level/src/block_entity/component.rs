@@ -64,6 +64,10 @@ pub struct Destroyed;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 #[component(storage = "SparseSet", immutable)]
+pub struct DropsWithheld;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+#[component(storage = "SparseSet", immutable)]
 pub(crate) struct Pending;
 
 #[derive(Component, Clone, Copy, Debug, Default)]

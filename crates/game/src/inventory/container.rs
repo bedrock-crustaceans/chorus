@@ -896,6 +896,7 @@ mod tests {
             block_id: chest,
             face: 1,
             consumed_slot: None,
+            item: ItemStack::air(),
         });
         harness.world.run_system_once(pair_placed_containers).unwrap();
         harness.world.flush();

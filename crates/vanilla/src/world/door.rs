@@ -156,6 +156,7 @@ mod tests {
                 block_id,
                 face: 1,
                 consumed_slot: None,
+                item: crate::item::item_stack::ItemStack::air(),
             });
             self.app.world_mut().run_system_once(complete_door_placement).expect("door placement runs");
         }

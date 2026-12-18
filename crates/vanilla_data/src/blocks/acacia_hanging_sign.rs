@@ -29,7 +29,7 @@ pub static ACACIA_HANGING_SIGN: BlockDefinition = const_block! {
     states: [ATTACHED_BIT, FACING_DIRECTION, GROUND_SIGN_DIRECTION, HANGING],
     components: [
         SignComponent,
-        InteractableComponent::always(),
+        InteractableComponent::always().yielding_to("minecraft:hanging_sign"),
         BlockEntityComponent::movable("HangingSign"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

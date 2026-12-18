@@ -161,6 +161,41 @@ fn untouched_vanilla_block_entities_store_back_byte_identical() {
             ),
         ),
         (
+            "minecraft:standing_banner",
+            tag(
+                "Banner",
+                IVec3::new(12, y, 0),
+                true,
+                vec![
+                    ("Base", Value::Int(11)),
+                    (
+                        "Patterns",
+                        items(vec![
+                            {
+                                let mut layer = Compound::new();
+                                layer.insert("Color".into(), Value::Int(15));
+                                layer.insert("Pattern".into(), Value::String("bs".into()));
+                                layer
+                            },
+                            {
+                                let mut layer = Compound::new();
+                                layer.insert("Pattern".into(), Value::String("cre".into()));
+                                layer.insert("Color".into(), Value::Int(2));
+                                layer.insert("Extra".into(), Value::Byte(1));
+                                layer
+                            },
+                        ]),
+                    ),
+                    ("Type", Value::Int(0)),
+                    ("CustomName", Value::String("Flag".into())),
+                ],
+            ),
+        ),
+        (
+            "minecraft:wall_banner",
+            tag("Banner", IVec3::new(14, y, 0), true, vec![("Base", Value::Int(0)), ("Type", Value::Int(1))]),
+        ),
+        (
             "minecraft:oak_hanging_sign",
             tag(
                 "HangingSign",
@@ -204,6 +239,7 @@ fn untouched_vanilla_block_entities_store_back_byte_identical() {
         BlockEntityPlugin::<BrewingStandComponent, Container>::new(load_stand_slots, Container::save),
         BlockEntityPlugin::<RecordPlayerComponent, Record>::new(Record::load, Record::save),
         BlockEntityPlugin::<crate::block::component::sign_component::SignComponent, crate::world::sign::Sign>::new(crate::world::sign::Sign::load, crate::world::sign::Sign::save),
+        BlockEntityPlugin::<crate::block::component::banner_component::BannerComponent, crate::world::banner::Banner>::new(crate::world::banner::Banner::load, crate::world::banner::Banner::save),
     ));
     let mut world = std::mem::take(app.world_mut());
     world.run_system_once(ItemRegistry::init).expect("item registry loads");

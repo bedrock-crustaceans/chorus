@@ -4,7 +4,7 @@ use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::furnace_component::{FurnaceComponent, FurnaceType};
+use chorus_block::component::furnace_component::FurnaceComponent;
 use chorus_block::component::inventory_component::InventoryComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -23,7 +23,7 @@ pub static SMOKER: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Smoker"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::SMOKER, opening: None },
-        FurnaceComponent::new(FurnaceType::Smoker, false, block_id::SMOKER, block_id::LIT_SMOKER),
+        FurnaceComponent::new(100, &["food"], window_kind::SMOKER, false, block_id::SMOKER, block_id::LIT_SMOKER),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),

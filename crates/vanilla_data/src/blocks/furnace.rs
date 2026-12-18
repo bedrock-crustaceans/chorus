@@ -4,7 +4,7 @@ use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
-use chorus_block::component::furnace_component::{FurnaceComponent, FurnaceType};
+use chorus_block::component::furnace_component::FurnaceComponent;
 use chorus_block::component::inventory_component::InventoryComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -23,7 +23,7 @@ pub static FURNACE: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Furnace"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::FURNACE, opening: None },
-        FurnaceComponent::new(FurnaceType::Furnace, false, block_id::FURNACE, block_id::LIT_FURNACE),
+        FurnaceComponent::new(200, &["ore", "food", "misc"], window_kind::FURNACE, false, block_id::FURNACE, block_id::LIT_FURNACE),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         MineableComponent::hardness(3.5),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),

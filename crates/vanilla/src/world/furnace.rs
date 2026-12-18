@@ -1,6 +1,8 @@
 use crate::actor::orb::spawn_orbs;
 use crate::block::BlockId;
-use crate::block::component::furnace_component::{FurnaceComponent, FurnaceType};
+use crate::block::component::block_component::BlockComponent;
+use crate::block::component::furnace_component::FurnaceComponent;
+use crate::block::component::window_component::WindowKind;
 use crate::block::state::block_state::BlockState;
 use crate::inventory::Inventory;
 use crate::inventory::InventoryActivity;
@@ -8,7 +10,7 @@ use crate::inventory::block_window::{self, WindowContainers};
 use crate::inventory::container::{Container, StoredExperience};
 use crate::inventory::window::{Window, WindowBehavior, WindowBehaviors, WindowOf};
 use crate::item::item_stack::ItemStack;
-use crate::item::smelting::{SmeltGroup, SmeltingTable};
+use crate::item::smelting::SmeltingTable;
 use crate::level::Dimension;
 use crate::level::block_entity::{BlockEntity, BlockEntityOf, BlockEntityPlugin, BlockEntityTickPlugin, Destroyed, Stored};
 use crate::level::block_tick::TickCtx;
@@ -28,7 +30,7 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::observer::On;
 use bevy_ecs::prelude::{Commands, Component, Entity, Insert, IntoScheduleConfigs, Query, Res, ResMut, With, World};
-use chorus_vanilla_data::window_kind;
+use chorus_vanilla_data::{DEFINITIONS, window_kind};
 use std::sync::Arc;
 
 pub const FURNACE_SLOTS: usize = 3;
@@ -44,77 +46,20 @@ const DATA_COOK_TIME: i32 = 0;
 const DATA_BURN_TIME: i32 = 1;
 const DATA_BURN_DURATION: i32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FurnaceKind {
-    Furnace,
-    BlastFurnace,
-    Smoker,
+pub fn furnace_component(window: &WindowKind) -> Option<&'static FurnaceComponent> {
+    DEFINITIONS
+        .iter()
+        .flat_map(|definition| definition.components.iter())
+        .filter_map(|component| {
+            let component: &dyn BlockComponent = &**component;
+            component.as_any().downcast_ref::<FurnaceComponent>()
+        })
+        .find(|furnace| furnace.window == *window)
 }
 
-impl FurnaceKind {
-    pub const fn from_type(kind: FurnaceType) -> Self {
-        match kind {
-            FurnaceType::Furnace => Self::Furnace,
-            FurnaceType::Blast => Self::BlastFurnace,
-            FurnaceType::Smoker => Self::Smoker,
-        }
-    }
-
-    pub fn cook_ticks(self) -> i16 {
-        match self {
-            Self::Furnace => 200,
-            Self::BlastFurnace | Self::Smoker => 100,
-        }
-    }
-
-    pub fn container_type(self) -> ContainerType {
-        match self {
-            Self::Furnace => ContainerType::Furnace,
-            Self::BlastFurnace => ContainerType::BlastFurnace,
-            Self::Smoker => ContainerType::Smoker,
-        }
-    }
-
-    pub fn smelts(self, group: SmeltGroup) -> bool {
-        match self {
-            Self::Furnace => true,
-            Self::BlastFurnace => group == SmeltGroup::Ore,
-            Self::Smoker => group == SmeltGroup::Food,
-        }
-    }
-
-    pub fn slot_container(self, slot: usize) -> Option<ContainerEnumName> {
-        match slot {
-            INPUT_SLOT => Some(match self {
-                Self::Furnace => ContainerEnumName::FurnaceIngredientContainer,
-                Self::BlastFurnace => ContainerEnumName::BlastFurnaceIngredientContainer,
-                Self::Smoker => ContainerEnumName::SmokerIngredientContainer,
-            }),
-            FUEL_SLOT => Some(ContainerEnumName::FurnaceFuelContainer),
-            OUTPUT_SLOT => Some(ContainerEnumName::FurnaceResultContainer),
-            _ => None,
-        }
-    }
-
-    pub fn slot_of(self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
-        let index = (INPUT_SLOT..FURNACE_SLOTS).find(|index| self.slot_container(*index).is_some_and(|known| std::mem::discriminant(&known) == std::mem::discriminant(container)))?;
-
-        (slot == 0 || slot == index).then_some(index)
-    }
-}
-
-pub fn furnace_block(blocks: &BlockRegistry, block_id: BlockId) -> Option<(FurnaceKind, bool)> {
+pub fn furnace_block(blocks: &BlockRegistry, block_id: BlockId) -> Option<(FurnaceComponent, bool)> {
     let component = blocks.component::<FurnaceComponent>(block_id)?;
-    Some((FurnaceKind::from_type(component.kind), component.lit))
-}
-
-#[cfg(test)]
-pub fn furnace_block_id(blocks: &BlockRegistry, kind: FurnaceKind, lit: bool) -> Option<BlockId> {
-    blocks
-        .permutations()
-        .filter_map(|permutation| blocks.component::<FurnaceComponent>(BlockId(permutation.get_hash())))
-        .find(|component| FurnaceKind::from_type(component.kind) == kind)
-        .and_then(|component| blocks.get_block_id(component.identifier(lit)))
+    Some((component.clone(), component.lit))
 }
 
 fn block_variant(blocks: &BlockRegistry, block_id: BlockId, lit: bool) -> Option<BlockId> {
@@ -125,9 +70,9 @@ fn block_variant(blocks: &BlockRegistry, block_id: BlockId, lit: bool) -> Option
     blocks.get_block_id_with_states(identifier, &states)
 }
 
-pub fn accepts(kind: FurnaceKind, table: &SmeltingTable, slot: usize, stack: &ItemStack) -> bool {
+pub fn accepts(furnace: &FurnaceComponent, table: &SmeltingTable, slot: usize, stack: &ItemStack) -> bool {
     match slot {
-        INPUT_SLOT => table.recipe(stack.id).is_some_and(|recipe| kind.smelts(recipe.group)),
+        INPUT_SLOT => table.recipe(stack.id).is_some_and(|recipe| furnace.smelts_group(recipe.group.name())),
         FUEL_SLOT => table.fuel(stack.id).is_some(),
         _ => false,
     }
@@ -218,21 +163,21 @@ impl Smelting {
         true
     }
 
-    pub fn can_ignite(slots: &Inventory, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> bool {
+    pub fn can_ignite(slots: &Inventory, furnace: &FurnaceComponent, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> bool {
         let input = stack(slots, INPUT_SLOT);
         let fuel = stack(slots, FUEL_SLOT);
         let smeltable = (!input.is_empty())
             .then(|| table.recipe(input.id))
             .flatten()
-            .is_some_and(|recipe| kind.smelts(recipe.group) && has_room_for(slots, &recipe.output, max_stack));
+            .is_some_and(|recipe| furnace.smelts_group(recipe.group.name()) && has_room_for(slots, &recipe.output, max_stack));
         smeltable && !fuel.is_empty() && table.fuel(fuel.id).is_some()
     }
 
-    pub fn advance(&mut self, slots: &mut Inventory, kind: FurnaceKind, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> bool {
+    pub fn advance(&mut self, slots: &mut Inventory, furnace: &FurnaceComponent, table: &SmeltingTable, max_stack: &dyn Fn(i16) -> u16) -> bool {
         let mut items = false;
         self.burn_time = (self.burn_time - 1).max(0);
         let input = stack(slots, INPUT_SLOT);
-        let recipe = (!input.is_empty()).then(|| table.recipe(input.id)).flatten().filter(|recipe| kind.smelts(recipe.group));
+        let recipe = (!input.is_empty()).then(|| table.recipe(input.id)).flatten().filter(|recipe| furnace.smelts_group(recipe.group.name()));
         match recipe {
             Some(recipe) if has_room_for(slots, &recipe.output, max_stack) => {
                 if self.cook_item != 0 && self.cook_item != input.id {
@@ -244,7 +189,7 @@ impl Smelting {
                 }
                 if self.is_lit() {
                     self.cook_time += 1;
-                    if self.cook_time >= kind.cook_ticks() {
+                    if self.cook_time >= furnace.cook_ticks {
                         self.cook_time = 0;
                         finish(slots, &recipe.output);
                         items = true;
@@ -299,12 +244,12 @@ pub fn experience_on_break(slots: &Inventory, stored: &mut StoredExperience, rec
 }
 
 pub fn smelt(tick: &mut TickCtx, furnace: Entity, smelting: &Smelting, (recipes, items): (Res<RecipeRegistry>, Res<ItemRegistry>)) {
-    let Some((kind, lit)) = furnace_block(tick.registry(), tick.id()) else { return };
+    let Some((furnace_data, lit)) = furnace_block(tick.registry(), tick.id()) else { return };
     let Some(container) = tick.get::<Container>(furnace) else { return };
     let mut slots = container.slots.clone();
     let mut next = *smelting;
     let max_stack = |id| items.max_stack_size(id);
-    let changed_items = next.advance(&mut slots, kind, recipes.smelting(), &max_stack);
+    let changed_items = next.advance(&mut slots, &furnace_data, recipes.smelting(), &max_stack);
     if changed_items && let Some(container) = tick.get_mut::<Container>(furnace) {
         container.slots = slots.clone();
     }
@@ -319,7 +264,7 @@ pub fn smelt(tick: &mut TickCtx, furnace: Entity, smelting: &Smelting, (recipes,
         let pos = tick.pos();
         tick.set(pos, 0, variant);
     }
-    if !next.is_lit() && next.cook_time == 0 && !Smelting::can_ignite(&slots, kind, recipes.smelting(), &max_stack) {
+    if !next.is_lit() && next.cook_time == 0 && !Smelting::can_ignite(&slots, &furnace_data, recipes.smelting(), &max_stack) {
         tick.idle(furnace);
     }
 }
@@ -338,10 +283,9 @@ pub fn drop_furnace_experience(
     spawn_orbs(&mut commands, &mut server_state, amount, at.pos.as_vec3(), dimension.id());
 }
 
-fn slot_packet(window: ContainerID, kind: FurnaceKind, inventory: &Inventory, slot: usize) -> Option<BedrockProtocol> {
-    let container = kind.slot_container(slot)?;
+fn slot_packet(window: ContainerID, container: ContainerEnumName, inventory: &Inventory, slot: usize) -> BedrockProtocol {
     let item = inventory.get(slot).cloned().unwrap_or_else(ItemStack::air);
-    Some(BedrockProtocol::InventorySlotPacket(
+    BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: window.0 as u32,
             slot: slot as u32,
@@ -350,16 +294,37 @@ fn slot_packet(window: ContainerID, kind: FurnaceKind, inventory: &Inventory, sl
             item: item.to_descriptor((!item.is_empty()).then(|| inventory.stack_id(slot))),
         }
         .into(),
-    ))
+    )
 }
 
 pub struct FurnaceWindow {
-    kind: FurnaceKind,
+    furnace: FurnaceComponent,
+    container_type: ContainerType,
+    ingredient_container: ContainerEnumName,
 }
 
 impl FurnaceWindow {
-    pub const fn new(kind: FurnaceKind) -> Self {
-        Self { kind }
+    pub const fn new(furnace: FurnaceComponent, container_type: ContainerType, ingredient_container: ContainerEnumName) -> Self {
+        Self {
+            furnace,
+            container_type,
+            ingredient_container,
+        }
+    }
+
+    fn slot_container(&self, slot: usize) -> Option<ContainerEnumName> {
+        match slot {
+            INPUT_SLOT => Some(self.ingredient_container.clone()),
+            FUEL_SLOT => Some(ContainerEnumName::FurnaceFuelContainer),
+            OUTPUT_SLOT => Some(ContainerEnumName::FurnaceResultContainer),
+            _ => None,
+        }
+    }
+
+    fn index_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
+        let index = (INPUT_SLOT..FURNACE_SLOTS).find(|index| self.slot_container(*index).is_some_and(|known| std::mem::discriminant(&known) == std::mem::discriminant(container)))?;
+
+        (slot == 0 || slot == index).then_some(index)
     }
 }
 
@@ -397,19 +362,21 @@ fn take_experience(world: &mut World, window: Entity, edited: &Inventory) -> i32
 
 impl WindowBehavior for FurnaceWindow {
     fn container_type(&self) -> ContainerType {
-        self.kind.container_type()
+        self.container_type.clone()
     }
 
     fn slot_of(&self, container: &ContainerEnumName, slot: usize) -> Option<usize> {
-        self.kind.slot_of(container, slot)
+        self.index_of(container, slot)
     }
 
     fn accepts(&self, _items: &ItemRegistry, recipes: &RecipeRegistry, slot: usize, stack: &ItemStack) -> bool {
-        accepts(self.kind, recipes.smelting(), slot, stack)
+        accepts(&self.furnace, recipes.smelting(), slot, stack)
     }
 
     fn slot_packets(&self, window: ContainerID, inventory: &Inventory) -> Vec<BedrockProtocol> {
-        (INPUT_SLOT..FURNACE_SLOTS).filter_map(|slot| slot_packet(window, self.kind, inventory, slot)).collect()
+        (INPUT_SLOT..FURNACE_SLOTS)
+            .filter_map(|slot| self.slot_container(slot).map(|container| slot_packet(window, container, inventory, slot)))
+            .collect()
     }
 
     fn data_packets(&self, world: &World, window: Entity) -> Vec<BedrockProtocol> {
@@ -475,12 +442,14 @@ impl Plugin for FurnacePlugin {
         .add_observer(drop_furnace_experience)
         .add_systems(Players, block_window::refresh_progress::<Smelting>.after(block_window::refresh_container_windows));
         let mut windows = app.world_mut().resource_mut::<WindowBehaviors>();
-        for (window, kind) in [
-            (window_kind::FURNACE, FurnaceKind::Furnace),
-            (window_kind::BLAST_FURNACE, FurnaceKind::BlastFurnace),
-            (window_kind::SMOKER, FurnaceKind::Smoker),
+        for (window, container_type, ingredient) in [
+            (window_kind::FURNACE, ContainerType::Furnace, ContainerEnumName::FurnaceIngredientContainer),
+            (window_kind::BLAST_FURNACE, ContainerType::BlastFurnace, ContainerEnumName::BlastFurnaceIngredientContainer),
+            (window_kind::SMOKER, ContainerType::Smoker, ContainerEnumName::SmokerIngredientContainer),
         ] {
-            windows.register(window, Arc::new(FurnaceWindow::new(kind)));
+            if let Some(furnace) = furnace_component(&window) {
+                windows.register(window, Arc::new(FurnaceWindow::new(furnace.clone(), container_type, ingredient)));
+            }
         }
     }
 }
@@ -491,7 +460,7 @@ mod tests {
     use crate::block::component::inventory_component::InventoryComponent;
     use crate::inventory::block_window::BlockWindow;
     use crate::inventory::window::{Window, WindowOf};
-    use crate::item::smelting::{Fuel, SmeltingRecipe};
+    use crate::item::smelting::{Fuel, SmeltGroup, SmeltingRecipe};
     use crate::level::DimensionId;
     use crate::level::block_entity::{block_entity_at, stored_nbt, track_block_entity_chunks};
     use crate::world::block_entity::BlockEntityKey;
@@ -553,10 +522,30 @@ mod tests {
         Loaded { slots, smelting: Smelting::default() }
     }
 
-    fn run(state: &mut Loaded, kind: FurnaceKind, ticks: usize) {
+    fn component(window: WindowKind) -> FurnaceComponent {
+        furnace_component(&window).unwrap().clone()
+    }
+
+    fn furnace() -> FurnaceComponent {
+        component(window_kind::FURNACE)
+    }
+
+    fn blast_furnace() -> FurnaceComponent {
+        component(window_kind::BLAST_FURNACE)
+    }
+
+    fn smoker() -> FurnaceComponent {
+        component(window_kind::SMOKER)
+    }
+
+    fn window_of(window: WindowKind, container_type: ContainerType, ingredient: ContainerEnumName) -> FurnaceWindow {
+        FurnaceWindow::new(component(window), container_type, ingredient)
+    }
+
+    fn run(state: &mut Loaded, kind: FurnaceComponent, ticks: usize) {
         let table = table();
         for _ in 0..ticks {
-            state.smelting.advance(&mut state.slots, kind, &table, &|_| 64);
+            state.smelting.advance(&mut state.slots, &kind, &table, &|_| 64);
         }
     }
 
@@ -567,28 +556,28 @@ mod tests {
     #[test]
     fn an_unlit_furnace_can_ignite_only_with_matching_input_fuel_and_room() {
         let table = table();
-        let can_ignite = |state: &Loaded, kind| Smelting::can_ignite(&state.slots, kind, &table, &|_| 64);
+        let can_ignite = |state: &Loaded, kind: FurnaceComponent| Smelting::can_ignite(&state.slots, &kind, &table, &|_| 64);
 
-        assert!(can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), FurnaceKind::Furnace));
-        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), FurnaceKind::Smoker));
-        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), ItemStack::default()), FurnaceKind::Furnace));
-        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(IRON_ORE, 1)), FurnaceKind::Furnace));
+        assert!(can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), furnace()));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(COAL, 1)), smoker()));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), ItemStack::default()), furnace()));
+        assert!(!can_ignite(&loaded(stack(IRON_ORE, 1), stack(IRON_ORE, 1)), furnace()));
 
         let mut full = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
         full.slots.set(OUTPUT_SLOT, stack(GLASS, 1));
-        assert!(!can_ignite(&full, FurnaceKind::Furnace));
+        assert!(!can_ignite(&full, furnace()));
     }
 
     #[test]
     fn a_furnace_smelts_an_item_in_two_hundred_ticks() {
         let mut state = loaded(stack(IRON_ORE, 2), stack(COAL, 1));
 
-        run(&mut state, FurnaceKind::Furnace, 199);
+        run(&mut state, furnace(), 199);
         assert_eq!(count(&state, OUTPUT_SLOT), 0);
         assert!(state.is_lit());
         assert_eq!(count(&state, FUEL_SLOT), 0);
 
-        run(&mut state, FurnaceKind::Furnace, 1);
+        run(&mut state, furnace(), 1);
         assert_eq!(state.stack(OUTPUT_SLOT), stack(IRON, 1));
         assert_eq!(count(&state, INPUT_SLOT), 1);
         assert_eq!(state.smelting.cook_time, 0);
@@ -597,21 +586,21 @@ mod tests {
     #[test]
     fn blast_furnaces_and_smokers_cook_twice_as_fast_but_only_their_group() {
         let mut blast = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
-        run(&mut blast, FurnaceKind::BlastFurnace, 100);
+        run(&mut blast, blast_furnace(), 100);
         assert_eq!(count(&blast, OUTPUT_SLOT), 1);
 
         let mut refused = loaded(stack(BEEF, 1), stack(COAL, 1));
-        run(&mut refused, FurnaceKind::BlastFurnace, 300);
+        run(&mut refused, blast_furnace(), 300);
         assert_eq!(count(&refused, OUTPUT_SLOT), 0);
         assert!(!refused.is_lit());
         assert_eq!(count(&refused, FUEL_SLOT), 1);
 
-        let mut smoker = loaded(stack(BEEF, 1), stack(COAL, 1));
-        run(&mut smoker, FurnaceKind::Smoker, 100);
-        assert_eq!(smoker.stack(OUTPUT_SLOT), stack(STEAK, 1));
+        let mut smoked = loaded(stack(BEEF, 1), stack(COAL, 1));
+        run(&mut smoked, smoker(), 100);
+        assert_eq!(smoked.stack(OUTPUT_SLOT), stack(STEAK, 1));
 
         let mut sand = loaded(stack(SAND, 1), stack(COAL, 1));
-        run(&mut sand, FurnaceKind::Smoker, 300);
+        run(&mut sand, smoker(), 300);
         assert_eq!(count(&sand, OUTPUT_SLOT), 0);
     }
 
@@ -619,16 +608,16 @@ mod tests {
     fn fuel_burns_for_its_duration_and_the_next_piece_is_taken_when_it_runs_out() {
         let mut state = loaded(stack(IRON_ORE, 5), stack(STICK, 2));
 
-        run(&mut state, FurnaceKind::Furnace, 1);
+        run(&mut state, furnace(), 1);
         assert_eq!((state.smelting.burn_time, state.smelting.burn_duration), (100, 100));
         assert_eq!(count(&state, FUEL_SLOT), 1);
 
-        run(&mut state, FurnaceKind::Furnace, 100);
+        run(&mut state, furnace(), 100);
         assert_eq!(count(&state, FUEL_SLOT), 0);
         assert_eq!(state.smelting.burn_duration, 100);
         assert!(state.is_lit());
 
-        run(&mut state, FurnaceKind::Furnace, 120);
+        run(&mut state, furnace(), 120);
         assert!(!state.is_lit());
         assert_eq!(state.smelting.burn_duration, 0);
         assert_eq!(count(&state, OUTPUT_SLOT), 1);
@@ -637,15 +626,15 @@ mod tests {
     #[test]
     fn a_furnace_without_fuel_or_input_does_nothing() {
         let mut no_fuel = loaded(stack(IRON_ORE, 1), ItemStack::air());
-        run(&mut no_fuel, FurnaceKind::Furnace, 50);
+        run(&mut no_fuel, furnace(), 50);
         assert_eq!((no_fuel.smelting.burn_time, no_fuel.smelting.cook_time), (0, 0));
 
         let mut no_input = loaded(ItemStack::air(), stack(COAL, 1));
-        run(&mut no_input, FurnaceKind::Furnace, 50);
+        run(&mut no_input, furnace(), 50);
         assert_eq!(count(&no_input, FUEL_SLOT), 1);
 
         let mut not_fuel = loaded(stack(IRON_ORE, 1), stack(IRON, 4));
-        run(&mut not_fuel, FurnaceKind::Furnace, 50);
+        run(&mut not_fuel, furnace(), 50);
         assert!(!not_fuel.is_lit());
     }
 
@@ -653,51 +642,51 @@ mod tests {
     fn a_full_or_different_output_stops_smelting() {
         let mut full = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
         full.slots.set(OUTPUT_SLOT, stack(IRON, 64));
-        run(&mut full, FurnaceKind::Furnace, 300);
+        run(&mut full, furnace(), 300);
         assert_eq!(count(&full, INPUT_SLOT), 1);
         assert_eq!(count(&full, FUEL_SLOT), 1);
 
         let mut other = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
         other.slots.set(OUTPUT_SLOT, stack(GLASS, 1));
-        run(&mut other, FurnaceKind::Furnace, 300);
+        run(&mut other, furnace(), 300);
         assert_eq!(count(&other, INPUT_SLOT), 1);
 
         let mut stacking = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
         stacking.slots.set(OUTPUT_SLOT, stack(IRON, 10));
-        run(&mut stacking, FurnaceKind::Furnace, 200);
+        run(&mut stacking, furnace(), 200);
         assert_eq!(count(&stacking, OUTPUT_SLOT), 11);
     }
 
     #[test]
     fn changing_the_input_resets_the_progress() {
         let mut state = loaded(stack(IRON_ORE, 1), stack(COAL, 1));
-        run(&mut state, FurnaceKind::Furnace, 150);
+        run(&mut state, furnace(), 150);
         assert_eq!(state.smelting.cook_time, 150);
 
         state.slots.set(INPUT_SLOT, stack(SAND, 1));
-        run(&mut state, FurnaceKind::Furnace, 1);
+        run(&mut state, furnace(), 1);
         assert_eq!(state.smelting.cook_time, 1);
 
         state.slots.set(INPUT_SLOT, ItemStack::air());
-        run(&mut state, FurnaceKind::Furnace, 1);
+        run(&mut state, furnace(), 1);
         assert_eq!(state.smelting.cook_time, 0);
     }
 
     #[test]
     fn progress_cools_down_when_the_fire_is_out() {
         let mut state = loaded(stack(IRON_ORE, 1), stack(STICK, 1));
-        run(&mut state, FurnaceKind::Furnace, 101);
+        run(&mut state, furnace(), 101);
         assert_eq!(state.smelting.cook_time, 98);
         assert!(!state.is_lit());
 
-        run(&mut state, FurnaceKind::Furnace, 10);
+        run(&mut state, furnace(), 10);
         assert_eq!(state.smelting.cook_time, 78);
     }
 
     #[test]
     fn burning_a_container_fuel_leaves_the_container_behind() {
         let mut state = loaded(stack(IRON_ORE, 1), stack(LAVA, 1));
-        run(&mut state, FurnaceKind::Furnace, 1);
+        run(&mut state, furnace(), 1);
 
         assert_eq!(state.stack(FUEL_SLOT), stack(BUCKET, 1));
         assert!(state.is_lit());
@@ -706,35 +695,38 @@ mod tests {
     #[test]
     fn only_smeltable_inputs_and_fuels_are_accepted() {
         let table = table();
-        assert!(accepts(FurnaceKind::Furnace, &table, INPUT_SLOT, &stack(SAND, 1)));
-        assert!(!accepts(FurnaceKind::BlastFurnace, &table, INPUT_SLOT, &stack(SAND, 1)));
-        assert!(accepts(FurnaceKind::Smoker, &table, INPUT_SLOT, &stack(BEEF, 1)));
-        assert!(!accepts(FurnaceKind::Furnace, &table, INPUT_SLOT, &stack(COAL, 1)));
-        assert!(accepts(FurnaceKind::Furnace, &table, FUEL_SLOT, &stack(COAL, 1)));
-        assert!(!accepts(FurnaceKind::Furnace, &table, FUEL_SLOT, &stack(SAND, 1)));
-        assert!(!accepts(FurnaceKind::Furnace, &table, OUTPUT_SLOT, &stack(GLASS, 1)));
+        assert!(accepts(&furnace(), &table, INPUT_SLOT, &stack(SAND, 1)));
+        assert!(!accepts(&blast_furnace(), &table, INPUT_SLOT, &stack(SAND, 1)));
+        assert!(accepts(&smoker(), &table, INPUT_SLOT, &stack(BEEF, 1)));
+        assert!(!accepts(&furnace(), &table, INPUT_SLOT, &stack(COAL, 1)));
+        assert!(accepts(&furnace(), &table, FUEL_SLOT, &stack(COAL, 1)));
+        assert!(!accepts(&furnace(), &table, FUEL_SLOT, &stack(SAND, 1)));
+        assert!(!accepts(&furnace(), &table, OUTPUT_SLOT, &stack(GLASS, 1)));
     }
 
     #[test]
     fn container_names_map_onto_furnace_slots() {
-        let kind = FurnaceKind::BlastFurnace;
-        assert_eq!(kind.slot_of(&ContainerEnumName::BlastFurnaceIngredientContainer, 0), Some(INPUT_SLOT));
-        assert_eq!(kind.slot_of(&ContainerEnumName::FurnaceFuelContainer, 1), Some(FUEL_SLOT));
-        assert_eq!(kind.slot_of(&ContainerEnumName::FurnaceFuelContainer, 0), Some(FUEL_SLOT));
-        assert_eq!(kind.slot_of(&ContainerEnumName::FurnaceResultContainer, 2), Some(OUTPUT_SLOT));
-        assert_eq!(kind.slot_of(&ContainerEnumName::FurnaceResultContainer, 1), None);
-        assert_eq!(kind.slot_of(&ContainerEnumName::FurnaceIngredientContainer, 0), None);
-        assert_eq!(FurnaceKind::Smoker.slot_of(&ContainerEnumName::SmokerIngredientContainer, 0), Some(INPUT_SLOT));
+        let kind = window_of(window_kind::BLAST_FURNACE, ContainerType::BlastFurnace, ContainerEnumName::BlastFurnaceIngredientContainer);
+        assert_eq!(kind.index_of(&ContainerEnumName::BlastFurnaceIngredientContainer, 0), Some(INPUT_SLOT));
+        assert_eq!(kind.index_of(&ContainerEnumName::FurnaceFuelContainer, 1), Some(FUEL_SLOT));
+        assert_eq!(kind.index_of(&ContainerEnumName::FurnaceFuelContainer, 0), Some(FUEL_SLOT));
+        assert_eq!(kind.index_of(&ContainerEnumName::FurnaceResultContainer, 2), Some(OUTPUT_SLOT));
+        assert_eq!(kind.index_of(&ContainerEnumName::FurnaceResultContainer, 1), None);
+        assert_eq!(kind.index_of(&ContainerEnumName::FurnaceIngredientContainer, 0), None);
+        assert_eq!(
+            window_of(window_kind::SMOKER, ContainerType::Smoker, ContainerEnumName::SmokerIngredientContainer).index_of(&ContainerEnumName::SmokerIngredientContainer, 0),
+            Some(INPUT_SLOT)
+        );
     }
 
     #[test]
     fn block_identifiers_map_to_kinds_and_lit_state() {
         let (_, blocks) = registries();
-        let furnace = |identifier: &str| furnace_block(&blocks, blocks.get_block_id(identifier).unwrap());
-        assert_eq!(furnace("minecraft:furnace"), Some((FurnaceKind::Furnace, false)));
-        assert_eq!(furnace("minecraft:lit_smoker"), Some((FurnaceKind::Smoker, true)));
-        assert_eq!(furnace("minecraft:lit_blast_furnace"), Some((FurnaceKind::BlastFurnace, true)));
-        assert_eq!(furnace("minecraft:chest"), None);
+        let lookup = |identifier: &str| furnace_block(&blocks, blocks.get_block_id(identifier).unwrap()).map(|(furnace, lit)| (furnace.window, lit));
+        assert_eq!(lookup("minecraft:furnace"), Some((window_kind::FURNACE, false)));
+        assert_eq!(lookup("minecraft:lit_smoker"), Some((window_kind::SMOKER, true)));
+        assert_eq!(lookup("minecraft:lit_blast_furnace"), Some((window_kind::BLAST_FURNACE, true)));
+        assert_eq!(lookup("minecraft:chest"), None);
     }
 
     fn registries() -> (ItemRegistry, BlockRegistry) {
@@ -843,7 +835,7 @@ mod tests {
         let (_, blocks) = registries();
         let unlit = blocks.get_block_id("minecraft:furnace").unwrap();
         let lit = block_variant(&blocks, unlit, true).unwrap();
-        assert_eq!(furnace_block(&blocks, lit), Some((FurnaceKind::Furnace, true)));
+        assert_eq!(furnace_block(&blocks, lit).map(|(furnace, lit)| (furnace.window, lit)), Some((window_kind::FURNACE, true)));
         assert_eq!(block_variant(&blocks, lit, false), Some(unlit));
 
         let east = blocks
@@ -871,7 +863,7 @@ mod tests {
                 BlockWindow(BlockEntityKey::new(DimensionId(0), AT)),
             ))
             .id();
-        let behavior = FurnaceWindow::new(FurnaceKind::Furnace);
+        let behavior = window_of(window_kind::FURNACE, ContainerType::Furnace, ContainerEnumName::FurnaceIngredientContainer);
         assert!(behavior.open(&mut world, window));
         world.get_mut::<Container>(furnace).unwrap().slots.set(OUTPUT_SLOT, ingot);
 

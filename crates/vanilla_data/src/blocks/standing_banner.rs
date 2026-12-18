@@ -2,16 +2,19 @@ use crate::block_id;
 use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::banner_component::BannerComponent;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::loot_component::LootComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
+use chorus_block::component::placed_by_item_component::PlacedByItemComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
@@ -26,7 +29,10 @@ pub static STANDING_BANNER: BlockDefinition = const_block! {
     identifier: block_id::STANDING_BANNER,
     states: [GROUND_SIGN_DIRECTION],
     components: [
+        BannerComponent,
         BlockEntityComponent::movable("Banner"),
+        PlacedByItemComponent::new("minecraft:banner"),
+        LootComponent::nothing(),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.0 },

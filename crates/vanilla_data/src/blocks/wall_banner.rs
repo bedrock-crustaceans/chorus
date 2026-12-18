@@ -4,12 +4,14 @@ use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::banner_component::BannerComponent;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::internal_friction_component::InternalFrictionComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
+use chorus_block::component::loot_component::LootComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -28,7 +30,9 @@ pub static WALL_BANNER: BlockDefinition = const_block! {
     identifier: block_id::WALL_BANNER,
     states: [FACING_DIRECTION],
     components: [
+        BannerComponent,
         BlockEntityComponent::movable("Banner"),
+        LootComponent::nothing(),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.0 },

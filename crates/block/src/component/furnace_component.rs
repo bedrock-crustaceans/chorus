@@ -1,29 +1,31 @@
 use crate::component::block_component::BlockComponent;
+use crate::component::window_component::WindowKind;
 use atomicow::CowArc;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FurnaceType {
-    Furnace,
-    Blast,
-    Smoker,
-}
 
 #[derive(Clone, Debug)]
 pub struct FurnaceComponent {
-    pub kind: FurnaceType,
+    pub cook_ticks: i16,
+    pub smelts: &'static [&'static str],
+    pub window: WindowKind,
     pub lit: bool,
     pub unlit_block: CowArc<'static, str>,
     pub lit_block: CowArc<'static, str>,
 }
 
 impl FurnaceComponent {
-    pub const fn new(kind: FurnaceType, lit: bool, unlit_block: &'static str, lit_block: &'static str) -> Self {
+    pub const fn new(cook_ticks: i16, smelts: &'static [&'static str], window: WindowKind, lit: bool, unlit_block: &'static str, lit_block: &'static str) -> Self {
         Self {
-            kind,
+            cook_ticks,
+            smelts,
+            window,
             lit,
             unlit_block: CowArc::Static(unlit_block),
             lit_block: CowArc::Static(lit_block),
         }
+    }
+
+    pub fn smelts_group(&self, group: &str) -> bool {
+        self.smelts.contains(&group)
     }
 
     pub fn identifier(&self, lit: bool) -> &str {

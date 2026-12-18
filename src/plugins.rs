@@ -51,6 +51,7 @@ use crate::server::Server;
 use crate::server::profile::ProfilePlugin;
 use crate::world::WorldPlugin;
 use crate::world::anvil::AnvilPlugin;
+use crate::world::banner::BannerPlugin;
 use crate::world::bed::BedPlugin;
 use crate::world::behavior::BlockBehaviorPlugin;
 use crate::world::brewing::BrewingPlugin;
@@ -164,6 +165,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(TntPlugin)
             .add(JukeboxPlugin)
             .add(SignPlugin)
+            .add(BannerPlugin)
             .add(ScaffoldingPlugin)
             .add(StructurePlugin)
             .add(FishingPlugin)

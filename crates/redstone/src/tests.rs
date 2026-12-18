@@ -17,8 +17,9 @@ use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
+use bevy_ecs::prelude::World;
 use chorus_game::inventory::Inventory;
-use chorus_game::inventory::container::ChestPair;
+use chorus_game::inventory::container::{ChestPair, Container};
 use chorus_vanilla_data::block_id;
 use glam::IVec3;
 use rustc_hash::FxHashMap;
@@ -1588,14 +1589,20 @@ fn a_hopper_feeds_a_furnace_from_above_and_drains_its_output_from_below() {
     assert_eq!(sim.containers.0[&furnace].experience, (64 - left) * 70);
 }
 
-#[test]
-fn a_pushed_chest_keeps_its_entity_and_items_through_the_moving_block() {
+struct CarriedChest {
+    world: World,
+    pushed: bevy_ecs::prelude::Entity,
+    stone: ItemStack,
+    chest: BlockId,
+    to: IVec3,
+}
+
+fn a_chest_pushed_into_a_moving_block() -> CarriedChest {
     use super::entities::{MovingBlock, Staged, apply_staged};
     use crate::block::component::moving_block_component::MovingBlockComponent;
     use crate::level::block_entity::{BlockEntityPlugin, block_entity_at, reconcile_block_entities, track_block_entity_chunks};
     use crate::level::{InLevel, levels};
     use bevy_ecs::system::RunSystemOnce;
-    use chorus_game::inventory::container::Container;
 
     let registry = {
         let mut blocks = BlockRegistry::new();
@@ -1652,7 +1659,16 @@ fn a_pushed_chest_keeps_its_entity_and_items_through_the_moving_block() {
     world.run_system_once(apply_staged::<MovingBlock>).expect("staged writes apply");
     super::plugin::link_carried(&mut world);
     assert!(block_entity_at(&world, DIMENSION, from).is_none());
+    CarriedChest { world, pushed, stone, chest, to }
+}
 
+#[test]
+fn a_pushed_chest_keeps_its_entity_and_items_through_the_moving_block() {
+    use super::entities::MovingBlock;
+    use crate::level::block_entity::{block_entity_at, reconcile_block_entities};
+    use crate::level::levels;
+
+    let CarriedChest { mut world, pushed, stone, chest, to } = a_chest_pushed_into_a_moving_block();
     let carrier = block_entity_at(&world, DIMENSION, to).expect("the moving block has a block entity");
     let carried = super::pistons::carried_entity(world.get::<MovingBlock>(carrier).expect("moving block data"), to).expect("the moving block stores the chest");
     let chest_nbt_items = carried.get("Items".as_bytes()).cloned();
@@ -1673,6 +1689,28 @@ fn a_pushed_chest_keeps_its_entity_and_items_through_the_moving_block() {
     assert_eq!(landed, pushed);
     let held = world.get::<Container>(landed).unwrap().slots.get(0).cloned().unwrap();
     assert_eq!((held.id, held.count), (stone.id, stone.count));
+}
+
+#[test]
+fn a_moving_block_removed_before_it_lands_takes_its_chest_and_the_items_inside_without_dropping_them() {
+    use crate::item::item_entity::ItemEntity;
+    use crate::level::block_entity::{BlockEntity, block_entity_at, reconcile_block_entities};
+    use crate::level::levels;
+    use crate::server::ServerState;
+    use chorus_game::inventory::container::drop_container_items;
+
+    let CarriedChest { mut world, pushed, stone, to, .. } = a_chest_pushed_into_a_moving_block();
+    world.add_observer(drop_container_items);
+    world.insert_resource(ServerState::new());
+    assert_eq!(world.get::<Container>(pushed).and_then(|container| container.slots.get(0).map(|held| held.count)), Some(stone.count));
+    let air = world.resource::<BlockRegistry>().air();
+    assert!(levels::dimension_mut(&mut world, DIMENSION).unwrap().set_block(to.into(), 0, air));
+    reconcile_block_entities(&mut world);
+    world.flush();
+    assert!(block_entity_at(&world, DIMENSION, to).is_none());
+    assert!(world.get_entity(pushed).is_err());
+    assert_eq!(world.query::<&ItemEntity>().iter(&world).count(), 0);
+    assert_eq!(world.query::<&BlockEntity>().iter(&world).count(), 0);
 }
 
 #[test]
@@ -1940,7 +1978,6 @@ fn untouched_redstone_block_entities_store_back_byte_identical() {
     use crate::level::InLevel;
     use crate::level::block_entity::{BlockEntityPlugin, block_entity_at, stored_nbt, track_block_entity_chunks};
     use bevy_ecs::system::RunSystemOnce;
-    use chorus_game::inventory::container::Container;
     use nbtx::{Compound, Value, ValueList};
 
     fn tag(id: &str, position: IVec3, movable: bool, fields: Vec<(&str, Value)>) -> Compound {

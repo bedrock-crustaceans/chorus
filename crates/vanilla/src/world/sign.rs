@@ -41,13 +41,35 @@ const MAX_TEXT_LENGTH: usize = 512;
 
 const GROUND_SIGN_DIRECTION: &str = "ground_sign_direction";
 const FACING_DIRECTION: &str = "facing_direction";
+const WALL_SHAPE_NEAR: f32 = 0.0625;
+const WALL_SHAPE_FAR: f32 = 0.9375;
 const ATTACHED_BIT: &str = "attached_bit";
 
 const HONEYCOMB: &str = "minecraft:honeycomb";
 const GLOW_INK_SAC: &str = "minecraft:glow_ink_sac";
 const INK_SAC: &str = "minecraft:ink_sac";
 const SOUND_WAXED_INTERACT_FAIL: &str = "block.sign.waxed_interact_fail";
+const EVENT_DYE_USED: i32 = 1065;
 const EVENT_INK_SAC_USED: i32 = 1066;
+const DYE_SUFFIX: &str = "_dye";
+const DYE_COLORS: [(&str, u32); 16] = [
+    ("black", 0x1D1D21),
+    ("red", 0xB02E26),
+    ("green", 0x5E7C16),
+    ("brown", 0x835432),
+    ("blue", 0x3C44AA),
+    ("purple", 0x8932B8),
+    ("cyan", 0x169C9C),
+    ("light_gray", 0x9D9D97),
+    ("gray", 0x474F52),
+    ("pink", 0xF38BAA),
+    ("lime", 0x80C71F),
+    ("yellow", 0xFED83D),
+    ("light_blue", 0x3AB3DA),
+    ("magenta", 0xC74EBD),
+    ("orange", 0xF9801D),
+    ("white", 0xF0F0F0),
+];
 const EVENT_WAX_ON: i32 = 2030;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +230,11 @@ impl Sign {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignEditor(pub Entity);
 
+pub fn dye_text_color(item: &str) -> Option<i32> {
+    let color = item.strip_prefix("minecraft:")?.strip_suffix(DYE_SUFFIX)?;
+    DYE_COLORS.iter().find(|(name, _)| *name == color).map(|(_, rgb)| (0xFF00_0000 | rgb) as i32)
+}
+
 pub fn facing_degrees(blocks: &BlockRegistry, block: BlockId) -> f32 {
     let Some(permutation) = blocks.get_permutation(block) else { return 0.0 };
     let int = |key: &str| match permutation.get_state_value(key) {
@@ -229,9 +256,23 @@ pub fn facing_degrees(blocks: &BlockRegistry, block: BlockId) -> f32 {
     }
 }
 
-pub fn side_facing(degrees: f32, position: IVec3, viewer: Vec3) -> Side {
+pub fn shape_center(blocks: &BlockRegistry, block: BlockId, position: IVec3) -> Vec2 {
+    let cell = Vec2::new(position.x as f32, position.z as f32);
+    let Some(permutation) = blocks.get_permutation(block) else { return cell + Vec2::splat(0.5) };
+    let wall = permutation.get_state_value(GROUND_SIGN_DIRECTION).is_none();
+    let local = match (wall, permutation.get_state_value(FACING_DIRECTION)) {
+        (true, Some(BlockState::Int(2))) => Vec2::new(0.5, WALL_SHAPE_FAR),
+        (true, Some(BlockState::Int(3))) => Vec2::new(0.5, WALL_SHAPE_NEAR),
+        (true, Some(BlockState::Int(4))) => Vec2::new(WALL_SHAPE_FAR, 0.5),
+        (true, Some(BlockState::Int(5))) => Vec2::new(WALL_SHAPE_NEAR, 0.5),
+        _ => Vec2::splat(0.5),
+    };
+    cell + local
+}
+
+pub fn side_facing(degrees: f32, center: Vec2, viewer: Vec3) -> Side {
     let normal = Vec2::from_angle(degrees.to_radians()).rotate(Vec2::Y);
-    let offset = Vec2::new(viewer.x, viewer.z) - (Vec2::new(position.x as f32, position.z as f32) + Vec2::splat(0.5));
+    let offset = Vec2::new(viewer.x, viewer.z) - center;
     if normal.dot(offset) < 0.0 { Side::Back } else { Side::Front }
 }
 
@@ -323,23 +364,30 @@ pub fn use_signs(
             });
             continue;
         }
-        let side = side_facing(facing_degrees(&blocks, block), position, transform.position);
+        let side = side_facing(facing_degrees(&blocks, block), shape_center(&blocks, block, position), transform.position);
         let held = items.identifier(inventory.held_item().id).map(|name| name.to_string());
         let written = !sign.side(side).text.is_empty();
-        let event = match held.as_deref() {
-            Some(GLOW_INK_SAC) if written && !sign.side(side).glowing => {
+        let dye = held.as_deref().and_then(dye_text_color).filter(|&color| written && sign.side(side).color != color);
+        let event = match (dye, held.as_deref()) {
+            (Some(color), _) => {
+                let face = sign.side_mut(side);
+                face.color = color;
+                face.hide_glow_outline = false;
+                Some((EVENT_DYE_USED, position.as_vec3()))
+            }
+            (_, Some(GLOW_INK_SAC)) if written && !sign.side(side).glowing => {
                 let face = sign.side_mut(side);
                 face.glowing = true;
                 face.hide_glow_outline = false;
                 Some((EVENT_INK_SAC_USED, position.as_vec3()))
             }
-            Some(INK_SAC) if written && sign.side(side).glowing => {
+            (_, Some(INK_SAC)) if written && sign.side(side).glowing => {
                 let face = sign.side_mut(side);
                 face.glowing = false;
                 face.hide_glow_outline = false;
                 Some((EVENT_INK_SAC_USED, position.as_vec3()))
             }
-            Some(HONEYCOMB) => {
+            (_, Some(HONEYCOMB)) => {
                 sign.waxed = true;
                 Some((EVENT_WAX_ON, center))
             }
@@ -412,11 +460,40 @@ mod tests {
 
     #[test]
     fn the_side_facing_the_viewer_follows_the_sign_rotation() {
-        let position = IVec3::ZERO;
-        assert_eq!(side_facing(0.0, position, Vec3::new(0.5, 1.0, 3.0)), Side::Front);
-        assert_eq!(side_facing(0.0, position, Vec3::new(0.5, 1.0, -3.0)), Side::Back);
-        assert_eq!(side_facing(90.0, position, Vec3::new(-3.0, 1.0, 0.5)), Side::Front);
-        assert_eq!(side_facing(180.0, position, Vec3::new(0.5, 1.0, -3.0)), Side::Front);
+        let center = Vec2::splat(0.5);
+        assert_eq!(side_facing(0.0, center, Vec3::new(0.5, 1.0, 3.0)), Side::Front);
+        assert_eq!(side_facing(0.0, center, Vec3::new(0.5, 1.0, -3.0)), Side::Back);
+        assert_eq!(side_facing(90.0, center, Vec3::new(-3.0, 1.0, 0.5)), Side::Front);
+        assert_eq!(side_facing(180.0, center, Vec3::new(0.5, 1.0, -3.0)), Side::Front);
+    }
+
+    #[test]
+    fn a_wall_sign_faces_from_the_thin_slab_it_occupies_and_other_signs_from_their_cell_centre() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let wall = |facing: i32| {
+            blocks
+                .get_block_id_with_states(chorus_vanilla_data::block_id::WALL_SIGN, &[(FACING_DIRECTION, BlockState::Int(facing))])
+                .unwrap()
+        };
+        let at = IVec3::new(2, 0, 3);
+        assert_eq!(shape_center(&blocks, wall(2), at), Vec2::new(2.5, 3.9375));
+        assert_eq!(shape_center(&blocks, wall(3), at), Vec2::new(2.5, 3.0625));
+        assert_eq!(shape_center(&blocks, wall(4), at), Vec2::new(2.9375, 3.5));
+        assert_eq!(shape_center(&blocks, wall(5), at), Vec2::new(2.0625, 3.5));
+        let standing = blocks.get_block_id(chorus_vanilla_data::block_id::STANDING_SIGN).unwrap();
+        assert_eq!(shape_center(&blocks, standing, at), Vec2::new(2.5, 3.5));
+        let hanging = blocks.get_block_id(chorus_vanilla_data::block_id::OAK_HANGING_SIGN).unwrap();
+        assert_eq!(shape_center(&blocks, hanging, at), Vec2::new(2.5, 3.5));
+    }
+
+    #[test]
+    fn dyes_map_to_the_vanilla_opaque_text_colours() {
+        assert_eq!(dye_text_color("minecraft:red_dye"), Some(0xFFB02E26_u32 as i32));
+        assert_eq!(dye_text_color("minecraft:light_gray_dye"), Some(0xFF9D9D97_u32 as i32));
+        assert_eq!(dye_text_color("minecraft:white_dye"), Some(0xFFF0F0F0_u32 as i32));
+        assert_eq!(dye_text_color("minecraft:bone_meal"), None);
+        assert_eq!(dye_text_color("minecraft:ink_sac"), None);
     }
 
     #[test]

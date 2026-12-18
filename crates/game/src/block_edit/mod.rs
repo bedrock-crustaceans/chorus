@@ -1,3 +1,4 @@
+use crate::actor::item::NoBlockDrops;
 use crate::actor::physics::{BlocksBuilding, Physics, collision_volumes_of};
 use crate::block::BlockId;
 use crate::block::component::interactable_component::InteractableComponent;
@@ -15,6 +16,7 @@ use crate::inventory::block_window::{BlockWindowRequest, has_window};
 use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
+use crate::level::block_entity::{BlockEntityAt, DropsWithheld};
 use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, levels};
 use crate::network::session::Session;
@@ -33,6 +35,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::world::bed::{SleepRequest, bed_placeable, is_bed, placeable_block};
 use crate::world::behavior::BlockUpdates;
 use crate::world::door::{door_placeable, is_door};
+use crate::world::hanging_sign;
 use bevy_ecs::change_detection::ResMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Entity, Event, FromWorld, Has, Local, Mut, Or, Query, Resource, With, World};
@@ -122,6 +125,7 @@ pub struct BlockPlaced {
     pub block_id: BlockId,
     pub face: i32,
     pub consumed_slot: Option<u8>,
+    pub item: ItemStack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,6 +265,13 @@ fn responds_to_use(registry: &BlockRegistry, block: BlockId, held: Option<&str>)
     registry.component::<InteractableComponent>(block).is_some_and(|interactable| interactable.responds_to(held))
 }
 
+fn yields_to_placement(registry: &BlockRegistry, items: &ItemRegistry, block: BlockId, held: &ItemStack, would_place: impl FnOnce() -> bool) -> bool {
+    let Some(tag) = registry.component::<InteractableComponent>(block).and_then(|interactable| interactable.yields_to) else {
+        return false;
+    };
+    !held.is_empty() && items.has_tag(held.id, tag) && would_place()
+}
+
 pub fn placement_free(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, position: IVec3) -> bool {
     let air_id = registry.air();
     level
@@ -376,6 +387,9 @@ struct EditParams<'w, 's> {
     placed: MessageWriter<'w, BlockPlaced>,
     rejected: MessageWriter<'w, BlockEditRejected>,
     updates: ResMut<'w, BlockUpdates>,
+    breakers: Query<'w, 's, (&'static Gamemode, Has<NoBlockDrops>)>,
+    block_entities: BlockEntityAt<'w, 's>,
+    commands: Commands<'w, 's>,
 }
 
 #[derive(Resource)]
@@ -442,6 +456,9 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
         placed,
         rejected,
         updates,
+        breakers,
+        block_entities,
+        commands,
     } = params;
     let position = edit.position;
     let refuse = |rejected: &mut MessageWriter<BlockEditRejected>, level: &dyn DimensionAccess, reason: RejectReason| {
@@ -504,6 +521,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 block_id: edit.block_id,
                 face: edit.face,
                 consumed_slot: edit.consumed_slot,
+                item: edit.item.clone(),
             });
         }
         BlockActionKind::Break => {
@@ -520,6 +538,12 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             if !level.set_block(edit.dimension, position.into(), 0, air_id, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
+            }
+            if let Ok((gamemode, no_drops)) = breakers.get(edit.entity)
+                && (*gamemode == Gamemode::Creative || no_drops)
+                && let Some(entity) = block_entities.get(edit.dimension, position)
+            {
+                commands.entity(entity).insert(DropsWithheld);
             }
             updates.notify(edit.dimension, position);
             broken.write(BlockBroken {
@@ -657,7 +681,17 @@ pub fn handle_block_actions(params: BlockActionParams) {
             let clicked = queued.block(&level, dimension, action.position);
             let places_instead = flags.sneaking && !inventory.held_item().is_empty();
             let held = items.identifier(inventory.held_item().id);
-            let interaction = clicked.filter(|_| !places_instead).and_then(|block| {
+            let yields = clicked.zip(BlockFace::from_index(action.face as usize).ok()).is_some_and(|(block, face)| {
+                yields_to_placement(&registry, &items, block, inventory.held_item(), || {
+                    placeable_block(inventory.held_item(), &registry, &items).is_some_and(|item_block| {
+                        hanging_sign::block_to_place(&registry, item_block, action.position + face.get_unit_vec().as_ivec3(), face, looking_of(transform, flags), &|cell| {
+                            queued.block(&level, dimension, cell)
+                        })
+                        .is_some()
+                    })
+                })
+            });
+            let interaction = clicked.filter(|_| !places_instead && !yields).and_then(|block| {
                 let interaction = if has_window(&registry, block) {
                     Interaction::Window(BlockWindowRequest {
                         entity: action.entity,
@@ -726,6 +760,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     place_block(
                         action.entity,
                         action,
+                        looking_of(transform, flags),
                         transform,
                         &reach,
                         &inventory,
@@ -771,6 +806,14 @@ fn target_matches(action: &BlockActionRequest, queued: &QueuedBlocks, level: &dy
     queued.block(level, dimension, action.position) == Some(claimed) || level.get_block(dimension, action.position.into(), 1) == Some(claimed)
 }
 
+fn looking_of(transform: &Transform, flags: &PlayerFlags) -> hanging_sign::Looking {
+    hanging_sign::Looking {
+        yaw: transform.rotation.y,
+        pitch: transform.rotation.x,
+        sneaking: flags.sneaking,
+    }
+}
+
 fn placement_position(level: &dyn DimensionAccess, queued: &QueuedBlocks, registry: &BlockRegistry, dimension: DimensionId, clicked: IVec3, face: BlockFace) -> IVec3 {
     let replaces_clicked = queued.block(level, dimension, clicked).is_some_and(|block| is_replaceable(registry, block));
     if replaces_clicked { clicked } else { clicked + face.get_unit_vec().as_ivec3() }
@@ -779,6 +822,7 @@ fn placement_position(level: &dyn DimensionAccess, queued: &QueuedBlocks, regist
 fn place_block(
     player_entity: Entity,
     action: &BlockActionRequest,
+    looking: hanging_sign::Looking,
     transform: &Transform,
     reach: &Reach,
     inventory: &PlayerInventory,
@@ -811,10 +855,17 @@ fn place_block(
         held: items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
     };
 
-    let Some(block_id) = placeable_block(inventory.held_item(), registry, items) else {
+    let Some(mut block_id) = placeable_block(inventory.held_item(), registry, items) else {
         trace.reject(rejected, RejectReason::NotPlaceable);
         return;
     };
+    if hanging_sign::is_hanging_sign(registry, block_id) {
+        let Some(oriented) = hanging_sign::block_to_place(registry, block_id, position, face, looking, &|cell| queued.block(level, dimension, cell)) else {
+            trace.reject(rejected, RejectReason::Unsupported);
+            return;
+        };
+        block_id = oriented;
+    }
 
     let slot = inventory.held_slot();
     let consumes = gamemode != Gamemode::Creative;
@@ -1232,6 +1283,7 @@ pub fn review_block_actions(world: &mut World, mut cursor: Local<bevy_ecs::messa
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::level::block_entity::{BlockEntity, BlockEntityOf};
     use crate::level::dimension_type::DimensionType;
     use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
     use crate::worldgen::flat::{FlatGenerator, FlatLayer};
@@ -1412,6 +1464,28 @@ pub(crate) mod tests {
         assert!(!adventure_permits(Gamemode::Adventure, &BlockAction::Place, &ItemStack::air(), Some("minecraft:stone")));
     }
 
+    fn block_entity_broken_by(gamemode: Gamemode, no_drops: bool) -> bool {
+        let mut setup = setup();
+        let stone = setup.stone;
+        let position = IVec3::new(8, 2, 8);
+        let dimension = setup.world.query::<(Entity, &Dimension)>().single(&setup.world).unwrap().0;
+        let block_entity = setup.world.spawn((BlockEntityOf(dimension), BlockEntity { pos: position })).id();
+        setup.world.entity_mut(setup.entity).insert(gamemode);
+        if no_drops {
+            setup.world.entity_mut(setup.entity).insert(NoBlockDrops);
+        }
+        submit(&mut setup, BlockActionKind::Break, position, stone);
+        assert_eq!(block_at(&setup, position), Some(setup.air));
+        setup.world.entity(block_entity).contains::<DropsWithheld>()
+    }
+
+    #[test]
+    fn a_block_entity_broken_by_a_player_who_collects_no_drops_has_its_drops_withheld() {
+        assert!(block_entity_broken_by(Gamemode::Creative, false));
+        assert!(block_entity_broken_by(Gamemode::Survival, true));
+        assert!(!block_entity_broken_by(Gamemode::Survival, false));
+    }
+
     #[test]
     fn an_edit_nobody_cancels_reaches_the_level() {
         let mut setup = setup();
@@ -1577,6 +1651,28 @@ pub(crate) mod tests {
         assert!(!responds_to_use(registry, id("minecraft:tnt"), Some("minecraft:stone")));
         assert!(responds_to_use(registry, id("minecraft:tnt"), Some("minecraft:flint_and_steel")));
         assert!(!responds_to_use(registry, id("minecraft:stone"), None));
+    }
+
+    #[test]
+    fn a_hanging_sign_yields_only_to_a_held_hanging_sign_that_would_place() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut setup = setup();
+        setup.world.run_system_once(ItemRegistry::init).expect("item registry loads");
+        let registry = setup.world.resource::<BlockRegistry>();
+        let items = setup.world.resource::<ItemRegistry>();
+        let sign = registry.get_block_id("minecraft:oak_hanging_sign").expect("hanging sign");
+        let wall_sign = registry.get_block_id("minecraft:wall_sign").expect("wall sign");
+        let stack = |name: &str| ItemStack {
+            id: items.get(name).expect(name),
+            count: 1,
+            ..ItemStack::air()
+        };
+        let hanging = stack("minecraft:oak_hanging_sign");
+        assert!(yields_to_placement(registry, items, sign, &hanging, || true));
+        assert!(!yields_to_placement(registry, items, sign, &hanging, || false));
+        assert!(!yields_to_placement(registry, items, sign, &stack("minecraft:honeycomb"), || true));
+        assert!(!yields_to_placement(registry, items, sign, &ItemStack::air(), || true));
+        assert!(!yields_to_placement(registry, items, wall_sign, &hanging, || true));
     }
 
     #[test]

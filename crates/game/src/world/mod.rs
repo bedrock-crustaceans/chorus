@@ -20,6 +20,7 @@ pub mod door;
 pub mod explosion;
 pub mod fluid;
 pub mod grass;
+pub mod hanging_sign;
 pub mod instances;
 pub mod jukebox;
 pub mod presentation;

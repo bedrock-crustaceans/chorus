@@ -1,4 +1,5 @@
 pub mod allows_runes_component;
+pub mod banner_component;
 pub mod bed_component;
 pub mod bell_component;
 pub mod block_component;
