@@ -336,7 +336,7 @@ pub const HANGING_SIGN: Rule = Rule::Any(CowArc::Static(&[
     })),
     Rule::needs(ABOVE, SupportFace::Inner),
 ]));
-pub const LADDER: Rule = Rule::needs(At::AwayFrom(FACING_DIRECTION), SupportFace::All);
+pub const LADDER: Rule = Rule::needs_as(At::AwayFrom(FACING_DIRECTION), SupportFace::All, support_kind::BUILDABLE);
 pub const NETHER_WART: Rule = Rule::on(NETHER_WART_GROUND);
 pub const NETHER_FUNGUS: Rule = Rule::All(CowArc::Static(&[DRY, Rule::on(NETHER_VEGETATION_GROUND)]));
 pub const CORAL: Rule = STURDY_FLOOR;

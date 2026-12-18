@@ -121,3 +121,16 @@ fn a_ladder_clicked_on_a_wall_that_cannot_hold_it_turns_to_a_side_that_can() {
     let placed = chorus_block::placement::orient(&registry, ladder, &clicking(BlockFace::North), |at| Some(if at == wall { stone } else { registry.air() })).unwrap();
     assert_eq!(registry.get_permutation(placed).unwrap().get_state_value("facing_direction"), Some(&BlockState::Int(5)));
 }
+
+#[test]
+fn a_ladder_does_not_turn_to_glass() {
+    use chorus_block::state::block_state::BlockState;
+    use chorus_core::math::enums::block_face::BlockFace;
+    let registry = registry();
+    let glass = registry.get_block_id(block_id::GLASS).unwrap();
+    let ladder = registry.get_block_id(block_id::LADDER).unwrap();
+    let wall = BlockFace::West.step(IVec3::ZERO);
+    let placed = chorus_block::placement::orient(&registry, ladder, &clicking(BlockFace::North), |at| Some(if at == wall { glass } else { registry.air() }));
+    let facing = placed.and_then(|placed| registry.get_permutation(placed).unwrap().get_state_value("facing_direction").cloned());
+    assert_ne!(facing, Some(BlockState::Int(5)));
+}
