@@ -1,5 +1,5 @@
 use super::power::Grid;
-use super::reaction::{BlockReaction, SignalDispatch};
+use super::reaction::{BlockReaction, ReactionKey, SignalDispatch};
 use crate::block::BlockId;
 use crate::block::block_permutation::BlockPermutation;
 use crate::block::component::obstacle_component::ObstacleComponent;
@@ -320,7 +320,7 @@ impl SignalTable {
         permutations.sort_unstable_by(|first, second| (first.get_identifier(), first.get_index()).cmp(&(second.get_identifier(), second.get_index())));
         let mut table = Self::default();
         let mut family_of: FxHashMap<String, u32> = FxHashMap::default();
-        let mut reaction_of: FxHashMap<[Option<usize>; 6], u16> = FxHashMap::default();
+        let mut reaction_of: FxHashMap<ReactionKey, u16> = FxHashMap::default();
         let mut profiled: Vec<(&BlockPermutation, u32)> = Vec::new();
         for permutation in permutations {
             let block_id = BlockId(permutation.get_hash());

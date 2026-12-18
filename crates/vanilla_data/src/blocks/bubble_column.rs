@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::tick::COLUMN_UPDATE;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,12 +20,18 @@ use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::DRAG_DOWN;
+use chorus_block::tick::{ColumnDrag, FeedsBubbleColumn};
 
 pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
     identifier: block_id::BUBBLE_COLUMN,
     states: [DRAG_DOWN],
     components: [
         SolidComponent { solid: false },
+        FeedsBubbleColumn {
+            column: block_id::BUBBLE_COLUMN,
+            drag: ColumnDrag::Inherited,
+        },
+        COLUMN_UPDATE,
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,
         PorousComponent,

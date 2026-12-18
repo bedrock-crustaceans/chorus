@@ -14,12 +14,17 @@ use chorus_block::component::support_component::{SupportComponent, SupportFaces}
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::const_block;
+use chorus_block::tick::Melts;
 
 pub static ICE: BlockDefinition = const_block! {
     identifier: block_id::ICE,
     states: [],
     components: [
         TransparentComponent { transparent: true },
+        Melts::Into {
+            block: block_id::FLOWING_WATER,
+            in_nether: chorus_block::block_id::AIR,
+        },
         RedstoneConductivityComponent { conductor: false },
         ExplosionResistanceComponent { resistance: 0.5 },
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },

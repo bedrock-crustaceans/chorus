@@ -1,9 +1,13 @@
 mod bubbles;
 mod dimension;
+mod melts;
+mod queue;
 mod spreads;
 
-pub use bubbles::FeedsBubbleColumn;
+pub use bubbles::{ColumnDrag, FeedsBubbleColumn};
 pub use dimension::DimensionInfo;
+pub use melts::{Melts, ThawsAbove};
+pub use queue::{QueuedTick, TickQueue};
 pub use spreads::SpreadsOnto;
 
 pub fn splitmix64(state: &mut u64) -> u64 {

@@ -13,7 +13,7 @@ use crate::core::config::LevelConfig;
 use crate::level::block_tick::{BlockTicks, RandomTickPlugin, ScheduledTickPlugin, TickCtx, TickLimits};
 use crate::level::generator::dimension::Dimension;
 use crate::level::tick_world::TickChange;
-use crate::level::{BlockUpdated, DimensionId, DimensionIndex, LevelStates};
+use crate::level::{BlockUpdated, DimensionId, DimensionIndex, LevelEventRequest, LevelSoundRequest, LevelStates};
 use crate::schedule::{PlayerStage, Players};
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::{Component, Entity, Mut, Resource, World};
@@ -22,7 +22,9 @@ use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::SystemState;
 use glam::IVec3;
 
-pub use crate::level::block_tick::{BlockUpdates, MAX_NEIGHBOR_DEPTH, MAX_NEIGHBOR_UPDATES_PER_CHANGE, MAX_NEIGHBOR_UPDATES_PER_TICK, MAX_QUEUED_NEIGHBOR_UPDATES, NEIGHBOR_ORDER, NeighborUpdate};
+pub use crate::level::block_tick::{
+    BlockUpdates, MAX_NEIGHBOR_DEPTH, MAX_NEIGHBOR_UPDATES_PER_CHANGE, MAX_NEIGHBOR_UPDATES_PER_TICK, MAX_QUEUED_NEIGHBOR_UPDATES, NEIGHBOR_ORDER, NeighborStep, NeighborUpdate,
+};
 
 pub const MAX_RANDOM_TICKS_PER_TICK: usize = 8192;
 
@@ -178,17 +180,25 @@ pub fn run_neighbor_updates(world: &mut World) {
     let mut random = *world.resource_mut::<RandomTickRng>().state_mut();
     world.resource_scope(|world, mut ticks: Mut<BlockTicks>| {
         world.resource_scope(|world, mut updates: Mut<BlockUpdates>| {
-            for _ in 0..MAX_NEIGHBOR_UPDATES_PER_TICK {
-                let Some(update) = updates.pop() else {
-                    break;
-                };
-                let Some(entity) = world.get_resource::<DimensionIndex>().and_then(|index| index.get(update.dimension)) else {
+            let mut budget = MAX_NEIGHBOR_UPDATES_PER_TICK;
+            while let Some(step) = updates.pop() {
+                if matches!(step, NeighborStep::Update(_)) {
+                    if budget == 0 {
+                        updates.push_step(step);
+                        break;
+                    }
+                    budget -= 1;
+                }
+                let Some(entity) = world.get_resource::<DimensionIndex>().and_then(|index| index.get(step.dimension())) else {
                     continue;
                 };
-                let changes = ticks.run_update(world, entity, update, &mut updates, &mut random);
+                let changes = ticks.run_update(world, entity, step, &mut updates, &mut random);
                 if !changes.is_empty() {
-                    world.write_message_batch(block_updates(update.dimension, &changes));
+                    world.write_message_batch(block_updates(step.dimension(), &changes));
                 }
+            }
+            for (dimension, changes) in ticks.flush_pending_writes(world, &mut updates) {
+                world.write_message_batch(block_updates(dimension, &changes));
             }
         });
     });
@@ -205,6 +215,8 @@ impl Plugin for BlockBehaviorPlugin {
         app.register_required_components::<Dimension, FluidFlow>()
             .register_required_components::<Dimension, FallingBlocks>()
             .register_required_components::<Dimension, RandomTicks>()
+            .add_message::<LevelEventRequest>()
+            .add_message::<LevelSoundRequest>()
             .init_resource::<BlockUpdates>()
             .init_resource::<RandomTickRng>()
             .init_resource::<BlockTicks>()
@@ -216,6 +228,7 @@ impl Plugin for BlockBehaviorPlugin {
                 ScheduledTickPlugin::<StairCornerComponent>::new(reshape::<StairCornerComponent>),
                 ScheduledTickPlugin::<ConnectionComponent>::new(reshape::<ConnectionComponent>),
                 RandomTickPlugin::<SpreadsOnto>::new(super::grass::spread).when::<RandomTicks>(),
+                RandomTickPlugin::<FeedsBubbleColumn>::new(super::fluid::warm_bubble_column).when::<RandomTicks>(),
             ))
             .add_systems(Players, run_neighbor_updates.in_set(PlayerStage::Move).before(crate::player::movement::MovementStage::Simulate));
     }
@@ -268,7 +281,7 @@ mod switch_tests {
             std::thread::yield_now();
         }
         for y in 0..5 {
-            assert!(dimension.schedule_tick(IVec3::new(0, y, 0), 1));
+            dimension.schedule_tick(IVec3::new(0, y, 0), 1);
         }
         let entity = app.world_mut().spawn((dimension, InLevel(level))).id();
         let mut ran = Vec::new();

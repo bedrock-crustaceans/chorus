@@ -1,12 +1,11 @@
 use super::overlay::Overlay;
 use crate::block_entity::BlockEntityIndex;
-use crate::tick_world::supersedes;
 use bevy_ecs::component::{Component, Mutable};
 use bevy_ecs::prelude::{Commands, Entity, Message, Resource, World};
 use bevy_ecs::world::CommandQueue;
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::tick::{DimensionInfo, random_below, splitmix64};
+use chorus_block::tick::{DimensionInfo, QueuedTick, TickQueue, random_below, splitmix64};
 use glam::IVec3;
 
 #[derive(Clone, Copy)]
@@ -94,9 +93,26 @@ impl<'a> TickCtx<'a> {
         self.overlay.set(pos, layer, block.raw(), notify)
     }
 
-    pub fn schedule(&mut self, pos: IVec3, block: BlockId, delay: u64, priority: i8) -> bool {
-        let (registry, block) = (self.shared.registry, Some(block.raw()));
-        self.overlay.schedule(pos, delay, priority, block, |scheduled| supersedes(registry, scheduled, block))
+    pub fn schedule(&mut self, pos: IVec3, block: BlockId, delay: u64, priority: i8) {
+        self.schedule_in(TickQueue::Scheduled, pos, block, delay, priority);
+    }
+
+    pub fn schedule_random(&mut self, pos: IVec3, block: BlockId, delay: u64, priority: i8) {
+        self.schedule_in(TickQueue::Random, pos, block, delay, priority);
+    }
+
+    pub fn is_queued(&self, pos: IVec3, block: BlockId, tick: QueuedTick) -> bool {
+        let registry = self.registry();
+        self.overlay
+            .is_queued_at(tick.queue, pos, tick.delay, &|queued| queued.is_some_and(|queued| registry.same_block_type(BlockId(queued), block)))
+    }
+
+    pub fn has_pending_tick(&self, pos: IVec3) -> bool {
+        self.overlay.has_pending_tick(pos)
+    }
+
+    pub(crate) fn schedule_in(&mut self, queue: TickQueue, pos: IVec3, block: BlockId, delay: u64, priority: i8) {
+        self.overlay.schedule(queue, pos, delay, priority, Some(block.raw()));
     }
 
     pub fn block_entity(&self, pos: IVec3) -> Option<Entity> {

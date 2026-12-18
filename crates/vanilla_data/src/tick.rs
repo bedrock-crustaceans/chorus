@@ -1,8 +1,10 @@
 use crate::block_id;
+use chorus_block::BlockId;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::liquid_component::{DepthModel, FlowContext, FlowRate, FlowSpeed, Hardening, LiquidComponent};
 use chorus_block::component::liquid_detection_component::LiquidTouch;
-use chorus_block::component::update_component::{UpdateComponent, UpdateContext};
+use chorus_block::component::update_component::{UpdateComponent, UpdateContext, UpdateReaction};
+use chorus_block::tick::QueuedTick;
 use glam::IVec3;
 
 pub const VANILLA_DEPTHS: DepthModel = DepthModel {
@@ -22,20 +24,74 @@ fn lava_speed(context: &FlowContext) -> FlowSpeed {
 
 pub const GRAVITY: GravityComponent = GravityComponent { delay: 2 };
 
-fn fall_delay(context: &UpdateContext) -> u64 {
+fn fall_delay(context: &UpdateContext) -> UpdateReaction {
     let delay = context.registry.component::<GravityComponent>(context.block).map_or(GRAVITY.delay, |gravity| gravity.delay);
-    if context.source == context.position + IVec3::NEG_Y { delay.min(1) } else { delay }
+    UpdateReaction::Queue(QueuedTick::scheduled(if context.source == context.position + IVec3::NEG_Y { delay.min(1) } else { delay }))
 }
 
-fn flow_delay(context: &UpdateContext) -> u64 {
-    context
+fn flow_delay(context: &UpdateContext) -> UpdateReaction {
+    let delay = context
         .registry
         .component::<LiquidComponent>(context.block)
-        .map_or(0, |liquid| liquid.speed_in(context.dimension).delay)
+        .map_or(0, |liquid| liquid.speed_in(context.dimension).delay);
+    let tick = QueuedTick::scheduled(delay);
+    if context.source != context.position && context.is_queued(tick) {
+        return UpdateReaction::Ignore;
+    }
+    UpdateReaction::Queue(tick)
+}
+
+fn is_water(context: &UpdateContext, block: Option<BlockId>) -> bool {
+    block
+        .and_then(|block| context.registry.component::<LiquidComponent>(block))
+        .is_some_and(|liquid| liquid.liquid_type == liquid::WATER)
+}
+
+fn is_named(context: &UpdateContext, block: Option<BlockId>, names: &[&str]) -> bool {
+    block
+        .and_then(|block| context.registry.get_permutation(block))
+        .is_some_and(|permutation| names.contains(&permutation.get_identifier()))
+}
+
+fn water_above(context: &UpdateContext) -> bool {
+    context.source == context.position + IVec3::Y && is_water(context, context.world.block(context.source, 0))
+}
+
+fn magma_reaction(context: &UpdateContext) -> UpdateReaction {
+    if context.source == context.position {
+        return UpdateReaction::Queue(QueuedTick::scheduled(1));
+    }
+    if water_above(context) && !context.world.has_pending_tick(context.position) {
+        return UpdateReaction::Queue(QueuedTick::random(2));
+    }
+    let source = context.world.block(context.source, 0);
+    let chills = is_named(context, source, &[block_id::ICE, block_id::ICICLE, block_id::SNOW_LAYER]) || is_water(context, source);
+    if chills && !context.world.has_pending_tick(context.position) {
+        UpdateReaction::Queue(QueuedTick::random(160 + u64::from(context.random_below(160))))
+    } else {
+        UpdateReaction::Ignore
+    }
+}
+
+fn soul_sand_reaction(context: &UpdateContext) -> UpdateReaction {
+    if context.source == context.position {
+        UpdateReaction::Run
+    } else if water_above(context) {
+        UpdateReaction::Queue(QueuedTick::random(2))
+    } else {
+        UpdateReaction::Ignore
+    }
 }
 
 pub const FALL_UPDATE: UpdateComponent = UpdateComponent::Dynamic(fall_delay);
 pub const FLOW_UPDATE: UpdateComponent = UpdateComponent::Dynamic(flow_delay);
+fn column_reaction(context: &UpdateContext) -> UpdateReaction {
+    UpdateReaction::Queue(QueuedTick::scheduled(if context.source == context.position { 1 } else { 6 }))
+}
+
+pub const COLUMN_UPDATE: UpdateComponent = UpdateComponent::Dynamic(column_reaction);
+pub const MAGMA_UPDATE: UpdateComponent = UpdateComponent::Dynamic(magma_reaction);
+pub const SOUL_SAND_UPDATE: UpdateComponent = UpdateComponent::Dynamic(soul_sand_reaction);
 
 pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
     liquid_type: liquid::WATER,

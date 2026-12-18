@@ -1,3 +1,4 @@
+use super::overlay::Write;
 use crate::DimensionId;
 use bevy_ecs::prelude::Resource;
 use glam::IVec3;
@@ -21,10 +22,32 @@ pub struct NeighborUpdate {
     pub depth: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PendingWrite {
+    pub dimension: DimensionId,
+    pub(crate) write: Write,
+    pub(crate) depth: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeighborStep {
+    Update(NeighborUpdate),
+    Write(PendingWrite),
+}
+
+impl NeighborStep {
+    pub fn dimension(&self) -> DimensionId {
+        match self {
+            Self::Update(update) => update.dimension,
+            Self::Write(write) => write.dimension,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct BlockUpdates {
     changes: VecDeque<(DimensionId, IVec3)>,
-    stack: Vec<NeighborUpdate>,
+    stack: Vec<NeighborStep>,
 }
 
 impl BlockUpdates {
@@ -36,7 +59,7 @@ impl BlockUpdates {
         self.changes.push_back((dimension, position));
     }
 
-    pub fn pop(&mut self) -> Option<NeighborUpdate> {
+    pub fn pop(&mut self) -> Option<NeighborStep> {
         while self.stack.is_empty() {
             let (dimension, position) = self.changes.pop_front()?;
             self.push(dimension, position, 0);
@@ -56,13 +79,19 @@ impl BlockUpdates {
         self.stack.len()
     }
 
-    pub(crate) fn push_changes(&mut self, dimension: DimensionId, changed: impl DoubleEndedIterator<Item = IVec3>, depth: u32) {
-        for position in changed.rev() {
-            self.push(dimension, position, depth);
-        }
+    pub(crate) fn push_writes(&mut self, dimension: DimensionId, writes: &[Write], depth: u32) {
+        self.stack.extend(writes.iter().rev().map(|&write| NeighborStep::Write(PendingWrite { dimension, write, depth })));
     }
 
-    fn push(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
+    pub(crate) fn take_above(&mut self, floor: usize) -> Vec<NeighborStep> {
+        self.stack.split_off(floor.min(self.stack.len()))
+    }
+
+    pub fn push_step(&mut self, step: NeighborStep) {
+        self.stack.push(step);
+    }
+
+    pub(crate) fn push(&mut self, dimension: DimensionId, position: IVec3, depth: u32) {
         if depth > MAX_NEIGHBOR_DEPTH {
             debug!("dropping neighbor updates at {position} in dimension {dimension}: chain deeper than {MAX_NEIGHBOR_DEPTH}");
             return;
@@ -72,11 +101,13 @@ impl BlockUpdates {
             return;
         }
         let targets = std::iter::once(position).chain(NEIGHBOR_ORDER.iter().map(|offset| position + offset));
-        self.stack.extend(targets.rev().map(|target| NeighborUpdate {
-            dimension,
-            position: target,
-            source: position,
-            depth,
+        self.stack.extend(targets.rev().map(|target| {
+            NeighborStep::Update(NeighborUpdate {
+                dimension,
+                position: target,
+                source: position,
+                depth,
+            })
         }));
     }
 }

@@ -1,11 +1,13 @@
 use super::context::{Shared, TickCtx};
-use super::neighbor::{BlockUpdates, MAX_NEIGHBOR_UPDATES_PER_CHANGE, NeighborUpdate};
+use super::neighbor::{BlockUpdates, MAX_NEIGHBOR_UPDATES_PER_CHANGE, NeighborStep, PendingWrite};
 use super::overlay::{Overlay, View, WriteLog};
 use super::plugin::ErasedBehavior;
+use crate::DimensionId;
 use crate::block_entity::tick::EntityBehavior;
 use crate::block_entity::{BlockEntityIndex, Idle};
 use crate::chunk::Chunk;
 use crate::generator::dimension::Dimension;
+use crate::levels::DimensionIndex;
 use crate::tick::{ChunkPos, PendingTick};
 use crate::tick_world::TickChange;
 use bevy_ecs::change_detection::{DetectChanges, Tick};
@@ -14,10 +16,12 @@ use bevy_ecs::prelude::{Entity, Resource, World};
 use bevy_ecs::world::{CommandQueue, EntityRef};
 use chorus_block::BlockId;
 use chorus_block::block_registry::BlockRegistry;
-use chorus_block::component::update_component::{UpdateComponent, UpdateContext};
+use chorus_block::component::update_component::{UpdateComponent, UpdateContext, UpdateReaction};
+use chorus_block::tick::TickQueue;
 use chorus_block::tick::splitmix64;
 use glam::IVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::Cell;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use tracing::debug;
@@ -96,7 +100,7 @@ impl Behaviors {
         true
     }
 
-    fn update(&mut self, world: &mut World, entity: Entity, enabled: &[bool], pos: IVec3, source: IVec3, random: &mut u64, commands: &mut CommandQueue) {
+    fn update(&mut self, world: &World, entity: Entity, enabled: &[bool], pos: IVec3, source: IVec3, random: &mut u64, commands: &mut CommandQueue) -> WriteLog {
         let dimension = world.get::<Dimension>(entity).expect("the updated dimension exists");
         let registry = world.resource::<BlockRegistry>();
         let shared = Shared {
@@ -114,28 +118,30 @@ impl Behaviors {
                 continue;
             }
             let Some(update) = registry.component::<UpdateComponent>(BlockId(block)) else { continue };
-            let delay = update.delay(&UpdateContext {
+            let seed = splitmix64(random);
+            let reaction = update.reaction(&UpdateContext {
                 registry,
                 block: BlockId(block),
                 position: pos,
                 source,
                 dimension: dimension.info(),
+                world: &Overlay::new(View::Dimension(dimension), &mut log),
+                random: Cell::new(seed),
             });
-            let mut context = TickCtx::new(shared, pos, BlockId(block), splitmix64(random), Overlay::new(View::Dimension(dimension), &mut log), commands);
-            match delay {
-                Some(delay) => {
-                    context.schedule(pos, BlockId(block), delay, 0);
+            let mut context = TickCtx::new(shared, pos, BlockId(block), seed, Overlay::new(View::Dimension(dimension), &mut log), commands);
+            match reaction {
+                UpdateReaction::Queue(tick) => {
+                    context.schedule_in(tick.queue, pos, BlockId(block), tick.delay, 0);
                 }
-                None => {
+                UpdateReaction::Run => {
                     for &index in self.dispatch.get(block).iter().filter(|&&index| enabled[index]) {
                         self.registered[index].behavior.run(&mut context);
                     }
                 }
+                UpdateReaction::Ignore => {}
             }
         }
-        if !log.writes().is_empty() {
-            world.get_mut::<Dimension>(entity).expect("the updated dimension still exists").commit_tick(&log);
-        }
+        log
     }
 
     fn prune_generated(&mut self, world: &mut World, entity: Entity) {
@@ -155,7 +161,7 @@ impl Behaviors {
             let Some(chunk) = dimension.get_chunk(x, z) else { continue };
             for tick in dimension.pending_ticks_in(x, z) {
                 if !keeps_generated(&mut self.registered, &self.dispatch, chunk, tick, shared, &mut log) {
-                    dropped.insert(tick.pos);
+                    dropped.insert((tick.pos, tick.block));
                 }
             }
         }
@@ -238,14 +244,7 @@ impl BlockTicks {
             for &index in indices.iter().filter(|&&index| enabled[index]) {
                 behaviors.registered[index].behavior.run(&mut context);
             }
-            if !log.writes().is_empty() {
-                let mut dimension = world.get_mut::<Dimension>(entity).expect("the ticking dimension still exists");
-                let from = dimension.tick_changes().len();
-                dimension.commit_tick(&log);
-                if let Some(updates) = updates.as_mut() {
-                    self.react(world, entity, reacting, from, updates, random, commands);
-                }
-            }
+            self.settle(world, entity, reacting, &log, updates, random, commands);
             log.clear();
         }
     }
@@ -296,39 +295,74 @@ impl BlockTicks {
                 if log.has_staged() {
                     log.commit_staged(world);
                 }
-                if !log.writes().is_empty() {
-                    let mut entry = world.get_mut::<Dimension>(dimension).expect("the ticking dimension still exists");
-                    let from = entry.tick_changes().len();
-                    entry.commit_tick(&log);
-                    if let Some(updates) = updates.as_mut() {
-                        self.react(world, dimension, reacting, from, updates, random, commands);
-                    }
-                }
+                self.settle(world, dimension, reacting, &log, updates, random, commands);
                 log.clear();
             }
         }
         self.block_entities = found;
     }
 
-    fn react(&mut self, world: &mut World, entity: Entity, enabled: &[bool], from: usize, updates: &mut BlockUpdates, random: &mut u64, commands: &mut CommandQueue) {
+    #[allow(clippy::too_many_arguments)]
+    fn settle(&mut self, world: &mut World, entity: Entity, enabled: &[bool], log: &WriteLog, updates: &mut Option<BlockUpdates>, random: &mut u64, commands: &mut CommandQueue) {
+        if log.writes().is_empty() {
+            return;
+        }
+        let mut dimension = world.get_mut::<Dimension>(entity).expect("the ticking dimension still exists");
+        let Some(updates) = updates.as_mut() else {
+            dimension.commit_tick(log);
+            return;
+        };
         let floor = updates.pending();
-        let dimension = world.get::<Dimension>(entity).expect("the ticking dimension still exists");
-        updates.push_changes(dimension.id(), notified(&dimension.tick_changes()[from..]), 0);
-        for _ in 0..MAX_NEIGHBOR_UPDATES_PER_CHANGE {
-            if updates.pending() <= floor {
-                return;
+        updates.push_writes(dimension.id(), log.writes(), 0);
+        let mut budget = MAX_NEIGHBOR_UPDATES_PER_CHANGE;
+        while updates.pending() > floor {
+            let Some(step) = updates.pop() else { return };
+            if matches!(step, NeighborStep::Update(_)) {
+                if budget == 0 {
+                    updates.push_step(step);
+                    break;
+                }
+                budget -= 1;
             }
-            let Some(update) = updates.pop() else { return };
-            self.update(world, entity, enabled, update, updates, random, commands);
+            self.step(world, entity, enabled, step, updates, random, commands);
+        }
+        if updates.pending() <= floor {
+            return;
         }
         debug!("neighbor updates of one change ran past {MAX_NEIGHBOR_UPDATES_PER_CHANGE}; the rest wait for the next drain");
+        let rest = updates.take_above(floor);
+        commit_pending_writes(rest, updates, |write| {
+            world.get_mut::<Dimension>(entity).expect("the ticking dimension still exists").commit_write(&write.write)
+        });
     }
 
-    fn update(&mut self, world: &mut World, entity: Entity, enabled: &[bool], update: NeighborUpdate, updates: &mut BlockUpdates, random: &mut u64, commands: &mut CommandQueue) {
-        let from = world.get::<Dimension>(entity).map_or(0, |dimension| dimension.tick_changes().len());
-        self.scheduled.update(world, entity, enabled, update.position, update.source, random, commands);
-        let dimension = world.get::<Dimension>(entity).expect("the updated dimension still exists");
-        updates.push_changes(update.dimension, notified(&dimension.tick_changes()[from..]), update.depth + 1);
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, world: &mut World, entity: Entity, enabled: &[bool], step: NeighborStep, updates: &mut BlockUpdates, random: &mut u64, commands: &mut CommandQueue) {
+        match step {
+            NeighborStep::Write(pending) => {
+                if let Some(position) = world.get_mut::<Dimension>(entity).expect("the updated dimension still exists").commit_write(&pending.write) {
+                    updates.push(pending.dimension, position, pending.depth);
+                }
+            }
+            NeighborStep::Update(update) => {
+                let log = self.scheduled.update(world, entity, enabled, update.position, update.source, random, commands);
+                updates.push_writes(update.dimension, log.writes(), update.depth + 1);
+            }
+        }
+    }
+
+    pub fn flush_pending_writes(&mut self, world: &mut World, updates: &mut BlockUpdates) -> Vec<(DimensionId, Vec<TickChange>)> {
+        let mut changes = Vec::new();
+        let rest = updates.take_above(0);
+        commit_pending_writes(rest, updates, |write| {
+            let entity = world.get_resource::<DimensionIndex>()?.get(write.dimension)?;
+            world.get_mut::<Dimension>(entity)?.begin_ticks();
+            let notified = world.get_mut::<Dimension>(entity)?.commit_write(&write.write);
+            changes.push((write.dimension, finish(world, entity, CommandQueue::default())));
+            notified
+        });
+        changes.retain(|(_, changed)| !changed.is_empty());
+        changes
     }
 
     pub fn takes_scheduled_ticks(&self, registry: &BlockRegistry, block: BlockId) -> bool {
@@ -346,13 +380,15 @@ impl BlockTicks {
         }
         let mut entry = world.get_mut::<Dimension>(dimension).expect("the ticking dimension exists");
         entry.begin_ticks();
-        entry.advance_due_ticks(limits.per_chunk, random);
+        entry.begin_due_ticks(limits.random_speed, random);
         let mut commands = CommandQueue::default();
         if !ticking {
+            entry.take_all_due_ticks(limits.per_chunk);
             return finish(world, dimension, commands);
         }
         let entities_on = entities_switched_on(&self.entities, world, dimension);
         let Some(scheduled_on) = self.scheduled.switched_on(world, dimension) else {
+            world.get_mut::<Dimension>(dimension).expect("the ticking dimension exists").take_all_due_ticks(limits.per_chunk);
             return finish(world, dimension, commands);
         };
         let random_on = self.random.switched_on(world, dimension).filter(|enabled| limits.random_speed > 0 && enabled.contains(&true));
@@ -383,23 +419,29 @@ impl BlockTicks {
                     |dimension, _, dispatch, index| random_tick_block(dimension, dispatch, positions[index]),
                 );
             }
-            let due = world.get::<Dimension>(dimension).expect("the ticking dimension exists").due_ticks_in(chunk);
-            self.tick(
-                world,
-                dimension,
-                Set::Scheduled,
-                &scheduled_on,
-                &scheduled_on,
-                due,
-                &mut updates,
-                random,
-                &mut commands,
-                scheduled_tick_block,
-            );
+            for queue in [TickQueue::Scheduled, TickQueue::Random] {
+                let due = world
+                    .get_mut::<Dimension>(dimension)
+                    .expect("the ticking dimension exists")
+                    .take_due_ticks(queue, chunk, limits.per_chunk);
+                self.tick(
+                    world,
+                    dimension,
+                    Set::Scheduled,
+                    &scheduled_on,
+                    &scheduled_on,
+                    due,
+                    &mut updates,
+                    random,
+                    &mut commands,
+                    |dimension, registry, dispatch, index| scheduled_tick_block(dimension, registry, dispatch, queue, index),
+                );
+            }
             if entities_on.contains(&true) {
                 self.tick_block_entities(world, dimension, &entities_on, &scheduled_on, chunk, &mut updates, random, &mut commands);
             }
         }
+        world.get_mut::<Dimension>(dimension).expect("the ticking dimension exists").end_due_ticks();
         if let Some(updates) = updates {
             world.insert_resource(updates);
         }
@@ -437,7 +479,7 @@ impl BlockTicks {
         finish(world, dimension, commands)
     }
 
-    pub fn run_update(&mut self, world: &mut World, dimension: Entity, update: NeighborUpdate, updates: &mut BlockUpdates, random: &mut u64) -> Vec<TickChange> {
+    pub fn run_update(&mut self, world: &mut World, dimension: Entity, step: NeighborStep, updates: &mut BlockUpdates, random: &mut u64) -> Vec<TickChange> {
         if !world.get_entity(dimension).is_ok_and(|entity| entity.contains::<Dimension>()) || !world.contains_resource::<BlockRegistry>() {
             return Vec::new();
         }
@@ -445,7 +487,7 @@ impl BlockTicks {
         let mut commands = CommandQueue::default();
         let mut enabled = std::mem::take(&mut self.switches);
         if self.scheduled.switched_on_into(world, dimension, &mut enabled) {
-            self.update(world, dimension, &enabled, update, updates, random, &mut commands);
+            self.step(world, dimension, &enabled, step, updates, random, &mut commands);
         }
         self.switches = enabled;
         finish(world, dimension, commands)
@@ -462,14 +504,35 @@ fn random_tick_block(dimension: &Dimension, dispatch: &Dispatch, pos: IVec3) -> 
     dispatch.ticks(block).then_some((pos, block))
 }
 
-fn scheduled_tick_block(dimension: &Dimension, registry: &BlockRegistry, dispatch: &Dispatch, index: usize) -> Option<(IVec3, i32)> {
-    let tick = dimension.due_tick(index)?;
+fn scheduled_tick_block(dimension: &Dimension, registry: &BlockRegistry, dispatch: &Dispatch, queue: TickQueue, index: usize) -> Option<(IVec3, i32)> {
+    let tick = dimension.due_tick(queue, index)?;
     let block = ticking_block(|layer| dimension.raw_block(tick.pos, layer), tick.block, registry, dispatch)?;
     Some((tick.pos, block))
 }
 
-fn notified(changes: &[TickChange]) -> impl DoubleEndedIterator<Item = IVec3> + '_ {
-    changes.iter().filter(|change| change.notify).map(|change| change.pos)
+enum Later {
+    Step(NeighborStep),
+    Notify(DimensionId, IVec3, u32),
+}
+
+fn commit_pending_writes(rest: Vec<NeighborStep>, updates: &mut BlockUpdates, mut commit: impl FnMut(&PendingWrite) -> Option<IVec3>) {
+    let mut later = Vec::with_capacity(rest.len());
+    for step in rest.into_iter().rev() {
+        match step {
+            NeighborStep::Write(pending) => {
+                if let Some(position) = commit(&pending) {
+                    later.push(Later::Notify(pending.dimension, position, pending.depth));
+                }
+            }
+            NeighborStep::Update(_) => later.push(Later::Step(step)),
+        }
+    }
+    for item in later.into_iter().rev() {
+        match item {
+            Later::Step(step) => updates.push_step(step),
+            Later::Notify(dimension, position, depth) => updates.push(dimension, position, depth),
+        }
+    }
 }
 
 fn finish(world: &mut World, dimension: Entity, mut commands: CommandQueue) -> Vec<TickChange> {

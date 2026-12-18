@@ -1,7 +1,5 @@
 use crate::light::Chunks;
 use crate::tick::{TickArea, TickGate};
-use chorus_block::BlockId;
-use chorus_block::block_registry::BlockRegistry;
 use glam::IVec3;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
@@ -58,10 +56,6 @@ pub(crate) fn set_block_in(chunks: &mut Chunks, changes: &mut Vec<TickChange>, s
         changes.push(TickChange { pos, layer, block, notify });
     }
     changed
-}
-
-pub(crate) fn supersedes(registry: &BlockRegistry, scheduled: Option<i32>, block: Option<i32>) -> bool {
-    scheduled.zip(block).is_some_and(|(scheduled, block)| !registry.same_block_type(BlockId(scheduled), BlockId(block)))
 }
 
 pub(crate) struct Gate<'a> {

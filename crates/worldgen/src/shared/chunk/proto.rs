@@ -517,6 +517,7 @@ impl ProtoChunk {
                 pos: tick.pos,
                 delay: tick.delay,
                 block: None,
+                queue: chorus_block::tick::TickQueue::Scheduled,
             })
             .collect();
         let mut chunk = Chunk::from_sub_chunks(self.x, self.z, (self.min_y >> 4) as i8, sub_chunks, entities);

@@ -11,6 +11,7 @@ use super::wire;
 use crate::block::BlockId;
 use crate::block::component::block_entity_component::BlockEntityComponent;
 use crate::block::support;
+use crate::block::tick::TickQueue;
 use crate::block_edit::block_use::BlockUsed;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::item::item_stack::ItemStack;
@@ -484,7 +485,9 @@ impl<'a> Engine<'a> {
     }
 
     fn schedule(&mut self, dimension: DimensionId, position: IVec3, delay: i64, priority: i8) {
-        if let Some(target) = self.level.dimension_mut(dimension) {
+        if let Some(target) = self.level.dimension_mut(dimension)
+            && !target.is_queued(TickQueue::Scheduled, position, None)
+        {
             target.schedule_tick_with_priority(position, delay.max(0) as u64, priority);
         }
     }

@@ -26,8 +26,8 @@ use bevy_ecs::lifecycle::HookContext;
 use bevy_ecs::prelude::Component;
 use bevy_ecs::world::DeferredWorld;
 use chorus_block::BlockId;
-use chorus_block::block_registry::BlockRegistry;
 use chorus_block::tick::DimensionInfo;
+use chorus_block::tick::TickQueue;
 use chorus_core::config::ChunkSaving;
 use chorus_core::math::BlockPos;
 use crossbeam_channel::{Receiver, Sender};
@@ -117,6 +117,7 @@ pub struct Dimension {
     chunks: Chunks,
     info: DimensionInfo,
     ticks: TickScheduler,
+    random_ticks: TickScheduler,
     unpruned: Vec<(i32, i32)>,
     prune_generated_ticks: bool,
     tick_changes: Vec<TickChange>,
@@ -197,6 +198,7 @@ impl Dimension {
             chunks: Chunks::default(),
             info: DimensionInfo::new(dimension_type.id(), definition.min_y, definition.height).ultrawarm(definition.ultrawarm),
             ticks: TickScheduler::new(),
+            random_ticks: TickScheduler::for_queue(TickQueue::Random),
             unpruned: Vec::new(),
             prune_generated_ticks: true,
             tick_changes: Vec::new(),
@@ -450,7 +452,7 @@ impl Dimension {
         let Some(storage) = &self.storage else { return };
         for (&position, chunk) in self.chunks.iter().filter(|(_, chunk)| chunk.is_dirty()) {
             let entities = stored.get(&position).map_or(&[][..], Vec::as_slice);
-            if let Err(err) = storage.save_chunk_with_ticks(self.dimension_type, chunk, entities, &self.ticks.snapshot_chunk(position), self.current_tick) {
+            if let Err(err) = storage.save_chunk_with_ticks(self.dimension_type, chunk, entities, &self.snapshot_ticks(position), self.current_tick) {
                 error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, self.name());
             }
         }
@@ -462,7 +464,7 @@ impl Dimension {
         dirty
             .into_iter()
             .filter(|&position| {
-                let ticks = self.ticks.snapshot_chunk(position);
+                let ticks = self.snapshot_ticks(position);
                 self.save_chunk_with_ticks(position, stored.get(&position).map_or(&[], Vec::as_slice), &ticks)
             })
             .count()
@@ -567,7 +569,7 @@ impl Dimension {
             match result {
                 Ok(Some(mut chunk)) => {
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
-                        self.ticks.attach(chunk.take_pending_ticks());
+                        attach_ticks(&mut self.ticks, &mut self.random_ticks, chunk.take_pending_ticks());
                         chunk.mark_stored();
                         entry.insert(Arc::new(chunk));
                         self.record(ChunkEvent::Loaded(x, z));
@@ -589,7 +591,7 @@ impl Dimension {
         for (x, z, result) in self.generator.tick() {
             match result {
                 Ok(mut chunk) => {
-                    self.ticks.attach(chunk.take_pending_ticks());
+                    attach_ticks(&mut self.ticks, &mut self.random_ticks, chunk.take_pending_ticks());
                     if self.prune_generated_ticks {
                         self.unpruned.push((x, z));
                     }
@@ -634,7 +636,7 @@ impl Dimension {
                 report.remaining += 1;
                 continue;
             }
-            let ticks = self.ticks.snapshot_chunk(position);
+            let ticks = self.snapshot_ticks(position);
             if let Some(entities) = stored.remove(&position)
                 && let Some(chunk) = self.chunks.get_mut(&position)
             {
@@ -652,6 +654,7 @@ impl Dimension {
                 self.keep_cold(position, chunk, ticks);
             }
             self.ticks.drop_chunk(position);
+            self.random_ticks.drop_chunk(position);
             if let Some(light) = &mut self.light {
                 light.drop_chunk(position);
             }
@@ -705,26 +708,60 @@ impl Dimension {
         block_in(&self.chunks, pos, layer)
     }
 
-    pub(crate) fn scheduled_block(&self, pos: glam::IVec3) -> Option<Option<i32>> {
-        self.ticks.scheduled_block(pos)
+    fn queue(&self, queue: TickQueue) -> &TickScheduler {
+        match queue {
+            TickQueue::Scheduled => &self.ticks,
+            TickQueue::Random => &self.random_ticks,
+        }
     }
 
-    pub(crate) fn due_ticks_in(&self, chunk: (i32, i32)) -> std::ops::Range<usize> {
-        self.ticks.due_in(chunk)
+    fn queue_mut(&mut self, queue: TickQueue) -> &mut TickScheduler {
+        match queue {
+            TickQueue::Scheduled => &mut self.ticks,
+            TickQueue::Random => &mut self.random_ticks,
+        }
     }
 
-    pub(crate) fn due_tick(&self, index: usize) -> Option<crate::tick::ScheduledTick> {
-        self.ticks.due_at(index)
+    fn snapshot_ticks(&self, position: ChunkPos) -> Vec<PendingTick> {
+        let mut ticks = self.ticks.snapshot_chunk(position);
+        ticks.extend(self.random_ticks.snapshot_chunk(position));
+        ticks
+    }
+
+    pub fn is_queued(&self, queue: TickQueue, pos: glam::IVec3, block: Option<i32>) -> bool {
+        self.queue(queue).is_scheduled_block(pos, block)
+    }
+
+    pub(crate) fn is_queued_at(&self, queue: TickQueue, pos: glam::IVec3, delay: u64, matches: impl Fn(Option<i32>) -> bool) -> bool {
+        self.queue(queue).is_scheduled_at(pos, delay, matches)
+    }
+
+    pub(crate) fn take_due_ticks(&mut self, queue: TickQueue, chunk: (i32, i32), per_chunk: NonZeroUsize) -> std::ops::Range<usize> {
+        self.queue_mut(queue).take(chunk, per_chunk)
+    }
+
+    pub(crate) fn end_due_ticks(&mut self) {
+        self.ticks.end();
+        self.random_ticks.end();
+    }
+
+    pub(crate) fn take_all_due_ticks(&mut self, per_chunk: NonZeroUsize) {
+        self.ticks.take_all(per_chunk);
+        self.random_ticks.take_all(per_chunk);
+    }
+
+    pub(crate) fn due_tick(&self, queue: TickQueue, index: usize) -> Option<crate::tick::ScheduledTick> {
+        self.queue(queue).due_at(index)
     }
 
     pub(crate) fn unpruned_chunks(&self) -> &[(i32, i32)] {
         &self.unpruned
     }
 
-    pub(crate) fn drop_generated_ticks(&mut self, dropped: &FxHashSet<glam::IVec3>) {
+    pub(crate) fn drop_generated_ticks(&mut self, dropped: &FxHashSet<(glam::IVec3, Option<i32>)>) {
         for position in self.unpruned.drain(..) {
             if self.chunks.contains_key(&position) {
-                self.ticks.retain_in_chunk(position, |pos| !dropped.contains(&pos));
+                self.ticks.retain_in_chunk(position, |pos, block| !dropped.contains(&(pos, block)));
             }
         }
     }
@@ -733,21 +770,26 @@ impl Dimension {
         self.tick_changes.clear();
     }
 
-    pub(crate) fn advance_due_ticks(&mut self, per_chunk: NonZeroUsize, random: &mut u64) {
+    pub(crate) fn begin_due_ticks(&mut self, random_speed: i32, random: &mut u64) {
         if self.ticks.now().is_multiple_of(crate::tick::SHUFFLE_INTERVAL) {
             self.area.reshuffle(random);
         }
-        self.ticks.advance(
-            &Gate {
-                chunks: &self.chunks,
-                area: &self.area,
-            },
-            per_chunk,
-        );
+        let gate = Gate {
+            chunks: &self.chunks,
+            area: &self.area,
+        };
+        self.ticks.begin(&gate);
+        self.random_ticks.begin_by(&gate, random_speed.max(0) as u64);
+    }
+
+    pub(crate) fn commit_write(&mut self, write: &crate::block_tick::Write) -> Option<glam::IVec3> {
+        let from = self.tick_changes.len();
+        write.commit(&mut self.chunks, &mut self.ticks, &mut self.random_ticks, &mut self.tick_changes, &mut self.block_swaps);
+        self.tick_changes[from..].iter().find(|change| change.notify).map(|change| change.pos)
     }
 
     pub(crate) fn commit_tick(&mut self, log: &WriteLog) {
-        log.commit(&mut self.chunks, &mut self.ticks, &mut self.tick_changes, &mut self.block_swaps);
+        log.commit(&mut self.chunks, &mut self.ticks, &mut self.random_ticks, &mut self.tick_changes, &mut self.block_swaps);
     }
 
     pub(crate) fn install_block_entity_blocks(&mut self, blocks: &Arc<FxHashSet<i32>>) {
@@ -780,10 +822,6 @@ impl Dimension {
         {
             Arc::make_mut(chunk).mark_dirty();
         }
-    }
-
-    pub(crate) fn tick_changes(&self) -> &[TickChange] {
-        &self.tick_changes
     }
 
     pub(crate) fn finish_ticks(&mut self) -> &[TickChange] {
@@ -819,7 +857,8 @@ impl Dimension {
 
     fn persist_tick_changes(&mut self) {
         let persistent = self.storage.is_some();
-        for position in self.ticks.take_changed() {
+        let changed: Vec<ChunkPos> = self.ticks.take_changed().chain(self.random_ticks.take_changed()).collect();
+        for position in changed {
             if let Some(chunk) = self.chunks.get_mut(&position)
                 && persistent
                 && chunk.is_stored()
@@ -858,29 +897,19 @@ impl Dimension {
         self.area.order(self.chunks.keys().copied(), |(cx, cz)| chunk_is_tickable(&self.chunks, &self.area, cx, cz), out);
     }
 
-    pub fn schedule_tick(&mut self, pos: glam::IVec3, delay: u64) -> bool {
-        let scheduled = self.ticks.schedule(pos, delay);
+    pub fn schedule_tick(&mut self, pos: glam::IVec3, delay: u64) {
+        self.ticks.schedule(pos, delay);
         self.persist_tick_changes();
-        scheduled
     }
 
-    pub fn schedule_block_tick(&mut self, registry: &BlockRegistry, pos: glam::IVec3, block: BlockId, delay: u64, priority: i8) -> bool {
-        let block = Some(block.raw());
-        let scheduled = self
-            .ticks
-            .schedule_block(pos, delay, priority, block, |scheduled| crate::tick_world::supersedes(registry, scheduled, block));
-        if scheduled {
-            self.persist_scheduled(pos);
-        }
-        scheduled
+    pub fn schedule_block_tick(&mut self, pos: glam::IVec3, block: BlockId, delay: u64, priority: i8) {
+        self.ticks.schedule_block(pos, delay, priority, Some(block.raw()));
+        self.persist_scheduled(pos);
     }
 
-    pub fn schedule_tick_with_priority(&mut self, pos: glam::IVec3, delay: u64, priority: i8) -> bool {
-        let scheduled = self.ticks.schedule_with_priority(pos, delay, priority);
-        if scheduled {
-            self.persist_scheduled(pos);
-        }
-        scheduled
+    pub fn schedule_tick_with_priority(&mut self, pos: glam::IVec3, delay: u64, priority: i8) {
+        self.ticks.schedule_with_priority(pos, delay, priority);
+        self.persist_scheduled(pos);
     }
 
     pub fn is_tick_scheduled(&self, pos: glam::IVec3) -> bool {
@@ -892,11 +921,15 @@ impl Dimension {
     }
 
     pub fn pending_ticks_in(&self, x: i32, z: i32) -> Vec<PendingTick> {
-        self.ticks.snapshot_chunk((x, z))
+        self.snapshot_ticks((x, z))
     }
 
     pub fn pending_ticks(&self) -> usize {
-        self.ticks.len()
+        self.ticks.len() + self.random_ticks.len()
+    }
+
+    pub fn has_pending_tick(&self, pos: glam::IVec3) -> bool {
+        self.ticks.is_scheduled(pos) || self.random_ticks.is_scheduled(pos)
     }
 
     pub fn loaded_chunks(&self) -> impl Iterator<Item = ((i32, i32), &Chunk)> {
@@ -949,6 +982,15 @@ impl Dimension {
             }
         }
         changed
+    }
+}
+
+fn attach_ticks(scheduled: &mut TickScheduler, random: &mut TickScheduler, ticks: Vec<PendingTick>) {
+    for tick in ticks {
+        match tick.queue {
+            TickQueue::Scheduled => scheduled.attach([tick]),
+            TickQueue::Random => random.attach([tick]),
+        }
     }
 }
 
@@ -1021,7 +1063,7 @@ mod tests {
         dimension.set_focus(&[(2000, 0)], 4);
         load(&mut dimension, 2000, 0);
         let at = glam::IVec3::new(2000 * 16 + 3, 10, 5);
-        assert!(dimension.schedule_tick(at, 7));
+        dimension.schedule_tick(at, 7);
 
         assert_eq!(dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default()), 1);
         assert!(dimension.ticks.snapshot_chunk((2000, 0)).is_empty());

@@ -25,6 +25,7 @@ use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
 use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::state::common::{COVERED_BIT, HEIGHT};
+use chorus_block::tick::Melts;
 use chorus_block::{const_block, const_permutation};
 use glam::Vec3;
 
@@ -32,6 +33,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
     identifier: block_id::SNOW_LAYER,
     states: [COVERED_BIT, HEIGHT],
     components: [
+        Melts::Layer { state: &HEIGHT },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

@@ -7,6 +7,9 @@ use crate::tick_world::{BlockSwaps, TickChange, set_block_in};
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::component::{Component, Mutable};
 use bevy_ecs::prelude::{Entity, World};
+use chorus_block::BlockId;
+use chorus_block::component::update_component::UpdateWorld;
+use chorus_block::tick::{QueuedTick, TickQueue};
 use glam::IVec3;
 use std::any::{Any, TypeId};
 use std::cell::Cell;
@@ -14,7 +17,13 @@ use std::cell::Cell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Write {
     Block(TickChange),
-    Schedule { pos: IVec3, delay: u64, priority: i8, block: Option<i32> },
+    Schedule {
+        queue: TickQueue,
+        pos: IVec3,
+        delay: u64,
+        priority: i8,
+        block: Option<i32>,
+    },
 }
 
 type Apply = fn(Entity, Box<dyn Any + Send + Sync>, &mut World) -> bool;
@@ -72,15 +81,25 @@ impl WriteLog {
         }
     }
 
-    pub(crate) fn commit(&self, chunks: &mut Chunks, ticks: &mut TickScheduler, changes: &mut Vec<TickChange>, swaps: &mut BlockSwaps) {
+    pub(crate) fn commit(&self, chunks: &mut Chunks, ticks: &mut TickScheduler, random_ticks: &mut TickScheduler, changes: &mut Vec<TickChange>, swaps: &mut BlockSwaps) {
         for write in &self.writes {
-            match *write {
-                Write::Block(TickChange { pos, layer, block, notify }) => {
-                    set_block_in(chunks, changes, swaps, pos, layer, block, notify);
-                }
-                Write::Schedule { pos, delay, priority, block } => {
-                    ticks.schedule_block(pos, delay, priority, block, |_| true);
-                }
+            write.commit(chunks, ticks, random_ticks, changes, swaps);
+        }
+    }
+}
+
+impl Write {
+    pub(crate) fn commit(&self, chunks: &mut Chunks, ticks: &mut TickScheduler, random_ticks: &mut TickScheduler, changes: &mut Vec<TickChange>, swaps: &mut BlockSwaps) {
+        match *self {
+            Write::Block(TickChange { pos, layer, block, notify }) => {
+                set_block_in(chunks, changes, swaps, pos, layer, block, notify);
+            }
+            Write::Schedule { queue, pos, delay, priority, block } => {
+                let ticks = match queue {
+                    TickQueue::Scheduled => ticks,
+                    TickQueue::Random => random_ticks,
+                };
+                ticks.schedule_block(pos, delay, priority, block);
             }
         }
     }
@@ -104,10 +123,17 @@ impl<'a> View<'a> {
         block_of(self.chunk(chunk_of(pos))?, pos, layer)
     }
 
-    fn scheduled_block(&self, pos: IVec3) -> Option<Option<i32>> {
+    fn is_queued_at(&self, queue: TickQueue, pos: IVec3, delay: u64, matches: &dyn Fn(Option<i32>) -> bool) -> bool {
         match self {
-            Self::Dimension(dimension) => dimension.scheduled_block(pos),
-            Self::Chunk(_) => None,
+            Self::Dimension(dimension) => dimension.is_queued_at(queue, pos, delay, matches),
+            Self::Chunk(_) => false,
+        }
+    }
+
+    fn has_pending_tick(&self, pos: IVec3) -> bool {
+        match self {
+            Self::Dimension(dimension) => dimension.has_pending_tick(pos),
+            Self::Chunk(_) => false,
         }
     }
 
@@ -160,12 +186,18 @@ impl<'a> Overlay<'a> {
         written.or_else(|| block_of(self.chunk(pos)?, pos, layer))
     }
 
-    fn scheduled_block(&self, pos: IVec3) -> Option<Option<i32>> {
-        let written = self.log.writes.iter().rev().find_map(|write| match *write {
-            Write::Schedule { pos: scheduled, block, .. } if scheduled == pos => Some(block),
-            _ => None,
-        });
-        written.or_else(|| self.view.scheduled_block(pos))
+    pub(crate) fn is_queued_at(&self, queue: TickQueue, pos: IVec3, delay: u64, matches: &dyn Fn(Option<i32>) -> bool) -> bool {
+        let written = self
+            .log
+            .writes
+            .iter()
+            .any(|write| matches!(*write, Write::Schedule { queue: queued, pos: scheduled, delay: after, block, .. } if queued == queue && scheduled == pos && after == delay && matches(block)));
+        written || self.view.is_queued_at(queue, pos, delay, matches)
+    }
+
+    pub(crate) fn has_pending_tick(&self, pos: IVec3) -> bool {
+        let written = self.log.writes.iter().any(|write| matches!(*write, Write::Schedule { pos: scheduled, .. } if scheduled == pos));
+        written || self.view.has_pending_tick(pos)
     }
 
     pub(crate) fn rewritten(&self, pos: IVec3) -> bool {
@@ -219,12 +251,22 @@ impl<'a> Overlay<'a> {
         true
     }
 
-    pub(crate) fn schedule(&mut self, pos: IVec3, delay: u64, priority: i8, block: Option<i32>, supersedes: impl FnOnce(Option<i32>) -> bool) -> bool {
+    pub(crate) fn schedule(&mut self, queue: TickQueue, pos: IVec3, delay: u64, priority: i8, block: Option<i32>) {
         self.log.attempts += 1;
-        if self.scheduled_block(pos).is_some_and(|scheduled| !supersedes(scheduled)) {
-            return false;
-        }
-        self.log.writes.push(Write::Schedule { pos, delay, priority, block });
-        true
+        self.log.writes.push(Write::Schedule { queue, pos, delay, priority, block });
+    }
+}
+
+impl UpdateWorld for Overlay<'_> {
+    fn block(&self, position: IVec3, layer: usize) -> Option<BlockId> {
+        Overlay::block(self, position, layer).map(BlockId)
+    }
+
+    fn has_pending_tick(&self, position: IVec3) -> bool {
+        Overlay::has_pending_tick(self, position)
+    }
+
+    fn is_queued(&self, position: IVec3, tick: QueuedTick, matches: &dyn Fn(Option<i32>) -> bool) -> bool {
+        self.is_queued_at(tick.queue, position, tick.delay, matches)
     }
 }

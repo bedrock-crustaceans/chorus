@@ -2,12 +2,18 @@ use crate::block::BlockId;
 use crate::block::component::liquid_component::{FlowSpeed, Liquid, LiquidComponent, liquid_of};
 use crate::block::component::liquid_detection_component::{LiquidDetectionComponent, LiquidType};
 use crate::block::component::solid_component::SolidComponent;
-use crate::block::tick::FeedsBubbleColumn;
+use crate::block::state::block_state::BlockState;
+use crate::block::state::common::DRAG_DOWN;
+use crate::block::tick::{ColumnDrag, FeedsBubbleColumn, Melts, QueuedTick, ThawsAbove};
 use crate::level::block_tick::TickCtx;
+use crate::level::dimension_type::DimensionType;
+use crate::level::generator::dimension::Dimension;
+use crate::level::{LevelEventRequest, LevelSoundRequest};
 use crate::registry::block_registry::BlockRegistry;
+use bedrock::protocol::v766::enums::LevelEvent;
 use bevy_ecs::change_detection::{DetectChanges, Tick};
 use bevy_ecs::prelude::{Local, Res};
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 use rustc_hash::FxHashMap;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -22,6 +28,7 @@ const STEEP_FLOW_LAST: i32 = 7;
 const STEEP_FLOW_DROP: i32 = 3;
 const FLAT_SLOPE_START: i32 = 1;
 const CACHED_BLOCKS: usize = 12;
+const FIZZ_SOUND: &str = "fizz";
 
 #[derive(Default)]
 pub struct FluidLevels {
@@ -58,9 +65,121 @@ pub fn flow(tick: &mut TickCtx, fluid: &LiquidComponent, (registry, mut levels):
 
 pub fn feed_bubble_column(tick: &mut TickCtx, feeds: &FeedsBubbleColumn) {
     let pos = tick.pos();
-    let mut fluids = Fluids::new(tick);
-    let column = fluids.resolve(feeds.column);
-    fluids.start_bubble_column(pos, column);
+    if feeds.drag == ColumnDrag::Inherited && !hold_bubble_column(tick, pos, feeds) {
+        let air = tick.air();
+        tick.set(pos, 0, air);
+        return;
+    }
+    add_bubble_column_segment(tick, pos);
+}
+
+pub fn warm_bubble_column(tick: &mut TickCtx, feeds: &FeedsBubbleColumn) {
+    let pos = tick.pos();
+    if feeds.drag == ColumnDrag::Inherited || add_bubble_column_segment(tick, pos) {
+        return;
+    }
+    let Some(&thaws) = tick.registry().component::<ThawsAbove>(tick.id()) else { return };
+    if tick.random_below(thaws.one_in) != 0 || !melt(tick, pos + IVec3::Y) || tick.has_pending_tick(pos) {
+        return;
+    }
+    let delay = thaws.retry + tick.random_below(thaws.retry);
+    let block = tick.id();
+    tick.schedule_random(pos, block, u64::from(delay), 0);
+}
+
+fn drags_down(registry: &BlockRegistry, block: BlockId, feeds: &FeedsBubbleColumn) -> bool {
+    match feeds.drag {
+        ColumnDrag::Down => true,
+        ColumnDrag::Up => false,
+        ColumnDrag::Inherited => registry
+            .get_permutation(block)
+            .and_then(|permutation| permutation.get_state_value(DRAG_DOWN.identifier()))
+            .is_some_and(|drag| *drag == BlockState::Bool(true)),
+    }
+}
+
+fn column_block(registry: &BlockRegistry, column: &str, drag_down: bool) -> Option<BlockId> {
+    registry.get_block_id_with_states(column, &[(DRAG_DOWN.identifier().as_ref(), BlockState::Bool(drag_down))])
+}
+
+fn hold_bubble_column(tick: &mut TickCtx, pos: IVec3, feeds: &FeedsBubbleColumn) -> bool {
+    let registry = tick.registry();
+    let Some(below) = tick.at(pos + IVec3::NEG_Y, 0) else { return false };
+    let Some(base) = registry.component::<FeedsBubbleColumn>(below) else { return false };
+    let drag = drags_down(registry, below, base);
+    let here = tick.id();
+    if drags_down(registry, here, feeds) != drag
+        && let Some(column) = column_block(registry, feeds.column, drag)
+    {
+        tick.set(pos, 0, column);
+    }
+    true
+}
+
+fn add_bubble_column_segment(tick: &mut TickCtx, base: IVec3) -> bool {
+    let registry = tick.registry();
+    let above = base + IVec3::Y;
+    let (Some(block), Some(feeder)) = (tick.at(above, 0), tick.at(base, 0)) else { return false };
+    let Some(feeds) = registry.component::<FeedsBubbleColumn>(feeder) else { return false };
+    if registry.get_block_id(feeds.column).is_some_and(|column| registry.same_block_type(block, column)) {
+        return false;
+    }
+    let Some(liquid) = liquid_of(registry, block) else { return false };
+    if liquid.component.liquid_type != LiquidType::WATER || liquid.depth != 0 {
+        return false;
+    }
+    let (Some(water), Some(column)) = (
+        registry.get_block_id(liquid.component.flowing),
+        column_block(registry, feeds.column, drags_down(registry, feeder, feeds)),
+    ) else {
+        return false;
+    };
+    tick.set(above, 1, water);
+    tick.set(above, 0, column);
+    true
+}
+
+fn evaporate(tick: &mut TickCtx, pos: IVec3, block: BlockId) {
+    let Some(dimension) = tick.world().get::<Dimension>(tick.dimension_entity()).map(Dimension::id) else {
+        return;
+    };
+    tick.write(LevelSoundRequest {
+        dimension,
+        name: FIZZ_SOUND.into(),
+        position: pos.as_vec3() + Vec3::splat(0.5),
+        data: -1,
+        source: None,
+    });
+    tick.write(LevelEventRequest {
+        dimension,
+        event_id: LevelEvent::ParticlesEvaporateWater as i32,
+        position: pos.as_vec3(),
+        data: block.raw(),
+    });
+}
+
+fn melt(tick: &mut TickCtx, pos: IVec3) -> bool {
+    let registry = tick.registry();
+    let Some(block) = tick.at(pos, 0) else { return false };
+    let Some(&melts) = registry.component::<Melts>(block) else { return false };
+    let melted = match melts {
+        Melts::Into { in_nether, .. } if DimensionType::from_id(tick.dimension().id) == Some(DimensionType::Nether) => {
+            evaporate(tick, pos, block);
+            registry.get_block_id(in_nether)
+        }
+        Melts::Into { block, .. } => registry.get_block_id(block),
+        Melts::Layer { state } => {
+            let name: &str = state.identifier();
+            match registry.get_permutation(block).and_then(|permutation| permutation.get_state_value(name)) {
+                Some(&BlockState::Int(height)) if height > 0 => registry.with_state(block, name, BlockState::Int(height - 1)),
+                _ => tick.at(pos, 1),
+            }
+        }
+    };
+    if let Some(melted) = melted {
+        tick.set(pos, 0, melted);
+    }
+    true
 }
 
 #[derive(Clone, Copy)]
@@ -177,14 +296,6 @@ impl<'t, 'a> Fluids<'t, 'a> {
         self.info(block).solid
     }
 
-    fn is_source(&self, block: BlockId) -> bool {
-        self.info(block).liquid.is_some_and(|found| found.depth == 0 && found.component.infinite_source)
-    }
-
-    fn is_source_at(&self, pos: IVec3) -> bool {
-        self.liquid_at(pos).is_some_and(|found| found.depth == 0 && found.component.infinite_source)
-    }
-
     fn resolve(&self, identifier: &str) -> BlockId {
         self.registry.get_block_id(identifier).unwrap_or_else(|| self.air())
     }
@@ -210,20 +321,6 @@ impl<'t, 'a> Fluids<'t, 'a> {
         self.tick.set_quiet(pos, layer, block);
     }
 
-    fn start_bubble_column(&mut self, base: IVec3, column: BlockId) {
-        let mut above = base + IVec3::Y;
-        while self.tick.at(above, 0).is_some() {
-            let here = self.read(above);
-            if self.is_source(here) {
-                self.tick.set_quiet(above, 1, here);
-                self.tick.set_quiet(above, 0, column);
-            } else if here != column || !self.is_source_at(above) {
-                break;
-            }
-            above += IVec3::Y;
-        }
-    }
-
     fn wake_neighbours(&mut self, pos: IVec3) {
         for offset in NEIGHBOURS {
             let neighbour = pos + offset;
@@ -233,7 +330,9 @@ impl<'t, 'a> Fluids<'t, 'a> {
             }
             if let Some((found, layer)) = self.liquid_layer(neighbour) {
                 let (block, delay) = (self.read_layer(neighbour, layer), self.speed(found.component).delay);
-                self.tick.schedule(neighbour, block, delay, 0);
+                if !self.tick.is_queued(neighbour, block, QueuedTick::scheduled(delay)) {
+                    self.tick.schedule(neighbour, block, delay, 0);
+                }
             }
         }
     }

@@ -60,7 +60,7 @@ fn water_flow_throughput() {
     let mut released = 0;
     for pos in sources() {
         assert!(dimension.set_block(pos.into(), 0, water));
-        assert!(dimension.schedule_block_tick(&blocks, pos, water, 5, 0));
+        dimension.schedule_block_tick(pos, water, 5, 0);
         released += 1;
     }
     let mut app = App::new();

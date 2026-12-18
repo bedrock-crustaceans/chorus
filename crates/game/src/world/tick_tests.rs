@@ -1,4 +1,5 @@
 use crate::block::BlockId;
+use crate::block::state::block_state::BlockState;
 use crate::core::config::LevelConfig;
 use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::dimension_type::DimensionType;
@@ -91,7 +92,7 @@ impl TickWorld {
     }
 
     fn tick(&mut self, pos: IVec3) -> Vec<TickChange> {
-        assert!(self.level_mut().schedule_tick(pos, 1));
+        self.level_mut().schedule_tick(pos, 1);
         let dimension = self.dimension;
         self.app
             .world_mut()
@@ -300,11 +301,15 @@ fn magma_turns_the_water_above_it_into_a_bubble_column() {
     world.put(SOURCE, 0, world.id(block_id::MAGMA));
     world.put(SOURCE + IVec3::Y, 0, world.water(0));
     world.put(SOURCE + IVec3::Y * 2, 0, world.water(0));
+    let dragging = world.registry().get_block_id_with_states(block_id::BUBBLE_COLUMN, &[("drag_down", BlockState::Bool(true))]);
     world.tick(SOURCE);
-    assert_eq!(world.at(SOURCE + IVec3::Y), world.id(block_id::BUBBLE_COLUMN));
-    assert_eq!(world.at(SOURCE + IVec3::Y * 2), world.id(block_id::BUBBLE_COLUMN));
-    assert_eq!(world.at_liquid_layer(SOURCE + IVec3::Y), world.water(0));
-    assert_eq!(world.at_liquid_layer(SOURCE + IVec3::Y * 2), world.water(0));
+    assert_eq!(Some(world.at(SOURCE + IVec3::Y)), dragging);
+    assert_eq!(world.at(SOURCE + IVec3::Y * 2), world.water(0), "each segment grows the next one on its own tick");
+    world.tick(SOURCE);
+    assert_eq!(Some(world.at(SOURCE + IVec3::Y * 2)), dragging);
+    let flowing = world.id(block_id::FLOWING_WATER);
+    assert_eq!(world.at_liquid_layer(SOURCE + IVec3::Y), flowing);
+    assert_eq!(world.at_liquid_layer(SOURCE + IVec3::Y * 2), flowing);
 }
 
 #[test]

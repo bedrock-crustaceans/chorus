@@ -11,6 +11,7 @@ use chorus_block::block_registry::BlockRegistry;
 use chorus_block::block_upgrade::{UpgradedBlockState, upgrade_block_state};
 use chorus_block::hash::HashUtils;
 use chorus_block::state::block_state::BlockState;
+use chorus_block::tick::TickQueue;
 use glam::IVec3;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Formatter};
@@ -40,6 +41,7 @@ const TAG_VERSION: u8 = 0x2c;
 const TAG_SUB_CHUNK: u8 = 0x2f;
 const TAG_BLOCK_ENTITY: u8 = 0x31;
 const TAG_PENDING_TICKS: u8 = 0x33;
+const TAG_RANDOM_TICKS: u8 = 0x3a;
 const TAG_FINALIZED_STATE: u8 = 0x36;
 
 #[derive(Debug)]
@@ -744,18 +746,21 @@ impl LevelStorage {
             self.put(entities_key, entities);
         }
 
-        let ticks_key = key(id, x, z, TAG_PENDING_TICKS, None);
-        if ticks.is_empty() {
-            self.remove(ticks_key);
-        } else {
-            self.put(ticks_key, self.encode_pending_ticks(chunk, ticks, current_tick)?);
+        for (tag, queue) in [(TAG_PENDING_TICKS, TickQueue::Scheduled), (TAG_RANDOM_TICKS, TickQueue::Random)] {
+            let ticks_key = key(id, x, z, tag, None);
+            let queued: Vec<&PendingTick> = ticks.iter().filter(|tick| tick.queue == queue).collect();
+            if queued.is_empty() {
+                self.remove(ticks_key);
+            } else {
+                self.put(ticks_key, self.encode_pending_ticks(chunk, &queued, current_tick)?);
+            }
         }
 
         self.put(key(id, x, z, TAG_FINALIZED_STATE, None), FINALIZED.to_le_bytes().to_vec());
         Ok(())
     }
 
-    fn encode_pending_ticks(&self, chunk: &Chunk, ticks: &[PendingTick], current_tick: i64) -> StorageResult<Vec<u8>> {
+    fn encode_pending_ticks(&self, chunk: &Chunk, ticks: &[&PendingTick], current_tick: i64) -> StorageResult<Vec<u8>> {
         let mut list = Vec::with_capacity(ticks.len());
         for tick in ticks {
             let local = ((tick.pos.x & 15) as u8, tick.pos.y, (tick.pos.z & 15) as u8);
@@ -880,10 +885,12 @@ impl LevelStorage {
             }
         }
 
-        let pending_ticks = match self.get(&key(id, x, z, TAG_PENDING_TICKS, None))? {
-            Some(data) => decode_pending_ticks(&data, |tag| self.resolve_block_tag(tag)),
-            None => Vec::new(),
-        };
+        let mut pending_ticks = Vec::new();
+        for (tag, queue) in [(TAG_PENDING_TICKS, TickQueue::Scheduled), (TAG_RANDOM_TICKS, TickQueue::Random)] {
+            if let Some(data) = self.get(&key(id, x, z, tag, None))? {
+                pending_ticks.extend(decode_pending_ticks(&data, queue, |tag| self.resolve_block_tag(tag)));
+            }
+        }
 
         let mut chunk = Chunk::from_sub_chunks(x, z, min, sub_chunks, block_entities);
         chunk.set_pending_ticks(pending_ticks);
@@ -996,7 +1003,7 @@ impl LevelStorage {
     }
 }
 
-fn decode_pending_ticks(data: &[u8], resolve: impl Fn(&nbtx::Compound) -> Option<i32>) -> Vec<PendingTick> {
+fn decode_pending_ticks(data: &[u8], queue: TickQueue, resolve: impl Fn(&nbtx::Compound) -> Option<i32>) -> Vec<PendingTick> {
     let mut reader = data;
     let Ok(nbtx::Value::Compound(root)) = nbtx::from_le_bytes::<nbtx::Value>(&mut reader) else {
         return Vec::new();
@@ -1024,6 +1031,7 @@ fn decode_pending_ticks(data: &[u8], resolve: impl Fn(&nbtx::Compound) -> Option
                     Some(nbtx::Value::Compound(state)) => resolve(state),
                     _ => None,
                 },
+                queue,
             })
         })
         .collect()
@@ -1446,7 +1454,20 @@ mod tests {
         let (water_at, lava_at) = (IVec3::new(35, 20, -40), IVec3::new(37, -50, -41));
         chunk.set_block(3, 20, 8, 0, water.raw());
         chunk.set_block(5, -50, 7, 0, lava.raw());
-        chunk.set_pending_ticks(vec![PendingTick { pos: water_at, delay: 5, block: None }, PendingTick { pos: lava_at, delay: 30, block: None }]);
+        chunk.set_pending_ticks(vec![
+            PendingTick {
+                pos: water_at,
+                delay: 5,
+                block: None,
+                queue: TickQueue::Scheduled,
+            },
+            PendingTick {
+                pos: lava_at,
+                delay: 30,
+                block: None,
+                queue: TickQueue::Scheduled,
+            },
+        ]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1494,7 +1515,12 @@ mod tests {
         let at = IVec3::new(35, 20, -40);
         chunk.set_block(3, 20, 8, 0, carpet.raw());
         chunk.set_block(3, 20, 8, 1, water.raw());
-        chunk.set_pending_ticks(vec![PendingTick { pos: at, delay: 5, block: None }]);
+        chunk.set_pending_ticks(vec![PendingTick {
+            pos: at,
+            delay: 5,
+            block: None,
+            queue: TickQueue::Scheduled,
+        }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         storage.flush_blocking().unwrap();
 
@@ -1733,11 +1759,19 @@ mod tests {
                 pos: IVec3::new(33, 70, -40),
                 delay: 30,
                 block: Some(sand.raw()),
+                queue: TickQueue::Scheduled,
             },
             PendingTick {
                 pos: IVec3::new(34, 5, -41),
                 delay: 0,
                 block: Some(air.raw()),
+                queue: TickQueue::Scheduled,
+            },
+            PendingTick {
+                pos: IVec3::new(35, 70, -40),
+                delay: 161,
+                block: Some(sand.raw()),
+                queue: TickQueue::Random,
             },
         ];
         chunk.set_pending_ticks(ticks.clone());
@@ -1758,6 +1792,8 @@ mod tests {
             panic!("a block state")
         };
         assert!(matches!(state.get("name".as_bytes()), Some(nbtx::Value::String(name)) if name.as_slice() == b"minecraft:sand"));
+        assert_eq!(list.len(), 2);
+        assert!(storage.get(&key(0, 2, -3, TAG_RANDOM_TICKS, None)).unwrap().is_some(), "random queue ticks have their own vanilla key");
 
         let mut loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3).unwrap().unwrap();
         let mut loaded_ticks = loaded.take_pending_ticks();
@@ -1766,6 +1802,7 @@ mod tests {
 
         chunk.set_pending_ticks(Vec::new());
         storage.save_chunk(DimensionType::Overworld, &chunk, 100).unwrap();
+        assert!(storage.get(&key(0, 2, -3, TAG_RANDOM_TICKS, None)).unwrap().is_none());
         let cleared = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, -3).unwrap().unwrap();
         assert!(cleared.pending_ticks().is_empty());
     }
@@ -1784,6 +1821,7 @@ mod tests {
             pos: IVec3::new(1, 10, 1),
             delay: 5,
             block: Some(sand.raw()),
+            queue: TickQueue::Scheduled,
         }]);
         storage.save_chunk(DimensionType::Overworld, &chunk, 0).unwrap();
         let loaded = storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0).unwrap().unwrap();

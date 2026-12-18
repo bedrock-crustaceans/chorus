@@ -16,7 +16,7 @@ use crate::level::generator::dimension::ChunkEvent;
 use crate::level::generator::dimension::Dimension;
 use crate::level::tick_world::TickChange;
 use crate::level::world_state::WorldState;
-use crate::level::{DefaultLevel, InLevel, Level, levels};
+use crate::level::{DefaultLevel, InLevel, Level, LevelEventRequest, LevelSoundRequest, levels};
 use crate::math::BlockPos;
 use crate::registry::block_registry::BlockRegistry;
 use crate::tests::flat_dimension;
@@ -159,7 +159,8 @@ impl Fixture {
         if !self.app.world().resource::<BlockTicks>().takes_scheduled_ticks(self.blocks(), block) {
             return false;
         }
-        self.with_level(|level, blocks| level.schedule_block_tick(blocks, position, block, delay, 0))
+        self.level_mut().schedule_block_tick(position, block, delay, 0);
+        true
     }
 
     fn random_ticks(&mut self, speed: i32) -> Vec<TickChange> {
@@ -406,14 +407,14 @@ fn stale_scheduled_tick_is_ignored() {
 }
 
 #[test]
-fn a_position_is_scheduled_once_and_needs_a_tick_component() {
+fn identical_ticks_are_all_kept_and_need_a_tick_component() {
     let mut fixture = Fixture::new();
     let position = IVec3::new(1, 10, 1);
     fixture.put(position, "minecraft:sand");
     assert!(fixture.schedule(position, 4));
-    assert!(!fixture.schedule(position, 9));
+    assert!(fixture.schedule(position, 9));
     assert!(!fixture.schedule(IVec3::new(2, 10, 1), 4), "air has no tick component");
-    assert_eq!(fixture.pending(), 1);
+    assert_eq!(fixture.pending(), 2);
 }
 
 #[test]
@@ -431,7 +432,7 @@ fn a_tick_scheduled_for_another_block_type_is_dropped() {
 }
 
 #[test]
-fn another_block_type_replaces_the_pending_tick() {
+fn another_block_type_keeps_its_own_pending_tick() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");
     let position = IVec3::new(1, 10, 1);
@@ -439,7 +440,7 @@ fn another_block_type_replaces_the_pending_tick() {
     assert!(fixture.schedule(position, 50));
     fixture.put(position, "minecraft:gravel");
     assert!(fixture.schedule(position, 1));
-    assert_eq!(fixture.pending(), 1);
+    assert_eq!(fixture.pending(), 2);
     fixture.step();
     fixture.step();
     assert_eq!(fixture.at(1, 10, 1), Some(air));
@@ -516,6 +517,68 @@ fn neighbor_updates_run_depth_first_in_vanilla_order() {
     fixture.process();
     let order: Vec<IVec3> = fixture.app.world_mut().resource_mut::<Messages<Relayed>>().drain().map(|Relayed(pos)| pos - origin).collect();
     assert_eq!(order, [IVec3::NEG_X, IVec3::NEG_X * 2, IVec3::X, IVec3::X * 2, IVec3::Y]);
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Mover;
+
+impl BlockComponent for Mover {}
+
+static MOVER_BLOCK: BlockDefinition = crate::block::const_block! {
+    identifier: "test:mover",
+    states: [],
+    components: [Mover],
+    permutations: [],
+};
+
+#[derive(Clone, Copy, Debug)]
+struct Watcher;
+
+impl BlockComponent for Watcher {}
+
+static WATCHER_BLOCK: BlockDefinition = crate::block::const_block! {
+    identifier: "test:watcher",
+    states: [],
+    components: [Watcher, UpdateComponent::Instant],
+    permutations: [],
+};
+
+#[derive(bevy_ecs::message::Message, Clone, Copy, Debug, PartialEq, Eq)]
+struct Seen(BlockId);
+
+fn mover(tick: &mut TickCtx, _: &Mover) {
+    let (pos, block, air) = (tick.pos(), tick.id(), tick.air());
+    tick.set(pos, 0, air);
+    tick.set(pos + IVec3::X * 2, 0, block);
+}
+
+fn watch(tick: &mut TickCtx, _: &Watcher) {
+    let seen = tick.at(tick.pos() + IVec3::X * 3, 0).expect("loaded");
+    tick.write(Seen(seen));
+}
+
+#[test]
+fn the_neighbours_of_a_write_react_before_the_next_write_of_the_same_tick() {
+    let mut fixture = Fixture::new();
+    {
+        let mut blocks = fixture.app.world_mut().resource_mut::<BlockRegistry>();
+        blocks.register(&MOVER_BLOCK);
+        blocks.register(&WATCHER_BLOCK);
+    }
+    fixture
+        .app
+        .add_message::<Seen>()
+        .add_plugins((ScheduledTickPlugin::<Mover>::new(mover), ScheduledTickPlugin::<Watcher>::new(watch)));
+    let origin = IVec3::new(4, 10, 4);
+    fixture.put(origin, "test:mover");
+    fixture.put(origin + IVec3::NEG_X, "test:watcher");
+    assert!(fixture.schedule(origin, 1));
+    fixture.step();
+    let air = fixture.id("minecraft:air");
+    let mover = fixture.id("test:mover");
+    assert_eq!(fixture.at(6, 10, 4), Some(mover));
+    let seen: Vec<Seen> = fixture.app.world_mut().resource_mut::<Messages<Seen>>().drain().collect();
+    assert_eq!(seen, [Seen(air)], "the watcher reacts to the emptied cell before the mover lands two cells away");
 }
 
 #[test]
@@ -621,7 +684,8 @@ fn unloading_a_chunk_forgets_its_ticks() {
         fixture.level_mut().tick();
         std::thread::yield_now();
     }
-    assert!(fixture.level_mut().schedule_tick(IVec3::new(1, 10, 1), 5), "a reloaded chunk can be scheduled again");
+    fixture.level_mut().schedule_tick(IVec3::new(1, 10, 1), 5);
+    assert_eq!(fixture.pending(), 2, "a reloaded chunk can be scheduled again");
 }
 
 #[test]
@@ -635,11 +699,9 @@ fn pending_ticks_survive_a_reload_with_their_remaining_delay() {
         let (mut app, dimension) = storage_world(&directory, 100);
         let world = app.world_mut();
         let sand = world.resource::<BlockRegistry>().get_block_id("minecraft:sand").unwrap();
-        world.resource_scope(|world, blocks: Mut<BlockRegistry>| {
-            let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
-            assert!(level.set_block(position.into(), 0, sand));
-            assert!(level.schedule_block_tick(&blocks, position, sand, 130, 0));
-        });
+        let mut level = world.get_mut::<Dimension>(dimension).expect("the dimension");
+        assert!(level.set_block(position.into(), 0, sand));
+        level.schedule_block_tick(position, sand, 130, 0);
         for _ in 0..10 {
             run_scheduled_ticks(world, dimension, &mut random);
         }
@@ -1150,9 +1212,180 @@ fn recomputing_a_region_fixes_blocks_stored_without_their_shape() {
     assert_eq!(fixture.corner(ORIGIN + IVec3::Z * 6), "outer_left");
 }
 
+fn random_step(fixture: &mut Fixture) {
+    fixture.process();
+    fixture.random_ticks(1);
+}
+
+#[test]
+fn placed_magma_feeds_the_water_above_on_the_next_tick() {
+    let mut fixture = Fixture::new();
+    let origin = IVec3::new(8, 5, 8);
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    fixture.put(origin + IVec3::Y, "minecraft:water");
+    fixture.place(origin, "minecraft:magma");
+    fixture.step();
+    let above = fixture
+        .at(8, 6, 8)
+        .and_then(|block| fixture.blocks().get_permutation(block))
+        .map(|permutation| permutation.get_identifier().to_owned());
+    assert_eq!(above.as_deref(), Some("minecraft:bubble_column"));
+}
+
+fn drag_down(fixture: &Fixture, pos: IVec3) -> Option<bool> {
+    let permutation = fixture.at(pos.x, pos.y, pos.z).and_then(|block| fixture.blocks().get_permutation(block))?;
+    if permutation.get_identifier() != "minecraft:bubble_column" {
+        return None;
+    }
+    match permutation.get_state_value("drag_down") {
+        Some(&BlockState::Bool(drag)) => Some(drag),
+        _ => None,
+    }
+}
+
+#[test]
+fn placed_soul_sand_lifts_the_water_above_at_once_and_magma_drags_it_down() {
+    let mut fixture = Fixture::new();
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    let (sand, magma) = (IVec3::new(8, 5, 8), IVec3::new(10, 5, 8));
+    fixture.put(sand + IVec3::Y, "minecraft:water");
+    fixture.put(magma + IVec3::Y, "minecraft:water");
+    fixture.place(sand, "minecraft:soul_sand");
+    fixture.place(magma, "minecraft:magma");
+    fixture.process();
+    assert_eq!(drag_down(&fixture, sand + IVec3::Y), Some(false), "soul sand adds its segment when placed");
+    assert_eq!(drag_down(&fixture, magma + IVec3::Y), None, "magma waits for its tick");
+    fixture.advance();
+    assert_eq!(drag_down(&fixture, magma + IVec3::Y), Some(true));
+}
+
+#[test]
+fn each_column_segment_follows_the_block_below_it() {
+    let mut fixture = Fixture::new();
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    let base = IVec3::new(8, 5, 8);
+    for height in 1..=3 {
+        fixture.put(base + IVec3::Y * height, "minecraft:water");
+    }
+    fixture.place(base, "minecraft:soul_sand");
+    for _ in 0..4 {
+        fixture.step();
+    }
+    assert_eq!((1..=3).map(|height| drag_down(&fixture, base + IVec3::Y * height)).collect::<Vec<_>>(), [Some(false); 3]);
+    fixture.place(base, "minecraft:magma");
+    for _ in 0..30 {
+        fixture.step();
+    }
+    assert_eq!((1..=3).map(|height| drag_down(&fixture, base + IVec3::Y * height)).collect::<Vec<_>>(), [Some(true); 3]);
+    fixture.place(base, "minecraft:stone");
+    for _ in 0..30 {
+        fixture.step();
+    }
+    let air = fixture.id("minecraft:air");
+    assert_eq!(
+        (1..=3).map(|height| fixture.at(8, 5 + height, 8)).collect::<Vec<_>>(),
+        [Some(air); 3],
+        "unsupported segments leave their water behind"
+    );
+}
+
+#[test]
+fn water_over_soul_sand_queues_a_rising_column_on_the_random_tick_queue() {
+    let mut fixture = Fixture::new();
+    let origin = IVec3::new(8, 5, 8);
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    fixture.put(origin, "minecraft:soul_sand");
+    fixture.place(origin + IVec3::Y, "minecraft:water");
+    random_step(&mut fixture);
+    assert_eq!(drag_down(&fixture, origin + IVec3::Y), None);
+    random_step(&mut fixture);
+    assert_eq!(drag_down(&fixture, origin + IVec3::Y), Some(false));
+}
+
+#[test]
+fn water_over_magma_queues_a_bubble_column_on_the_random_tick_queue() {
+    let mut fixture = Fixture::new();
+    let origin = IVec3::new(8, 5, 8);
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    fixture.put(origin, "minecraft:magma");
+    fixture.place(origin + IVec3::Y, "minecraft:water");
+    let water = fixture.id("minecraft:water");
+    for _ in 0..20 {
+        fixture.step();
+    }
+    assert_eq!(fixture.at(8, 6, 8), Some(water), "the random tick queue does not move without random tick speed");
+    random_step(&mut fixture);
+    assert_eq!(fixture.at(8, 6, 8), Some(water));
+    random_step(&mut fixture);
+    assert_eq!(drag_down(&fixture, origin + IVec3::Y), Some(true));
+}
+
+#[test]
+fn magma_random_ticks_melt_ice_and_snow_above_it() {
+    let mut fixture = Fixture::new();
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
+    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    let snow = fixture.id("minecraft:snow_layer");
+    let deep_snow = fixture.blocks().with_state(snow, "height", BlockState::Int(3)).expect("snow has a height");
+    let ice = fixture.id("minecraft:ice");
+    let column = fixture
+        .blocks()
+        .with_state(fixture.id("minecraft:bubble_column"), "drag_down", BlockState::Bool(true))
+        .expect("columns drag");
+    for x in 0..16 {
+        for z in 0..16 {
+            fixture.put(IVec3::new(x, 4, z), "minecraft:magma");
+            let cover = if x < 8 { ice } else { deep_snow };
+            assert!(fixture.level_mut().set_block(BlockPos::new(x, 5, z), 0, cover));
+        }
+    }
+    for _ in 0..10 {
+        fixture.random_ticks(4096);
+    }
+    let cover = |half: std::ops::Range<i32>| -> Vec<BlockId> { half.flat_map(|x| (0..16).map(move |z| (x, z))).filter_map(|(x, z)| fixture.at(x, 5, z)).collect() };
+    let (iced, snowed) = (cover(0..8), cover(8..16));
+    assert!(iced.contains(&column), "ice over magma melts into a water source, which then feeds a bubble column");
+    assert!(iced.iter().all(|&block| block == ice || block == column));
+    assert!(snowed.iter().any(|&block| block != deep_snow), "snow over magma thaws layer by layer");
+    assert!(snowed.iter().all(|&block| block == fixture.id("minecraft:air") || fixture.blocks().same_block_type(block, snow)));
+}
+
+#[test]
+fn magma_melts_ice_into_nothing_in_the_nether() {
+    let mut fixture = Fixture::in_nether();
+    fixture.level_mut().set_tick_area(&[(0, 0)], 1);
+    let (ice, air) = (fixture.id("minecraft:ice"), fixture.id("minecraft:air"));
+    for x in 0..16 {
+        for z in 0..16 {
+            fixture.put(IVec3::new(x, 4, z), "minecraft:magma");
+            assert!(fixture.level_mut().set_block(BlockPos::new(x, 5, z), 0, ice));
+        }
+    }
+    for _ in 0..10 {
+        fixture.random_ticks(4096);
+    }
+    let covers: Vec<BlockId> = (0..16).flat_map(|x| (0..16).map(move |z| (x, z))).filter_map(|(x, z)| fixture.at(x, 5, z)).collect();
+    assert!(covers.contains(&air));
+    assert!(covers.iter().all(|&block| block == ice || block == air));
+    let melted = covers.iter().filter(|&&block| block == air).count();
+    let world = fixture.app.world_mut();
+    let sounds: Vec<LevelSoundRequest> = world.resource_mut::<Messages<LevelSoundRequest>>().drain().collect();
+    let events: Vec<LevelEventRequest> = world.resource_mut::<Messages<LevelEventRequest>>().drain().collect();
+    assert_eq!(sounds.iter().filter(|sound| &*sound.name == "fizz" && sound.data == -1).count(), melted);
+    assert_eq!(events.iter().filter(|event| event.event_id == 2020 && event.data == ice.raw()).count(), melted);
+}
+
 #[test]
 fn random_ticks_evolve_a_mixed_grass_field_deterministically() {
     let mut fixture = Fixture::new();
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<FluidFlow>();
     let table = std::sync::Arc::new(crate::level::light::LightTable::from_registry(fixture.blocks()));
     fixture.level_mut().set_light_table(table);
     for x in 0..16 {
@@ -1200,7 +1433,7 @@ fn random_ticks_evolve_a_mixed_grass_field_deterministically() {
             mix(i64::from(fixture.at(x, 4, z).expect("loaded").raw()));
         }
     }
-    assert_eq!((format!("{digest:016x}"), changes), ("89efcef2bca34d14".to_string(), 286));
+    assert_eq!((format!("{digest:016x}"), changes), ("571bdc0756e42109".to_string(), 91));
 }
 
 fn wide_fixture(seed: u64) -> Fixture {

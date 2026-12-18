@@ -19,6 +19,7 @@ impl NetherGenerator {
                 pos: tick.pos,
                 delay: tick.delay,
                 block: None,
+                queue: chorus_block::tick::TickQueue::Scheduled,
             }));
         }
         updates

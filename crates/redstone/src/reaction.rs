@@ -185,86 +185,81 @@ pub struct SignalDispatch {
     analog: Vec<Arc<AnalogHandler>>,
 }
 
-fn first<H>(handlers: &[Arc<H>], has_data: impl Fn(&H) -> fn(&BlockRegistry, BlockId) -> bool, registry: &BlockRegistry, block: BlockId) -> Option<(usize, Arc<H>)> {
-    handlers
+type Matching<H> = Box<[Arc<H>]>;
+
+fn matching<H>(handlers: &[Arc<H>], has_data: impl Fn(&H) -> fn(&BlockRegistry, BlockId) -> bool, registry: &BlockRegistry, block: BlockId) -> (Box<[usize]>, Matching<H>) {
+    let (indices, matched): (Vec<usize>, Vec<Arc<H>>) = handlers
         .iter()
         .enumerate()
-        .find(|(_, handler)| has_data(handler)(registry, block))
+        .filter(|(_, handler)| has_data(handler)(registry, block))
         .map(|(index, handler)| (index, handler.clone()))
+        .unzip();
+    (indices.into_boxed_slice(), matched.into_boxed_slice())
 }
 
+pub type ReactionKey = [Box<[usize]>; 6];
+
 impl SignalDispatch {
-    pub fn resolve(&self, registry: &BlockRegistry, block: BlockId) -> Option<([Option<usize>; 6], BlockReaction)> {
-        let changed = first(&self.changed, |handler| handler.has_data, registry, block);
-        let scheduled = first(&self.scheduled, |handler| handler.has_data, registry, block);
-        let used = first(&self.used, |handler| handler.has_data, registry, block);
-        let touched = first(&self.touched, |handler| handler.has_data, registry, block);
-        let observed = first(&self.observed, |handler| handler.has_data, registry, block);
-        let analog = first(&self.analog, |handler| handler.has_data, registry, block);
-        let key = [
-            changed.as_ref().map(|(index, _)| *index),
-            scheduled.as_ref().map(|(index, _)| *index),
-            used.as_ref().map(|(index, _)| *index),
-            touched.as_ref().map(|(index, _)| *index),
-            observed.as_ref().map(|(index, _)| *index),
-            analog.as_ref().map(|(index, _)| *index),
-        ];
-        if key.iter().all(Option::is_none) {
+    pub fn resolve(&self, registry: &BlockRegistry, block: BlockId) -> Option<(ReactionKey, BlockReaction)> {
+        let (changed_key, changed) = matching(&self.changed, |handler| handler.has_data, registry, block);
+        let (scheduled_key, scheduled) = matching(&self.scheduled, |handler| handler.has_data, registry, block);
+        let (used_key, used) = matching(&self.used, |handler| handler.has_data, registry, block);
+        let (touched_key, touched) = matching(&self.touched, |handler| handler.has_data, registry, block);
+        let (observed_key, observed) = matching(&self.observed, |handler| handler.has_data, registry, block);
+        let (analog_key, analog) = matching(&self.analog, |handler| handler.has_data, registry, block);
+        let key = [changed_key, scheduled_key, used_key, touched_key, observed_key, analog_key];
+        if key.iter().all(|indices| indices.is_empty()) {
             return None;
         }
         let reaction = BlockReaction {
-            changed: changed.map(|(_, handler)| handler),
-            scheduled: scheduled.map(|(_, handler)| handler),
-            used: used.map(|(_, handler)| handler),
-            touched: touched.map(|(_, handler)| handler),
-            observed: observed.map(|(_, handler)| handler),
-            analog: analog.map(|(_, handler)| handler),
+            changed,
+            scheduled,
+            used,
+            touched,
+            observed,
+            analog,
         };
         Some((key, reaction))
     }
 }
 
 pub struct BlockReaction {
-    changed: Option<Arc<Handler<Changed>>>,
-    scheduled: Option<Arc<Handler<Scheduled>>>,
-    used: Option<Arc<Handler<Used>>>,
-    touched: Option<Arc<Handler<Touched>>>,
-    observed: Option<Arc<Handler<Observed>>>,
-    analog: Option<Arc<AnalogHandler>>,
+    changed: Matching<Handler<Changed>>,
+    scheduled: Matching<Handler<Scheduled>>,
+    used: Matching<Handler<Used>>,
+    touched: Matching<Handler<Touched>>,
+    observed: Matching<Handler<Observed>>,
+    analog: Matching<AnalogHandler>,
 }
 
 impl BlockReaction {
     pub fn changed(&self, cx: &mut SignalContext) {
-        if let Some(handler) = &self.changed {
-            (handler.run)(cx, ());
-        }
+        self.changed.iter().for_each(|handler| (handler.run)(cx, ()));
     }
 
     pub fn scheduled(&self, cx: &mut SignalContext) {
-        if let Some(handler) = &self.scheduled {
-            (handler.run)(cx, ());
-        }
+        self.scheduled.iter().for_each(|handler| (handler.run)(cx, ()));
     }
 
     pub fn used(&self, cx: &mut SignalContext) -> bool {
-        self.used.as_ref().is_some_and(|handler| (handler.run)(cx, ()))
+        let mut used = false;
+        for handler in &self.used {
+            used |= (handler.run)(cx, ());
+        }
+        used
     }
 
     pub fn touched(&self, cx: &mut SignalContext, contacts: Contacts) {
-        if let Some(handler) = &self.touched {
-            (handler.run)(cx, contacts);
-        }
+        self.touched.iter().for_each(|handler| (handler.run)(cx, contacts));
     }
 
     pub fn observed(&self, cx: &mut SignalContext) {
-        if let Some(handler) = &self.observed {
-            (handler.run)(cx, ());
-        }
+        self.observed.iter().for_each(|handler| (handler.run)(cx, ()));
     }
 
     pub fn analog(&self, grid: &Grid, position: IVec3) -> Option<u8> {
-        let handler = self.analog.as_ref()?;
-        (handler.level)(grid, position, grid.block(position)?)
+        let block = grid.block(position)?;
+        self.analog.iter().filter_map(|handler| (handler.level)(grid, position, block)).max()
     }
 }
 
@@ -339,5 +334,55 @@ impl<'a> SignalContext<'_, 'a> {
 
     pub fn sound(&mut self, name: &'static str) {
         self.fx.sound(self.position, name, SoundData::Block);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::block_definition::BlockDefinition;
+
+    #[derive(Clone, Copy, Debug)]
+    struct First;
+
+    impl BlockComponent for First {}
+
+    #[derive(Clone, Copy, Debug)]
+    struct Second;
+
+    impl BlockComponent for Second {}
+
+    static BOTH: BlockDefinition = crate::block::const_block! {
+        identifier: "test:both",
+        states: [],
+        components: [First, Second],
+        permutations: [],
+    };
+
+    fn changed_first(_: &mut SignalContext, _: &First) {}
+
+    fn changed_second(_: &mut SignalContext, _: &Second) {}
+
+    fn used_first(_: &mut SignalContext, _: &First) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_block_with_several_signal_data_components_resolves_every_matching_handler() {
+        let mut app = App::new();
+        app.add_plugins((
+            SignalChangedPlugin::<First>::new(changed_first),
+            SignalChangedPlugin::<Second>::new(changed_second),
+            SignalUsedPlugin::<First>::new(used_first),
+        ));
+        let dispatch = app.world_mut().remove_resource::<SignalDispatch>().expect("the plugins add the dispatch");
+        let mut registry = BlockRegistry::new();
+        registry.register(&BOTH);
+        let block = registry.get_block_id("test:both").expect("registered");
+        let (key, reaction) = dispatch.resolve(&registry, block).expect("the block reacts");
+        assert_eq!(&*key[0], &[0, 1]);
+        assert_eq!(&*key[2], &[0]);
+        assert_eq!(reaction.changed.len(), 2);
+        assert!(key[1].is_empty() && reaction.scheduled.is_empty());
     }
 }
