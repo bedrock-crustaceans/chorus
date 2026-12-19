@@ -41,12 +41,12 @@ impl FluidLevels {
         if self.built == Some(registry.last_changed()) {
             return;
         }
-        let mut by_liquid: FxHashMap<&'static str, Option<Arc<[BlockId]>>> = FxHashMap::default();
+        let mut by_liquid: FxHashMap<&str, Option<Arc<[BlockId]>>> = FxHashMap::default();
         self.levels.clear();
         for block in registry.blocks_with::<LiquidComponent>() {
             let Some(fluid) = registry.component::<LiquidComponent>(block) else { continue };
             let levels = by_liquid
-                .entry(fluid.still)
+                .entry(&*fluid.still)
                 .or_insert_with(|| (0..=fluid.depths.max).map(|depth| fluid.liquid_block(registry, depth)).collect::<Option<Arc<[BlockId]>>>());
             if let Some(levels) = levels {
                 self.levels.insert(block, levels.clone());
@@ -109,7 +109,7 @@ fn hold_bubble_column(tick: &mut TickCtx, pos: IVec3, feeds: &FeedsBubbleColumn)
     let drag = drags_down(registry, below, base);
     let here = tick.id();
     if drags_down(registry, here, feeds) != drag
-        && let Some(column) = column_block(registry, feeds.column, drag)
+        && let Some(column) = column_block(registry, &feeds.column, drag)
     {
         tick.set(pos, 0, column);
     }
@@ -121,7 +121,7 @@ fn add_bubble_column_segment(tick: &mut TickCtx, base: IVec3) -> bool {
     let above = base + IVec3::Y;
     let (Some(block), Some(feeder)) = (tick.at(above, 0), tick.at(base, 0)) else { return false };
     let Some(feeds) = registry.component::<FeedsBubbleColumn>(feeder) else { return false };
-    if registry.get_block_id(feeds.column).is_some_and(|column| registry.same_block_type(block, column)) {
+    if registry.get_block_id(&feeds.column).is_some_and(|column| registry.same_block_type(block, column)) {
         return false;
     }
     let Some(liquid) = liquid_of(registry, block) else { return false };
@@ -129,8 +129,8 @@ fn add_bubble_column_segment(tick: &mut TickCtx, base: IVec3) -> bool {
         return false;
     }
     let (Some(water), Some(column)) = (
-        registry.get_block_id(liquid.component.flowing),
-        column_block(registry, feeds.column, drags_down(registry, feeder, feeds)),
+        registry.get_block_id(&liquid.component.flowing),
+        column_block(registry, &feeds.column, drags_down(registry, feeder, feeds)),
     ) else {
         return false;
     };
@@ -161,7 +161,7 @@ fn evaporate(tick: &mut TickCtx, pos: IVec3, block: BlockId) {
 fn melt(tick: &mut TickCtx, pos: IVec3) -> bool {
     let registry = tick.registry();
     let Some(block) = tick.at(pos, 0) else { return false };
-    let Some(&melts) = registry.component::<Melts>(block) else { return false };
+    let Some(melts) = registry.component::<Melts>(block) else { return false };
     let melted = match melts {
         Melts::Into { in_nether, .. } if DimensionType::from_id(tick.dimension().id) == Some(DimensionType::Nether) => {
             evaporate(tick, pos, block);
@@ -341,7 +341,7 @@ impl<'t, 'a> Fluids<'t, 'a> {
         let Some(found) = self.liquid_at(pos) else { return };
         let Some(hardening) = found.component.hardening.as_ref() else { return };
         if HARDENING_SOURCES.iter().any(|&offset| self.liquid_depth(pos + offset, &hardening.near).is_some()) {
-            let identifier = if found.depth == 0 { hardening.source_into } else { hardening.flow_into };
+            let identifier = if found.depth == 0 { &hardening.source_into } else { &hardening.flow_into };
             let hardness = self.resolve(identifier);
             self.replace_cell(pos, hardness);
         }
@@ -363,7 +363,7 @@ impl<'t, 'a> Fluids<'t, 'a> {
             let held = self.liquid_at(below);
             if !Self::occupies(held, liquid) && !self.stops(below, fluid) {
                 if let Some(hardening) = fluid.hardening.as_ref().filter(|_| held.is_some()) {
-                    let displaced = self.resolve(hardening.displaces_into);
+                    let displaced = self.resolve(&hardening.displaces_into);
                     self.replace_cell(below, displaced);
                 } else {
                     self.spread_to(below, if depth >= fluid.depths.falling { depth } else { depth + fluid.depths.falling }, flowing);

@@ -4,13 +4,14 @@ use crate::component::block_component::BlockComponent;
 use crate::component::liquid_detection_component::{LiquidDetectionComponent, LiquidTouch, LiquidType};
 use crate::state::block_state::BlockState;
 use crate::tick::DimensionInfo;
+use atomicow::CowArc;
 
 #[derive(Clone, Debug)]
 pub struct LiquidComponent {
     pub liquid_type: LiquidType,
     pub undetected: LiquidTouch,
-    pub still: &'static str,
-    pub flowing: &'static str,
+    pub still: CowArc<'static, str>,
+    pub flowing: CowArc<'static, str>,
     pub rate: FlowRate,
     pub slope_reach: i32,
     pub infinite_source: bool,
@@ -48,14 +49,14 @@ impl FlowRate {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hardening {
     pub near: LiquidType,
-    pub displaces_into: &'static str,
-    pub source_into: &'static str,
-    pub flow_into: &'static str,
+    pub displaces_into: CowArc<'static, str>,
+    pub source_into: CowArc<'static, str>,
+    pub flow_into: CowArc<'static, str>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct DepthModel {
-    pub state: &'static str,
+    pub state: CowArc<'static, str>,
     pub max: u8,
     pub falling: i32,
     pub max_spread: i32,
@@ -75,9 +76,9 @@ impl LiquidComponent {
     pub fn liquid_block(&self, registry: &BlockRegistry, depth: u8) -> Option<BlockId> {
         let depth = depth.min(self.depths.max);
         if depth == 0 {
-            registry.get_block_id(self.still)
+            registry.get_block_id(&self.still)
         } else {
-            registry.get_block_id_with_states(self.flowing, &[(self.depths.state, BlockState::Int(depth as i32))])
+            registry.get_block_id_with_states(&self.flowing, &[(&self.depths.state, BlockState::Int(depth as i32))])
         }
     }
 
@@ -88,7 +89,7 @@ impl LiquidComponent {
 
 pub fn liquid_of(registry: &BlockRegistry, block: BlockId) -> Option<Liquid<'_>> {
     let component = registry.component::<LiquidComponent>(block)?;
-    let depth = match registry.get_permutation(block)?.get_state_value(component.depths.state) {
+    let depth = match registry.get_permutation(block)?.get_state_value(&component.depths.state) {
         Some(BlockState::Int(depth)) => (*depth).clamp(0, component.depths.max as i32) as u8,
         _ => 0,
     };
@@ -107,14 +108,14 @@ mod tests {
         let honey = |undetected| LiquidComponent {
             liquid_type: HONEY,
             undetected,
-            still: "honey",
-            flowing: "flowing_honey",
+            still: CowArc::Static("honey"),
+            flowing: CowArc::Static("flowing_honey"),
             rate: FlowRate::Fixed(FlowSpeed { delay: 20, decay: 1 }),
             slope_reach: 2,
             infinite_source: false,
             hardening: None,
             depths: DepthModel {
-                state: "liquid_depth",
+                state: CowArc::Static("liquid_depth"),
                 max: 15,
                 falling: 8,
                 max_spread: 7,

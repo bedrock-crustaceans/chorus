@@ -1,10 +1,11 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CopperBulbComponent {
-    pub lit: &'static str,
-    pub powered: &'static str,
-    pub sounds: [&'static str; 2],
+    pub lit: CowArc<'static, str>,
+    pub powered: CowArc<'static, str>,
+    pub sounds: [CowArc<'static, str>; 2],
 }
 
 impl BlockComponent for CopperBulbComponent {}

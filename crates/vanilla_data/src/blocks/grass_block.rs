@@ -15,7 +15,7 @@ pub static GRASS_BLOCK: BlockDefinition = const_block! {
     states: [],
     components: [
         ExplosionResistanceComponent { resistance: 0.6 },
-        SpreadsOnto { bare: block_id::DIRT },
+        SpreadsOnto { bare: CowArc::Static(block_id::DIRT) },
         MineableComponent::hardness(0.6),
         LootComponent::item(block_id::DIRT),
         TagsComponent::new(&[CowArc::Static("dirt"), CowArc::Static("fertilize_area"), CowArc::Static("grass"), CowArc::Static("minecraft:is_shovel_item_destructible")]),

@@ -26,7 +26,7 @@ fn surrounded(registry: &BlockRegistry, fence: BlockId) -> BlockId {
     resolve(registry, fence, IVec3::ZERO, |position| Some(if position.y == 0 { stone } else { registry.air() }))
 }
 
-fn invert(context: &ConnectionContext) -> Option<Vec<(&'static str, BlockState)>> {
+fn invert(context: &ConnectionContext) -> Option<Vec<(CowArc<'static, str>, BlockState)>> {
     let mut states = derive_side_flags(context)?;
     for (_, value) in &mut states {
         *value = BlockState::Bool(*value != BlockState::Bool(true));

@@ -1,4 +1,5 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnDrag {
@@ -7,9 +8,9 @@ pub enum ColumnDrag {
     Inherited,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeedsBubbleColumn {
-    pub column: &'static str,
+    pub column: CowArc<'static, str>,
     pub drag: ColumnDrag,
 }
 

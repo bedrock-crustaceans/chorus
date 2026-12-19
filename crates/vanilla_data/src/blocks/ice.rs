@@ -21,8 +21,8 @@ pub static ICE: BlockDefinition = const_block! {
     components: [
         TransparentComponent { transparent: true },
         Melts::Into {
-            block: block_id::FLOWING_WATER,
-            in_nether: chorus_block::block_id::AIR,
+            block: CowArc::Static(block_id::FLOWING_WATER),
+            in_nether: CowArc::Static(chorus_block::block_id::AIR),
         },
         ExplosionResistanceComponent { resistance: 0.5 },
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },

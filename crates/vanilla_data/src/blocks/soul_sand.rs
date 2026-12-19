@@ -21,7 +21,7 @@ pub static SOUL_SAND: BlockDefinition = const_block! {
     components: [
         ExplosionResistanceComponent { resistance: 0.5 },
         FeedsBubbleColumn {
-            column: block_id::BUBBLE_COLUMN,
+            column: CowArc::Static(block_id::BUBBLE_COLUMN),
             drag: ColumnDrag::Up,
         },
         SOUL_SAND_UPDATE,

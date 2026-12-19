@@ -1,9 +1,10 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ButtonComponent {
     pub duration: i64,
-    pub sounds: [&'static str; 2],
+    pub sounds: [CowArc<'static, str>; 2],
 }
 
 impl BlockComponent for ButtonComponent {}

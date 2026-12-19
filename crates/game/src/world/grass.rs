@@ -14,7 +14,7 @@ const SPREAD_ABOVE: u8 = 8;
 const UNKNOWN_BRIGHTNESS: u8 = 15;
 
 pub fn spread(tick: &mut TickCtx, spreads: &SpreadsOnto) {
-    let Some(bare) = tick.registry().get_block_id(spreads.bare) else { return };
+    let Some(bare) = tick.registry().get_block_id(&spreads.bare) else { return };
     let (pos, covering) = (tick.pos(), tick.id());
     if !can_be_covered(tick, pos) {
         tick.set(pos, 0, bare);

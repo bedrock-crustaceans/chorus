@@ -1,4 +1,5 @@
 use crate::block_id;
+use atomicow::CowArc;
 use chorus_block::BlockId;
 use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::liquid_component::{DepthModel, FlowContext, FlowRate, FlowSpeed, Hardening, LiquidComponent};
@@ -8,7 +9,7 @@ use chorus_block::tick::QueuedTick;
 use glam::IVec3;
 
 pub const VANILLA_DEPTHS: DepthModel = DepthModel {
-    state: "liquid_depth",
+    state: CowArc::Static("liquid_depth"),
     max: 15,
     falling: 8,
     max_spread: 7,
@@ -96,8 +97,8 @@ pub const SOUL_SAND_UPDATE: UpdateComponent = UpdateComponent::Dynamic(soul_sand
 pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
     liquid_type: liquid::WATER,
     undetected: LiquidTouch::Blocking,
-    still: block_id::WATER,
-    flowing: block_id::FLOWING_WATER,
+    still: CowArc::Static(block_id::WATER),
+    flowing: CowArc::Static(block_id::FLOWING_WATER),
     rate: FlowRate::Fixed(FlowSpeed { delay: 5, decay: 1 }),
     slope_reach: 4,
     infinite_source: true,
@@ -108,16 +109,16 @@ pub static WATER_LIQUID: LiquidComponent = LiquidComponent {
 pub static LAVA_LIQUID: LiquidComponent = LiquidComponent {
     liquid_type: liquid::LAVA,
     undetected: LiquidTouch::Blocking,
-    still: block_id::LAVA,
-    flowing: block_id::FLOWING_LAVA,
+    still: CowArc::Static(block_id::LAVA),
+    flowing: CowArc::Static(block_id::FLOWING_LAVA),
     rate: FlowRate::Dynamic(lava_speed),
     slope_reach: 2,
     infinite_source: false,
     hardening: Some(Hardening {
         near: liquid::WATER,
-        displaces_into: block_id::STONE,
-        source_into: block_id::OBSIDIAN,
-        flow_into: block_id::COBBLESTONE,
+        displaces_into: CowArc::Static(block_id::STONE),
+        source_into: CowArc::Static(block_id::OBSIDIAN),
+        flow_into: CowArc::Static(block_id::COBBLESTONE),
     }),
     depths: VANILLA_DEPTHS,
 };

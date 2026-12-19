@@ -505,7 +505,7 @@ impl<'a> Engine<'a> {
                     };
                     self.sounds.push(LevelSoundRequest {
                         dimension,
-                        name: name.into(),
+                        name,
                         position: position.as_vec3() + Vec3::splat(0.5),
                         data,
                         source: None,

@@ -1,9 +1,10 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PoweredRailComponent {
-    pub powered: &'static str,
-    pub direction: &'static str,
+    pub powered: CowArc<'static, str>,
+    pub direction: CowArc<'static, str>,
     pub reach: u32,
 }
 

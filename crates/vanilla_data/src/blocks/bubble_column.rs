@@ -28,7 +28,7 @@ pub static BUBBLE_COLUMN: BlockDefinition = const_block! {
     components: [
         SolidComponent { solid: false },
         FeedsBubbleColumn {
-            column: block_id::BUBBLE_COLUMN,
+            column: CowArc::Static(block_id::BUBBLE_COLUMN),
             drag: ColumnDrag::Inherited,
         },
         COLUMN_UPDATE,

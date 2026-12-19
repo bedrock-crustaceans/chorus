@@ -1,9 +1,10 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TripwireHookComponent {
-    pub attached: &'static str,
-    pub powered: &'static str,
+    pub attached: CowArc<'static, str>,
+    pub powered: CowArc<'static, str>,
     pub reach: i32,
 }
 

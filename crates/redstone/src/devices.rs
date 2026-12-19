@@ -18,6 +18,7 @@ use crate::block::component::target_component::TargetComponent;
 use crate::block::component::torch_component::TorchComponent;
 use crate::block::component::trapped_chest_component::TrappedChestComponent;
 use crate::core::math::enums::block_face::BlockFace;
+use atomicow::CowArc;
 use glam::Vec3;
 
 const TARGET_PULSE: i64 = 8;
@@ -77,13 +78,13 @@ pub fn lamp_scheduled(cx: &mut SignalContext, _: &LampComponent) {
     }
 }
 
-fn open_sound(openable: &OpenableComponent, open: bool) -> &'static str {
-    if open { openable.sounds[0] } else { openable.sounds[1] }
+fn open_sound(openable: &OpenableComponent, open: bool) -> CowArc<'static, str> {
+    openable.sounds[if open { 0 } else { 1 }].clone()
 }
 
 fn set_open(cx: &mut SignalContext, openable: &OpenableComponent, open: bool) {
-    let Some(upper_state) = openable.halves else {
-        if let Some(block) = cx.signals().with_flag(cx.block, openable.open, open) {
+    let Some(upper_state) = &openable.halves else {
+        if let Some(block) = cx.signals().with_flag(cx.block, &openable.open, open) {
             cx.set(block);
             cx.sound(open_sound(openable, open));
         }
@@ -92,7 +93,7 @@ fn set_open(cx: &mut SignalContext, openable: &OpenableComponent, open: bool) {
     let lower = if cx.flag(upper_state) == Some(true) { BlockFace::Down.step(cx.position) } else { cx.position };
     for half in [lower, BlockFace::Up.step(lower)] {
         if cx.is_same_kind(half)
-            && let Some(block) = cx.grid.block(half).and_then(|part| cx.signals().with_flag(part, openable.open, open))
+            && let Some(block) = cx.grid.block(half).and_then(|part| cx.signals().with_flag(part, &openable.open, open))
         {
             cx.fx.set_block(half, block);
         }
@@ -101,10 +102,10 @@ fn set_open(cx: &mut SignalContext, openable: &OpenableComponent, open: bool) {
 }
 
 pub fn openable_changed(cx: &mut SignalContext, openable: &OpenableComponent) {
-    let Some(open) = cx.flag(openable.open) else {
+    let Some(open) = cx.flag(&openable.open) else {
         return;
     };
-    let powered = match openable.halves {
+    let powered = match &openable.halves {
         Some(upper_state) => {
             if cx.flag(upper_state) != Some(false) {
                 return;
@@ -119,7 +120,7 @@ pub fn openable_changed(cx: &mut SignalContext, openable: &OpenableComponent) {
 }
 
 pub fn openable_used(cx: &mut SignalContext, openable: &OpenableComponent) -> bool {
-    let Some(open) = cx.flag(openable.open) else {
+    let Some(open) = cx.flag(&openable.open) else {
         return false;
     };
     set_open(cx, openable, !open);
@@ -127,7 +128,7 @@ pub fn openable_used(cx: &mut SignalContext, openable: &OpenableComponent) -> bo
 }
 
 pub fn copper_bulb_changed(cx: &mut SignalContext, bulb: &CopperBulbComponent) {
-    let (Some(lit), Some(was_powered)) = (cx.flag(bulb.lit), cx.flag(bulb.powered)) else {
+    let (Some(lit), Some(was_powered)) = (cx.flag(&bulb.lit), cx.flag(&bulb.powered)) else {
         return;
     };
     let powered = cx.is_powered();
@@ -136,22 +137,22 @@ pub fn copper_bulb_changed(cx: &mut SignalContext, bulb: &CopperBulbComponent) {
     }
     let now_lit = if powered { !lit } else { lit };
     let signals = cx.signals();
-    let block = signals.with_flag(cx.block, bulb.powered, powered).and_then(|block| signals.with_flag(block, bulb.lit, now_lit));
+    let block = signals.with_flag(cx.block, &bulb.powered, powered).and_then(|block| signals.with_flag(block, &bulb.lit, now_lit));
     if let Some(block) = block {
         cx.set(block);
         if now_lit != lit {
-            cx.sound(if now_lit { bulb.sounds[0] } else { bulb.sounds[1] });
+            cx.sound(bulb.sounds[if now_lit { 0 } else { 1 }].clone());
         }
     }
 }
 
 pub fn bell_changed(cx: &mut SignalContext, bell: &BellComponent) {
-    let Some(was_powered) = cx.flag(bell.state) else {
+    let Some(was_powered) = cx.flag(&bell.state) else {
         return;
     };
     let powered = cx.is_powered();
-    if powered != was_powered && cx.set_flag(bell.state, powered) && powered {
-        cx.fx.sound(cx.position, bell.sound, SoundData::Value(-1));
+    if powered != was_powered && cx.set_flag(&bell.state, powered) && powered {
+        cx.fx.sound(cx.position, bell.sound.clone(), SoundData::Value(-1));
     }
 }
 
@@ -164,7 +165,7 @@ pub fn explosive_changed(cx: &mut SignalContext, _: &ExplosiveComponent) {
 pub fn lever_used(cx: &mut SignalContext, lever: &LeverComponent) -> bool {
     let on = cx.signal.active;
     cx.switch(!on);
-    cx.sound(if on { lever.sounds[1] } else { lever.sounds[0] });
+    cx.sound(lever.sounds[if on { 1 } else { 0 }].clone());
     true
 }
 
@@ -172,7 +173,7 @@ pub fn button_used(cx: &mut SignalContext, button: &ButtonComponent) -> bool {
     if !cx.signal.active {
         cx.switch(true);
         cx.schedule(button.duration);
-        cx.sound(button.sounds[0]);
+        cx.sound(button.sounds[0].clone());
     }
     true
 }
@@ -180,7 +181,7 @@ pub fn button_used(cx: &mut SignalContext, button: &ButtonComponent) -> bool {
 pub fn button_scheduled(cx: &mut SignalContext, button: &ButtonComponent) {
     if cx.signal.active {
         cx.switch(false);
-        cx.sound(button.sounds[1]);
+        cx.sound(button.sounds[1].clone());
     }
 }
 
@@ -195,7 +196,7 @@ pub fn plate_level(weighting: Weighting, contacts: Contacts) -> u8 {
 }
 
 fn set_plate_level(cx: &mut SignalContext, plate: &PressurePlateComponent, level: u8) {
-    if let Some(block) = cx.signals().with_number(cx.block, plate.level, level as i32) {
+    if let Some(block) = cx.signals().with_number(cx.block, &plate.level, level as i32) {
         cx.set(block);
     }
 }
@@ -207,7 +208,7 @@ pub fn plate_touched(cx: &mut SignalContext, plate: &PressurePlateComponent, con
     }
     set_plate_level(cx, plate, level);
     if cx.signal.level == 0 {
-        cx.sound(plate.sounds[0]);
+        cx.sound(plate.sounds[0].clone());
         cx.schedule(plate.recheck);
     }
 }
@@ -217,7 +218,7 @@ pub fn plate_scheduled(cx: &mut SignalContext, plate: &PressurePlateComponent) {
     if level != cx.signal.level {
         set_plate_level(cx, plate, level);
         if level == 0 {
-            cx.sound(plate.sounds[1]);
+            cx.sound(plate.sounds[1].clone());
         }
     }
     if level > 0 {
@@ -232,7 +233,7 @@ pub fn daylight_changed(cx: &mut SignalContext, detector: &DaylightDetectorCompo
 pub fn daylight_scheduled(cx: &mut SignalContext, detector: &DaylightDetectorComponent) {
     let level = cx.environment.daylight_signal(detector.inverted);
     if level != cx.signal.level
-        && let Some(block) = cx.signals().with_number(cx.block, detector.level, level as i32)
+        && let Some(block) = cx.signals().with_number(cx.block, &detector.level, level as i32)
     {
         cx.set(block);
     }
@@ -242,7 +243,7 @@ pub fn daylight_scheduled(cx: &mut SignalContext, detector: &DaylightDetectorCom
 pub fn daylight_used(cx: &mut SignalContext, detector: &DaylightDetectorComponent) -> bool {
     let level = cx.environment.daylight_signal(!detector.inverted) as i32;
     let signals = cx.signals();
-    if let Some(block) = signals.twin(cx.block).and_then(|twin| signals.with_number(twin, detector.level, level)) {
+    if let Some(block) = signals.twin(cx.block).and_then(|twin| signals.with_number(twin, &detector.level, level)) {
         cx.set(block);
     }
     true

@@ -3,6 +3,7 @@ use crate::block_registry::BlockRegistry;
 use crate::component::connection_component::ConnectionComponent;
 use crate::shape::connects;
 use crate::state::block_state::BlockState;
+use atomicow::CowArc;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -27,9 +28,9 @@ impl ConnectionContext<'_> {
     }
 }
 
-pub type ConnectionDerive = fn(&ConnectionContext) -> Option<Vec<(&'static str, BlockState)>>;
+pub type ConnectionDerive = fn(&ConnectionContext) -> Option<Vec<(CowArc<'static, str>, BlockState)>>;
 
-pub fn derive_side_flags(context: &ConnectionContext) -> Option<Vec<(&'static str, BlockState)>> {
+pub fn derive_side_flags(context: &ConnectionContext) -> Option<Vec<(CowArc<'static, str>, BlockState)>> {
     context.registry.get_permutation(context.block)?.get_state_value(SIDE_STATES[0].1)?;
-    Some(SIDE_STATES.iter().map(|(face, state)| (*state, BlockState::Bool(context.joined(*face)))).collect())
+    Some(SIDE_STATES.iter().map(|(face, state)| (CowArc::Static(*state), BlockState::Bool(context.joined(*face)))).collect())
 }

@@ -6,6 +6,7 @@ use crate::block::BlockId;
 use crate::block::component::block_component::BlockComponent;
 use crate::core::math::enums::block_face::BlockFace;
 use crate::registry::block_registry::BlockRegistry;
+use atomicow::CowArc;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::Resource;
 use glam::{IVec3, Vec3};
@@ -420,7 +421,7 @@ impl<'a> SignalContext<'_, 'a> {
         self.fx.schedule(self.position, delay);
     }
 
-    pub fn sound(&mut self, name: &'static str) {
+    pub fn sound(&mut self, name: impl Into<CowArc<'static, str>>) {
         self.fx.sound(self.position, name, SoundData::Block);
     }
 }

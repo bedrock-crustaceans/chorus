@@ -1275,7 +1275,7 @@ fn a_lever_click_makes_a_sound_for_its_new_state() {
     let on = sim.block_at(at(0, 0)).unwrap().raw();
     sim.use_block(at(0, 0));
     let off = sim.block_at(at(0, 0)).unwrap().raw();
-    assert_eq!(sim.sounds, vec![chorus_vanilla_data::signal::sound::CLICK_ON, chorus_vanilla_data::signal::sound::CLICK_OFF]);
+    assert_eq!(sim.sounds, [&*chorus_vanilla_data::signal::sound::CLICK_ON, &*chorus_vanilla_data::signal::sound::CLICK_OFF]);
     assert_eq!(sim.sound_data, vec![on, off]);
 }
 
@@ -1289,7 +1289,7 @@ fn a_button_press_and_release_play_the_sound_of_their_new_block() {
     let pressed = sim.block_at(above(at(1, 0))).unwrap().raw();
     sim.run(25);
     let released = sim.block_at(above(at(1, 0))).unwrap().raw();
-    assert_eq!(sim.sounds, vec![chorus_vanilla_data::signal::sound::CLICK_ON, chorus_vanilla_data::signal::sound::CLICK_OFF]);
+    assert_eq!(sim.sounds, [&*chorus_vanilla_data::signal::sound::CLICK_ON, &*chorus_vanilla_data::signal::sound::CLICK_OFF]);
     assert_eq!(sim.sound_data, vec![pressed, released]);
 }
 

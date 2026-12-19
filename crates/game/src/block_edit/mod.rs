@@ -267,7 +267,7 @@ fn responds_to_use(registry: &BlockRegistry, block: BlockId, held: Option<&str>)
 }
 
 fn yields_to_placement(registry: &BlockRegistry, items: &ItemRegistry, block: BlockId, held: &ItemStack, would_place: impl FnOnce() -> bool) -> bool {
-    let Some(tag) = registry.component::<InteractableComponent>(block).and_then(|interactable| interactable.yields_to) else {
+    let Some(tag) = registry.component::<InteractableComponent>(block).and_then(|interactable| interactable.yields_to.as_deref()) else {
         return false;
     };
     !held.is_empty() && items.has_tag(held.id, tag) && would_place()

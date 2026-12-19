@@ -1,10 +1,11 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenableComponent {
-    pub open: &'static str,
-    pub halves: Option<&'static str>,
-    pub sounds: [&'static str; 2],
+    pub open: CowArc<'static, str>,
+    pub halves: Option<CowArc<'static, str>>,
+    pub sounds: [CowArc<'static, str>; 2],
 }
 
 impl BlockComponent for OpenableComponent {}

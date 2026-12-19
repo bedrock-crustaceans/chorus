@@ -1,6 +1,7 @@
 use super::entities::{Emission, Note, PistonArm};
 use crate::block::BlockId;
 use crate::core::math::enums::block_face::BlockFace;
+use atomicow::CowArc;
 use glam::IVec3;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -10,7 +11,7 @@ pub enum Effect {
     SetNote(IVec3, Note),
     SetPiston(IVec3, PistonArm),
     Schedule { position: IVec3, delay: i64, priority: i8 },
-    Sound { position: IVec3, name: &'static str, data: SoundData },
+    Sound { position: IVec3, name: CowArc<'static, str>, data: SoundData },
     ComparatorOutput { position: IVec3, signal: u8 },
     Emit { position: IVec3, emission: Emission },
     Shove(PistonMotion),
@@ -74,8 +75,8 @@ impl Effects {
         self.list.push(Effect::Schedule { position, delay, priority });
     }
 
-    pub fn sound(&mut self, position: IVec3, name: &'static str, data: SoundData) {
-        self.list.push(Effect::Sound { position, name, data });
+    pub fn sound(&mut self, position: IVec3, name: impl Into<CowArc<'static, str>>, data: SoundData) {
+        self.list.push(Effect::Sound { position, name: name.into(), data });
     }
 
     pub fn comparator_output(&mut self, position: IVec3, signal: u8) {

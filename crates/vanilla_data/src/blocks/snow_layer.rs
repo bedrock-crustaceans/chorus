@@ -33,7 +33,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
     identifier: block_id::SNOW_LAYER,
     states: [COVERED_BIT, HEIGHT],
     components: [
-        Melts::Layer { state: &HEIGHT },
+        Melts::Layer { state: CowArc::Static(&HEIGHT) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

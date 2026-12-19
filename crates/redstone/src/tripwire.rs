@@ -5,7 +5,7 @@ use crate::block::component::tripwire_hook_component::TripwireHookComponent;
 use crate::core::math::enums::block_face::BlockFace;
 
 fn set_tripwire(cx: &mut SignalContext, tripwire: &TripwireComponent, powered: bool) {
-    if !cx.set_flag(tripwire.powered, powered) {
+    if !cx.set_flag(&tripwire.powered, powered) {
         return;
     }
     if powered {
@@ -27,13 +27,13 @@ fn set_tripwire(cx: &mut SignalContext, tripwire: &TripwireComponent, powered: b
 }
 
 pub fn tripwire_touched(cx: &mut SignalContext, tripwire: &TripwireComponent, contacts: Contacts) {
-    if contacts.total() > 0 && cx.flag(tripwire.powered) == Some(false) {
+    if contacts.total() > 0 && cx.flag(&tripwire.powered) == Some(false) {
         set_tripwire(cx, tripwire, true);
     }
 }
 
 pub fn tripwire_scheduled(cx: &mut SignalContext, tripwire: &TripwireComponent) {
-    let Some(powered) = cx.flag(tripwire.powered) else {
+    let Some(powered) = cx.flag(&tripwire.powered) else {
         return;
     };
     let stepped_on = cx.contacts.total() > 0;
@@ -49,7 +49,7 @@ pub fn hook_changed(cx: &mut SignalContext, _: &TripwireHookComponent) {
 }
 
 pub fn hook_scheduled(cx: &mut SignalContext, hook: &TripwireHookComponent) {
-    let (Some(was_attached), Some(was_powered)) = (cx.flag(hook.attached), cx.flag(hook.powered)) else {
+    let (Some(was_attached), Some(was_powered)) = (cx.flag(&hook.attached), cx.flag(&hook.powered)) else {
         return;
     };
     let facing = cx.facing();
@@ -61,7 +61,7 @@ pub fn hook_scheduled(cx: &mut SignalContext, hook: &TripwireHookComponent) {
         let signal = cx.grid.signal(cell);
         let block = cx.grid.block(cell);
         if signal.reaction.is_some() && cx.has::<TripwireComponent>(cell) {
-            tripped |= block.and_then(|block| cx.grid.blocks.flag(block, hook.powered)) == Some(true);
+            tripped |= block.and_then(|block| cx.grid.blocks.flag(block, &hook.powered)) == Some(true);
             cell = facing.step(cell);
         } else {
             if cx.is_same_kind(cell) && signal.facing == Some(facing.get_opposite()) {
@@ -75,7 +75,7 @@ pub fn hook_scheduled(cx: &mut SignalContext, hook: &TripwireHookComponent) {
     if attached == was_attached && powered == was_powered {
         return;
     }
-    if let Some(block) = signals.with_flag(cx.block, hook.attached, attached).and_then(|block| signals.with_flag(block, hook.powered, powered)) {
+    if let Some(block) = signals.with_flag(cx.block, &hook.attached, attached).and_then(|block| signals.with_flag(block, &hook.powered, powered)) {
         cx.set(block);
     }
     if let Some(partner) = partner {

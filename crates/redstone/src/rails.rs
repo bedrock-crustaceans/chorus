@@ -25,7 +25,7 @@ fn chain(cx: &SignalContext, rail: &PoweredRailComponent, from: IVec3, direction
         if !cx.is_same_kind(candidate) {
             return false;
         }
-        let Some(other) = cx.grid.block(candidate).and_then(|block| cx.grid.blocks.number(block, rail.direction)) else {
+        let Some(other) = cx.grid.block(candidate).and_then(|block| cx.grid.blocks.number(block, &rail.direction)) else {
             return false;
         };
         axis(other as u8) == axis(direction) && (fed_directly(cx.grid, candidate) || chain(cx, rail, candidate, other as u8, forward, distance + 1))
@@ -33,12 +33,12 @@ fn chain(cx: &SignalContext, rail: &PoweredRailComponent, from: IVec3, direction
 }
 
 pub fn powered_rail_changed(cx: &mut SignalContext, rail: &PoweredRailComponent) {
-    let (Some(direction), Some(was_powered)) = (cx.number(rail.direction), cx.flag(rail.powered)) else {
+    let (Some(direction), Some(was_powered)) = (cx.number(&rail.direction), cx.flag(&rail.powered)) else {
         return;
     };
     let direction = direction as u8;
     let powered = fed_directly(cx.grid, cx.position) || chain(cx, rail, cx.position, direction, true, 0) || chain(cx, rail, cx.position, direction, false, 0);
     if powered != was_powered {
-        cx.set_flag(rail.powered, powered);
+        cx.set_flag(&rail.powered, powered);
     }
 }

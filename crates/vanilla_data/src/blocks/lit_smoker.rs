@@ -26,7 +26,7 @@ pub static LIT_SMOKER: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Smoker"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::SMOKER, opening: None },
-        FurnaceComponent::new(100, &["food"], window_kind::SMOKER, true, block_id::SMOKER, block_id::LIT_SMOKER),
+        FurnaceComponent::new(100, &[CowArc::Static("food")], window_kind::SMOKER, true, block_id::SMOKER, block_id::LIT_SMOKER),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 13 },
         MineableComponent::hardness(3.5),

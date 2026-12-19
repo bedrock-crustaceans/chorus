@@ -50,12 +50,12 @@ pub fn is_redstone_tick(now: u64) -> bool {
 }
 
 pub fn hopper_changed(cx: &mut SignalContext, hopper: &HopperComponent) {
-    let Some(was_locked) = cx.flag(hopper.locked) else {
+    let Some(was_locked) = cx.flag(&hopper.locked) else {
         return;
     };
     let locked = cx.is_powered();
     if locked != was_locked {
-        cx.set_flag(hopper.locked, locked);
+        cx.set_flag(&hopper.locked, locked);
     }
 }
 
@@ -150,7 +150,7 @@ pub fn hopper_tick<S: DimensionAccess + BlockEntityStore>(
     let Some(component) = registries.blocks.component::<HopperComponent>(block) else {
         return HopperTick { cooldown, step: None };
     };
-    let unlocked = signals.flag(block, component.locked) == Some(false);
+    let unlocked = signals.flag(block, &component.locked) == Some(false);
     let step = due
         .then_some(signals.signals().get(block).facing)
         .flatten()

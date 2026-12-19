@@ -39,7 +39,7 @@ fn strongest_side(grid: &Grid, position: IVec3, back: BlockFace, gates_only: boo
 }
 
 fn repeater_delay(cx: &SignalContext, repeater: &RepeaterComponent) -> i64 {
-    (cx.number(repeater.delay).unwrap_or(0) as i64 + 1) * REDSTONE_TICK
+    (cx.number(&repeater.delay).unwrap_or(0) as i64 + 1) * REDSTONE_TICK
 }
 
 fn is_locked(cx: &SignalContext) -> bool {
@@ -64,7 +64,7 @@ fn schedule_repeater(cx: &mut SignalContext, repeater: &RepeaterComponent) {
 }
 
 pub fn repeater_changed(cx: &mut SignalContext, repeater: &RepeaterComponent) {
-    if cx.number(repeater.delay).is_none() || is_locked(cx) {
+    if cx.number(&repeater.delay).is_none() || is_locked(cx) {
         return;
     }
     let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
@@ -74,7 +74,7 @@ pub fn repeater_changed(cx: &mut SignalContext, repeater: &RepeaterComponent) {
 }
 
 pub fn repeater_scheduled(cx: &mut SignalContext, repeater: &RepeaterComponent) {
-    if cx.number(repeater.delay).is_none() || is_locked(cx) {
+    if cx.number(&repeater.delay).is_none() || is_locked(cx) {
         return;
     }
     let should_power = input_from_back(cx.grid, cx.position, cx.facing()) > 0;
@@ -89,10 +89,10 @@ pub fn repeater_scheduled(cx: &mut SignalContext, repeater: &RepeaterComponent) 
 }
 
 pub fn repeater_used(cx: &mut SignalContext, repeater: &RepeaterComponent) -> bool {
-    let Some(delay) = cx.number(repeater.delay) else {
+    let Some(delay) = cx.number(&repeater.delay) else {
         return false;
     };
-    if let Some(block) = cx.signals().with_number(cx.block, repeater.delay, (delay + 1) % repeater.delays) {
+    if let Some(block) = cx.signals().with_number(cx.block, &repeater.delay, (delay + 1) % repeater.delays) {
         cx.set(block);
     }
     true
@@ -124,7 +124,7 @@ fn comparator_output(cx: &SignalContext, subtract: bool) -> u8 {
 }
 
 pub fn comparator_changed(cx: &mut SignalContext, comparator: &ComparatorComponent) {
-    let Some(subtract) = cx.flag(comparator.subtract) else {
+    let Some(subtract) = cx.flag(&comparator.subtract) else {
         return;
     };
     let output = comparator_output(cx, subtract);
@@ -134,7 +134,7 @@ pub fn comparator_changed(cx: &mut SignalContext, comparator: &ComparatorCompone
 }
 
 pub fn comparator_scheduled(cx: &mut SignalContext, comparator: &ComparatorComponent) {
-    let Some(subtract) = cx.flag(comparator.subtract) else {
+    let Some(subtract) = cx.flag(&comparator.subtract) else {
         return;
     };
     let output = comparator_output(cx, subtract);
@@ -145,10 +145,10 @@ pub fn comparator_scheduled(cx: &mut SignalContext, comparator: &ComparatorCompo
 }
 
 pub fn comparator_used(cx: &mut SignalContext, comparator: &ComparatorComponent) -> bool {
-    let Some(subtract) = cx.flag(comparator.subtract) else {
+    let Some(subtract) = cx.flag(&comparator.subtract) else {
         return false;
     };
-    if let Some(block) = cx.signals().with_flag(cx.block, comparator.subtract, !subtract) {
+    if let Some(block) = cx.signals().with_flag(cx.block, &comparator.subtract, !subtract) {
         cx.set(block);
     }
     cx.schedule(REDSTONE_TICK);

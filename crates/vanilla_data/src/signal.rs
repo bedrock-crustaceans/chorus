@@ -5,23 +5,26 @@ use chorus_block::component::signal_component::{Active, ContactArea, Faces, Outp
 use chorus_core::math::enums::block_face::BlockFace;
 
 pub mod sound {
-    pub const CLICK_ON: &str = "button.click_on";
-    pub const CLICK_OFF: &str = "button.click_off";
-    pub const PLATE_ON: &str = "pressure_plate.click_on";
-    pub const PLATE_OFF: &str = "pressure_plate.click_off";
-    pub const DOOR_OPEN: &str = "door.open";
-    pub const DOOR_CLOSE: &str = "door.close";
-    pub const TRAPDOOR_OPEN: &str = "trapdoor.open";
-    pub const TRAPDOOR_CLOSE: &str = "trapdoor.close";
-    pub const FENCE_GATE_OPEN: &str = "fence_gate.open";
-    pub const FENCE_GATE_CLOSE: &str = "fence_gate.close";
-    pub const BULB_ON: &str = "copper_bulb.turn_on";
-    pub const BULB_OFF: &str = "copper_bulb.turn_off";
-    pub const BELL: &str = "bell.hit";
+    use atomicow::CowArc;
+
+    pub const CLICK_ON: CowArc<'static, str> = CowArc::Static("button.click_on");
+    pub const CLICK_OFF: CowArc<'static, str> = CowArc::Static("button.click_off");
+    pub const PLATE_ON: CowArc<'static, str> = CowArc::Static("pressure_plate.click_on");
+    pub const PLATE_OFF: CowArc<'static, str> = CowArc::Static("pressure_plate.click_off");
+    pub const DOOR_OPEN: CowArc<'static, str> = CowArc::Static("door.open");
+    pub const DOOR_CLOSE: CowArc<'static, str> = CowArc::Static("door.close");
+    pub const TRAPDOOR_OPEN: CowArc<'static, str> = CowArc::Static("trapdoor.open");
+    pub const TRAPDOOR_CLOSE: CowArc<'static, str> = CowArc::Static("trapdoor.close");
+    pub const FENCE_GATE_OPEN: CowArc<'static, str> = CowArc::Static("fence_gate.open");
+    pub const FENCE_GATE_CLOSE: CowArc<'static, str> = CowArc::Static("fence_gate.close");
+    pub const BULB_ON: CowArc<'static, str> = CowArc::Static("copper_bulb.turn_on");
+    pub const BULB_OFF: CowArc<'static, str> = CowArc::Static("copper_bulb.turn_off");
+    pub const BELL: CowArc<'static, str> = CowArc::Static("bell.hit");
 }
 
 pub mod reaction {
     use super::sound;
+    use atomicow::CowArc;
     use chorus_block::component::bell_component::BellComponent;
     use chorus_block::component::button_component::ButtonComponent;
     use chorus_block::component::comparator_component::ComparatorComponent;
@@ -39,16 +42,21 @@ pub mod reaction {
     use chorus_block::component::tripwire_component::TripwireComponent;
     use chorus_block::component::tripwire_hook_component::TripwireHookComponent;
 
-    const OPEN: &str = "open_bit";
-    const POWERED: &str = "powered_bit";
-    const TOGGLE: &str = "toggle_bit";
-    const SIGNAL: &str = "redstone_signal";
+    const OPEN: CowArc<'static, str> = CowArc::Static("open_bit");
+    const POWERED: CowArc<'static, str> = CowArc::Static("powered_bit");
+    const TOGGLE: CowArc<'static, str> = CowArc::Static("toggle_bit");
+    const SIGNAL: CowArc<'static, str> = CowArc::Static("redstone_signal");
     const WIRE_REACH: i32 = 41;
     const LAUNCH_DELAY: i64 = 4;
 
     pub const LAMP: LampComponent = LampComponent { off_delay: 4 };
-    pub const REPEATER: RepeaterComponent = RepeaterComponent { delay: "repeater_delay", delays: 4 };
-    pub const COMPARATOR: ComparatorComponent = ComparatorComponent { subtract: "output_subtract_bit" };
+    pub const REPEATER: RepeaterComponent = RepeaterComponent {
+        delay: CowArc::Static("repeater_delay"),
+        delays: 4,
+    };
+    pub const COMPARATOR: ComparatorComponent = ComparatorComponent {
+        subtract: CowArc::Static("output_subtract_bit"),
+    };
     pub const TORCH: TorchComponent = TorchComponent { burnout: 8, window: 60, relight: 160 };
     pub const LEVER: LeverComponent = LeverComponent {
         sounds: [sound::CLICK_ON, sound::CLICK_OFF],
@@ -88,13 +96,13 @@ pub mod reaction {
         recheck: 10,
     };
     pub const TRIPWIRE_HOOK: TripwireHookComponent = TripwireHookComponent {
-        attached: "attached_bit",
+        attached: CowArc::Static("attached_bit"),
         powered: POWERED,
         reach: WIRE_REACH,
     };
     pub const DOOR: OpenableComponent = OpenableComponent {
         open: OPEN,
-        halves: Some("upper_block_bit"),
+        halves: Some(CowArc::Static("upper_block_bit")),
         sounds: [sound::DOOR_OPEN, sound::DOOR_CLOSE],
     };
     pub const TRAPDOOR: OpenableComponent = OpenableComponent {
@@ -108,19 +116,19 @@ pub mod reaction {
         sounds: [sound::FENCE_GATE_OPEN, sound::FENCE_GATE_CLOSE],
     };
     pub const COPPER_BULB: CopperBulbComponent = CopperBulbComponent {
-        lit: "lit",
+        lit: CowArc::Static("lit"),
         powered: POWERED,
         sounds: [sound::BULB_ON, sound::BULB_OFF],
     };
     pub const BELL: BellComponent = BellComponent { state: TOGGLE, sound: sound::BELL };
     pub const POWERED_RAIL: PoweredRailComponent = PoweredRailComponent {
-        powered: "rail_data_bit",
-        direction: "rail_direction",
+        powered: CowArc::Static("rail_data_bit"),
+        direction: CowArc::Static("rail_direction"),
         reach: 8,
     };
     pub const HOPPER: HopperComponent = HopperComponent { locked: TOGGLE, cooldown: 4 };
     pub const DROPPER: DispenserComponent = DispenserComponent {
-        triggered: "triggered_bit",
+        triggered: CowArc::Static("triggered_bit"),
         delay: LAUNCH_DELAY,
         dropper: true,
     };

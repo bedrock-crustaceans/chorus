@@ -1,8 +1,9 @@
 use crate::component::block_component::BlockComponent;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepeaterComponent {
-    pub delay: &'static str,
+    pub delay: CowArc<'static, str>,
     pub delays: i32,
 }
 

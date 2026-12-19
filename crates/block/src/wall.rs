@@ -3,6 +3,7 @@ use crate::block_registry::BlockRegistry;
 use crate::component::selection_box_component::{SelectionBoxComponent, ShapeContext};
 use crate::connection::ConnectionContext;
 use crate::state::block_state::BlockState;
+use atomicow::CowArc;
 use chorus_core::math::Aabb;
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::{IVec3, Vec3};
@@ -59,7 +60,7 @@ impl Arm {
     }
 }
 
-pub fn derive_wall(context: &ConnectionContext) -> Option<Vec<(&'static str, BlockState)>> {
+pub fn derive_wall(context: &ConnectionContext) -> Option<Vec<(CowArc<'static, str>, BlockState)>> {
     let registry = context.registry;
     registry.get_permutation(context.block)?.get_state_value(POST_STATE)?;
     let position = context.position;
@@ -78,8 +79,8 @@ pub fn derive_wall(context: &ConnectionContext) -> Option<Vec<(&'static str, Blo
     };
     let arms = ARM_STATES.map(|(face, _)| arm(face));
     let post = needs_post(registry, above, overlaps(POST_PROBE), arms);
-    let mut updates: Vec<(&'static str, BlockState)> = ARM_STATES.iter().zip(arms).map(|((_, state), arm)| (*state, BlockState::from(arm.label()))).collect();
-    updates.push((POST_STATE, BlockState::Bool(post)));
+    let mut updates: Vec<(CowArc<'static, str>, BlockState)> = ARM_STATES.iter().zip(arms).map(|((_, state), arm)| (CowArc::Static(*state), BlockState::from(arm.label()))).collect();
+    updates.push((CowArc::Static(POST_STATE), BlockState::Bool(post)));
     Some(updates)
 }
 

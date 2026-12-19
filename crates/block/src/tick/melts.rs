@@ -1,10 +1,11 @@
 use crate::component::block_component::BlockComponent;
 use crate::state::block_state::BlockStateDefinition;
+use atomicow::CowArc;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Melts {
-    Into { block: &'static str, in_nether: &'static str },
-    Layer { state: &'static BlockStateDefinition },
+    Into { block: CowArc<'static, str>, in_nether: CowArc<'static, str> },
+    Layer { state: CowArc<'static, BlockStateDefinition> },
 }
 
 impl BlockComponent for Melts {}

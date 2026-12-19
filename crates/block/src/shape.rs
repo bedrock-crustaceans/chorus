@@ -88,14 +88,14 @@ fn same_apart_from(registry: &BlockRegistry, a: BlockId, b: BlockId, ignored: &s
     a.get_identifier() == b.get_identifier() && a.get_states().iter().all(|(name, value)| name.as_ref() == ignored || b.get_state_value(name) == Some(value))
 }
 
-pub(crate) fn with_states(registry: &BlockRegistry, block: BlockId, updates: &[(&str, BlockState)]) -> Option<BlockId> {
+pub(crate) fn with_states(registry: &BlockRegistry, block: BlockId, updates: &[(impl AsRef<str>, BlockState)]) -> Option<BlockId> {
     let permutation = registry.get_permutation(block)?;
-    if updates.iter().all(|(name, value)| permutation.get_state_value(name).is_none_or(|current| current == value)) {
+    if updates.iter().all(|(name, value)| permutation.get_state_value(name.as_ref()).is_none_or(|current| current == value)) {
         return Some(block);
     }
     let mut states: Vec<(&str, BlockState)> = permutation.get_states().iter().map(|(name, value)| (name.as_ref(), value.clone())).collect();
     for (name, value) in updates {
-        if let Some(slot) = states.iter_mut().find(|(existing, _)| existing == name) {
+        if let Some(slot) = states.iter_mut().find(|(existing, _)| *existing == name.as_ref()) {
             slot.1 = value.clone();
         }
     }

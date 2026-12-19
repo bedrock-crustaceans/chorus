@@ -26,7 +26,7 @@ pub static LIT_FURNACE: BlockDefinition = const_block! {
         BlockEntityComponent::movable("Furnace"),
         InventoryComponent::furnace(),
         WindowComponent { window: window_kind::FURNACE, opening: None },
-        FurnaceComponent::new(200, &["ore", "food", "misc"], window_kind::FURNACE, true, block_id::FURNACE, block_id::LIT_FURNACE),
+        FurnaceComponent::new(200, &[CowArc::Static("ore"), CowArc::Static("food"), CowArc::Static("misc")], window_kind::FURNACE, true, block_id::FURNACE, block_id::LIT_FURNACE),
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },
         LightEmissionComponent { emission: 13 },
         MineableComponent::hardness(3.5),

@@ -53,6 +53,6 @@ fn only_grass_spreads_onto_dirt() {
     assert!(
         registry()
             .component::<SpreadsOnto>(BlockId(id(block_id::GRASS_BLOCK)))
-            .is_some_and(|spreads| spreads.bare == block_id::DIRT)
+            .is_some_and(|spreads| &*spreads.bare == block_id::DIRT)
     );
 }
