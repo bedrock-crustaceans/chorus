@@ -68,6 +68,7 @@ pub struct GameRules {
     pub recipes_unlock: bool,
     pub players_sleeping_percentage: i32,
     pub respawn_blocks_explode: bool,
+    pub locator_bar: bool,
 }
 
 impl Default for GameRules {
@@ -85,11 +86,12 @@ impl Default for GameRules {
             recipes_unlock: true,
             players_sleeping_percentage: 100,
             respawn_blocks_explode: true,
+            locator_bar: true,
         }
     }
 }
 
-pub const RULE_NAMES: [&str; 13] = [
+pub const RULE_NAMES: [&str; 14] = [
     "dodaylightcycle",
     "randomtickspeed",
     "keepinventory",
@@ -103,6 +105,7 @@ pub const RULE_NAMES: [&str; 13] = [
     "recipesunlock",
     "playerssleepingpercentage",
     "respawnblocksexplode",
+    "locatorbar",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +304,7 @@ impl WorldState {
             "recipesunlock" => RuleValue::Bool(self.rules.recipes_unlock),
             "playerssleepingpercentage" => RuleValue::Int(self.rules.players_sleeping_percentage),
             "respawnblocksexplode" => RuleValue::Bool(self.rules.respawn_blocks_explode),
+            "locatorbar" => RuleValue::Bool(self.rules.locator_bar),
             _ => return None,
         })
     }
@@ -324,6 +328,7 @@ impl WorldState {
             "recipesunlock" => self.rules.recipes_unlock = parse_bool(raw)?,
             "playerssleepingpercentage" => self.rules.players_sleeping_percentage = parse_count(raw)?,
             "respawnblocksexplode" => self.rules.respawn_blocks_explode = parse_bool(raw)?,
+            "locatorbar" => self.rules.locator_bar = parse_bool(raw)?,
             _ => return Err(RuleError::Unknown),
         }
         self.rule(name).ok_or(RuleError::Unknown)
@@ -531,6 +536,14 @@ mod tests {
         assert_eq!(state.rule("respawnblocksexplode"), Some(RuleValue::Bool(true)));
         assert_eq!(state.set_rule("respawnblocksexplode", "false"), Ok(RuleValue::Bool(false)));
         assert!(!state.rules.respawn_blocks_explode);
+    }
+
+    #[test]
+    fn locator_bar_is_on_by_default_and_can_be_switched_off() {
+        let mut state = WorldState::default();
+        assert_eq!(state.rule("locatorbar"), Some(RuleValue::Bool(true)));
+        assert_eq!(state.set_rule("locatorbar", "false"), Ok(RuleValue::Bool(false)));
+        assert!(!state.rules.locator_bar);
     }
 
     #[test]

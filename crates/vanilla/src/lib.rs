@@ -56,6 +56,7 @@ pub mod world {
     pub mod furnace;
     pub mod jukebox;
     pub mod lectern;
+    pub mod locator;
     pub mod scaffolding;
     pub mod sign;
     pub mod structure;

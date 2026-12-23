@@ -150,6 +150,7 @@ fn decode_level_data(bytes: &[u8]) -> StorageResult<LevelData> {
             recipes_unlock: flag("recipesunlock").unwrap_or(defaults.rules.recipes_unlock),
             players_sleeping_percentage: int("playerssleepingpercentage").unwrap_or(defaults.rules.players_sleeping_percentage),
             respawn_blocks_explode: flag("respawnblocksexplode").unwrap_or(defaults.rules.respawn_blocks_explode),
+            locator_bar: flag("locatorbar").unwrap_or(defaults.rules.locator_bar),
         },
         time_sync_pending: false,
         weather: Weather::from_saved(
@@ -226,6 +227,7 @@ fn encode_level_data(existing: Option<&[u8]>, data: &LevelData) -> StorageResult
     tag.insert("recipesunlock".into(), flag(state.rules.recipes_unlock));
     tag.insert("playerssleepingpercentage".into(), nbtx::Value::Int(state.rules.players_sleeping_percentage));
     tag.insert("respawnblocksexplode".into(), flag(state.rules.respawn_blocks_explode));
+    tag.insert("locatorbar".into(), flag(state.rules.locator_bar));
     tag.insert("rainLevel".into(), nbtx::Value::Float(state.weather.rain_level));
     tag.insert("rainTime".into(), nbtx::Value::Int(state.weather.rain_time));
     tag.insert("lightningLevel".into(), nbtx::Value::Float(state.weather.lightning_level));

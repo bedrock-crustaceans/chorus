@@ -63,6 +63,7 @@ use crate::world::enchanting::EnchantingPlugin;
 use crate::world::furnace::FurnacePlugin;
 use crate::world::jukebox::JukeboxPlugin;
 use crate::world::lectern::LecternPlugin;
+use crate::world::locator::{LocatorBarPlugin, VanillaLocatorBarPlugin};
 use crate::world::scaffolding::ScaffoldingPlugin;
 use crate::world::sign::SignPlugin;
 use crate::world::structure::StructurePlugin;
@@ -114,6 +115,7 @@ impl PluginGroup for ServerPlugins {
             .add(ContainerPlugin)
             .add(WindowPlugin)
             .add(WorldPlugin)
+            .add(LocatorBarPlugin)
             .add(ProjectilePlugin)
             .add(ActorPlugin)
             .add(DisplayActorPlugin)
@@ -168,6 +170,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(TntPlugin)
             .add(JukeboxPlugin)
             .add(LecternPlugin)
+            .add(VanillaLocatorBarPlugin)
             .add(SignPlugin)
             .add(BannerPlugin)
             .add(ScaffoldingPlugin)

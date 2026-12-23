@@ -27,6 +27,7 @@ fn sample() -> LevelData {
                 recipes_unlock: false,
                 players_sleeping_percentage: 35,
                 respawn_blocks_explode: false,
+                locator_bar: false,
             },
             time_sync_pending: false,
             weather: Weather::from_saved(0.5, 4321, 1.0, 1234),

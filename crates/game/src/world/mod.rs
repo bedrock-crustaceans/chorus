@@ -24,6 +24,7 @@ pub mod hanging_sign;
 pub mod instances;
 pub mod jukebox;
 pub mod lectern;
+pub mod locator;
 pub mod presentation;
 pub mod scoreboard;
 pub mod strike;

@@ -405,6 +405,26 @@ mod startup_tests {
         }
     }
 
+    #[test]
+    fn locator_bar_builds_with_minimal_and_server_plugins() {
+        for group in [with_default_config(MinimalPlugins).add(world::locator::LocatorBarPlugin), with_default_config(ServerPlugins)] {
+            let app = initialise_every_schedule(group);
+            assert!(app.world().contains_resource::<world::locator::LocatorBar>());
+            assert!(app.world().contains_resource::<world::locator::LocatorBarRules>());
+        }
+    }
+
+    #[test]
+    fn vanilla_locator_bar_builds_with_minimal_and_server_plugins() {
+        for group in [
+            with_default_config(MinimalPlugins).add(world::locator::VanillaLocatorBarPlugin),
+            with_default_config(ServerPlugins).add(world::locator::VanillaLocatorBarPlugin),
+        ] {
+            let app = initialise_every_schedule(group);
+            assert!(!app.world().resource::<world::locator::LocatorBarRules>().player_texture_tiers.is_empty());
+        }
+    }
+
     macro_rules! each_plugin {
         ($($plugin:ty),* $(,)?) => {
             [$((std::any::type_name::<$plugin>(), (|group: PluginGroupBuilder| group.disable::<$plugin>()) as fn(PluginGroupBuilder) -> PluginGroupBuilder)),*]
@@ -452,6 +472,8 @@ mod startup_tests {
             tnt::TntPlugin,
             jukebox::JukeboxPlugin,
             lectern::LecternPlugin,
+            locator::LocatorBarPlugin,
+            locator::VanillaLocatorBarPlugin,
             sign::SignPlugin,
             banner::BannerPlugin,
             scaffolding::ScaffoldingPlugin,

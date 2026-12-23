@@ -19,7 +19,8 @@ const GAME_RULES: CommandEnum = CommandEnum::new(
         "naturalregeneration",
         "recipesunlock",
         "playerssleepingpercentage",
-        "respawnblocksexplode"
+        "respawnblocksexplode",
+        "locatorbar"
     ],
 );
 const BOOLEAN: CommandEnum = CommandEnum::new("Boolean", values!["true", "false"]);
