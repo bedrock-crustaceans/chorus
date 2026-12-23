@@ -502,3 +502,5 @@ mod teleport;
 mod flight;
 
 mod beds;
+
+mod attacks;

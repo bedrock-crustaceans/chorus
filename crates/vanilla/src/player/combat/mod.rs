@@ -23,7 +23,7 @@ use crate::player::fall::on_climbable;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageDealt, DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::hunger::Hunger;
-use crate::player::interaction::PlayerAttacked;
+use crate::player::interaction::{AttackRejectReason, AttackRejected, PlayerAttacked};
 use crate::player::movement::locomotion::Locomotion;
 use crate::player::wear::{ItemWearRequest, WearTarget, attack_wear, held_wear};
 use crate::registry::block_registry::BlockRegistry;
@@ -287,6 +287,7 @@ pub struct CombatPlugin;
 
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
+        app.add_message::<PlayerAttacked>().add_message::<AttackRejected>();
         app.register_required_components::<Player, AttackCooldown>();
         app.register_required_components::<Player, ArmorKnockbackResistance>();
         app.insert_resource(crate::player::health::sync::magic_enchantments())
@@ -340,6 +341,7 @@ pub fn update_armor_knockback_resistance(mut players: Query<(&PlayerInventory, &
 #[derive(SystemParam)]
 pub struct ResolveAttacksParams<'w, 's> {
     attacks: MessageReader<'w, 's, PlayerAttacked>,
+    rejections: MessageWriter<'w, AttackRejected>,
     state: Res<'w, ServerState>,
     states: LevelStates<'w, 's>,
     items: Res<'w, ItemRegistry>,
@@ -364,6 +366,7 @@ pub struct ResolveAttacksParams<'w, 's> {
 pub fn resolve_attacks(params: ResolveAttacksParams) {
     let ResolveAttacksParams {
         mut attacks,
+        mut rejections,
         state,
         states,
         items,
@@ -428,6 +431,16 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
                 gamemode,
                 tick
             );
+            let reason = if distance > reach_limit(*gamemode) {
+                AttackRejectReason::OutOfReach
+            } else {
+                AttackRejectReason::Cooldown
+            };
+            rejections.write(AttackRejected {
+                attacker: attack.attacker,
+                target: Some(target),
+                reason,
+            });
             continue;
         }
 

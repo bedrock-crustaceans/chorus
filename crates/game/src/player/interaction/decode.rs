@@ -20,6 +20,7 @@ pub fn decode_attack_requests(mut reader: MessageReader<PacketReceived<Inventory
             entity: event.entity,
             target_runtime_id: data.actor_runtime_id,
             click_position: Vec3::new(data.click_position.0, data.click_position.1, data.click_position.2),
+            sequence: event.sequence,
         });
     }
 }
