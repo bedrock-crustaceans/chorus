@@ -82,6 +82,7 @@ fn every_default_packet_rate_names_a_real_packet() {
         ModalFormResponsePacket,
         PlayerSkinPacket,
         RequestChunkRadiusPacket,
+        ServerSettingsRequestPacket,
         TextPacket,
     ];
     names.sort_unstable();

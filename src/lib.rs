@@ -395,6 +395,16 @@ mod startup_tests {
         }
     }
 
+    #[test]
+    fn form_builds_with_minimal_and_server_plugins() {
+        use crate::protocol::codec::Packet;
+        use bedrock::protocol::v662::packets::ServerSettingsRequestPacket;
+        for group in [with_default_config(MinimalPlugins).add(form::FormPlugin), with_default_config(ServerPlugins)] {
+            let app = initialise_every_schedule(group);
+            assert!(app.world().resource::<crate::protocol::routing::PacketRoutes>().is_routed(ServerSettingsRequestPacket::ID));
+        }
+    }
+
     macro_rules! each_plugin {
         ($($plugin:ty),* $(,)?) => {
             [$((std::any::type_name::<$plugin>(), (|group: PluginGroupBuilder| group.disable::<$plugin>()) as fn(PluginGroupBuilder) -> PluginGroupBuilder)),*]

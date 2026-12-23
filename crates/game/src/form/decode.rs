@@ -1,9 +1,11 @@
-use crate::form::{FormCloseReason, FormResponded, FormResponse, PendingForms};
-use crate::protocol::BedrockProtocol;
-use crate::protocol::ProtoVersionPackets;
+use crate::form::{FormCloseReason, FormResponded, FormResponse, PendingForms, ServerSettingsRequest};
+use crate::network::session::Session;
+use crate::network::session::state::SessionState;
+use crate::protocol::{BedrockProtocol, PacketReceived, ProtoVersionPackets};
 use bedrock::protocol::v662::enums::ModalFormCancelReason;
-use bevy_ecs::message::MessageWriter;
-use bevy_ecs::prelude::Entity;
+use bedrock::protocol::v662::packets::ServerSettingsRequestPacket;
+use bevy_ecs::message::{MessageReader, MessageWriter};
+use bevy_ecs::prelude::{Entity, Query, With};
 
 pub fn form_response(json: Option<&str>, reason: Option<&ModalFormCancelReason>) -> FormResponse {
     match (json, reason) {
@@ -29,6 +31,22 @@ pub fn handle_modal_form_response(
         context,
         responder,
     });
+}
+
+pub fn decode_server_settings_requests(
+    mut reader: MessageReader<PacketReceived<ServerSettingsRequestPacket>>,
+    sessions: Query<&Session, With<PendingForms>>,
+    mut requests: MessageWriter<ServerSettingsRequest>,
+) {
+    for ev in reader.read() {
+        let Ok(session) = sessions.get(ev.entity) else {
+            continue;
+        };
+        if session.get_state() != SessionState::Play || session.is_closed() {
+            continue;
+        }
+        requests.write(ServerSettingsRequest { entity: ev.entity });
+    }
 }
 
 #[cfg(test)]

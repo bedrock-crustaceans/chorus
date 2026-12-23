@@ -157,7 +157,7 @@ pub struct PacketRateConfig {
     pub burst: u32,
 }
 
-const PACKET_RATES: [(&str, PacketRateConfig); 10] = {
+const PACKET_RATES: [(&str, PacketRateConfig); 11] = {
     const fn rate(per_second: u32, burst: u32) -> PacketRateConfig {
         PacketRateConfig { per_second, burst }
     }
@@ -171,6 +171,7 @@ const PACKET_RATES: [(&str, PacketRateConfig); 10] = {
         ("ModalFormResponsePacket", rate(20, 60)),
         ("PlayerSkinPacket", rate(1, 10)),
         ("RequestChunkRadiusPacket", rate(5, 30)),
+        ("ServerSettingsRequestPacket", rate(5, 20)),
         ("TextPacket", rate(10, 40)),
     ]
 };
