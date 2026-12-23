@@ -14,6 +14,7 @@ pub struct InputQueue {
     capacity: usize,
     max_burst: u32,
     behind_ticks: u32,
+    idle_ticks: u32,
     dropped: Vec<InputDropReason>,
 }
 
@@ -26,6 +27,7 @@ impl InputQueue {
             capacity,
             max_burst,
             behind_ticks: 0,
+            idle_ticks: 0,
             dropped: Vec::new(),
         }
     }
@@ -55,12 +57,21 @@ impl InputQueue {
         let count = (self.credit as usize).min(self.inputs.len());
         self.credit -= count as u32;
         let due = self.inputs.drain(..count).collect();
+        self.idle_ticks = if count == 0 { self.idle_ticks.saturating_add(1) } else { 0 };
         self.behind_ticks = if self.inputs.len() > TOLERATED_BACKLOG { self.behind_ticks + 1 } else { 0 };
         if self.behind_ticks > BACKLOG_GRACE_TICKS {
             self.dropped.extend(self.inputs.drain(..).map(|_| InputDropReason::Overflow));
             self.behind_ticks = 0;
         }
         due
+    }
+
+    pub fn idle_ticks(&self) -> u32 {
+        self.idle_ticks
+    }
+
+    pub fn spend_idle_tick(&mut self) {
+        self.credit = self.credit.saturating_sub(1);
     }
 
     pub fn note_dropped(&mut self, reason: InputDropReason) {
@@ -74,6 +85,7 @@ impl InputQueue {
     pub fn clear(&mut self) {
         self.inputs.clear();
         self.behind_ticks = 0;
+        self.idle_ticks = 0;
     }
 
     pub fn len(&self) -> usize {
@@ -213,6 +225,22 @@ mod tests {
             queue.drain_dropped().collect::<Vec<_>>(),
             vec![InputDropReason::Stale, InputDropReason::Overflow, InputDropReason::TickReset]
         );
+    }
+
+    #[test]
+    fn steps_taken_while_idle_are_not_repeated_by_late_inputs() {
+        let mut queue = InputQueue::new(40, 10);
+        for _ in 0..30 {
+            queue.take_due();
+        }
+        for _ in 0..50 {
+            assert!(queue.take_due().is_empty());
+            queue.spend_idle_tick();
+        }
+        for tick in 1..=40 {
+            queue.push(input(tick));
+        }
+        assert_eq!(queue.take_due().len(), 10);
     }
 
     #[test]

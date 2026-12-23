@@ -7,7 +7,7 @@ use super::world::LevelCollision;
 use crate::entity::components::transform::Transform;
 use crate::movement::collision::fits;
 use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
-use crate::movement::{CollisionWorld, Discrepancy, MovementInput};
+use crate::movement::{CollisionWorld, Discrepancy, InputFlags, MovementInput, MovementOutput};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::gamemode::{Flight, Gamemode};
 use crate::player::movement::locomotion::FEET_ARMOR_SLOT;
@@ -89,80 +89,30 @@ impl MovementStrategy for PredictedMovement {
         let soul_speed_before = movement.state.soul_speed_boost;
         let due = movement.queue.take_due();
         outputs.dropped.write_batch(movement.queue.drain_dropped().map(|reason| InputDropped { entity, reason }));
-        for input in due {
+        let grace = config.silent_input_grace_ticks;
+        let silent = due.is_empty() && !subject.dead && grace > 0 && movement.queue.idle_ticks() > grace;
+        let neutral = silent.then(|| {
+            movement.queue.spend_idle_tick();
+            neutral_input(movement, transform)
+        });
+        for input in due.into_iter().chain(neutral) {
             let (position_before, velocity_before, on_ground_before) = (movement.state.position, movement.state.velocity, movement.state.on_ground);
             let (eye_before, sprinting_before) = (movement.state.eye_position(), movement.state.sprinting);
+            let acceptance = movement.state.acceptance;
+            if silent {
+                movement.state.acceptance.pause();
+            }
             let output = environment.simulator.step(&mut movement.state, &input, &world);
+            if silent {
+                movement.state.acceptance = acceptance;
+            }
             movement.input_tick = input.tick;
 
-            let reported = movement.state.feet_from_eye(input.eye_position);
-            let error = output.position - reported;
-            let distance_sq = error.length_squared();
-            let verdict = policy.judge(&mut movement.correction, input.tick, output.position, reported);
-            let action = match verdict {
-                Verdict::Send => StepAction::Corrected,
-                Verdict::Nudge(_) => StepAction::Nudged,
-                Verdict::Accept(_) => StepAction::AcceptedClient,
-                Verdict::Hold => StepAction::KeptServer,
+            let (action, target) = if silent {
+                (StepAction::KeptServer, None)
+            } else {
+                review_step(movement, &policy, &input, &output, &world, (position_before, velocity_before, on_ground_before))
             };
-
-            let (tick_step, client_displacement) = movement.trace.observe(input.tick, reported);
-            movement.trace.record(StepRecord {
-                tick: input.tick,
-                tick_step,
-                error,
-                client_velocity: input.delta,
-                server_velocity: output.velocity,
-                client_displacement,
-                server_displacement: output.position - position_before,
-                medium: output.medium,
-                travel: output.phases.travel,
-                on_ground: output.on_ground,
-                pose: output.pose,
-                action,
-            });
-
-            let suppressed = action == StepAction::KeptServer && distance_sq > policy.threshold_sq;
-            if action == StepAction::Corrected || suppressed {
-                if action != StepAction::KeptServer {
-                    movement.trace.note_correction();
-                }
-                if tracing::enabled!(Level::DEBUG) {
-                    let detailed = movement.trace.detail_due();
-                    let bounds = movement.state.dimensions.bounds();
-                    let cell_at = |position: Vec3| world.properties(position.floor().as_ivec3());
-                    let report = CorrectionReport {
-                        label: match action {
-                            StepAction::Corrected => "correction",
-                            _ => "correction held by the policy",
-                        },
-                        tick: input.tick,
-                        client_feet: reported,
-                        server_feet: output.position,
-                        velocity_before,
-                        velocity_after: output.velocity,
-                        phases: output.phases,
-                        on_ground_before,
-                        medium: output.medium,
-                        state: &movement.state,
-                        input: &input,
-                        feet_cell: cell_at(output.position),
-                        below_cell: cell_at(output.position - Vec3::new(0.0, 0.01, 0.0)),
-                        client_position_fits: fits(&world, bounds, reported),
-                        server_position_fits: fits(&world, bounds, output.position),
-                        threshold: policy.threshold_sq,
-                        cooldown: movement.correction.ticks_until_allowed(input.tick, &policy) as u32,
-                        trace: &movement.trace,
-                    };
-                    if detailed || tracing::enabled!(Level::TRACE) {
-                        for line in report.lines() {
-                            debug!("{line}");
-                        }
-                    } else {
-                        debug!("{}", report.summary());
-                    }
-                }
-            }
 
             match action {
                 StepAction::Corrected => {
@@ -177,7 +127,7 @@ impl MovementStrategy for PredictedMovement {
                     });
                 }
                 StepAction::Nudged | StepAction::AcceptedClient | StepAction::KeptServer => {
-                    if let Some(target) = verdict.target() {
+                    if let Some(target) = target {
                         movement.state.velocity += target - movement.state.position;
                     }
                     transform.position = movement.state.eye_position();
@@ -211,6 +161,99 @@ impl MovementStrategy for PredictedMovement {
             });
         }
     }
+}
+
+fn neutral_input(movement: &AuthoritativeMovement, transform: &Transform) -> MovementInput {
+    MovementInput {
+        eye_position: movement.state.eye_position(),
+        rotation: transform.rotation,
+        tick: movement.input_tick,
+        flags: InputFlags {
+            sneaking: movement.state.sneaking,
+            ..InputFlags::default()
+        },
+        ..MovementInput::default()
+    }
+}
+
+fn review_step(
+    movement: &mut AuthoritativeMovement,
+    policy: &CorrectionPolicy,
+    input: &MovementInput,
+    output: &MovementOutput,
+    world: &LevelCollision<'_>,
+    (position_before, velocity_before, on_ground_before): (Vec3, Vec3, bool),
+) -> (StepAction, Option<Vec3>) {
+    let reported = movement.state.feet_from_eye(input.eye_position);
+    let error = output.position - reported;
+    let distance_sq = error.length_squared();
+    let verdict = policy.judge(&mut movement.correction, input.tick, output.position, reported);
+    let action = match verdict {
+        Verdict::Send => StepAction::Corrected,
+        Verdict::Nudge(_) => StepAction::Nudged,
+        Verdict::Accept(_) => StepAction::AcceptedClient,
+        Verdict::Hold => StepAction::KeptServer,
+    };
+
+    let (tick_step, client_displacement) = movement.trace.observe(input.tick, reported);
+    movement.trace.record(StepRecord {
+        tick: input.tick,
+        tick_step,
+        error,
+        client_velocity: input.delta,
+        server_velocity: output.velocity,
+        client_displacement,
+        server_displacement: output.position - position_before,
+        medium: output.medium,
+        travel: output.phases.travel,
+        on_ground: output.on_ground,
+        pose: output.pose,
+        action,
+    });
+
+    let suppressed = action == StepAction::KeptServer && distance_sq > policy.threshold_sq;
+    if action == StepAction::Corrected || suppressed {
+        if action != StepAction::KeptServer {
+            movement.trace.note_correction();
+        }
+        if tracing::enabled!(Level::DEBUG) {
+            let detailed = movement.trace.detail_due();
+            let bounds = movement.state.dimensions.bounds();
+            let cell_at = |position: Vec3| world.properties(position.floor().as_ivec3());
+            let report = CorrectionReport {
+                label: match action {
+                    StepAction::Corrected => "correction",
+                    _ => "correction held by the policy",
+                },
+                tick: input.tick,
+                client_feet: reported,
+                server_feet: output.position,
+                velocity_before,
+                velocity_after: output.velocity,
+                phases: output.phases,
+                on_ground_before,
+                medium: output.medium,
+                state: &movement.state,
+                input,
+                feet_cell: cell_at(output.position),
+                below_cell: cell_at(output.position - Vec3::new(0.0, 0.01, 0.0)),
+                client_position_fits: fits(world, bounds, reported),
+                server_position_fits: fits(world, bounds, output.position),
+                threshold: policy.threshold_sq,
+                cooldown: movement.correction.ticks_until_allowed(input.tick, policy) as u32,
+                trace: &movement.trace,
+            };
+            if detailed || tracing::enabled!(Level::TRACE) {
+                for line in report.lines() {
+                    debug!("{line}");
+                }
+            } else {
+                debug!("{}", report.summary());
+            }
+        }
+    }
+
+    (action, verdict.target())
 }
 
 fn hold_frozen(entity: Entity, movement: &mut AuthoritativeMovement, transform: &mut Transform, policy: CorrectionPolicy, outputs: &mut MovementOutputs<'_>) {

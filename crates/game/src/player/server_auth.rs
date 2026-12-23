@@ -43,6 +43,7 @@ pub struct MovementConfig {
     pub accept_client_position: bool,
     pub max_input_burst_ticks: u32,
     pub teleport_timeout_ticks: u32,
+    pub silent_input_grace_ticks: u32,
 }
 
 impl Default for MovementConfig {
@@ -56,6 +57,7 @@ impl Default for MovementConfig {
             accept_client_position: true,
             max_input_burst_ticks: 10,
             teleport_timeout_ticks: 600,
+            silent_input_grace_ticks: 40,
         }
     }
 }

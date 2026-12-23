@@ -237,6 +237,73 @@ mod tests {
         assert_eq!(kicked_after(&mut app, 20), 0);
     }
 
+    fn vanilla_app_with_floor() -> bevy_app::App {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+        let mut blocks = crate::registry::block_registry::BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        app.world_mut().init_resource::<crate::level::DimensionIndex>();
+        crate::block_edit::tests::spawn_level(app.world_mut(), crate::block_edit::tests::flat_dimension(&blocks));
+        app.insert_resource(blocks);
+        app
+    }
+
+    fn feet_height(app: &bevy_app::App, entity: Entity) -> f32 {
+        app.world().get::<AuthoritativeMovement>(entity).unwrap().state.position.y
+    }
+
+    fn run(app: &mut bevy_app::App, ticks: u32) {
+        for _ in 0..ticks {
+            app.world_mut().run_schedule(Tick);
+        }
+    }
+
+    #[test]
+    fn a_silent_player_falls_and_takes_knockback_after_the_grace() {
+        let mut app = vanilla_app_with_floor();
+        let grace = ServerAuthConfig::default().movement.silent_input_grace_ticks;
+        let floor = 4.0;
+        let start = Vec3::new(8.0, floor + 10.0 + 1.62, 8.0);
+        let entity = spawn_player(&mut app, start);
+        send_input(
+            &mut app,
+            entity,
+            MovementInput {
+                eye_position: start,
+                tick: 1,
+                ..MovementInput::default()
+            },
+        );
+        let after_input = feet_height(&app, entity);
+        run(&mut app, grace);
+        assert_eq!(feet_height(&app, entity), after_input);
+        run(&mut app, 60);
+        assert!((feet_height(&app, entity) - floor).abs() < 1e-3, "{} {floor}", feet_height(&app, entity));
+        assert!(app.world().get::<Transform>(entity).unwrap().position.distance(Vec3::new(8.0, floor + 1.62, 8.0)) < 1e-2);
+        app.world_mut().get_mut::<AuthoritativeMovement>(entity).unwrap().knockback(Vec3::new(0.0, 0.5, 0.0));
+        run(&mut app, 1);
+        assert!(feet_height(&app, entity) > floor + 0.4, "{}", feet_height(&app, entity));
+    }
+
+    #[test]
+    fn a_silent_player_hovers_when_the_grace_is_disabled() {
+        let mut app = vanilla_app_with_floor();
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.silent_input_grace_ticks = 0;
+        let entity = spawn_player(&mut app, Vec3::new(8.0, 100.0, 8.0));
+        send_input(
+            &mut app,
+            entity,
+            MovementInput {
+                eye_position: Vec3::new(8.0, 100.0, 8.0),
+                tick: 1,
+                ..MovementInput::default()
+            },
+        );
+        let height = feet_height(&app, entity);
+        run(&mut app, 200);
+        assert_eq!(feet_height(&app, entity), height);
+    }
+
     fn send_handled(app: &mut bevy_app::App, entity: Entity, position: Vec3) {
         let input = MovementInput {
             eye_position: position,
