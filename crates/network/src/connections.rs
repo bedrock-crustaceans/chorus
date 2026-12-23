@@ -4,7 +4,7 @@ use crate::protocol::ProtoVersion;
 use crate::protocol::routing::packet_router;
 use crate::protocol::{BedrockProtocol, SupportedVersions};
 use crate::session::state::{SessionState, SessionStateChanged};
-use crate::session::{LoginConfig, Session};
+use crate::session::{LoginConfig, Session, SessionLatency};
 use crate::transport::{DisconnectRequest, SendBatchRequest, SessionId};
 use bedrock::network::info::MINECRAFT_EDITION_MOTD;
 use bedrock::network::motd::BedrockMOTD;
@@ -67,7 +67,7 @@ impl NetworkState {
         let entity = commands.spawn_empty().id();
         let session = Session::new(entity, id.clone(), options(&id), limits);
 
-        commands.entity(entity).insert(session);
+        commands.entity(entity).insert((session, SessionLatency::default()));
 
         info!(transport = id.transport, key = %id.key, "connection opened");
 

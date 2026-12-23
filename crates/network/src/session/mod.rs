@@ -16,6 +16,7 @@ use bevy_ecs::prelude::{Component, Entity, MessageWriter};
 use chorus_core::config::NetworkLimitsConfig;
 use std::collections::HashMap;
 use std::mem::take;
+use std::time::Duration;
 use std::time::Instant;
 use tracing::{debug, error, warn};
 
@@ -40,6 +41,11 @@ pub struct LoginProgress {
 pub struct Batch {
     pub data: Vec<u8>,
     pub immediate: bool,
+}
+
+#[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionLatency {
+    pub round_trip: Option<Duration>,
 }
 
 #[derive(Component)]

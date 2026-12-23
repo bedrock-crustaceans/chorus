@@ -1,5 +1,6 @@
 use bedrock::network::nethernet::IdentityStore;
 use bevy_app::{App, Plugin, PostUpdate, PreUpdate, Startup};
+use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use bevy_nethernet::prelude::*;
@@ -8,7 +9,7 @@ use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::login_config;
 use chorus_network::protocol::codec::PacketDirection;
-use chorus_network::session::{NetworkLoad, Session};
+use chorus_network::session::{NetworkLoad, Session, SessionLatency};
 use chorus_network::transport::{DisconnectRequest, SendBatchRequest, SessionId};
 use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, RawPacketReceived, motd};
 use serde::{Deserialize, Serialize};
@@ -83,7 +84,10 @@ impl Plugin for NetherNetPlugin {
         app.init_config::<NetherNetConfig>()
             .add_plugins((NetherServerPlugin, NetherHttpServerPlugin))
             .add_systems(Startup, bind)
-            .add_systems(PreUpdate, (accept, mark_connected, receive, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet))
+            .add_systems(
+                PreUpdate,
+                (accept, mark_connected, receive, update_latency, wake_pump).chain().after(NetherServerSet).after(NetherHttpServerSet),
+            )
             .add_systems(PostUpdate, send.after(NetworkSystems::Flush))
             .add_systems(Finish, renew_identity);
     }
@@ -110,6 +114,18 @@ fn mark_connected(mut sessions: Query<&mut Session, Added<Session>>) {
         if matches!(session.id.transport, LAN | HTTP) {
             session.set_network_load(NetworkLoad::Low);
         }
+    }
+}
+
+fn update_latency(lan: Option<Res<NetherServer>>, http: Option<Res<NetherHttpServer>>, mut sessions: Query<(&Session, &mut SessionLatency)>) {
+    for (session, mut latency) in &mut sessions {
+        let Some(id) = nether_id(&session.id) else { continue };
+        let round_trip = match session.id.transport {
+            LAN => lan.as_ref().and_then(|server| server.rtt(&id)),
+            HTTP => http.as_ref().and_then(|server| server.rtt(&id)),
+            _ => continue,
+        };
+        latency.set_if_neq(SessionLatency { round_trip });
     }
 }
 
