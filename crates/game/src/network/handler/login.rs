@@ -2,6 +2,7 @@ use crate::network::handler::RawPacketReceived;
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::session::Session;
 use crate::network::session::state::{SessionState, SessionStateChanged};
+use crate::player::device::PlayerDevice;
 use crate::player::identity::PlayerIdentity;
 use crate::player::skin::PlayerAppearance;
 use crate::protocol::SupportedVersions;
@@ -67,7 +68,7 @@ pub fn handle_login(
         let uuid = player.uuid();
 
         let appearance = PlayerAppearance::from_client_data(&identity.display_name, &login.client_data);
-        commands.entity(entity).insert((player, appearance));
+        commands.entity(entity).insert((player, appearance, PlayerDevice::from_client_data(&login.client_data)));
         session.set_state(SessionState::Resource, &mut writer);
 
         let earlier: Vec<Entity> = logged_in.iter().filter(|(other, id)| *id == uuid && *other != entity).map(|(other, _)| *other).collect();

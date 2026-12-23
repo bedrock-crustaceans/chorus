@@ -21,6 +21,7 @@ use glam::{IVec3, Vec2, Vec3};
 
 pub mod chunk_view;
 pub mod combat;
+pub mod device;
 pub mod effect;
 pub mod enchant_seed;
 pub mod experience;
