@@ -6,8 +6,8 @@ mod values;
 pub use app::{AppConfigExt, ConfigPlugin};
 pub use load::ConfigError;
 pub use sections::{
-    BudgetConfig, DatabaseConfig, LevelConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PermissionConfig, PlayerPermission, PlayerPermissionDetails, ServerConfig, SnappyConfig,
-    ZLibConfig,
+    BudgetConfig, DatabaseConfig, LevelConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PacketRateConfig, PermissionConfig, PlayerPermission, PlayerPermissionDetails, ServerConfig,
+    SnappyConfig, ZLibConfig,
 };
 pub use values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, ThreadMode, Threads};
 
@@ -353,6 +353,19 @@ tick_distance = 2"
         assert_eq!(network.limits.idle_timeout.get(), None);
         assert_eq!(network.limits.play.packets_per_second, 50);
         assert_eq!(network.limits.play.packet_burst, NetworkLimitsConfig::default().play.packet_burst);
+    }
+
+    #[test]
+    fn configured_packet_rates_keep_the_defaults_of_other_packets() {
+        let limits = config("[network.limits.packets]\nTextPacket = { per_second = 1, burst = 2 }\nInteractPacket = { per_second = 3, burst = 4 }")
+            .try_get::<NetworkConfig>()
+            .unwrap()
+            .limits;
+
+        assert_eq!(limits.packet_rate("TextPacket"), Some(PacketRateConfig { per_second: 1, burst: 2 }));
+        assert_eq!(limits.packet_rate("InteractPacket"), Some(PacketRateConfig { per_second: 3, burst: 4 }));
+        assert_eq!(limits.packet_rate("EmotePacket"), NetworkLimitsConfig::default().packet_rate("EmotePacket"));
+        assert_eq!(limits.packet_rate("PlayerAuthInputPacket"), None);
     }
 
     #[derive(Resource, Serialize, Deserialize, Default, PartialEq, Debug)]

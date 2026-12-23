@@ -39,6 +39,17 @@ port = 19133
 
 Query defaults to disabled because it exposes server details and visible player names. It listens on network.ip and advertises network.port. Keep its UDP port separate from NetherNet media (network.port unless nethernet.media_port is set) and LAN discovery (7551). If binding fails, the server continues without query.
 
+## Packet limits
+
+A session has a packet and byte budget for its state (`login`, `setup`, `play` under `[network.limits]`) and a rate for single packet types, keyed by packet name. Types missing from the table keep their default rate, a burst of 0 is unlimited.
+
+```toml
+[network.limits.packets]
+TextPacket = { per_second = 10, burst = 40 }
+```
+
+Going over a limit, or sending a batch larger than `network.max_batch_size` before or after decompression, closes the session.
+
 ## Workspace
 
 The root package `chorus` (`src/`) is a facade: it re-exports every crate under the old module paths (`chorus::player`, `chorus::level`, ...), assembles the plugin groups and holds the prelude and the binary. Downstream users such as Pyrite and Enderverse depend on `chorus` alone. The crates in `crates/`, bottom up:

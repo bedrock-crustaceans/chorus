@@ -3,6 +3,7 @@ use super::values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, Thread
 use crate::permission::PermissionLevel;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::time::Duration;
 
@@ -148,12 +149,40 @@ impl Default for BudgetConfig {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
+/// How often one packet type may arrive. A burst of 0 is unlimited.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PacketRateConfig {
+    pub per_second: u32,
+    pub burst: u32,
+}
+
+const PACKET_RATES: [(&str, PacketRateConfig); 10] = {
+    const fn rate(per_second: u32, burst: u32) -> PacketRateConfig {
+        PacketRateConfig { per_second, burst }
+    }
+    [
+        ("AnimatePacket", rate(60, 300)),
+        ("BlockActorDataPacket", rate(10, 40)),
+        ("CommandRequestPacket", rate(10, 40)),
+        ("EmoteListPacket", rate(2, 20)),
+        ("EmotePacket", rate(5, 20)),
+        ("ItemStackRequestPacket", rate(60, 300)),
+        ("ModalFormResponsePacket", rate(20, 60)),
+        ("PlayerSkinPacket", rate(1, 10)),
+        ("RequestChunkRadiusPacket", rate(5, 30)),
+        ("TextPacket", rate(10, 40)),
+    ]
+};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetworkLimitsConfig {
     pub login: BudgetConfig,
     pub setup: BudgetConfig,
     pub play: BudgetConfig,
+    /// Limits for single packet types by packet name, on top of the budget of the session state.
+    pub packets: BTreeMap<String, PacketRateConfig>,
     pub login_timeout: Interval,
     pub idle_timeout: Interval,
     pub max_outgoing_queue: usize,
@@ -167,12 +196,21 @@ impl Default for NetworkLimitsConfig {
             login: BudgetConfig::new(100, 200, 1024 * 1024, 4 * 1024 * 1024),
             setup: BudgetConfig::new(250, 500, 2 * 1024 * 1024, 8 * 1024 * 1024),
             play: BudgetConfig::new(500, 1000, 2 * 1024 * 1024, 8 * 1024 * 1024),
+            packets: PACKET_RATES.into_iter().map(|(name, rate)| (name.to_owned(), rate)).collect(),
             login_timeout: Interval::every(Duration::from_secs(60)),
             idle_timeout: Interval::every(Duration::from_secs(120)),
             max_outgoing_queue: 8 * 1024 * 1024,
             max_chat_length: 512,
             max_command_length: 2048,
         }
+    }
+}
+
+impl NetworkLimitsConfig {
+    /// The limit of a packet type. Types the config leaves out keep their default.
+    pub fn packet_rate(&self, name: &str) -> Option<PacketRateConfig> {
+        let default = || PACKET_RATES.iter().find(|(packet, _)| *packet == name).map(|(_, rate)| *rate);
+        self.packets.get(name).copied().or_else(default)
     }
 }
 

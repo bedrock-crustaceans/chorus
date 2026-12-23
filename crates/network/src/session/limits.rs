@@ -1,5 +1,7 @@
 use crate::session::state::SessionState;
 use chorus_core::config::{BudgetConfig, NetworkLimitsConfig};
+use std::collections::HashMap;
+use std::fmt::{Display, Formatter};
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,6 +14,33 @@ impl Expiry {
     pub fn reason(self) -> &'static str {
         match self {
             Expiry::LoginTimeout | Expiry::Idle => "disconnect.timeout",
+        }
+    }
+}
+
+/// Why received data closes a session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Violation {
+    OversizedBatch,
+    Budget,
+    PacketRate(&'static str),
+}
+
+impl Violation {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Violation::OversizedBatch => "disconnect.overflow",
+            Violation::Budget | Violation::PacketRate(_) => "disconnect.spam",
+        }
+    }
+}
+
+impl Display for Violation {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Violation::OversizedBatch => f.write_str("it sent an oversized batch"),
+            Violation::Budget => f.write_str("it exceeded its packet budget"),
+            Violation::PacketRate(name) => write!(f, "it sent too many {name}s"),
         }
     }
 }
@@ -79,6 +108,22 @@ impl PacketBudget {
         let packets_ok = self.packets.try_take(packets, now);
         let bytes_ok = self.bytes.try_take(bytes, now);
         packets_ok && bytes_ok
+    }
+}
+
+/// One bucket per packet type that has a limit, created when the type first arrives.
+#[derive(Clone, Debug, Default)]
+pub struct PacketTypeBudget {
+    buckets: HashMap<u16, Option<TokenBucket>>,
+}
+
+impl PacketTypeBudget {
+    pub fn charge(&mut self, id: u16, name: &str, limits: &NetworkLimitsConfig, now: Instant) -> bool {
+        self.buckets
+            .entry(id)
+            .or_insert_with(|| limits.packet_rate(name).map(|rate| TokenBucket::new(rate.per_second, rate.burst, now)))
+            .as_mut()
+            .is_none_or(|bucket| bucket.try_take(1, now))
     }
 }
 

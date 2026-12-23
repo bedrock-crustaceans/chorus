@@ -1,11 +1,12 @@
 use crate::protocol::BedrockProtocol;
 use crate::protocol::version::{self, CANONICAL_PALETTE_VERSION, ProtocolVersion, VersionAdapter};
-use crate::session::limits::{Expiry, OutgoingBudget, PacketBudget, budget_for, expiry};
+use crate::session::limits::{Expiry, OutgoingBudget, PacketBudget, PacketTypeBudget, Violation, budget_for, expiry};
 use crate::session::state::{SessionState, SessionStateChanged};
 use crate::transport::SessionId;
 use bedrock::auth::Login;
 use bedrock::network::compression::Compression;
 use bedrock::network::encryption::Encryption;
+use bedrock::network::error::{CompressionError, NetworkCodecError};
 use bedrock::protocol::v662::enums::PlayStatus;
 use bedrock::protocol::v662::packets::PlayStatusPacket;
 use bedrock::protocol::v712::packets::DisconnectMessage;
@@ -22,6 +23,8 @@ pub mod limits;
 pub mod load;
 pub mod login;
 pub mod state;
+#[cfg(test)]
+mod tests;
 
 pub use load::NetworkLoad;
 use login::LoginFlow;
@@ -62,6 +65,7 @@ pub struct Session {
 
     limits: NetworkLimitsConfig,
     budget: PacketBudget,
+    type_budget: PacketTypeBudget,
     outgoing: OutgoingBudget,
     state_since: Instant,
     last_packet: Instant,
@@ -91,8 +95,9 @@ impl Session {
 
             unhandled_packets: HashMap::new(),
 
-            limits: *limits,
+            limits: limits.clone(),
             budget: PacketBudget::new(&budget_for(limits, &SessionState::Negotiating), now),
+            type_budget: PacketTypeBudget::default(),
             outgoing: OutgoingBudget::default(),
             state_since: now,
             last_packet: now,
@@ -120,24 +125,56 @@ impl Session {
         if self.closed {
             return Vec::new();
         }
-        let bytes = stream.len();
-        let packets = self.decode(stream, max_batch_size);
-        if !self.charge(packets.len(), bytes, now) {
-            warn!(transport = self.id.transport, key = %self.id.key, "closing session, it exceeded its packet budget");
-            self.close(Some("disconnect.spam"));
-            return Vec::new();
+        match self.accept(stream, max_batch_size, now) {
+            Ok(packets) => packets,
+            Err(violation) => {
+                warn!(transport = self.id.transport, key = %self.id.key, "closing session, {violation}");
+                self.close(Some(violation.reason()));
+                Vec::new()
+            }
         }
-        packets
     }
 
-    pub fn decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Vec<BedrockProtocol> {
-        match version::decode(stream, &mut self.adapter, self.compression.as_ref(), self.encryption.as_mut(), max_batch_size) {
+    fn accept(&mut self, stream: Vec<u8>, max_batch_size: usize, now: Instant) -> Result<Vec<BedrockProtocol>, Violation> {
+        // batches sent without compression never reach the limit in the decompressor
+        if stream.len() > max_batch_size {
+            return Err(Violation::OversizedBatch);
+        }
+        if !self.budget.charge(0, stream.len(), now) {
+            return Err(Violation::Budget);
+        }
+        let packets = match self.try_decode(stream, max_batch_size) {
             Ok(packets) => packets,
+            Err(NetworkCodecError::CompressionError(CompressionError::DecompressedSizeExceeded(_)) | NetworkCodecError::PacketCountExceeded(_)) => {
+                return Err(Violation::OversizedBatch);
+            }
             Err(err) => {
                 error!("error decoding packets, dropping batch {:?}", err);
                 vec![]
             }
+        };
+        if !self.charge(packets.len(), 0, now) {
+            return Err(Violation::Budget);
         }
+        for packet in &packets {
+            let packet = packet.as_ref();
+            let name = packet.meta().name;
+            if !self.type_budget.charge(packet.id(), name, &self.limits, now) {
+                return Err(Violation::PacketRate(name));
+            }
+        }
+        Ok(packets)
+    }
+
+    pub fn decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Vec<BedrockProtocol> {
+        self.try_decode(stream, max_batch_size).unwrap_or_else(|err| {
+            error!("error decoding packets, dropping batch {:?}", err);
+            vec![]
+        })
+    }
+
+    fn try_decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Result<Vec<BedrockProtocol>, NetworkCodecError> {
+        version::decode(stream, &mut self.adapter, self.compression.as_ref(), self.encryption.as_mut(), max_batch_size)
     }
 
     pub fn send_immediate(&mut self, packet: BedrockProtocol) {
