@@ -19,6 +19,7 @@ use std::mem::take;
 use std::time::Instant;
 use tracing::{debug, error, warn};
 
+mod input;
 pub mod limits;
 pub mod load;
 pub mod login;
@@ -168,13 +169,13 @@ impl Session {
         if !self.budget.charge(0, stream.len(), now) {
             return Err(Violation::Budget);
         }
-        let packets = match self.try_decode(stream, max_batch_size) {
+        let mut packets = match self.try_decode(stream, max_batch_size) {
             Ok(packets) => packets,
             Err(NetworkCodecError::CompressionError(CompressionError::DecompressedSizeExceeded(_)) | NetworkCodecError::PacketCountExceeded(_)) => {
                 return Err(Violation::OversizedBatch);
             }
             Err(err) => {
-                error!("error decoding packets, dropping batch {:?}", err);
+                debug!("error decoding packets, dropping batch {:?}", err);
                 vec![]
             }
         };
@@ -188,6 +189,7 @@ impl Session {
                 return Err(Violation::PacketRate(name));
             }
         }
+        packets.retain(input::valid);
         Ok(packets)
     }
 

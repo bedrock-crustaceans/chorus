@@ -1681,6 +1681,7 @@ dependencies = [
  "chorus_math",
  "glam",
  "humantime",
+ "nbtx",
  "rand",
  "serde",
  "strum",

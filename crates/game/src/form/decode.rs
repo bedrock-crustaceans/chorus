@@ -9,7 +9,8 @@ use bevy_ecs::prelude::{Entity, Query, With};
 
 pub fn form_response(json: Option<&str>, reason: Option<&ModalFormCancelReason>) -> FormResponse {
     match (json, reason) {
-        (Some(json), _) => FormResponse::Submitted(json.to_owned()),
+        (Some(json), _) if crate::json::valid(json, 64 * 1024) => FormResponse::Submitted(json.to_owned()),
+        (Some(_), _) => FormResponse::Closed(FormCloseReason::ByPlayer),
         (None, Some(ModalFormCancelReason::UserBusy)) => FormResponse::Closed(FormCloseReason::Busy),
         (None, _) => FormResponse::Closed(FormCloseReason::ByPlayer),
     }
@@ -56,6 +57,8 @@ mod tests {
     #[test]
     fn a_missing_answer_is_a_closed_form() {
         assert_eq!(form_response(Some("1"), None), FormResponse::Submitted("1".into()));
+        assert_eq!(form_response(Some("{"), None), FormResponse::Closed(FormCloseReason::ByPlayer));
+        assert_eq!(form_response(Some(&"[".repeat(65537)), None), FormResponse::Closed(FormCloseReason::ByPlayer));
         assert_eq!(form_response(None, Some(&ModalFormCancelReason::UserBusy)), FormResponse::Closed(FormCloseReason::Busy));
         assert_eq!(form_response(None, None), FormResponse::Closed(FormCloseReason::ByPlayer));
     }

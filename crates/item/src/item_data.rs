@@ -1,3 +1,4 @@
+use chorus_core::nbt::{self, ITEM_HEADER as USER_DATA_WITH_NBT};
 use nbtx::{Compound, Value, ValueList};
 
 pub mod enchantment {
@@ -59,7 +60,6 @@ const KNOWN_KEYS: [&str; 10] = [
 const OPAQUE: u32 = 0xFF00_0000;
 const RGB: u32 = 0x00FF_FFFF;
 
-const USER_DATA_WITH_NBT: [u8; 3] = [0xFF, 0xFF, 1];
 const USER_DATA_WITHOUT_NBT: [u8; 2] = [0, 0];
 const MAX_NAME_LENGTH: usize = 0x7fff;
 
@@ -312,11 +312,12 @@ impl ItemData {
     }
 
     pub fn from_user_data(buffer: &[u8]) -> Option<Self> {
+        if buffer.len() > nbt::MAX_BYTES {
+            return None;
+        }
         let (mut data, mut rest) = match buffer.strip_prefix(&USER_DATA_WITH_NBT) {
             Some(mut rest) => {
-                let Value::Compound(tag) = nbtx::from_le_bytes::<Value>(&mut rest).ok()? else {
-                    return None;
-                };
+                let tag = nbt::read_item_tag(&mut rest)?;
                 (Self::from_tag(&tag), rest)
             }
             None => (Self::default(), buffer.strip_prefix(&USER_DATA_WITHOUT_NBT)?),
@@ -363,6 +364,9 @@ fn write_names(buffer: &mut Vec<u8>, names: &[String]) {
 fn read_names(rest: &mut &[u8]) -> Option<Vec<String>> {
     let (count, mut cursor) = rest.split_first_chunk::<4>()?;
     let count = usize::try_from(i32::from_le_bytes(*count)).ok()?;
+    if count > 4096 {
+        return None;
+    }
     let mut names = Vec::with_capacity(count.min(cursor.len() / 2));
     for _ in 0..count {
         let (length, after) = cursor.split_first_chunk::<2>()?;

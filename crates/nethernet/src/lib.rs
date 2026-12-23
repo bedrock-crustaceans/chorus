@@ -7,6 +7,7 @@ use chorus_core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfi
 use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
 use chorus_network::login::login_config;
+use chorus_network::protocol::codec::PacketDirection;
 use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectRequest, SendBatchRequest, SessionId};
 use chorus_network::{NetworkPlugin, NetworkState, NetworkSystems, RawPacketReceived, motd};
@@ -226,6 +227,9 @@ fn receive(
         let Ok(mut session) = sessions.get_mut(entity) else { continue };
 
         for packet in session.receive(data.into_vec(), max_batch_size, now) {
+            if packet.as_ref().meta().direction == Some(PacketDirection::ServerToClient) {
+                continue;
+            }
             packets.write(RawPacketReceived { entity, packet });
         }
     }

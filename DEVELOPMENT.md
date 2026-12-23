@@ -60,6 +60,12 @@ Offline names allow up to 16 ASCII letters, digits and underscores. Verified nam
 
 Classic skins use 64 by 32, 64 by 64 or 128 by 128 pixels. Persona skins may also use 128 by 64, 256 by 256 or 512 by 512. Each pixel uses four bytes. The server accepts up to 32 animations with 64000 bytes of pixels in total, 29 persona pieces and at most one tint entry per piece. Geometry allows 256 KiB and the resource patch allows 16 KiB. JSON nesting stops at 32 levels.
 
+## Incoming structured data
+
+Item user data allows 64 KiB per stack. Block and item NBT allow 32 nested containers and 4096 elements including the root and array entries. The server accounts for up to 64 KiB of decoded tag data including keys and container overhead. Invalid packets still count against the session budget.
+
+Form answers allow 64 KiB of JSON with up to 32 nested containers. Invalid answers close the form.
+
 ## Workspace
 
 The root package `chorus` (`src/`) is a facade: it re-exports every crate under the old module paths (`chorus::player`, `chorus::level`, ...), assembles the plugin groups and holds the prelude and the binary. Downstream users such as Pyrite and Enderverse depend on `chorus` alone. The crates in `crates/`, bottom up:
