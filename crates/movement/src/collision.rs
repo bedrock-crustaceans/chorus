@@ -93,6 +93,13 @@ impl Shapes {
         gathered
     }
 
+    pub fn blocks_only(&self) -> Self {
+        Self {
+            shapes: self.shapes.iter().copied().filter(|shape| shape.block.is_some()).collect(),
+            unloaded: false,
+        }
+    }
+
     pub fn has_non_block(&self) -> bool {
         self.shapes.iter().any(|shape| shape.block.is_none())
     }

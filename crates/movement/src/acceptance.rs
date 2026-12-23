@@ -123,7 +123,8 @@ pub fn accept(request: &AcceptanceRequest, shapes: &Shapes, aabb: Aabb, requeste
 
     let none = Shapes::default();
     let vertical = if config.collide_vertically { shapes } else { &none };
-    let horizontal = if config.collide_horizontally { shapes } else { &none };
+    let blocks = (!config.collide_horizontally).then(|| shapes.blocks_only());
+    let horizontal = blocks.as_ref().unwrap_or(shapes);
     let mut aabb = aabb;
     let mut moved = moved;
     for (axis, shapes) in [(1, vertical), (0, horizontal), (2, horizontal)] {
@@ -248,6 +249,35 @@ mod tests {
         let accepted = landing(&Shapes::default(), 1.2, -0.2);
         assert!((accepted.aabb.feet().y - 1.2).abs() < 1e-6);
         assert_eq!(accepted.requested.y, accepted.moved.y);
+    }
+
+    #[test]
+    fn a_nearby_entity_does_not_let_acceptance_move_the_body_into_a_block() {
+        let parameters = vanilla::parameters().acceptance;
+        let aabb = (crate::collision::Bounds { half_width: 0.3, height: 1.8 }).at_feet(Vec3::ZERO);
+        let wall = crate::collision::Shape {
+            aabb: Aabb::new(Vec3::new(0.3, 0.0, -1.0), Vec3::new(1.3, 2.0, 1.0)),
+            block: Some(glam::IVec3::ZERO),
+        };
+        let boat = crate::collision::Shape {
+            aabb: Aabb::new(Vec3::new(-1.0, 0.0, 0.3), Vec3::new(1.0, 0.5, 1.3)),
+            block: None,
+        };
+        let shapes = Shapes {
+            shapes: vec![wall, boat],
+            unloaded: false,
+        };
+        let request = AcceptanceRequest {
+            parameters,
+            report: ClientMove {
+                position: Vec3::new(0.4, 0.0, 0.4),
+                ..ClientMove::default()
+            },
+            budget: 1.0,
+        };
+        let accepted = accept(&request, &shapes, aabb, Vec3::ZERO, Vec3::ZERO, 1e-7);
+        assert!(accepted.aabb.feet().x.abs() < 1e-6, "{}", accepted.aabb.feet());
+        assert!((accepted.aabb.feet().z - 0.4).abs() < 1e-6, "{}", accepted.aabb.feet());
     }
 
     #[test]
