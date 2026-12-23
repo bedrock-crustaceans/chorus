@@ -42,7 +42,7 @@ pub struct StepTrace {
 
 impl StepTrace {
     pub fn observe(&mut self, tick: u64, client_feet: Vec3) -> (i64, Vec3) {
-        let step = self.last_tick.map_or(1, |last| tick as i64 - last as i64);
+        let step = self.last_tick.map_or(1, |last| tick.wrapping_sub(last) as i64);
         let displacement = self.last_client_feet.map_or(Vec3::ZERO, |last| client_feet - last);
         self.last_tick = Some(tick);
         self.last_client_feet = Some(client_feet);
@@ -300,6 +300,15 @@ impl CorrectionReport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hostile_tick_jumps_do_not_overflow_the_step() {
+        let mut trace = StepTrace::default();
+        trace.observe(1, Vec3::ZERO);
+        trace.observe(1 << 63, Vec3::ZERO);
+        trace.observe(u64::MAX, Vec3::ZERO);
+        assert_eq!(trace.observe(2, Vec3::ZERO).0, 3);
+    }
 
     fn record(tick: u64, error_x: f32) -> StepRecord {
         StepRecord {

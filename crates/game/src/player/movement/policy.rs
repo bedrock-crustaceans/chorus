@@ -24,7 +24,7 @@ impl CorrectionPolicy {
 
     pub fn judge(&self, history: &mut CorrectionHistory, tick: u64, server: Vec3, client: Vec3) -> Verdict {
         history.tick = tick;
-        if history.last_correction.is_some_and(|last| tick.saturating_sub(last) <= self.min_delay) {
+        if history.last_correction.is_some_and(|last| tick.checked_sub(last).is_some_and(|elapsed| elapsed <= self.min_delay)) {
             return history.hold();
         }
         let difference = client - server;
@@ -32,7 +32,10 @@ impl CorrectionPolicy {
         if (history.divergence >= self.max_divergence && distance_sq > DIVERGENCE_EPSILON_SQ) || distance_sq > self.threshold_sq {
             return history.send(tick);
         }
-        if history.last_external.is_some_and(|last| tick.saturating_sub(last) < EXTERNAL_CORRECTION_TICKS) {
+        if history
+            .last_external
+            .is_some_and(|last| tick.checked_sub(last).is_some_and(|elapsed| elapsed < EXTERNAL_CORRECTION_TICKS))
+        {
             return history.hold();
         }
         if distance_sq >= self.acceptance_sq() {
@@ -66,7 +69,9 @@ impl CorrectionHistory {
     }
 
     pub fn ticks_until_allowed(&self, tick: u64, policy: &CorrectionPolicy) -> u64 {
-        self.last_correction.map_or(0, |last| (last + policy.min_delay + 1).saturating_sub(tick))
+        self.last_correction
+            .filter(|last| *last <= tick)
+            .map_or(0, |last| last.saturating_add(policy.min_delay + 1).saturating_sub(tick))
     }
 
     fn hold(&mut self) -> Verdict {
@@ -144,6 +149,24 @@ mod tests {
             assert_eq!(judge(&mut history, tick, Vec3::X), Verdict::Hold);
         }
         assert_eq!(judge(&mut history, 16, Vec3::X), Verdict::Send);
+    }
+
+    #[test]
+    fn a_client_tick_reset_does_not_disable_corrections() {
+        let mut history = CorrectionHistory::default();
+        assert_eq!(judge(&mut history, 5000, Vec3::X), Verdict::Send);
+        assert_eq!(judge(&mut history, 3, Vec3::X), Verdict::Send);
+        history.note_external();
+        history.last_external = Some(5000);
+        assert!(matches!(judge(&mut history, 20, Vec3::new(0.1, 0.0, 0.0)), Verdict::Nudge(_)));
+    }
+
+    #[test]
+    fn extreme_client_ticks_do_not_overflow() {
+        let mut history = CorrectionHistory::default();
+        assert_eq!(judge(&mut history, u64::MAX, Vec3::X), Verdict::Send);
+        assert_eq!(history.ticks_until_allowed(u64::MAX, &POLICY), 0);
+        assert_eq!(judge(&mut history, 1, Vec3::X), Verdict::Send);
     }
 
     #[test]
