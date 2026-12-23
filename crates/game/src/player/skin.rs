@@ -28,8 +28,10 @@ pub struct PlayerAppearance {
     pub device_id: String,
 }
 
-const MAX_SKIN_SIDE: u32 = 4096;
-const SKIN_IMAGE_SIZES: [usize; 3] = [8192, 16384, 65536];
+const MAX_ANIMATIONS: usize = 32;
+const MAX_GEOMETRY_BYTES: usize = 256 * 1024;
+const MAX_PATCH_BYTES: usize = 16 * 1024;
+const MAX_FIELD_BYTES: usize = 256;
 const MAX_ANIMATION_BYTES: usize = 64000;
 const MAX_PERSONA_PIECES: usize = 29;
 const DEFAULT_SKIN_GAME_VERSION: &str = "1.21.0";
@@ -42,15 +44,44 @@ pub struct PlayerSkinChanged {
     pub entity: Entity,
 }
 
+fn pixels(width: u32, height: u32, len: usize) -> bool {
+    width.checked_mul(height).and_then(|n| n.checked_mul(4)).is_some_and(|n| n as usize == len)
+}
+
+fn skin_json(text: &str, limit: usize) -> bool {
+    (text.trim() == "null" || text.trim_start().starts_with('{')) && crate::json::valid(text, limit)
+}
+
 pub fn skin_is_valid(skin: &SerializedSkin<BedrockProtocol>) -> bool {
-    let sides = 1..=MAX_SKIN_SIDE;
-    let animation_bytes: usize = skin.animations.iter().map(|frame| frame.image_bytes.len()).sum();
-    (skin.is_persona_skin || SKIN_IMAGE_SIZES.contains(&skin.skin_image_bytes.len()))
-        && sides.contains(&skin.skin_image_width)
-        && sides.contains(&skin.skin_image_height)
-        && animation_bytes <= MAX_ANIMATION_BYTES
+    let size = (skin.skin_image_width, skin.skin_image_height);
+    let cape = (skin.cape_image_width, skin.cape_image_height);
+    (matches!(size, (64, 32 | 64) | (128, 128)) || (skin.is_persona_skin && matches!(size, (128, 64) | (256, 256) | (512, 512))))
+        && pixels(size.0, size.1, skin.skin_image_bytes.len())
+        && matches!(cape, (0, 0) | (64, 32 | 64) | (128, 64 | 128))
+        && pixels(cape.0, cape.1, skin.cape_image_bytes.len())
+        && skin.animations.len() <= MAX_ANIMATIONS
+        && skin
+            .animations
+            .iter()
+            .try_fold(MAX_ANIMATION_BYTES, |remaining, frame| remaining.checked_sub(frame.image_bytes.len()))
+            .is_some()
+        && skin.animations.iter().all(|frame| {
+            (1..=1024).contains(&frame.image_width)
+                && (1..=1024).contains(&frame.image_height)
+                && pixels(frame.image_width, frame.image_height, frame.image_bytes.len())
+                && (1.0..=1024.0).contains(&frame.frame_count)
+        })
         && skin.persona_pieces.len() <= MAX_PERSONA_PIECES
         && skin.piece_tint_colors.len() <= skin.persona_pieces.len()
+        && skin.persona_pieces.iter().all(|p| p.piece_id.len() <= MAX_FIELD_BYTES && p.product_id.len() <= MAX_FIELD_BYTES)
+        && skin.piece_tint_colors.iter().all(|tint| tint.piece_type.len() <= MAX_FIELD_BYTES)
+        && [&skin.skin_id, &skin.cape_id, &skin.geometry_data_engine_version, &skin.trusted_skin_flag, &skin.profile_hash]
+            .iter()
+            .all(|s| s.len() <= MAX_FIELD_BYTES)
+        && skin.full_id.len() <= 2 * MAX_FIELD_BYTES
+        && skin_json(&skin.geometry_data, MAX_GEOMETRY_BYTES)
+        && skin_json(&skin.skin_resource_patch, MAX_PATCH_BYTES)
+        && (skin.animation_data.is_empty() || crate::json::valid(&skin.animation_data, MAX_ANIMATION_BYTES))
 }
 
 pub fn default_skin() -> SerializedSkin<BedrockProtocol> {
@@ -104,7 +135,7 @@ fn decoded_text(base64: &String) -> String {
 }
 
 fn json_or(text: String, fallback: &str) -> String {
-    if serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
+    if !text.is_empty() && text.len() <= MAX_GEOMETRY_BYTES && serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok() {
         text
     } else {
         fallback.to_owned()
@@ -194,14 +225,40 @@ fn tint_colours(tint: &PersonaPieceTintColour) -> PieceTintColorsEntry {
     }
 }
 
+fn claims_fit(claims: &ClientData) -> bool {
+    let encoded = |bytes: usize| bytes.div_ceil(3) * 4;
+    claims.animated_image_data.len() <= MAX_ANIMATIONS
+        && claims.persona_pieces.len() <= MAX_PERSONA_PIECES
+        && claims.piece_tint_colours.len() <= claims.persona_pieces.len()
+        && claims.skin_data.len() <= encoded(512 * 512 * 4)
+        && claims.cape_data.len() <= encoded(128 * 128 * 4)
+        && claims.skin_geometry.len() <= encoded(MAX_GEOMETRY_BYTES)
+        && claims.skin_resource_patch.len() <= encoded(MAX_PATCH_BYTES)
+        && claims.skin_animation_data.len() <= encoded(MAX_ANIMATION_BYTES)
+        && claims.skin_geometry_version.len() <= encoded(MAX_FIELD_BYTES)
+        && [&claims.skin_id, &claims.cape_id, &claims.profile_hash].iter().all(|s| s.len() <= MAX_FIELD_BYTES)
+        && claims
+            .persona_pieces
+            .iter()
+            .all(|piece| piece.piece_id.len() <= MAX_FIELD_BYTES && piece.product_id.len() <= MAX_FIELD_BYTES && piece.piece_type.len() <= MAX_FIELD_BYTES && piece.pack_id.len() <= MAX_FIELD_BYTES)
+        && claims
+            .piece_tint_colours
+            .iter()
+            .all(|tint| tint.piece_type.len() <= MAX_FIELD_BYTES && tint.colours.iter().all(|color| color.len() <= MAX_FIELD_BYTES))
+        && claims
+            .animated_image_data
+            .iter()
+            .try_fold(encoded(MAX_ANIMATION_BYTES) + MAX_ANIMATIONS * 4, |left, frame| left.checked_sub(frame.image.len()))
+            .is_some()
+}
+
 impl PlayerAppearance {
     pub fn from_client_data(claims: &ClientData) -> Self {
-        let mut parsed = Self::parse_skin(claims);
-        parsed.trusted_skin_flag = is_trusted(&parsed).to_string();
-        let skin = if skin_is_valid(&parsed) {
+        let skin = if let Some(mut parsed) = claims_fit(claims).then(|| Self::parse_skin(claims)).filter(skin_is_valid) {
+            parsed.trusted_skin_flag = is_trusted(&parsed).to_string();
             parsed
         } else {
-            tracing::debug!(skin = %parsed.skin_id, premium = parsed.is_premium_skin, persona = parsed.is_persona_skin, bytes = parsed.skin_image_bytes.len(), "invalid skin replaced with the default");
+            tracing::debug!("invalid skin replaced with the default");
             default_skin()
         };
         Self {
@@ -257,23 +314,33 @@ mod tests {
     fn only_the_fixed_pixel_byte_sizes_are_valid_for_a_classic_skin() {
         let mut skin = steve();
         assert!(skin_is_valid(&skin));
-        for size in [8192, 16384, 65536] {
-            skin.skin_image_bytes = vec![0; size];
+        for (width, height) in [(64, 32), (64, 64), (128, 128)] {
+            skin.skin_image_width = width;
+            skin.skin_image_height = height;
+            skin.skin_image_bytes = vec![0; (width * height * 4) as usize];
             assert!(skin_is_valid(&skin));
         }
         skin.skin_image_bytes = vec![0; 8191];
         assert!(!skin_is_valid(&skin));
         skin.is_persona_skin = true;
-        assert!(skin_is_valid(&skin));
+        assert!(!skin_is_valid(&skin));
     }
 
     #[test]
-    fn sides_up_to_4096_pass_and_zero_or_larger_fail() {
+    fn persona_pixels_must_match_the_dimensions() {
         let mut skin = steve();
-        skin.skin_image_width = 4096;
-        skin.skin_image_height = 4096;
-        assert!(skin_is_valid(&skin));
-        skin.skin_image_width = 4097;
+        skin.is_persona_skin = true;
+        for side in [256, 512] {
+            skin.skin_image_width = side;
+            skin.skin_image_height = side;
+            skin.skin_image_bytes = vec![0; (side * side * 4) as usize - 1];
+            assert!(!skin_is_valid(&skin));
+            skin.skin_image_bytes.push(0);
+            assert!(skin_is_valid(&skin));
+            skin.skin_image_bytes.push(0);
+            assert!(!skin_is_valid(&skin));
+        }
+        skin.skin_image_width = u32::MAX;
         assert!(!skin_is_valid(&skin));
         skin.skin_image_width = 0;
         assert!(!skin_is_valid(&skin));
@@ -289,6 +356,59 @@ mod tests {
         skin.persona_pieces.truncate(1);
         skin.piece_tint_colors = (0..2).map(|_| tint_colours(&PersonaPieceTintColour::default())).collect();
         assert!(!skin_is_valid(&skin));
+    }
+
+    #[test]
+    fn cape_and_animation_pixels_are_checked() {
+        let mut skin = steve();
+        skin.cape_image_width = 64;
+        skin.cape_image_height = 32;
+        for len in [8191, 8192, 8193] {
+            skin.cape_image_bytes = vec![0; len];
+            assert_eq!(skin_is_valid(&skin), len == 8192);
+        }
+        skin.cape_image_bytes.pop();
+        let frame = SerializedSkinAnimationFrame {
+            image_width: 8,
+            image_height: 8,
+            image_bytes: vec![0; 256],
+            animation_type: AnimatedTextureType::Face,
+            frame_count: 1.0,
+            animation_expression: AnimationExpression::Blinking,
+        };
+        for count in [31, 32, 33] {
+            skin.animations = vec![frame.clone(); count];
+            assert_eq!(skin_is_valid(&skin), count <= MAX_ANIMATIONS);
+        }
+        skin.animations.truncate(1);
+        skin.animations[0].image_bytes.pop();
+        assert!(!skin_is_valid(&skin));
+        for width in [159, 160, 161] {
+            skin.animations[0].image_width = width;
+            skin.animations[0].image_height = 100;
+            skin.animations[0].image_bytes = vec![0; width as usize * 400];
+            assert_eq!(skin_is_valid(&skin), width <= 160);
+        }
+    }
+
+    #[test]
+    fn skin_metadata_is_bounded() {
+        let mut skin = steve();
+        for count in [28, 29, 30] {
+            skin.persona_pieces = (0..count).map(|_| persona_piece(&PersonaPiece::default())).collect();
+            skin.piece_tint_colors = (0..count).map(|_| tint_colours(&PersonaPieceTintColour::default())).collect();
+            assert_eq!(skin_is_valid(&skin), count <= MAX_PERSONA_PIECES);
+        }
+        let mut skin = steve();
+        for len in [255, 256, 257] {
+            skin.skin_id = "a".repeat(len);
+            assert_eq!(skin_is_valid(&skin), len <= MAX_FIELD_BYTES);
+        }
+        for limit in [MAX_PATCH_BYTES, MAX_GEOMETRY_BYTES] {
+            for len in [limit - 1, limit, limit + 1] {
+                assert_eq!(skin_json(&format!("{{{}}}", " ".repeat(len - 2)), limit), len <= limit);
+            }
+        }
     }
 
     #[test]

@@ -13,7 +13,7 @@ use bedrock::protocol::v2259::packets::{NetworkSettingsPacket, SctpRecoveryProfi
 use std::fmt::{Display, Formatter};
 use std::mem::replace;
 use std::time::{Duration, Instant};
-use tracing::warn;
+use tracing::debug;
 
 const KEY_WAIT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -68,6 +68,7 @@ impl LoginState {
 
 #[derive(Debug)]
 pub enum LoginFailure {
+    InvalidName,
     Rejected(LoginError),
     UnexpectedPacket { state: &'static str },
 }
@@ -82,6 +83,7 @@ impl Display for LoginFailure {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Rejected(error) => error.fmt(f),
+            Self::InvalidName => f.write_str("invalid player name"),
             Self::UnexpectedPacket { state } => write!(f, "unexpected packet while {state}"),
         }
     }
@@ -96,6 +98,17 @@ impl LoginFailure {
             _ => Some("disconnectionScreen.noReason"),
         }
     }
+}
+
+fn valid_name(name: &str, authenticated: bool) -> bool {
+    let limit = if authenticated { 32 } else { 16 };
+    !name.is_empty()
+        && name.trim() == name
+        && name.chars().nth(limit).is_none()
+        && name.chars().any(char::is_alphanumeric)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || (authenticated && (c.is_alphanumeric() || matches!(c, ' ' | '#' | '-' | '.' | '\u{300}'..='\u{36f}' | '\u{3099}' | '\u{309a}'))))
 }
 
 impl Session {
@@ -192,6 +205,9 @@ impl Session {
             result => result?,
         };
 
+        if !valid_name(&login.authentication.identity().display_name, login.authentication.is_authenticated()) {
+            return Err(LoginFailure::InvalidName);
+        }
         if !self.login.config.encryption {
             return Ok(self.finish_login(Box::new(login)));
         }
@@ -212,7 +228,7 @@ impl Session {
     }
 
     pub fn fail_login(&mut self, failure: LoginFailure) {
-        warn!("login rejected: {failure}");
+        debug!("login rejected: {failure}");
         self.close(failure.disconnect_message());
     }
 }
@@ -220,6 +236,25 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_follow_the_verified_identity() {
+        for authenticated in [true, false] {
+            for name in ["", " ", " Steve", "Alex ", "A\nB", "A\0B", "§aAlex", "A\u{202e}B", "@a"] {
+                assert!(!super::valid_name(name, authenticated));
+            }
+            let limit = if authenticated { 32 } else { 16 };
+            for len in [1, limit - 1, limit, limit + 1] {
+                assert_eq!(super::valid_name(&"a".repeat(len), authenticated), len <= limit);
+            }
+        }
+        for name in ["İpek Kaya", "東京#1234", "Jose\u{301}"] {
+            assert!(super::valid_name(name, true));
+            assert!(!super::valid_name(name, false));
+        }
+        assert!(super::valid_name("Player_42", false));
+    }
+
     use crate::login::auth::tests::{enabled_keys, finish_refresh};
     use crate::login::login_config;
     use crate::protocol::ProtocolVersion;

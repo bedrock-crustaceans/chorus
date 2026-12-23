@@ -9,6 +9,7 @@ pub mod debug;
 pub mod form;
 pub mod format;
 pub mod inventory;
+mod json;
 pub mod network;
 pub mod player;
 pub mod registry;

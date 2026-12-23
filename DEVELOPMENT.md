@@ -54,6 +54,12 @@ Under `[network.limits]`, chat and expanded /say lines allow 512 Unicode charact
 
 Players can send `chat_burst` messages (5) per `chat_window_seconds` (3). Repeating a message within `chat_repeat_seconds` (5) also triggers a private notice. Set either duration to zero to disable that check. Console and players granted `chorus.chat.bypass` skip these checks. Packet limits still apply.
 
+## Player identity and appearance
+
+Offline names allow up to 16 ASCII letters, digits and underscores. Verified names allow up to 32 Unicode characters including letters, numbers and internal spaces. Invalid names fail login. A skin that fails the server checks is replaced with the default.
+
+Classic skins use 64 by 32, 64 by 64 or 128 by 128 pixels. Persona skins may also use 128 by 64, 256 by 256 or 512 by 512. Each pixel uses four bytes. The server accepts up to 32 animations with 64000 bytes of pixels in total, 29 persona pieces and at most one tint entry per piece. Geometry allows 256 KiB and the resource patch allows 16 KiB. JSON nesting stops at 32 levels.
+
 ## Workspace
 
 The root package `chorus` (`src/`) is a facade: it re-exports every crate under the old module paths (`chorus::player`, `chorus::level`, ...), assembles the plugin groups and holds the prelude and the binary. Downstream users such as Pyrite and Enderverse depend on `chorus` alone. The crates in `crates/`, bottom up:
