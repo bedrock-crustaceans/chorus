@@ -10,7 +10,7 @@ pub mod prelude;
 #[cfg(test)]
 mod testing;
 
-pub use chorus_game::{block_edit, chat, command, console, debug, form, format, inventory, network, request, save, server};
+pub use chorus_game::{block_edit, chat, command, console, debug, dialogue, form, format, inventory, network, request, save, server};
 pub use chorus_game::{chained, constraints, overloads, values};
 pub use chorus_redstone as redstone;
 pub use chorus_server::{app, logger, resource, schedule};
@@ -298,11 +298,12 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 37] = [
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 38] = [
         "chorus_core::dimension::DimensionId",
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::block_edit::breaking::BlockBreaking",
         "chorus_game::debug::hud::DebugHud",
+        "chorus_game::dialogue::PendingDialogue",
         "chorus_game::form::PendingForms",
         "chorus_game::inventory::offers::CraftOffers",
         "chorus_game::inventory::slots::PlayerInventory",
@@ -406,6 +407,17 @@ mod startup_tests {
     }
 
     #[test]
+    fn dialogue_builds_with_minimal_and_server_plugins() {
+        use crate::protocol::BedrockProtocol;
+        use crate::protocol::codec::Packet;
+        use bedrock::protocol::v662::packets::NpcRequestPacket;
+        for group in [with_default_config(MinimalPlugins).add(dialogue::DialoguePlugin), with_default_config(ServerPlugins)] {
+            let app = initialise_every_schedule(group);
+            assert!(app.world().resource::<crate::protocol::routing::PacketRoutes>().is_routed(NpcRequestPacket::<BedrockProtocol>::ID));
+        }
+    }
+
+    #[test]
     fn locator_bar_builds_with_minimal_and_server_plugins() {
         for group in [with_default_config(MinimalPlugins).add(world::locator::LocatorBarPlugin), with_default_config(ServerPlugins)] {
             let app = initialise_every_schedule(group);
@@ -456,6 +468,7 @@ mod startup_tests {
             network::NetworkPlugin,
             network::handler::PacketHandlers,
             command::CommandPlugin,
+            dialogue::DialoguePlugin,
             form::FormPlugin,
             behavior::BlockBehaviorPlugin,
             inventory::container::ContainerPlugin,

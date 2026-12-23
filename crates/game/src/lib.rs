@@ -6,6 +6,7 @@ pub mod chat;
 pub mod command;
 pub mod console;
 pub mod debug;
+pub mod dialogue;
 pub mod form;
 pub mod format;
 pub mod inventory;

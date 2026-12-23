@@ -20,6 +20,7 @@ pub use crate::command::permission::PlayerPermissions;
 pub use crate::command::{Command, CommandInput};
 pub use crate::core::config::{AppConfigExt, ConfigSection};
 pub use crate::core::permission::PermissionLevel;
+pub use crate::dialogue::{CloseDialogueRequest, DialogueClosed, DialogueCommandsExt, DialogueResponse, DialogueSubmitted, NpcDialogue, OpenDialogueRequest};
 pub use crate::entity::components::actor_id::ActorId;
 pub use crate::entity::components::transform::Transform;
 pub use crate::form::{

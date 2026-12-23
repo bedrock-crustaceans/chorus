@@ -13,6 +13,7 @@ use crate::console::ConsolePlugin;
 use crate::core::config::ConfigPlugin;
 use crate::core::schedule::SchedulerPlugin;
 use crate::debug::DebugPlugin;
+use crate::dialogue::DialoguePlugin;
 use crate::form::FormPlugin;
 use crate::inventory::InventoryPlugin;
 use crate::inventory::container::ContainerPlugin;
@@ -110,6 +111,7 @@ impl PluginGroup for ServerPlugins {
             .add(NetworkPlugin)
             .add(PacketHandlers)
             .add(CommandPlugin)
+            .add(DialoguePlugin)
             .add(FormPlugin)
             .add(BlockBehaviorPlugin)
             .add(ContainerPlugin)
