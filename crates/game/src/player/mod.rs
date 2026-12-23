@@ -192,6 +192,9 @@ impl PlayerFlags {
 #[derive(Component, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SyncedVisibleEffects(pub i64);
 
+#[derive(Component, Default, Clone, Debug, PartialEq, Eq)]
+pub struct PlayerEmotes(pub Vec<uuid::Uuid>);
+
 #[derive(Message, Clone, Debug)]
 pub struct ArmorChanged {
     pub entity: Entity,

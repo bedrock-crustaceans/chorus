@@ -2,6 +2,8 @@ use crate::entity::components::actor_id::ActorIndex;
 use crate::player::health::DamageStage;
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{ActorStage, Actors, BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, Receive, ReceiveStage, ReplicateStage, SyncStage, SyncSystems};
+use bedrock::protocol::v662::packets::EmoteListPacket;
+use bedrock::protocol::v729::packets::EmotePacket;
 use bedrock::protocol::v898::packets::InteractPacket;
 use bedrock::protocol::v975::packets::ActorEventPacket;
 use bedrock::protocol::v2225::packets::AnimatePacket;
@@ -46,6 +48,7 @@ impl Plugin for ActorPlugin {
         app.register_required_components::<crate::item::item_entity::ItemEntity, item::ClientItemAges>();
         app.register_required_components::<crate::player::Player, crate::player::SyncedEquipment>();
         app.register_required_components::<crate::player::Player, crate::player::SyncedVisibleEffects>();
+        app.register_required_components::<crate::player::Player, crate::player::PlayerEmotes>();
         app.world_mut().get_resource_or_init::<kind::ActorRegistry>();
         app.init_resource::<ActorIndex>()
             .add_message::<crate::item::ItemTaken>()
@@ -123,9 +126,14 @@ impl Plugin for ActorPlugin {
             );
         app.route_packet::<ActorEventPacket<BedrockProtocol>>()
             .route_packet::<AnimatePacket<BedrockProtocol>>()
+            .route_packet::<EmotePacket<BedrockProtocol>>()
+            .route_packet::<EmoteListPacket<BedrockProtocol>>()
             .route_packet::<InteractPacket<BedrockProtocol>>()
             .add_message::<net::ActorEventEchoed>()
-            .add_systems(Receive, (net::decode_reported_actor_events, riding::net::decode_stop_riding).in_set(ReceiveStage::Decode))
+            .add_systems(
+                Receive,
+                (net::decode_reported_actor_events, net::handle_emote_lists, riding::net::decode_stop_riding).in_set(ReceiveStage::Decode),
+            )
             .configure_sets(Dimensions, (SpawnSystems::Actors, SpawnSystems::PlayerLists).chain().in_set(ReplicateStage::Spawn))
             .add_systems(Dimensions, (net::send_actor_removed, net::send_actor_hidden).chain().in_set(ReplicateStage::Despawn))
             .add_systems(Dimensions, (net::send_player_spawns, net::send_actor_spawns).chain().in_set(SpawnSystems::Actors))
@@ -144,6 +152,7 @@ impl Plugin for ActorPlugin {
                     net::broadcast_player_flags,
                     net::broadcast_equipment,
                     net::broadcast_swings,
+                    net::broadcast_emotes,
                     net::send_actor_swings,
                     net::send_burning_changes,
                     net::send_fuse_times,
@@ -176,5 +185,22 @@ impl Plugin for ActorPlugin {
                 kinds.register(engine_kind);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::codec::Packet;
+    use crate::protocol::routing::PacketRoutes;
+
+    #[test]
+    fn actor_plugin_routes_animate_and_emote_packets() {
+        let mut app = App::new();
+        app.add_plugins(ActorPlugin);
+        let routes = app.world().resource::<PacketRoutes>();
+        assert!(routes.is_routed(AnimatePacket::<BedrockProtocol>::ID));
+        assert!(routes.is_routed(EmotePacket::<BedrockProtocol>::ID));
+        assert!(routes.is_routed(EmoteListPacket::<BedrockProtocol>::ID));
     }
 }

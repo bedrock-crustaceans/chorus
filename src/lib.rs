@@ -298,7 +298,7 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 36] = [
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 37] = [
         "chorus_core::dimension::DimensionId",
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::block_edit::breaking::BlockBreaking",
@@ -308,6 +308,7 @@ mod startup_tests {
         "chorus_game::inventory::slots::PlayerInventory",
         "chorus_game::player::PendingTeleport",
         "chorus_game::player::Player",
+        "chorus_game::player::PlayerEmotes",
         "chorus_game::player::PlayerFlags",
         "chorus_game::player::SyncedEquipment",
         "chorus_game::player::SyncedVisibleEffects",

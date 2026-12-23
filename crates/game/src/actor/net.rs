@@ -17,7 +17,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::item_use::{ConsumingReported, ItemConsuming};
-use crate::player::{ArmorChanged, NametagVisibility, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
+use crate::player::{ArmorChanged, NametagVisibility, PlayerEmotes, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
 
 use crate::inventory::{ARMOR_SIZE, PlayerInventory};
 use crate::player::effect::sync::visible_effects_item;
@@ -30,6 +30,7 @@ use bedrock::protocol::v662::enums::BuildPlatform;
 use bedrock::protocol::v662::enums::ContainerID;
 use bedrock::protocol::v662::packets::AddItemActorPacket;
 use bedrock::protocol::v662::packets::AttributeEntry;
+use bedrock::protocol::v662::packets::EmoteListPacket;
 use bedrock::protocol::v662::packets::LevelEventPacket;
 use bedrock::protocol::v662::packets::RemoveActorPacket;
 use bedrock::protocol::v662::packets::SetActorDataPacket;
@@ -40,6 +41,7 @@ use bedrock::protocol::v662::types::BlockPos;
 use bedrock::protocol::v662::types::DataItem;
 use bedrock::protocol::v662::types::PropertySyncData;
 use bedrock::protocol::v671::packets::UpdatePlayerGameTypePacket;
+use bedrock::protocol::v729::packets::EmotePacket;
 use bedrock::protocol::v766::enums::LevelEvent;
 use bedrock::protocol::v776::types::SerializedAbilitiesData;
 use bedrock::protocol::v776::types::SerializedAbilitiesLayer;
@@ -62,6 +64,10 @@ use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
 use glam::Vec3;
+use uuid::Uuid;
+
+const MAX_EMOTE_LIST: usize = 32;
+const MAX_EMOTE_DURATION: u32 = 1200;
 
 type ActorEventPacket = <BedrockProtocol as ProtoVersionPackets>::ActorEventPacket;
 
@@ -209,11 +215,12 @@ type Spawning = (
     Option<&'static CommandPermission>,
     Option<&'static ActorProperties>,
     &'static SyncedVisibleEffects,
+    Option<&'static PlayerEmotes>,
 );
 
 pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<Spawning>, mut sessions: Query<&mut Session>) {
     for shown in reader.read() {
-        let (Ok((identity, actor, transform, appearance, gamemode, inventory, flags, permission, properties, visible_effects)), Ok(mut session)) =
+        let (Ok((identity, actor, transform, appearance, gamemode, inventory, flags, permission, properties, visible_effects, emotes)), Ok(mut session)) =
             (players.get(shown.actor), sessions.get_mut(shown.viewer))
         else {
             continue;
@@ -267,6 +274,11 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
         ));
         session.send(held_packet(actor, inventory.held_item(), inventory.held_slot()));
         session.send(armor_packet(actor, &SyncedEquipment::of(inventory).armor));
+        if let Some(emotes) = emotes
+            && !emotes.0.is_empty()
+        {
+            session.send(emote_list_packet(actor, emotes.0.clone()));
+        }
     }
 }
 
@@ -401,6 +413,72 @@ pub fn broadcast_swings(mut reader: MessageReader<PacketReceived<AnimatePacket<B
             .into(),
         );
         send_to_viewers(viewers, &mut sessions, &swing);
+    }
+}
+
+fn emote_list_packet(actor: &ActorId, emote_piece_ids: Vec<Uuid>) -> BedrockProtocol {
+    BedrockProtocol::EmoteListPacket(
+        EmoteListPacket {
+            runtime_id: ActorRuntimeID(actor.runtime_id),
+            emote_piece_ids,
+        }
+        .into(),
+    )
+}
+
+pub fn handle_emote_lists(
+    mut reader: MessageReader<PacketReceived<EmoteListPacket<BedrockProtocol>>>,
+    mut players: Query<(&ActorId, &mut PlayerEmotes, Option<&Viewers>)>,
+    mut sessions: Query<&mut Session>,
+) {
+    for message in reader.read() {
+        let packet = &message.packet;
+        if packet.emote_piece_ids.len() > MAX_EMOTE_LIST {
+            continue;
+        }
+        let Ok((actor, mut emotes, viewers)) = players.get_mut(message.entity) else { continue };
+        if !sessions.get(message.entity).is_ok_and(|session| session.get_state() == SessionState::Play) {
+            continue;
+        }
+        let mut pieces = Vec::with_capacity(packet.emote_piece_ids.len());
+        for &id in &packet.emote_piece_ids {
+            if !id.is_nil() && !pieces.contains(&id) {
+                pieces.push(id);
+            }
+        }
+        if emotes.0 == pieces {
+            continue;
+        }
+        emotes.0 = pieces;
+        if let Some(viewers) = viewers {
+            send_to_viewers(viewers, &mut sessions, &emote_list_packet(actor, emotes.0.clone()));
+        }
+    }
+}
+
+pub fn broadcast_emotes(mut reader: MessageReader<PacketReceived<EmotePacket<BedrockProtocol>>>, players: Query<(&ActorId, &PlayerIdentity, &Viewers, Has<Dead>)>, mut sessions: Query<&mut Session>) {
+    for message in reader.read() {
+        let packet = &message.packet;
+        let Ok(emote_id) = Uuid::try_parse(&packet.emote_id) else { continue };
+        if emote_id.is_nil() {
+            continue;
+        }
+        let Ok((actor, identity, viewers, dead)) = players.get(message.entity) else { continue };
+        if dead || !sessions.get(message.entity).is_ok_and(|session| session.get_state() == SessionState::Play) {
+            continue;
+        }
+        let emote = BedrockProtocol::EmotePacket(
+            EmotePacket {
+                actor_runtime_id: ActorRuntimeID(actor.runtime_id),
+                emote_id: emote_id.hyphenated().to_string(),
+                emote_duration: packet.emote_duration.min(MAX_EMOTE_DURATION),
+                xuid: identity.xuid().to_owned(),
+                platform_id: String::new(),
+                flags: packet.flags.clone(),
+            }
+            .into(),
+        );
+        send_to_viewers(viewers, &mut sessions, &emote);
     }
 }
 
@@ -991,5 +1069,249 @@ mod tests {
         world.run_system_once(send_hidden_player_lists).unwrap();
         assert_eq!(list_changes(&world, other), vec![(false, 1), (true, 1)]);
         assert!(list_changes(&world, player).is_empty());
+    }
+
+    fn playing_session(world: &mut bevy_ecs::world::World, entity: Entity, state: SessionState) {
+        use bevy_ecs::system::RunSystemOnce;
+        world
+            .run_system_once(
+                move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChanged>| {
+                    sessions.get_mut(entity).unwrap().set_state(state.clone(), &mut writer);
+                },
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn emotes_broadcast_to_viewers_with_server_identity_and_never_echo_to_sender() {
+        use bedrock::protocol::v729::packets::Flags;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<PacketReceived<EmotePacket<BedrockProtocol>>>>();
+
+        let viewer = world.spawn(session("viewer")).id();
+        playing_session(&mut world, viewer, SessionState::Play);
+        let outsider = world.spawn(session("outsider")).id();
+        playing_session(&mut world, outsider, SessionState::Play);
+        let sender = world
+            .spawn((
+                session("sender"),
+                ActorId { unique_id: 7, runtime_id: 77 },
+                PlayerIdentity::new("Steve".into(), "253500001".into(), None),
+                Viewers([viewer].into_iter().collect()),
+            ))
+            .id();
+        playing_session(&mut world, sender, SessionState::Play);
+
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 1,
+            packet: EmotePacket::<BedrockProtocol> {
+                actor_runtime_id: ActorRuntimeID(999),
+                emote_id: "4C8AE710-DF2E-47CD-814D-CC7BF21A3D67".into(),
+                emote_duration: u32::MAX,
+                xuid: "spoofed-xuid".into(),
+                platform_id: "spoofed-platform".into(),
+                flags: Flags::MuteEmoteChat,
+            },
+        });
+        world.run_system_once(broadcast_emotes).unwrap();
+
+        assert!(world.get::<Session>(sender).unwrap().queued().is_empty());
+        assert!(world.get::<Session>(outsider).unwrap().queued().is_empty());
+        let queued = world.get::<Session>(viewer).unwrap().queued();
+        assert_eq!(queued.len(), 1);
+        let BedrockProtocol::EmotePacket(packet) = &queued[0] else {
+            panic!("expected EmotePacket");
+        };
+        assert_eq!(packet.actor_runtime_id.0, 77);
+        assert_eq!(packet.emote_id, "4c8ae710-df2e-47cd-814d-cc7bf21a3d67");
+        assert_eq!(packet.emote_duration, MAX_EMOTE_DURATION);
+        assert_eq!(packet.xuid, "253500001");
+        assert!(packet.platform_id.is_empty());
+        assert!(matches!(packet.flags, Flags::MuteEmoteChat));
+    }
+
+    #[test]
+    fn invalid_dead_and_pre_play_emotes_are_ignored() {
+        use bedrock::protocol::v729::packets::Flags;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<PacketReceived<EmotePacket<BedrockProtocol>>>>();
+
+        let viewer = world.spawn(session("viewer")).id();
+        playing_session(&mut world, viewer, SessionState::Play);
+        let alive = world
+            .spawn((
+                session("alive"),
+                ActorId { unique_id: 1, runtime_id: 11 },
+                PlayerIdentity::new("Alive".into(), String::new(), None),
+                Viewers([viewer].into_iter().collect()),
+            ))
+            .id();
+        playing_session(&mut world, alive, SessionState::Play);
+        let dead = world
+            .spawn((
+                session("dead"),
+                ActorId { unique_id: 2, runtime_id: 12 },
+                PlayerIdentity::new("Dead".into(), String::new(), None),
+                Viewers([viewer].into_iter().collect()),
+                Dead,
+            ))
+            .id();
+        playing_session(&mut world, dead, SessionState::Play);
+        let setup = world
+            .spawn((
+                session("setup"),
+                ActorId { unique_id: 3, runtime_id: 13 },
+                PlayerIdentity::new("Setup".into(), String::new(), None),
+                Viewers([viewer].into_iter().collect()),
+            ))
+            .id();
+        playing_session(&mut world, setup, SessionState::Setup);
+
+        let valid_id = "4c8ae710-df2e-47cd-814d-cc7bf21a3d67";
+        for (entity, emote_id) in [(alive, ""), (alive, "not-a-uuid"), (alive, "00000000-0000-0000-0000-000000000000"), (dead, valid_id), (setup, valid_id)] {
+            world.write_message(PacketReceived {
+                entity,
+                sequence: 1,
+                packet: EmotePacket::<BedrockProtocol> {
+                    actor_runtime_id: ActorRuntimeID(0),
+                    emote_id: emote_id.into(),
+                    emote_duration: 60,
+                    xuid: String::new(),
+                    platform_id: String::new(),
+                    flags: Flags::ServerSide,
+                },
+            });
+        }
+        world.run_system_once(broadcast_emotes).unwrap();
+
+        assert!(world.get::<Session>(viewer).unwrap().queued().is_empty());
+    }
+
+    #[test]
+    fn emote_lists_store_relay_to_viewers_and_replay_on_spawn() {
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>();
+        world.init_resource::<bevy_ecs::message::Messages<ActorShown>>();
+
+        let viewer = world.spawn(session("viewer")).id();
+        playing_session(&mut world, viewer, SessionState::Play);
+        let late_viewer = world.spawn(session("late")).id();
+        playing_session(&mut world, late_viewer, SessionState::Play);
+        let sender = world
+            .spawn((
+                session("sender"),
+                ActorId { unique_id: 5, runtime_id: 55 },
+                PlayerIdentity::new("Steve".into(), String::new(), None),
+                Transform::at(Vec3::ZERO),
+                PlayerAppearance {
+                    uuid: Uuid::from_u128(5),
+                    skin: crate::player::skin::default_skin(),
+                    play_fab_id: String::new(),
+                    device_id: String::new(),
+                },
+                Gamemode::Survival,
+                PlayerInventory::new(),
+                PlayerFlags::default(),
+                SyncedVisibleEffects::default(),
+                PlayerEmotes::default(),
+                Viewers([viewer].into_iter().collect()),
+            ))
+            .id();
+        playing_session(&mut world, sender, SessionState::Setup);
+
+        let a = Uuid::from_u128(1);
+        let b = Uuid::from_u128(2);
+
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 1,
+            packet: EmoteListPacket::<BedrockProtocol> {
+                runtime_id: ActorRuntimeID(999),
+                emote_piece_ids: vec![a],
+            },
+        });
+        world.run_system_once(handle_emote_lists).unwrap();
+        world.resource_mut::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>().clear();
+        assert!(world.get::<PlayerEmotes>(sender).unwrap().0.is_empty());
+
+        playing_session(&mut world, sender, SessionState::Play);
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 2,
+            packet: EmoteListPacket::<BedrockProtocol> {
+                runtime_id: ActorRuntimeID(999),
+                emote_piece_ids: (1..=(MAX_EMOTE_LIST + 1)).map(|i| Uuid::from_u128(i as u128)).collect(),
+            },
+        });
+        world.run_system_once(handle_emote_lists).unwrap();
+        world.resource_mut::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>().clear();
+        assert!(world.get::<PlayerEmotes>(sender).unwrap().0.is_empty());
+        assert!(world.get::<Session>(viewer).unwrap().queued().is_empty());
+
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 3,
+            packet: EmoteListPacket::<BedrockProtocol> {
+                runtime_id: ActorRuntimeID(999),
+                emote_piece_ids: vec![Uuid::nil(), a, b, a],
+            },
+        });
+        world.run_system_once(handle_emote_lists).unwrap();
+        world.resource_mut::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>().clear();
+        assert_eq!(world.get::<PlayerEmotes>(sender).unwrap().0, vec![a, b]);
+        assert!(world.get::<Session>(sender).unwrap().queued().is_empty());
+        assert!(world.get::<Session>(late_viewer).unwrap().queued().is_empty());
+        let queued = world.get::<Session>(viewer).unwrap().queued();
+        assert!(matches!(queued, [BedrockProtocol::EmoteListPacket(packet)] if packet.runtime_id.0 == 55 && packet.emote_piece_ids == vec![a, b]));
+
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 4,
+            packet: EmoteListPacket::<BedrockProtocol> {
+                runtime_id: ActorRuntimeID(55),
+                emote_piece_ids: vec![a, b],
+            },
+        });
+        world.run_system_once(handle_emote_lists).unwrap();
+        world.resource_mut::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>().clear();
+        assert_eq!(world.get::<Session>(viewer).unwrap().queued().len(), 1);
+
+        world.write_message(ActorShown { actor: sender, viewer: late_viewer });
+        world.run_system_once(send_player_spawns).unwrap();
+        let late_lists: Vec<_> = world
+            .get::<Session>(late_viewer)
+            .unwrap()
+            .queued()
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::EmoteListPacket(packet) => Some((packet.runtime_id.0, packet.emote_piece_ids.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(late_lists, vec![(55, vec![a, b])]);
+
+        world.write_message(PacketReceived {
+            entity: sender,
+            sequence: 5,
+            packet: EmoteListPacket::<BedrockProtocol> {
+                runtime_id: ActorRuntimeID(55),
+                emote_piece_ids: vec![],
+            },
+        });
+        world.run_system_once(handle_emote_lists).unwrap();
+        world.resource_mut::<bevy_ecs::message::Messages<PacketReceived<EmoteListPacket<BedrockProtocol>>>>().clear();
+        assert!(world.get::<PlayerEmotes>(sender).unwrap().0.is_empty());
+        let queued = world.get::<Session>(viewer).unwrap().queued();
+        assert!(matches!(queued, [_, BedrockProtocol::EmoteListPacket(packet)] if packet.emote_piece_ids.is_empty()));
     }
 }
