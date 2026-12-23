@@ -249,10 +249,10 @@ pub fn request_bucket_use(
     let clicks = actions
         .read()
         .filter(|action| matches!(action.action, BlockAction::Place))
-        .map(|action| (action.entity, action.position, action.face))
+        .map(|action| (action.entity, action.position, action.face, action.sequence))
         .collect::<Vec<_>>();
     let mut seen = HashSet::new();
-    for (entity, clicked, face) in clicks {
+    for (entity, clicked, face, sequence) in clicks {
         if !seen.insert((entity, clicked.to_array(), face)) {
             continue;
         }
@@ -290,7 +290,10 @@ pub fn request_bucket_use(
                 (BlockActionKind::Place, fluid.source)
             }
         };
-        let edit = BlockEdit::new(entity, kind, dimension, position, block, face).targeting(clicked).holding(inventory.held_item().clone());
+        let edit = BlockEdit::new(entity, kind, dimension, position, block, face)
+            .targeting(clicked)
+            .sequenced(sequence)
+            .holding(inventory.held_item().clone());
         let request = BucketRequest { entity, dimension, position, action };
         commands.queue(reviewed_edit_command(edit, move |world, _| {
             world.write_message(request);
@@ -555,6 +558,7 @@ mod tests {
                     predicted: true,
                     click_position: Vec3::ZERO,
                     target_block: None,
+                    sequence: 0,
                 });
                 self.world.run_system_once(request_bucket_use).expect("bucket requests run");
                 self.world.run_system_once(apply_bucket_requests).expect("bucket requests apply");

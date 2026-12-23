@@ -520,6 +520,7 @@ mod tests {
             predicted: false,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         });
         world.run_system_once(punch_lectern).unwrap();
         world.flush();

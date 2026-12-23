@@ -48,7 +48,7 @@ macro_rules! action_mapper {
 action_mapper!(map_action, PlayerActionType);
 action_mapper!(map_block_action, BlockActionType);
 
-fn place_request(entity: Entity, data: &ItemUseTransactionData<BedrockProtocol>) -> BlockActionRequest {
+fn place_request(entity: Entity, sequence: u64, data: &ItemUseTransactionData<BedrockProtocol>) -> BlockActionRequest {
     BlockActionRequest {
         entity,
         action: BlockAction::Place,
@@ -58,6 +58,7 @@ fn place_request(entity: Entity, data: &ItemUseTransactionData<BedrockProtocol>)
         predicted: data.client_prediction == 1,
         click_position: Vec3::new(data.click_position.0, data.click_position.1, data.click_position.2),
         target_block: Some(BlockId(data.block_runtime_id as i32)),
+        sequence,
     }
 }
 
@@ -82,6 +83,7 @@ pub fn decode_block_actions(
                     predicted: true,
                     click_position: Vec3::ZERO,
                     target_block: None,
+                    sequence: ev.sequence,
                 },
             ));
         }
@@ -90,7 +92,7 @@ pub fn decode_block_actions(
         if let InventoryTransactionData::ItemUse(data) = &ev.packet.data
             && data.action_type as u32 == ItemUseInventoryTransactionType::Place as u32
         {
-            decoded.push((ev.sequence, place_request(ev.entity, data)));
+            decoded.push((ev.sequence, place_request(ev.entity, ev.sequence, data)));
         }
     }
     for ev in inputs.read() {
@@ -99,7 +101,7 @@ pub fn decode_block_actions(
             && transaction.item_use.action_type as u32 == ItemUseInventoryTransactionType::Place as u32
         {
             let data = &transaction.item_use;
-            decoded.push((ev.sequence, place_request(ev.entity, data)));
+            decoded.push((ev.sequence, place_request(ev.entity, ev.sequence, data)));
         }
         for (action, kind) in packet
             .player_block_actions
@@ -118,6 +120,7 @@ pub fn decode_block_actions(
                     predicted: true,
                     click_position: Vec3::ZERO,
                     target_block: None,
+                    sequence: ev.sequence,
                 },
             ));
         }

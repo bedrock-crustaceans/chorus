@@ -210,7 +210,9 @@ pub fn brush_blocks(
             let state = brushed.0.entry(key).or_default();
             if state.stroke(now, action.face.clamp(0, 5) as u8, &rules) == Some(true) {
                 let held = inventory.main().get(slot as usize).cloned().unwrap_or_else(ItemStack::air);
-                let edit = BlockEdit::new(action.entity, BlockActionKind::Break, *dimension, position, block, action.face).holding(held);
+                let edit = BlockEdit::new(action.entity, BlockActionKind::Break, *dimension, position, block, action.face)
+                    .sequenced(action.sequence)
+                    .holding(held);
                 let request = BrushFinishRequest {
                     entity: action.entity,
                     dimension: *dimension,
@@ -526,6 +528,7 @@ mod tests {
                     predicted: true,
                     click_position: Vec3::ZERO,
                     target_block: None,
+                    sequence: 0,
                 });
                 schedule.run(&mut self.world);
             }

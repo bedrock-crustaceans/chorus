@@ -154,6 +154,7 @@ impl Harness {
             predicted: true,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         });
         self.world.run_system_once(crate::block_edit::handle_block_actions).unwrap();
         self.world.flush();

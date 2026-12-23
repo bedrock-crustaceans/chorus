@@ -641,6 +641,7 @@ mod tests {
                 position: glam::IVec3::new(10, 64, -3),
                 face: 1,
                 click: Vec3::new(0.5, 1.0, 0.25),
+                sequence: 0,
             };
             world.resource_mut::<Messages<ItemUsedOnBlock>>().write(click);
             let mut schedule = Schedule::default();

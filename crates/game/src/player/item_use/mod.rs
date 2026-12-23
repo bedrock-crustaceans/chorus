@@ -24,6 +24,7 @@ pub struct ItemUsedOnBlock {
     pub position: IVec3,
     pub face: i32,
     pub click: Vec3,
+    pub sequence: u64,
 }
 
 #[derive(Message, Clone, Copy, Debug)]

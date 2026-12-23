@@ -127,6 +127,7 @@ impl Harness {
             predicted: true,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         }
     }
 

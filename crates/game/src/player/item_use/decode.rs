@@ -86,6 +86,7 @@ pub fn decode_item_use_on_block(
                     position,
                     face,
                     click,
+                    sequence,
                 },
             ))
         })

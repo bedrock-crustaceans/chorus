@@ -102,6 +102,7 @@ pub struct BlockActionRequest {
     pub predicted: bool,
     pub click_position: Vec3,
     pub target_block: Option<BlockId>,
+    pub sequence: u64,
 }
 
 #[derive(Message, Clone, Debug)]
@@ -320,6 +321,7 @@ pub struct BlockEdit {
     pub consumed_slot: Option<u8>,
     pub item: ItemStack,
     pub click_position: Vec3,
+    pub sequence: Option<u64>,
     rejection: Option<RejectReason>,
 }
 
@@ -336,8 +338,14 @@ impl BlockEdit {
             consumed_slot: None,
             item: ItemStack::air(),
             click_position: Vec3::ZERO,
+            sequence: None,
             rejection: None,
         }
+    }
+
+    pub fn sequenced(mut self, sequence: u64) -> Self {
+        self.sequence = Some(sequence);
+        self
     }
 
     pub fn clicking(mut self, click_position: Vec3) -> Self {
@@ -923,6 +931,7 @@ fn place_block(
     let mut edit = BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)
         .targeting(action.position)
         .clicking(action.click_position)
+        .sequenced(action.sequence)
         .holding(inventory.held_item().clone());
     if consumes {
         *reservation += 1;
@@ -1102,7 +1111,9 @@ fn break_block(
         held.unwrap_or("none"),
     );
 
-    let edit = BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face).holding(item.clone());
+    let edit = BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face)
+        .sequenced(action.sequence)
+        .holding(item.clone());
     queued.queue(commands, edit, air_id);
 }
 
@@ -1307,6 +1318,7 @@ pub(crate) mod tests {
                 predicted: true,
                 click_position: Vec3::ZERO,
                 target_block: None,
+                sequence: 0,
             });
         }
         let review = world.register_system(review_block_actions);

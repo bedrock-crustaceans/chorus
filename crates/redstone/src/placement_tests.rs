@@ -203,6 +203,7 @@ impl Harness {
             predicted: true,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         });
         self.world.run_system_once(handle_block_actions).expect("block actions run");
         self.world.flush();
@@ -560,6 +561,7 @@ fn one_item_places_one_block_however_many_placements_arrive_in_a_tick() {
             predicted: true,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         });
     }
     harness.world.run_system_once(handle_block_actions).expect("block actions run");
@@ -581,6 +583,7 @@ impl Harness {
             predicted: true,
             click_position: Vec3::ZERO,
             target_block: None,
+            sequence: 0,
         });
         self.world.run_system_once(handle_block_actions).expect("block actions run");
         self.world.flush();
