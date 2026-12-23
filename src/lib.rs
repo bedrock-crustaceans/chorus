@@ -385,6 +385,16 @@ mod startup_tests {
         assert_eq!(systems_per_schedule(&default), systems_per_schedule(&split));
     }
 
+    #[test]
+    fn query_builds_with_minimal_and_server_plugins() {
+        use network::query::{QueryConfig, QueryPlugin};
+        for group in [with_default_config(MinimalPlugins).add(QueryPlugin), with_default_config(ServerPlugins)] {
+            let config = Config::default().with(QueryConfig { enabled: true, port: 0 });
+            let app = initialise_every_schedule(group.set(ConfigPlugin { config: Some(config) }));
+            assert!(app.world().resource::<QueryConfig>().enabled);
+        }
+    }
+
     macro_rules! each_plugin {
         ($($plugin:ty),* $(,)?) => {
             [$((std::any::type_name::<$plugin>(), (|group: PluginGroupBuilder| group.disable::<$plugin>()) as fn(PluginGroupBuilder) -> PluginGroupBuilder)),*]
@@ -461,6 +471,7 @@ mod startup_tests {
             network::network::Network,
             redstone::RedstonePlugin,
             chorus_nethernet::NetherNetPlugin,
+            network::query::QueryPlugin,
             ServerAuthPlugin,
             crate::player::movement::MovementPlugin,
             crate::player::interaction::InteractionPlugin,

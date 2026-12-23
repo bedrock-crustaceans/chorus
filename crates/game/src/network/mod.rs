@@ -1,6 +1,7 @@
 pub mod handler;
 #[allow(clippy::module_inception)]
 pub mod network;
+pub mod query;
 
 pub use chorus_network::BedrockProtocol;
 pub use chorus_network::protocol::ProtoVersionPackets;

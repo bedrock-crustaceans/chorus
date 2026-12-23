@@ -27,6 +27,18 @@ cargo run -p xtask -- block-data [branch]          # network
 cargo run -p xtask -- actor-data [branch]          # network
 ```
 
+## Server query
+
+GameSpy4 query is optional. To enable it for server lists, edit chorus.toml.
+
+```toml
+[query]
+enabled = true
+port = 19133
+```
+
+Query defaults to disabled because it exposes server details and visible player names. It listens on network.ip and advertises network.port. Keep its UDP port separate from NetherNet media (network.port unless nethernet.media_port is set) and LAN discovery (7551). If binding fails, the server continues without query.
+
 ## Workspace
 
 The root package `chorus` (`src/`) is a facade: it re-exports every crate under the old module paths (`chorus::player`, `chorus::level`, ...), assembles the plugin groups and holds the prelude and the binary. Downstream users such as Pyrite and Enderverse depend on `chorus` alone. The crates in `crates/`, bottom up:

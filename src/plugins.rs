@@ -22,6 +22,7 @@ use crate::logger::LogPlugin;
 use crate::network::NetworkPlugin;
 use crate::network::handler::PacketHandlers;
 use crate::network::network::Network;
+use crate::network::query::QueryPlugin;
 use crate::player::PlayerPlugin;
 use crate::player::brush::BrushPlugin;
 use crate::player::combat::CombatPlugin;
@@ -122,6 +123,7 @@ impl PluginGroup for ServerPlugins {
             .add(EffectPlugin)
             .add(Network)
             .add(NetherNetPlugin)
+            .add(QueryPlugin)
             .add(ServerAuthPlugin)
             .add(MovementPlugin)
             .add(InteractionPlugin)
