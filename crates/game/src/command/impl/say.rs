@@ -1,4 +1,4 @@
-use crate::chat::{AnnouncementRequest, CHAT_BYPASS, CHAT_NOTICE, valid_line};
+use crate::chat::{AnnouncementRequest, valid_line};
 use crate::command::command_definition::CommandDefinition;
 use crate::command::command_message::CommandMessage;
 use crate::command::parameter::{ArgumentType, CommandParameter};
@@ -25,11 +25,6 @@ pub static SAY_COMMAND: CommandDefinition = CommandDefinition::new("say", "Sends
     let limit = context.world().get_resource::<chorus_core::config::NetworkConfig>().map_or_else(|| chorus_core::config::NetworkLimitsConfig::default().max_chat_length, |config| config.limits.max_chat_length);
     if !valid_line(&text, limit) {
         return Err(invalid_message());
-    }
-    if !context.is_console() && context.node_state(CHAT_BYPASS) != Some(true)
-        && let Some(mut session) = context.get_mut::<crate::network::session::Session>()
-        && !session.allow_chat(&message, std::time::Instant::now()) {
-        return Err(CHAT_NOTICE.into());
     }
     let xuid = context.get::<PlayerIdentity>().map(|identity| identity.xuid().to_owned()).unwrap_or_default();
     info!("{text}");
@@ -187,16 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn repeat_protection_respects_the_bypass_node() {
+    fn unicode_and_control_characters_follow_line_limits() {
         let mut setup = setup();
         let steve = setup.steve;
-        setup.world.entity_mut(steve).insert(session());
         let line = format!("/say {}", "界".repeat(504));
-        assert_eq!(say(&mut setup, steve, &line).1.len(), 1);
-        assert!(say(&mut setup, steve, &line).1.is_empty());
-        let mut permissions = chorus_core::permission_nodes::Permissions::default();
-        permissions.grant("Steve", CHAT_BYPASS).unwrap();
-        setup.world.insert_resource(permissions);
         assert_eq!(say(&mut setup, steve, &line).1.len(), 1);
         assert!(say(&mut setup, steve, "/say a\nb").1.is_empty());
     }

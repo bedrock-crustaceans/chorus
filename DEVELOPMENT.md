@@ -52,8 +52,6 @@ Going over a limit, or sending a batch larger than `network.max_batch_size` befo
 
 Under `[network.limits]`, chat and expanded /say lines allow 512 Unicode characters including the announcement prefix (`max_chat_length`). Commands allow 2048 (`max_command_length`). Control characters and line breaks are rejected.
 
-Players can send `chat_burst` messages (5) per `chat_window_seconds` (3). Repeating a message within `chat_repeat_seconds` (5) also triggers a private notice. Set either duration to zero to disable that check. Console and players granted `chorus.chat.bypass` skip these checks. Packet limits still apply.
-
 ## Player identity and appearance
 
 Offline names allow up to 16 ASCII letters, digits and underscores. Verified names allow up to 32 Unicode characters including letters, numbers and internal spaces. Invalid names fail login. A skin that fails the server checks is replaced with the default.

@@ -189,9 +189,6 @@ pub struct NetworkLimitsConfig {
     pub max_outgoing_queue: usize,
     pub max_chat_length: usize,
     pub max_command_length: usize,
-    pub chat_burst: usize,
-    pub chat_window_seconds: u64,
-    pub chat_repeat_seconds: u64,
 }
 
 impl Default for NetworkLimitsConfig {
@@ -206,9 +203,6 @@ impl Default for NetworkLimitsConfig {
             max_outgoing_queue: 8 * 1024 * 1024,
             max_chat_length: 512,
             max_command_length: 2048,
-            chat_burst: 5,
-            chat_window_seconds: 3,
-            chat_repeat_seconds: 5,
         }
     }
 }

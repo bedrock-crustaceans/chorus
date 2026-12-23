@@ -8,20 +8,6 @@ use std::time::Duration;
 
 const MAX_BATCH: usize = 1024;
 
-#[test]
-fn chat_windows_expire_at_the_boundary() {
-    let mut session = session();
-    let now = Instant::now();
-    for i in 0..5 {
-        assert!(session.allow_chat(&format!("Hi{i}"), now));
-    }
-    assert!(!session.allow_chat("next", now + Duration::from_millis(2999)));
-    assert!(session.allow_chat("next", now + Duration::from_secs(3)));
-    assert!(!session.allow_chat(" HI0 ", now + Duration::from_millis(4999)));
-    assert!(session.allow_chat("hi0", now + Duration::from_secs(5)));
-    assert!(session.allow_chat("hi1", now + Duration::from_millis(5001)));
-}
-
 fn session() -> Session {
     let (server, network) = (ServerConfig::default(), NetworkConfig::default());
     let id = SessionId::new("test", "1", false);
