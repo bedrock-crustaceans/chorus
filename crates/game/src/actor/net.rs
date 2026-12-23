@@ -399,7 +399,7 @@ pub fn broadcast_swings(mut reader: MessageReader<PacketReceived<AnimatePacket<B
             continue;
         }
         let Ok((actor, viewers, dead)) = players.get(message.entity) else { continue };
-        if dead || sessions.get(message.entity).is_ok_and(|session| session.get_state() != SessionState::Play) {
+        if dead || !sessions.get(message.entity).is_ok_and(|session| session.get_state() == SessionState::Play) {
             continue;
         }
         let swing = BedrockProtocol::AnimatePacket(
@@ -1313,5 +1313,66 @@ mod tests {
         assert!(world.get::<PlayerEmotes>(sender).unwrap().0.is_empty());
         let queued = world.get::<Session>(viewer).unwrap().queued();
         assert!(matches!(queued, [_, BedrockProtocol::EmoteListPacket(packet)] if packet.emote_piece_ids.is_empty()));
+    }
+
+    #[test]
+    fn swings_broadcast_to_viewers_with_server_runtime_id_and_reject_other_actions() {
+        use bedrock::protocol::v898::packets::SwingSource;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<PacketReceived<AnimatePacket<BedrockProtocol>>>>();
+
+        let viewer = world.spawn(session("viewer")).id();
+        playing_session(&mut world, viewer, SessionState::Play);
+        let outsider = world.spawn(session("outsider")).id();
+        playing_session(&mut world, outsider, SessionState::Play);
+        let sender = world.spawn((session("sender"), ActorId { unique_id: 9, runtime_id: 99 }, Viewers([viewer].into_iter().collect()))).id();
+        playing_session(&mut world, sender, SessionState::Play);
+        let dead = world
+            .spawn((session("dead"), ActorId { unique_id: 10, runtime_id: 100 }, Viewers([viewer].into_iter().collect()), Dead))
+            .id();
+        playing_session(&mut world, dead, SessionState::Play);
+        let setup = world
+            .spawn((session("setup"), ActorId { unique_id: 11, runtime_id: 101 }, Viewers([viewer].into_iter().collect())))
+            .id();
+        playing_session(&mut world, setup, SessionState::Setup);
+
+        for (entity, action, hand, source) in [
+            (sender, AnimatePacketAction::Swing, 1, Some(SwingSource::Attack)),
+            (sender, AnimatePacketAction::CriticalHit, 0, None),
+            (sender, AnimatePacketAction::MagicCriticalHit, 0, None),
+            (sender, AnimatePacketAction::WakeUp, 0, None),
+            (sender, AnimatePacketAction::NoAction, 0, None),
+            (dead, AnimatePacketAction::Swing, 0, None),
+            (setup, AnimatePacketAction::Swing, 0, None),
+        ] {
+            world.write_message(PacketReceived {
+                entity,
+                sequence: 1,
+                packet: AnimatePacket::<BedrockProtocol> {
+                    action,
+                    target_runtime_id: ActorRuntimeID(777),
+                    data: 12.0,
+                    swing_source: source,
+                    hand,
+                },
+            });
+        }
+        world.run_system_once(broadcast_swings).unwrap();
+
+        assert!(world.get::<Session>(sender).unwrap().queued().is_empty());
+        assert!(world.get::<Session>(outsider).unwrap().queued().is_empty());
+        let queued = world.get::<Session>(viewer).unwrap().queued();
+        assert_eq!(queued.len(), 1);
+        let BedrockProtocol::AnimatePacket(packet) = &queued[0] else {
+            panic!("expected AnimatePacket");
+        };
+        assert!(matches!(packet.action, AnimatePacketAction::Swing));
+        assert_eq!(packet.target_runtime_id.0, 99);
+        assert_eq!(packet.data, 0.0);
+        assert!(matches!(packet.swing_source, Some(SwingSource::Attack)));
+        assert_eq!(packet.hand, 1);
     }
 }

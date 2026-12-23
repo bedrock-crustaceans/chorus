@@ -132,19 +132,20 @@ fn event_for(dead: bool, source: DamageSource) -> (ActorEvent, i32) {
     if dead { (ActorEvent::Death, 0) } else { (ActorEvent::Hurt, i32::from(source.cause_id())) }
 }
 
-pub fn send_damage_events(mut reader: MessageReader<DamageDealt>, mut players: Query<Hurting>, mobs: Query<(&ActorId, &Viewers, Has<Dead>), Without<Session>>) {
+pub fn send_damage_events(mut reader: MessageReader<DamageDealt>, mut players: Query<Hurting>, mobs: Query<(&ActorId, Has<Dead>), Without<Session>>, viewers: Query<&Viewers>) {
     for dealt in reader.read() {
-        if let Ok((victim, viewers, dead)) = mobs.get(dealt.entity) {
+        if let Ok((victim, dead)) = mobs.get(dealt.entity) {
+            let Ok(watching) = viewers.get(dealt.entity) else {
+                continue;
+            };
             let (event, data) = event_for(dead, dealt.source);
             let packet = actor_event_packet(victim, event, data);
             let critical = dealt.critical.then(|| critical_hit_packet(victim));
             for (entity, mut session, ..) in &mut players {
-                if session.get_state() != SessionState::Play {
+                if session.get_state() != SessionState::Play || !watching.0.contains(&entity) {
                     continue;
                 }
-                if viewers.0.contains(&entity) {
-                    session.send(packet.clone());
-                }
+                session.send(packet.clone());
                 if let Some(critical) = &critical {
                     session.send(critical.clone());
                 }
@@ -155,6 +156,7 @@ pub fn send_damage_events(mut reader: MessageReader<DamageDealt>, mut players: Q
             continue;
         };
         let (victim, victim_dimension) = (*victim, victim_dimension.0);
+        let watching = viewers.get(dealt.entity).ok();
         let (event, data) = event_for(dead, dealt.source);
         let critical = dealt.critical.then(|| critical_hit_packet(&victim));
 
@@ -168,7 +170,9 @@ pub fn send_damage_events(mut reader: MessageReader<DamageDealt>, mut players: Q
             if dimension.0 == victim_dimension {
                 session.send(actor_event_packet(&victim, event.clone(), data));
             }
-            if let Some(critical) = &critical {
+            if let Some(critical) = &critical
+                && (entity == dealt.entity || watching.is_some_and(|viewers| viewers.0.contains(&entity)))
+            {
                 session.send(critical.clone());
             }
         }
@@ -181,10 +185,13 @@ pub fn send_attack_effects(mut reader: MessageReader<Attacked>, actors: Query<&A
             && let Ok(target) = actors.get(attacked.target)
         {
             let packet = magic_critical_hit_packet(target);
-            for mut session in &mut sessions {
-                if session.get_state() == SessionState::Play {
-                    session.send(packet.clone());
-                }
+            if let Ok(watching) = viewers.get(attacked.target) {
+                send_to_viewers(watching, &mut sessions, &packet);
+            }
+            if let Ok(mut session) = sessions.get_mut(attacked.target)
+                && session.get_state() == SessionState::Play
+            {
+                session.send(packet);
             }
         }
         let Ok(watching) = viewers.get(attacked.attacker) else { continue };
@@ -414,5 +421,109 @@ mod tests {
         assert!(matches!(packet.state, PlayerRespawnState::ReadyToSpawn));
         assert_eq!(packet.position, (0.5, 64.0 + PLAYER_EYE_HEIGHT, 0.5));
         assert_eq!(packet.player_runtime_id.0, 1);
+    }
+
+    fn spawn_playing_player(world: &mut World, id: u64) -> Entity {
+        let session = Session::new(
+            Entity::PLACEHOLDER,
+            SessionId {
+                transport: "test",
+                key: Arc::from(id.to_string()),
+                encryption: false,
+            },
+            LoginConfig {
+                options: LoginOptions::default(),
+                settings: NetworkSettings::default(),
+                encryption: false,
+            },
+            &NetworkLimitsConfig::default(),
+        );
+        let entity = world
+            .spawn((
+                session,
+                ActorId { unique_id: id as i64, runtime_id: id },
+                DimensionId(0),
+                Health::default(),
+                Transform::at(Vec3::ZERO),
+                Viewers::default(),
+            ))
+            .id();
+        world
+            .run_system_once(
+                move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<crate::network::session::state::SessionStateChanged>| {
+                    sessions.get_mut(entity).unwrap().set_state(SessionState::Play, &mut writer);
+                },
+            )
+            .unwrap();
+        entity
+    }
+
+    fn animations(world: &World, entity: Entity) -> Vec<(u64, i8)> {
+        world
+            .get::<Session>(entity)
+            .unwrap()
+            .queued()
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::AnimatePacket(animate) => Some((animate.target_runtime_id.0, animate.action.clone() as i8)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn critical_hit_animations_go_only_to_viewers_and_player_victims() {
+        let mut world = World::new();
+        world.init_resource::<Messages<DamageDealt>>();
+        world.init_resource::<Messages<crate::network::session::state::SessionStateChanged>>();
+        let viewer = spawn_playing_player(&mut world, 1);
+        let outsider = spawn_playing_player(&mut world, 2);
+        let victim = spawn_playing_player(&mut world, 3);
+        world.get_mut::<Viewers>(victim).unwrap().0.insert(viewer);
+        let mob = world.spawn((ActorId { unique_id: 4, runtime_id: 4 }, Viewers([viewer].into_iter().collect()))).id();
+
+        let mut player_hit = DamageDealt::new(victim, 4.0, DamageSource::Player(viewer));
+        player_hit.critical = true;
+        let mut mob_hit = DamageDealt::new(mob, 4.0, DamageSource::Player(viewer));
+        mob_hit.critical = true;
+        world.write_message(player_hit);
+        world.write_message(mob_hit);
+        world.run_system_once(send_damage_events).unwrap();
+
+        let crit = AnimatePacketAction::CriticalHit as i8;
+        assert_eq!(animations(&world, viewer), vec![(3, crit), (4, crit)]);
+        assert_eq!(animations(&world, victim), vec![(3, crit)]);
+        assert!(animations(&world, outsider).is_empty());
+    }
+
+    #[test]
+    fn magic_critical_hit_animations_go_only_to_target_viewers_and_player_targets() {
+        let mut world = World::new();
+        world.init_resource::<Messages<Attacked>>();
+        world.init_resource::<Messages<crate::network::session::state::SessionStateChanged>>();
+        let attacker = spawn_playing_player(&mut world, 1);
+        let viewer = spawn_playing_player(&mut world, 2);
+        let outsider = spawn_playing_player(&mut world, 3);
+        let target_player = spawn_playing_player(&mut world, 4);
+        world.get_mut::<Viewers>(target_player).unwrap().0.extend([attacker, viewer]);
+        let target_mob = world.spawn((ActorId { unique_id: 5, runtime_id: 5 }, Viewers([attacker].into_iter().collect()))).id();
+
+        for target in [target_player, target_mob] {
+            world.write_message(Attacked {
+                attacker,
+                target,
+                outcome: AttackOutcome::Hit,
+                magic_critical: true,
+                dimension: DimensionId(0),
+                position: Vec3::ZERO,
+            });
+        }
+        world.run_system_once(send_attack_effects).unwrap();
+
+        let magic = AnimatePacketAction::MagicCriticalHit as i8;
+        assert_eq!(animations(&world, attacker), vec![(4, magic), (5, magic)]);
+        assert_eq!(animations(&world, viewer), vec![(4, magic)]);
+        assert_eq!(animations(&world, target_player), vec![(4, magic)]);
+        assert!(animations(&world, outsider).is_empty());
     }
 }
