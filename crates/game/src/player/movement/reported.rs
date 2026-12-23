@@ -109,7 +109,7 @@ mod tests {
     use crate::player::movement::limits::MovementLimitsConfig as LimitConfig;
     use crate::player::movement::locomotion::Locomotion;
     use crate::player::movement::message::MovementInputReceived;
-    use crate::player::movement::message::{PlayerTeleported, TeleportAcknowledged};
+    use crate::player::movement::message::{KnockbackApplied, MovementStepped, PlayerTeleported, TeleportAcknowledged};
     use crate::player::movement::{AuthoritativeMovement, MovementPlugin};
     use crate::player::server_auth::{MovementMode, ServerAuthConfig};
     use crate::player::{PendingTeleport, Player, PlayerFlags, TeleportOptions};
@@ -302,6 +302,63 @@ mod tests {
         let height = feet_height(&app, entity);
         run(&mut app, 200);
         assert_eq!(feet_height(&app, entity), height);
+    }
+
+    #[test]
+    fn each_simulated_step_and_knockback_is_published() {
+        let mut app = vanilla_app_with_floor();
+        let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
+        let entity = spawn_player(&mut app, start);
+        send_input(
+            &mut app,
+            entity,
+            MovementInput {
+                eye_position: start,
+                tick: 7,
+                ..MovementInput::default()
+            },
+        );
+        let steps: Vec<_> = app.world_mut().resource_mut::<Messages<MovementStepped>>().drain().collect();
+        assert_eq!(steps.len(), 1);
+        assert_eq!((steps[0].entity, steps[0].tick, steps[0].corrected), (entity, 7, false));
+        assert!(steps[0].claimed_feet.is_some_and(|feet| feet.distance(Vec3::new(8.0, 4.0, 8.0)) < 1e-4));
+        app.world_mut().get_mut::<AuthoritativeMovement>(entity).unwrap().knockback(Vec3::new(0.0, 0.4, 0.0));
+        run(&mut app, 1);
+        let knockbacks: Vec<_> = app.world_mut().resource_mut::<Messages<KnockbackApplied>>().drain().collect();
+        assert_eq!(knockbacks.len(), 1);
+        assert_eq!((knockbacks[0].velocity, knockbacks[0].tick), (Vec3::new(0.0, 0.4, 0.0), 7));
+    }
+
+    #[test]
+    fn the_acceptance_scale_bounds_how_far_a_claim_moves_the_server() {
+        let offset = |scale: Option<f32>| {
+            let mut app = vanilla_app_with_floor();
+            let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
+            let entity = spawn_player(&mut app, start);
+            if let Some(scale) = scale {
+                app.world_mut().entity_mut(entity).insert(crate::player::movement::ClientAcceptanceScale(scale));
+            }
+            let mut widest: f32 = 0.0;
+            for tick in 1..=30 {
+                let feet = app.world().get::<AuthoritativeMovement>(entity).unwrap().state.position;
+                let claim = feet + Vec3::new(0.09, 1.62, 0.0);
+                send_input(
+                    &mut app,
+                    entity,
+                    MovementInput {
+                        eye_position: claim,
+                        tick,
+                        ..MovementInput::default()
+                    },
+                );
+                for step in app.world_mut().resource_mut::<Messages<MovementStepped>>().drain() {
+                    widest = widest.max(step.accepted_offset.x);
+                }
+            }
+            widest
+        };
+        assert!(offset(None) > 0.05, "{}", offset(None));
+        assert_eq!(offset(Some(0.0)), 0.0);
     }
 
     fn send_handled(app: &mut bevy_app::App, entity: Entity, position: Vec3) {

@@ -19,7 +19,7 @@ pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
 pub use abilities::{MovementAbilities, MovementAbilitySystems};
 pub use message::{ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest, PlayerTeleported, TeleportAcknowledged};
-pub use message::{InputDropReason, InputDropped};
+pub use message::{InputDropReason, InputDropped, KnockbackApplied, MovementStepped};
 pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
@@ -62,6 +62,9 @@ pub enum MovementStage {
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Frozen;
 
+#[derive(Component, Clone, Copy, Debug)]
+pub struct ClientAcceptanceScale(pub f32);
+
 #[derive(Component)]
 pub struct AuthoritativeMovement {
     pub state: MovementState,
@@ -80,10 +83,12 @@ pub struct AuthoritativeMovement {
 #[derive(Default, Debug)]
 pub struct UnsentMotion {
     entries: Vec<(u64, Vec3)>,
+    applied: Vec<(u64, Vec3)>,
 }
 
 impl UnsentMotion {
     pub fn record(&mut self, input_tick: u64, velocity: Vec3) {
+        self.applied.push((input_tick, velocity));
         match self.entries.last_mut() {
             Some((tick, last)) if *tick == input_tick => *last = velocity,
             _ => self.entries.push((input_tick, velocity)),
@@ -92,6 +97,10 @@ impl UnsentMotion {
 
     pub fn drain(&mut self) -> impl Iterator<Item = (u64, Vec3)> + '_ {
         self.entries.drain(..)
+    }
+
+    pub fn drain_applied(&mut self) -> impl Iterator<Item = (u64, Vec3)> + '_ {
+        self.applied.drain(..)
     }
 }
 
@@ -165,6 +174,9 @@ impl Plugin for MovementPlugin {
             .add_message::<PlayerTeleported>()
             .add_message::<TeleportAcknowledged>()
             .add_message::<InputDropped>()
+            .add_message::<MovementStepped>()
+            .add_message::<KnockbackApplied>()
+            .add_systems(crate::schedule::Actors, publish_knockback.in_set(crate::schedule::SyncStage::Motion))
             .add_systems(Finish, publish_teleports.in_set(FinishStage::Send))
             .add_systems(Players, expire_teleports.in_set(MovementStage::Simulate))
             .configure_sets(Receive, MovementStage::Decode.in_set(ReceiveStage::Decode))
@@ -226,6 +238,12 @@ fn resume_after_loading(server_state: Res<ServerState>, mut players: Query<(&mut
         if world_state.take_finished(server_state.tick()) {
             movement.halt_at(transform.position);
         }
+    }
+}
+
+fn publish_knockback(mut players: Query<(Entity, &mut AuthoritativeMovement)>, mut knockbacks: MessageWriter<KnockbackApplied>) {
+    for (entity, mut movement) in &mut players {
+        knockbacks.write_batch(movement.motion.drain_applied().map(|(tick, velocity)| KnockbackApplied { entity, velocity, tick }));
     }
 }
 

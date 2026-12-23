@@ -1,5 +1,5 @@
-use super::message::{ClientResyncRequest, InputDropped, MovementCorrection, MovementKickRequest};
-use super::{AuthoritativeMovement, Frozen};
+use super::message::{ClientResyncRequest, InputDropped, MovementCorrection, MovementKickRequest, MovementStepped};
+use super::{AuthoritativeMovement, ClientAcceptanceScale, Frozen};
 use crate::actor::physics::MovingShapes;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionAccess;
@@ -46,6 +46,7 @@ pub struct MovementSubject {
     pub identity: &'static PlayerIdentity,
     pub dead: Has<Dead>,
     pub frozen: Has<Frozen>,
+    pub acceptance_scale: Option<&'static ClientAcceptanceScale>,
     pub world_state: Option<&'static ClientWorldState>,
 }
 
@@ -69,6 +70,7 @@ pub struct MovementOutputs<'w> {
     pub resyncs: MessageWriter<'w, ClientResyncRequest>,
     pub wear: MessageWriter<'w, ItemWearRequest>,
     pub dropped: MessageWriter<'w, InputDropped>,
+    pub stepped: MessageWriter<'w, MovementStepped>,
 }
 
 pub struct StepEnvironment<'a> {

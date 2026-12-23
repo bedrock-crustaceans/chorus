@@ -103,6 +103,7 @@ impl ParametricSimulator {
             medium: state.medium(),
             landing,
             soul_speed_used,
+            accepted_offset: collision.accepted_offset,
         }
     }
 

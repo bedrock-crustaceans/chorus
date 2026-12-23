@@ -23,6 +23,15 @@ pub struct AcceptanceParameters {
 }
 
 impl AcceptanceParameters {
+    pub fn scaled(mut self, scale: f32) -> Self {
+        let scale = if scale.is_finite() { scale.clamp(0.0, 1.0) } else { 0.0 };
+        for config in [&mut self.strict, &mut self.permissive] {
+            config.max_budget *= scale;
+            config.refill *= scale;
+        }
+        self
+    }
+
     pub fn config(&self, permissive: bool) -> &AcceptanceConfig {
         if permissive { &self.permissive } else { &self.strict }
     }
@@ -33,6 +42,7 @@ pub struct ClientAcceptance {
     pub budget: f32,
     pub cooldown: u8,
     pub pause_requested: bool,
+    pub scale: Option<f32>,
 }
 
 impl ClientAcceptance {
@@ -48,11 +58,14 @@ impl ClientAcceptance {
             self.cooldown -= 1;
             return None;
         }
-        report.map(|report| AcceptanceRequest {
-            parameters,
-            report,
-            budget: self.budget,
-        })
+        let (parameters, budget) = match self.scale {
+            Some(scale) => {
+                let parameters = parameters.scaled(scale);
+                (parameters, self.budget.min(parameters.permissive.max_budget))
+            }
+            None => (parameters, self.budget),
+        };
+        report.map(|report| AcceptanceRequest { parameters, report, budget })
     }
 }
 
@@ -189,6 +202,25 @@ mod tests {
             assert!(acceptance.request(parameters, Some(ClientMove::default())).is_none());
         }
         assert_eq!(acceptance.request(parameters, Some(ClientMove::default())).map(|request| request.budget), Some(0.2));
+    }
+
+    #[test]
+    fn a_scale_shrinks_the_budget_and_zero_refuses_the_client_position() {
+        let parameters = vanilla::parameters().acceptance;
+        let request = |scale| {
+            let mut acceptance = ClientAcceptance {
+                budget: 0.5,
+                scale,
+                ..ClientAcceptance::default()
+            };
+            acceptance.request(parameters, Some(ClientMove::default())).expect("a request")
+        };
+        assert_eq!(request(None).budget, 0.5);
+        assert_eq!(request(Some(1.0)).parameters, parameters);
+        assert_eq!(request(Some(0.25)).budget, 0.25);
+        let refused = request(Some(0.0));
+        assert_eq!((refused.budget, refused.parameters.strict.refill), (0.0, 0.0));
+        assert_eq!(request(Some(f32::NAN)).budget, 0.0);
     }
 
     #[test]

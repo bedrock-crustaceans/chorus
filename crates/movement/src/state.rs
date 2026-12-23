@@ -205,6 +205,7 @@ pub struct MovementOutput {
     pub medium: MovementMedium,
     pub landing: Option<Landing>,
     pub soul_speed_used: bool,
+    pub accepted_offset: Vec3,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

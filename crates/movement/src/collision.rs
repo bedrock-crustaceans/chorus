@@ -261,6 +261,7 @@ pub struct Collision {
     pub standing_on: Option<IVec3>,
     pub penetration: f32,
     pub acceptance_budget: Option<f32>,
+    pub accepted_offset: Vec3,
 }
 
 impl Collision {
@@ -284,6 +285,7 @@ impl Collision {
             standing_on: None,
             penetration: 0.0,
             acceptance_budget: None,
+            accepted_offset: Vec3::ZERO,
         }
     }
 }
@@ -347,8 +349,10 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
     }
 
     let mut acceptance_budget = None;
+    let mut accepted_offset = Vec3::ZERO;
     if let Some(acceptance) = &request.acceptance {
         let accepted = accept(acceptance, &shapes, aabb, requested, moved, epsilon);
+        accepted_offset = accepted.aabb.feet() - aabb.feet();
         (aabb, requested, moved) = (accepted.aabb, accepted.requested, accepted.moved);
         acceptance_budget = Some(accepted.budget);
     }
@@ -374,6 +378,7 @@ pub fn collide(world: &dyn CollisionWorld, parameters: &CollisionParameters, req
         standing_on: if on_ground { shapes.standing_on(&aabb, epsilon) } else { None },
         penetration,
         acceptance_budget,
+        accepted_offset,
     }
 }
 

@@ -67,6 +67,26 @@ pub struct InputDropped {
 }
 
 #[derive(Message, Clone, Copy, Debug)]
+pub struct MovementStepped {
+    pub entity: Entity,
+    pub tick: u64,
+    pub claimed_feet: Option<Vec3>,
+    pub server_feet: Vec3,
+    pub eye_position: Vec3,
+    pub velocity: Vec3,
+    pub accepted_offset: Vec3,
+    pub on_ground: bool,
+    pub corrected: bool,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct KnockbackApplied {
+    pub entity: Entity,
+    pub velocity: Vec3,
+    pub tick: u64,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
 pub struct MovementKickRequest {
     pub entity: Entity,
 }

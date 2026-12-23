@@ -1,6 +1,6 @@
 use super::AuthoritativeMovement;
 use super::diagnostics::{CorrectionReport, StepAction, StepRecord};
-use super::message::{ClientResyncRequest, InputDropped, MovementCorrection};
+use super::message::{ClientResyncRequest, InputDropped, MovementCorrection, MovementStepped};
 use super::policy::{CorrectionPolicy, Verdict};
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use super::world::LevelCollision;
@@ -64,6 +64,7 @@ impl MovementStrategy for PredictedMovement {
         let flight = Flight::of(subject.gamemode, subject.may_fly);
         movement.state.may_fly = flight.allowed;
         movement.state.no_clip = no_clip;
+        movement.state.acceptance.scale = subject.acceptance_scale.map(|scale| scale.0);
         movement.state.fly_speed = FLY_SPEED * subject.fly_speed.horizontal;
         movement.state.vertical_fly_speed = VERTICAL_FLY_SPEED * subject.fly_speed.vertical;
         movement.state.creative = *subject.gamemode == Gamemode::Creative;
@@ -113,6 +114,17 @@ impl MovementStrategy for PredictedMovement {
             } else {
                 review_step(movement, &policy, &input, &output, &world, (position_before, velocity_before, on_ground_before))
             };
+            outputs.stepped.write(MovementStepped {
+                entity,
+                tick: input.tick,
+                claimed_feet: (!silent).then(|| movement.state.feet_from_eye(input.eye_position)),
+                server_feet: output.position,
+                eye_position: movement.state.eye_position(),
+                velocity: output.velocity,
+                accepted_offset: output.accepted_offset,
+                on_ground: output.on_ground,
+                corrected: action == StepAction::Corrected,
+            });
 
             match action {
                 StepAction::Corrected => {
