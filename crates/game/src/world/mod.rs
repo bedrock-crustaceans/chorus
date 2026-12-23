@@ -77,6 +77,8 @@ impl Plugin for WorldPlugin {
             .add_message::<presentation::PlaySoundRequest>()
             .add_message::<presentation::ParticleRequest>()
             .add_message::<presentation::TitleRequest>()
+            .add_message::<presentation::ToastRequest>()
+            .add_message::<presentation::HudRequest>()
             .add_message::<presentation::LevelEventDataRequest>()
             .add_message::<explosion::ExplosionRequest>()
             .add_message::<explosion::Exploded>()
@@ -175,6 +177,8 @@ impl Plugin for WorldPlugin {
                     presentation::sync::send_sounds,
                     presentation::sync::send_particles,
                     presentation::sync::send_titles,
+                    presentation::sync::send_toasts,
+                    presentation::sync::send_hud,
                     presentation::sync::send_level_event_data,
                     scoreboard::sync::sync_scoreboard,
                 )

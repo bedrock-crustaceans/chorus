@@ -44,14 +44,110 @@ impl Title {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TitleDisplay {
     Title(Title),
+    Subtitle(String),
     ActionBar(String),
+    Times(TitleFade),
     Clear,
+    Reset,
 }
 
 #[derive(Message, Clone, Debug)]
 pub struct TitleRequest {
     pub entity: Entity,
     pub display: TitleDisplay,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Toast {
+    pub title: String,
+    pub content: String,
+}
+
+impl Toast {
+    pub fn new(title: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            content: content.into(),
+        }
+    }
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct ToastRequest {
+    pub entity: Entity,
+    pub toast: Toast,
+}
+
+impl ToastRequest {
+    pub fn new(entity: Entity, toast: Toast) -> Self {
+        Self { entity, toast }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HudElement {
+    PaperDoll,
+    Armor,
+    ToolTips,
+    TouchControls,
+    Crosshair,
+    HotBar,
+    Health,
+    ProgressBar,
+    Hunger,
+    AirBubbles,
+    HorseHealth,
+    StatusEffects,
+    ItemText,
+}
+
+impl HudElement {
+    pub const ALL: [Self; 13] = [
+        Self::PaperDoll,
+        Self::Armor,
+        Self::ToolTips,
+        Self::TouchControls,
+        Self::Crosshair,
+        Self::HotBar,
+        Self::Health,
+        Self::ProgressBar,
+        Self::Hunger,
+        Self::AirBubbles,
+        Self::HorseHealth,
+        Self::StatusEffects,
+        Self::ItemText,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HudVisibility {
+    Hide,
+    Reset,
+}
+
+#[derive(Message, Clone, Debug)]
+pub struct HudRequest {
+    pub entity: Entity,
+    pub elements: Vec<HudElement>,
+    pub visibility: HudVisibility,
+}
+
+impl HudRequest {
+    pub fn hide(entity: Entity, elements: impl IntoIterator<Item = HudElement>) -> Self {
+        Self {
+            entity,
+            elements: elements.into_iter().collect(),
+            visibility: HudVisibility::Hide,
+        }
+    }
+
+    pub fn reset(entity: Entity, elements: impl IntoIterator<Item = HudElement>) -> Self {
+        Self {
+            entity,
+            elements: elements.into_iter().collect(),
+            visibility: HudVisibility::Reset,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,8 +179,14 @@ impl Sound {
 
 pub trait PresentationCommandsExt {
     fn send_title(&mut self, title: Title) -> &mut Self;
+    fn send_subtitle(&mut self, text: impl Into<String>) -> &mut Self;
     fn send_action_bar(&mut self, text: impl Into<String>) -> &mut Self;
+    fn set_title_times(&mut self, fade_in: i32, stay: i32, fade_out: i32) -> &mut Self;
     fn clear_title(&mut self) -> &mut Self;
+    fn reset_title(&mut self) -> &mut Self;
+    fn send_toast(&mut self, toast: Toast) -> &mut Self;
+    fn hide_hud(&mut self, elements: impl IntoIterator<Item = HudElement>) -> &mut Self;
+    fn reset_hud(&mut self, elements: impl IntoIterator<Item = HudElement>) -> &mut Self;
     fn play_sound(&mut self, sound: Sound) -> &mut Self;
 }
 
@@ -98,13 +200,49 @@ impl PresentationCommandsExt for EntityCommands<'_> {
         self.queue(move |entity: EntityWorldMut| write_title(entity, TitleDisplay::Title(title)))
     }
 
+    fn send_subtitle(&mut self, text: impl Into<String>) -> &mut Self {
+        let text = text.into();
+        self.queue(move |entity: EntityWorldMut| write_title(entity, TitleDisplay::Subtitle(text)))
+    }
+
     fn send_action_bar(&mut self, text: impl Into<String>) -> &mut Self {
         let text = text.into();
         self.queue(move |entity: EntityWorldMut| write_title(entity, TitleDisplay::ActionBar(text)))
     }
 
+    fn set_title_times(&mut self, fade_in: i32, stay: i32, fade_out: i32) -> &mut Self {
+        self.queue(move |entity: EntityWorldMut| write_title(entity, TitleDisplay::Times(TitleFade { fade_in, stay, fade_out })))
+    }
+
     fn clear_title(&mut self) -> &mut Self {
         self.queue(|entity: EntityWorldMut| write_title(entity, TitleDisplay::Clear))
+    }
+
+    fn reset_title(&mut self) -> &mut Self {
+        self.queue(|entity: EntityWorldMut| write_title(entity, TitleDisplay::Reset))
+    }
+
+    fn send_toast(&mut self, toast: Toast) -> &mut Self {
+        self.queue(move |entity: EntityWorldMut| {
+            let id = entity.id();
+            entity.into_world_mut().write_message(ToastRequest::new(id, toast));
+        })
+    }
+
+    fn hide_hud(&mut self, elements: impl IntoIterator<Item = HudElement>) -> &mut Self {
+        let elements: Vec<HudElement> = elements.into_iter().collect();
+        self.queue(move |entity: EntityWorldMut| {
+            let id = entity.id();
+            entity.into_world_mut().write_message(HudRequest::hide(id, elements));
+        })
+    }
+
+    fn reset_hud(&mut self, elements: impl IntoIterator<Item = HudElement>) -> &mut Self {
+        let elements: Vec<HudElement> = elements.into_iter().collect();
+        self.queue(move |entity: EntityWorldMut| {
+            let id = entity.id();
+            entity.into_world_mut().write_message(HudRequest::reset(id, elements));
+        })
     }
 
     fn play_sound(&mut self, sound: Sound) -> &mut Self {
@@ -195,6 +333,8 @@ pub struct Presentation<'w> {
     sounds: bevy_ecs::message::MessageWriter<'w, PlaySoundRequest>,
     particles: bevy_ecs::message::MessageWriter<'w, ParticleRequest>,
     titles: bevy_ecs::message::MessageWriter<'w, TitleRequest>,
+    toasts: bevy_ecs::message::MessageWriter<'w, ToastRequest>,
+    hud: bevy_ecs::message::MessageWriter<'w, HudRequest>,
 }
 
 impl Presentation<'_> {
@@ -213,11 +353,51 @@ impl Presentation<'_> {
         });
     }
 
+    pub fn show_subtitle(&mut self, player: Entity, text: impl Into<String>) {
+        self.titles.write(TitleRequest {
+            entity: player,
+            display: TitleDisplay::Subtitle(text.into()),
+        });
+    }
+
     pub fn show_action_bar(&mut self, player: Entity, text: impl Into<String>) {
         self.titles.write(TitleRequest {
             entity: player,
             display: TitleDisplay::ActionBar(text.into()),
         });
+    }
+
+    pub fn set_title_times(&mut self, player: Entity, fade_in: i32, stay: i32, fade_out: i32) {
+        self.titles.write(TitleRequest {
+            entity: player,
+            display: TitleDisplay::Times(TitleFade { fade_in, stay, fade_out }),
+        });
+    }
+
+    pub fn clear_title(&mut self, player: Entity) {
+        self.titles.write(TitleRequest {
+            entity: player,
+            display: TitleDisplay::Clear,
+        });
+    }
+
+    pub fn reset_title(&mut self, player: Entity) {
+        self.titles.write(TitleRequest {
+            entity: player,
+            display: TitleDisplay::Reset,
+        });
+    }
+
+    pub fn show_toast(&mut self, player: Entity, toast: Toast) {
+        self.toasts.write(ToastRequest::new(player, toast));
+    }
+
+    pub fn hide_hud(&mut self, player: Entity, elements: impl IntoIterator<Item = HudElement>) {
+        self.hud.write(HudRequest::hide(player, elements));
+    }
+
+    pub fn reset_hud(&mut self, player: Entity, elements: impl IntoIterator<Item = HudElement>) {
+        self.hud.write(HudRequest::reset(player, elements));
     }
 }
 
