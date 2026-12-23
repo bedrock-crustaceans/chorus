@@ -47,9 +47,11 @@ chorus_nethernet = { path = "crates/nethernet" }
 bevy_app = "0.20.1"
 bevy_ecs = { version = "0.20.1", features = ["debug", "multi_threaded"] }
 bevy_math = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_platform = "0.20.1"
+futures-lite = "2.7"
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
 
-bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259", "auth-ureq"] }
+bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259"] }
 bevy-nethernet = "0.1"
 # TODO: use crates.io after 4.0.0 release
 nbtx = { git = "https://github.com/bedrock-crustaceans/nbtx" }
@@ -69,6 +71,13 @@ toml = { version = "1.2.1", features = ["preserve_order"] }
 walkdir = "3.1.0"
 
 base64 = "0.23.1"
+
+rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+sansio-dns = "0.1.0"
+socket2 = "0.6.5"
+tcp-stream = { version = "0.34.19", default-features = false }
+ureq-proto = { version = "0.7.2", default-features = false, features = ["client"] }
+webpki-roots = "1.0.12"
 
 tracing = "0.1.44"
 tracing-appender = "0.2.5"

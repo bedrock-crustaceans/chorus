@@ -13,4 +13,19 @@ chorus_core.workspace = true
 bedrock.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
+bevy_platform.workspace = true
+futures-lite.workspace = true
+rustls.workspace = true
+sansio-dns.workspace = true
+socket2.workspace = true
+tcp-stream.workspace = true
 tracing.workspace = true
+ureq-proto.workspace = true
+webpki-roots.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ipconfig = { version = "0.3.5", default-features = false }
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+serde_json.workspace = true

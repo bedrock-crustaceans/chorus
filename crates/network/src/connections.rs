@@ -129,7 +129,7 @@ mod tests {
         world
             .run_system_once(move |mut state: ResMut<NetworkState>, mut sessions: Query<&mut Session>, mut commands: Commands| {
                 let id = SessionId::new("test", "7", false);
-                let options = |id: &SessionId| login_config(&server, &network, None, id);
+                let options = |id: &SessionId| login_config(&server, &network, id);
                 state.connect(&mut commands, id.clone(), &options, &network.limits);
                 state.disconnect(&mut commands, &mut sessions, &id);
             })

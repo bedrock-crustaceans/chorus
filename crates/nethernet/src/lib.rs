@@ -6,7 +6,6 @@ use bevy_nethernet::prelude::*;
 use chorus_core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfig, ServerConfig};
 use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake};
 use chorus_network::bandwidth::BandwidthTracker;
-use chorus_network::login::auth::Auth;
 use chorus_network::login::login_config;
 use chorus_network::session::{NetworkLoad, Session};
 use chorus_network::transport::{DisconnectRequest, SendBatchRequest, SessionId};
@@ -167,7 +166,6 @@ fn bind(server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<Level
 struct Accept<'w, 's> {
     server: Res<'w, ServerConfig>,
     network: Res<'w, NetworkConfig>,
-    oidc: Option<Res<'w, Auth>>,
     state: ResMut<'w, NetworkState>,
     commands: Commands<'w, 's>,
     sessions: Query<'w, 's, &'static mut Session>,
@@ -177,12 +175,11 @@ fn accept(mut lan_events: MessageReader<NetherServerEvent>, mut http_events: Mes
     let Accept {
         server,
         network,
-        oidc,
         mut state,
         mut commands,
         mut sessions,
     } = accept;
-    let options = |id: &SessionId| login_config(&server, &network, oidc.as_deref(), id);
+    let options = |id: &SessionId| login_config(&server, &network, id);
 
     for event in lan_events.read() {
         match event {

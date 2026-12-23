@@ -1,4 +1,5 @@
 pub mod bandwidth;
+mod http;
 pub mod login;
 pub mod protocol;
 pub mod session;
