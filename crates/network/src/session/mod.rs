@@ -14,7 +14,7 @@ use bedrock::protocol::v712::packets::DisconnectPacket;
 use bedrock::protocol::v2259::enums::ConnectionFailReason;
 use bevy_ecs::prelude::{Component, Entity, MessageWriter};
 use chorus_core::config::NetworkLimitsConfig;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::mem::take;
 use std::time::Instant;
 use tracing::{debug, error, warn};
@@ -64,6 +64,7 @@ pub struct Session {
     pub unhandled_packets: HashMap<&'static str, usize>,
 
     limits: NetworkLimitsConfig,
+    chat_history: VecDeque<(Instant, String)>,
     budget: PacketBudget,
     type_budget: PacketTypeBudget,
     outgoing: OutgoingBudget,
@@ -72,6 +73,29 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn allow_chat(&mut self, message: &str, now: Instant) -> bool {
+        let limits = &self.limits;
+        let burst = ["TextPacket", "CommandRequestPacket"]
+            .into_iter()
+            .filter_map(|name| limits.packet_rate(name))
+            .filter(|rate| rate.burst > 0)
+            .fold(limits.chat_burst, |limit, rate| limit.min((rate.burst - 1).max(1) as usize));
+        let window = limits.chat_window_seconds;
+        let repeat = limits.chat_repeat_seconds;
+        let age = |time| now.saturating_duration_since(time).as_secs();
+        while self.chat_history.front().is_some_and(|(time, _)| age(*time) >= window.max(repeat)) {
+            self.chat_history.pop_front();
+        }
+        let message = message.trim().to_lowercase();
+        if (limits.chat_burst > 0 && window > 0 && self.chat_history.iter().rev().take_while(|(time, _)| age(*time) < window).count() >= burst)
+            || self.chat_history.iter().any(|(time, text)| age(*time) < repeat && *text == message)
+        {
+            return false;
+        }
+        self.chat_history.push_back((now, message));
+        true
+    }
+
     pub fn new(entity: Entity, id: SessionId, login: LoginConfig, limits: &NetworkLimitsConfig) -> Self {
         let now = Instant::now();
         Self {
@@ -96,6 +120,7 @@ impl Session {
             unhandled_packets: HashMap::new(),
 
             limits: limits.clone(),
+            chat_history: VecDeque::new(),
             budget: PacketBudget::new(&budget_for(limits, &SessionState::Negotiating), now),
             type_budget: PacketTypeBudget::default(),
             outgoing: OutgoingBudget::default(),

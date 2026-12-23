@@ -1,4 +1,4 @@
-use crate::chat::AnnouncementRequest;
+use crate::chat::{AnnouncementRequest, CHAT_BYPASS, CHAT_NOTICE, valid_line};
 use crate::command::command_definition::CommandDefinition;
 use crate::command::command_message::CommandMessage;
 use crate::command::parameter::{ArgumentType, CommandParameter};
@@ -7,7 +7,6 @@ use crate::player::identity::PlayerIdentity;
 use chorus_core::permission::PermissionLevel;
 use tracing::info;
 
-const MAX_MESSAGE_LENGTH: usize = 512;
 const INVALID_MESSAGE_KEY: &str = "commands.generic.invalidMessage";
 const INVALID_MESSAGE_TEXT: &str = "The message is invalid";
 
@@ -18,13 +17,19 @@ fn invalid_message() -> CommandMessage {
 pub static SAY_COMMAND: CommandDefinition = CommandDefinition::new("say", "Sends a message in the chat to other players", |context, args| {
     let parts = split_message(args.string("message").unwrap_or_default())?;
     let message = expand_message(context, &parts);
-    if message.is_empty() || message.len() > MAX_MESSAGE_LENGTH {
+    if message.trim().is_empty() {
         return Err(invalid_message());
     }
     let sender = context.sender_name().to_owned();
     let text = format!("[{sender}] {message}");
-    if text.len() > MAX_MESSAGE_LENGTH {
+    let limit = context.world().get_resource::<chorus_core::config::NetworkConfig>().map_or_else(|| chorus_core::config::NetworkLimitsConfig::default().max_chat_length, |config| config.limits.max_chat_length);
+    if !valid_line(&text, limit) {
         return Err(invalid_message());
+    }
+    if !context.is_console() && context.node_state(CHAT_BYPASS) != Some(true)
+        && let Some(mut session) = context.get_mut::<crate::network::session::Session>()
+        && !session.allow_chat(&message, std::time::Instant::now()) {
+        return Err(CHAT_NOTICE.into());
     }
     let xuid = context.get::<PlayerIdentity>().map(|identity| identity.xuid().to_owned()).unwrap_or_default();
     info!("{text}");
@@ -164,12 +169,8 @@ mod tests {
         assert!(matches!(result, CommandResult::Failed(_)));
     }
 
-    #[test]
-    fn an_invalid_message_reaches_the_player_by_key_and_the_console_as_text() {
-        let mut setup = setup();
-        setup.world.init_resource::<Messages<PlayerTranslatedRequest>>();
-        setup.world.init_resource::<ConsoleOutput>();
-        let session = Session::new(
+    fn session() -> Session {
+        Session::new(
             Entity::PLACEHOLDER,
             SessionId {
                 transport: "test",
@@ -182,7 +183,30 @@ mod tests {
                 encryption: false,
             },
             &NetworkLimitsConfig::default(),
-        );
+        )
+    }
+
+    #[test]
+    fn repeat_protection_respects_the_bypass_node() {
+        let mut setup = setup();
+        let steve = setup.steve;
+        setup.world.entity_mut(steve).insert(session());
+        let line = format!("/say {}", "界".repeat(504));
+        assert_eq!(say(&mut setup, steve, &line).1.len(), 1);
+        assert!(say(&mut setup, steve, &line).1.is_empty());
+        let mut permissions = chorus_core::permission_nodes::Permissions::default();
+        permissions.grant("Steve", CHAT_BYPASS).unwrap();
+        setup.world.insert_resource(permissions);
+        assert_eq!(say(&mut setup, steve, &line).1.len(), 1);
+        assert!(say(&mut setup, steve, "/say a\nb").1.is_empty());
+    }
+
+    #[test]
+    fn an_invalid_message_reaches_the_player_by_key_and_the_console_as_text() {
+        let mut setup = setup();
+        setup.world.init_resource::<Messages<PlayerTranslatedRequest>>();
+        setup.world.init_resource::<ConsoleOutput>();
+        let session = session();
         let steve = setup.steve;
         setup.world.entity_mut(steve).insert(session);
         let (result, _) = say(&mut setup, steve, "/say @a[name=Nobody]");

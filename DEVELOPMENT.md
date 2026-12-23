@@ -50,6 +50,10 @@ TextPacket = { per_second = 10, burst = 40 }
 
 Going over a limit, or sending a batch larger than `network.max_batch_size` before or after decompression, closes the session.
 
+Under `[network.limits]`, chat and expanded /say lines allow 512 Unicode characters including the announcement prefix (`max_chat_length`). Commands allow 2048 (`max_command_length`). Control characters and line breaks are rejected.
+
+Players can send `chat_burst` messages (5) per `chat_window_seconds` (3). Repeating a message within `chat_repeat_seconds` (5) also triggers a private notice. Set either duration to zero to disable that check. Console and players granted `chorus.chat.bypass` skip these checks. Packet limits still apply.
+
 ## Workspace
 
 The root package `chorus` (`src/`) is a facade: it re-exports every crate under the old module paths (`chorus::player`, `chorus::level`, ...), assembles the plugin groups and holds the prelude and the binary. Downstream users such as Pyrite and Enderverse depend on `chorus` alone. The crates in `crates/`, bottom up:

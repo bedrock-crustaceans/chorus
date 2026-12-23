@@ -1,5 +1,5 @@
 use crate::chat::net::handle_text;
-use crate::chat::{ChatIds, ChatRequest, exceeds_length};
+use crate::chat::{CHAT_BYPASS, CHAT_NOTICE, ChatIds, ChatRequest, valid_line};
 use crate::command::dispatch::{CommandLineReceived, CommandRequested};
 use crate::command::permission::CommandPermission;
 use crate::core::config::{NetworkConfig, PermissionConfig};
@@ -31,11 +31,13 @@ use bedrock::protocol::v729::packets::UpdateAttributesPacket;
 use bedrock::protocol::v898::packets::CommandRequestPacket;
 use bedrock::protocol::v898::packets::TextPacket;
 use bedrock::protocol::v2259::enums::PlayerActionType;
+use bedrock::protocol::v2259::enums::TextPacketType;
 use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use bevy_ecs::change_detection::DetectChangesMut;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Commands, Component, Entity, Query, Res, ResMut, With, Without};
 use bevy_ecs::system::SystemParam;
+use chorus_core::permission_nodes::Permissions;
 use tracing::{debug, info};
 
 #[derive(Message, Clone, Debug)]
@@ -169,6 +171,7 @@ type PlayingActor = (&'static mut PendingForms, &'static mut Session, &'static P
 
 #[derive(SystemParam)]
 pub struct PlayParams<'w, 's> {
+    permissions: Option<Res<'w, Permissions>>,
     network: Res<'w, NetworkConfig>,
     actions: MessageReader<'w, 's, PacketReceived<PlayerActionPacket<BedrockProtocol>>>,
     respawns: MessageReader<'w, 's, PacketReceived<RespawnPacket<BedrockProtocol>>>,
@@ -194,6 +197,7 @@ pub fn handle_play(params: PlayParams) {
         mut command_lines,
         mut form_responses,
         mut chat_ids,
+        permissions,
         mut chat_writer,
         mut command_preprocess_writer,
         mut command_writer,
@@ -228,6 +232,15 @@ pub fn handle_play(params: PlayParams) {
         if session.get_state() != SessionState::Play {
             continue;
         }
+        if let TextPacketType::Chat { message, .. } = &ev.packet.message_type
+            && valid_line(message, network.limits.max_chat_length)
+            && !message.trim().is_empty()
+            && permissions.as_ref().and_then(|nodes| nodes.resolve(identity.name(), identity.xuid(), CHAT_BYPASS)) != Some(true)
+            && !session.allow_chat(message, std::time::Instant::now())
+        {
+            session.send(crate::chat::net::system_text(CHAT_NOTICE.into()));
+            continue;
+        }
         handle_text(ev.entity, &ev.packet, identity, &mut session, network.limits.max_chat_length, &mut chat_ids, &mut chat_writer);
     }
 
@@ -236,8 +249,8 @@ pub fn handle_play(params: PlayParams) {
         if session.get_state() != SessionState::Play {
             continue;
         }
-        if exceeds_length(&ev.packet.command, network.limits.max_command_length) {
-            debug!("ignoring an overlong command line from {}", identity.name());
+        if !valid_line(&ev.packet.command, network.limits.max_command_length) {
+            debug!("ignoring an invalid command line from {}", identity.name());
             continue;
         }
         command_preprocess_writer.write(CommandLineReceived {

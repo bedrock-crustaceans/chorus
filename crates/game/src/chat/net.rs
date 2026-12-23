@@ -15,16 +15,15 @@ pub fn handle_text(entity: Entity, packet: &TextPacket, identity: &PlayerIdentit
         return;
     };
 
-    let message = message.trim();
-    if message.is_empty() {
-        return;
-    }
-
     if exceeds_length(message, max_length) {
         session.send(system_text(format!("§cMessage too long, the limit is {max_length} characters")));
         return;
     }
 
+    if !super::valid_line(message, max_length) || message.trim().is_empty() {
+        return;
+    }
+    let message = message.trim();
     chat_writer.write(ChatRequest {
         id: ids.allocate(),
         entity,

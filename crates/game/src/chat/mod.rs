@@ -104,6 +104,13 @@ pub fn exceeds_length(text: &str, max_length: usize) -> bool {
     text.chars().nth(max_length).is_some()
 }
 
+pub(crate) const CHAT_BYPASS: &str = "chorus.chat.bypass";
+pub(crate) const CHAT_NOTICE: &str = "Please slow down and avoid repeating messages.";
+
+pub(crate) fn valid_line(text: &str, limit: usize) -> bool {
+    !exceeds_length(text, limit) && !text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
 pub fn apply_chat(
     mut requests: MessageReader<ChatRequest>,
     mut vetoes: MessageReader<CancelChat>,
