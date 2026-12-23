@@ -56,6 +56,7 @@ pub mod worldgen {
 }
 
 pub mod protocol {
+    pub use bedrock::protocol::*;
     pub use chorus_network::protocol::*;
 }
 
