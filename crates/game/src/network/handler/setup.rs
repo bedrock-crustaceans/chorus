@@ -385,6 +385,9 @@ pub fn handle_setup(
         let Ok((mut view, mut session)) = query.get_mut(ev.entity) else {
             continue;
         };
+        if session.is_closed() || !matches!(session.get_state(), SessionState::Setup | SessionState::Play) {
+            continue;
+        }
         handle_request_chunk_radius(&level, &ev.packet, &mut view, &mut session, &items, &recipes, properties.as_deref(), &mut state_writer);
     }
 }

@@ -114,6 +114,9 @@ pub fn handle_resource(
         let Ok(mut session) = sessions.get_mut(entity) else {
             continue;
         };
+        if session.is_closed() || session.get_state() != SessionState::Resource {
+            continue;
+        }
 
         match packet {
             PackPacket::ChunkRequest(packet) => {
@@ -289,5 +292,83 @@ fn handle_client_response(
 
             session.set_state(SessionState::Setup, state_writer);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_ecs::message::Messages;
+    use bevy_ecs::system::RunSystemOnce;
+    use bevy_ecs::world::World;
+    use chorus_core::config::NetworkLimitsConfig;
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<PackConfig>();
+        world.init_resource::<ResourcePacks>();
+        world.init_resource::<Messages<SessionStateChanged>>();
+        world.init_resource::<Messages<ResourcePackResponded>>();
+        world.init_resource::<Messages<PacketReceived<ResourcePackChunkRequestPacket>>>();
+        world.init_resource::<Messages<PacketReceived<ResourcePackClientResponsePacket>>>();
+        world
+    }
+
+    fn session_in(world: &mut World, state: SessionState) -> Entity {
+        let entity = world.spawn_empty().id();
+        let session = Session::new(
+            entity,
+            crate::network::transport::SessionId {
+                transport: "test",
+                key: std::sync::Arc::from("player"),
+                encryption: false,
+            },
+            crate::network::session::login::LoginConfig {
+                options: bedrock::network::login::LoginOptions::default(),
+                settings: bedrock::network::login::NetworkSettings::default(),
+                encryption: false,
+            },
+            &NetworkLimitsConfig::default(),
+        );
+        world.entity_mut(entity).insert(session);
+        world
+            .run_system_once(move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<SessionStateChanged>| {
+                sessions.get_mut(entity).unwrap().set_state(state.clone(), &mut writer);
+            })
+            .unwrap();
+        world.resource_mut::<Messages<SessionStateChanged>>().clear();
+        entity
+    }
+
+    fn respond(world: &mut World, entity: Entity, packet: ResourcePackClientResponsePacket) -> SessionState {
+        world.write_message(PacketReceived { entity, sequence: 1, packet });
+        world.run_system_once(handle_resource).unwrap();
+        world.get::<Session>(entity).unwrap().get_state()
+    }
+
+    #[test]
+    fn a_finished_pack_stack_starts_the_setup() {
+        let mut world = world();
+        let entity = session_in(&mut world, SessionState::Resource);
+        assert_eq!(respond(&mut world, entity, ResourcePackClientResponsePacket::ResourcePackStackFinished), SessionState::Setup);
+    }
+
+    #[test]
+    fn a_player_in_the_game_cannot_return_to_the_setup() {
+        let mut world = world();
+        let entity = session_in(&mut world, SessionState::Play);
+        assert_eq!(respond(&mut world, entity, ResourcePackClientResponsePacket::ResourcePackStackFinished), SessionState::Play);
+        assert!(world.resource::<Messages<SessionStateChanged>>().is_empty());
+        assert!(world.resource::<Messages<ResourcePackResponded>>().is_empty());
+    }
+
+    #[test]
+    fn sessions_that_have_not_logged_in_or_are_closed_cannot_reach_the_setup() {
+        let mut world = world();
+        let new = session_in(&mut world, SessionState::Negotiating);
+        assert_eq!(respond(&mut world, new, ResourcePackClientResponsePacket::ResourcePackStackFinished), SessionState::Negotiating);
+        let closed = session_in(&mut world, SessionState::Resource);
+        world.get_mut::<Session>(closed).unwrap().close(None);
+        assert_eq!(respond(&mut world, closed, ResourcePackClientResponsePacket::ResourcePackStackFinished), SessionState::Resource);
     }
 }
