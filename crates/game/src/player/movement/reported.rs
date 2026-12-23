@@ -1,5 +1,5 @@
 use super::MAX_QUEUED_INPUTS;
-use super::message::MovementKickRequest;
+use super::message::{InputDropReason, MovementKickRequest};
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use crate::movement::{InputFlags, MovementInput};
 use crate::network::handler::play::PlayerInputReceived;
@@ -21,7 +21,9 @@ impl MovementStrategy for ReportedMovement {
         let reported = &mut subject.movement.reported;
         if reported.len() >= MAX_QUEUED_INPUTS {
             reported.remove(0);
+            subject.movement.queue.note_dropped(InputDropReason::Overflow);
         }
+        let reported = &mut subject.movement.reported;
         reported.push(input);
     }
 

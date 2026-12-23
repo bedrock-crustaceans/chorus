@@ -19,6 +19,7 @@ pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
 pub use abilities::{MovementAbilities, MovementAbilitySystems};
 pub use message::{ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest, PlayerTeleported, TeleportAcknowledged};
+pub use message::{InputDropReason, InputDropped};
 pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
@@ -163,6 +164,7 @@ impl Plugin for MovementPlugin {
             .add_message::<MovementKickRequest>()
             .add_message::<PlayerTeleported>()
             .add_message::<TeleportAcknowledged>()
+            .add_message::<InputDropped>()
             .add_systems(Finish, publish_teleports.in_set(FinishStage::Send))
             .add_systems(Players, expire_teleports.in_set(MovementStage::Simulate))
             .configure_sets(Receive, MovementStage::Decode.in_set(ReceiveStage::Decode))
@@ -250,10 +252,10 @@ fn expire_teleports(config: Res<ServerAuthConfig>, server_state: Res<ServerState
     }
 }
 
-fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool, acknowledged: &mut MessageWriter<TeleportAcknowledged>) -> bool {
+fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool, acknowledged: &mut MessageWriter<TeleportAcknowledged>) -> Result<(), InputDropReason> {
     if subject.world_state.is_some_and(|state| state.is_loading(tick)) {
         subject.review.restart();
-        return false;
+        return Err(InputDropReason::Loading);
     }
     let was_pending = subject.pending.is_pending();
     if !subject.pending.admits(handled_teleport) {
@@ -261,13 +263,13 @@ fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_tel
         if subject.pending.take_resend() {
             subject.resync_teleport();
         }
-        return false;
+        return Err(InputDropReason::TeleportPending);
     }
     if was_pending {
         subject.movement.halt_at(subject.transform.position);
         acknowledged.write(TeleportAcknowledged { entity: subject.entity });
     }
-    true
+    Ok(())
 }
 
 fn ingest_input(
@@ -276,6 +278,7 @@ fn ingest_input(
     server_state: Res<ServerState>,
     mut subjects: Query<MovementSubject>,
     mut acknowledged: MessageWriter<TeleportAcknowledged>,
+    mut dropped: MessageWriter<InputDropped>,
 ) {
     let strategy = strategy_for(config.movement.mode);
     let tick = server_state.tick();
@@ -285,12 +288,18 @@ fn ingest_input(
         };
         if !is_valid_input(&message.input) {
             debug!("ignoring invalid movement from {}: {} {}", subject.identity.name(), message.input.eye_position, message.input.rotation);
+            dropped.write(InputDropped {
+                entity: message.entity,
+                reason: InputDropReason::Invalid,
+            });
             continue;
         }
-        if !admit_input(&mut subject, tick, message.input.flags.handled_teleport, &mut acknowledged) {
+        if let Err(reason) = admit_input(&mut subject, tick, message.input.flags.handled_teleport, &mut acknowledged) {
+            dropped.write(InputDropped { entity: message.entity, reason });
             continue;
         }
         strategy.ingest(&mut subject, sanitized_input(message.input));
+        subject.report_dropped(&mut dropped);
     }
 }
 

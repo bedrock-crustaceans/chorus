@@ -1,6 +1,6 @@
 use super::AuthoritativeMovement;
 use super::diagnostics::{CorrectionReport, StepAction, StepRecord};
-use super::message::{ClientResyncRequest, MovementCorrection};
+use super::message::{ClientResyncRequest, InputDropped, MovementCorrection};
 use super::policy::{CorrectionPolicy, Verdict};
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use super::world::LevelCollision;
@@ -87,7 +87,9 @@ impl MovementStrategy for PredictedMovement {
         }
 
         let soul_speed_before = movement.state.soul_speed_boost;
-        for input in movement.queue.take_due() {
+        let due = movement.queue.take_due();
+        outputs.dropped.write_batch(movement.queue.drain_dropped().map(|reason| InputDropped { entity, reason }));
+        for input in due {
             let (position_before, velocity_before, on_ground_before) = (movement.state.position, movement.state.velocity, movement.state.on_ground);
             let (eye_before, sprinting_before) = (movement.state.eye_position(), movement.state.sprinting);
             let output = environment.simulator.step(&mut movement.state, &input, &world);

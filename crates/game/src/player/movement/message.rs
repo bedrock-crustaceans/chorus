@@ -50,6 +50,22 @@ pub struct TeleportAcknowledged {
     pub entity: Entity,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InputDropReason {
+    Stale,
+    Overflow,
+    TickReset,
+    TeleportPending,
+    Loading,
+    Invalid,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct InputDropped {
+    pub entity: Entity,
+    pub reason: InputDropReason,
+}
+
 #[derive(Message, Clone, Copy, Debug)]
 pub struct MovementKickRequest {
     pub entity: Entity,

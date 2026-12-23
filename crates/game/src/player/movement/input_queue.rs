@@ -1,7 +1,10 @@
+use super::message::InputDropReason;
 use crate::movement::MovementInput;
 use std::collections::VecDeque;
 
 const TICK_RESET_THRESHOLD: u64 = 100;
+const TOLERATED_BACKLOG: usize = 4;
+const BACKLOG_GRACE_TICKS: u32 = 20;
 
 #[derive(Debug)]
 pub struct InputQueue {
@@ -10,6 +13,8 @@ pub struct InputQueue {
     credit: u32,
     capacity: usize,
     max_burst: u32,
+    behind_ticks: u32,
+    dropped: Vec<InputDropReason>,
 }
 
 impl InputQueue {
@@ -20,6 +25,8 @@ impl InputQueue {
             credit: 0,
             capacity,
             max_burst,
+            behind_ticks: 0,
+            dropped: Vec::new(),
         }
     }
 
@@ -28,13 +35,16 @@ impl InputQueue {
             && input.tick <= last
         {
             if last - input.tick <= TICK_RESET_THRESHOLD {
+                self.dropped.push(InputDropReason::Stale);
                 return false;
             }
+            self.dropped.push(InputDropReason::TickReset);
             self.inputs.clear();
         }
         self.last_tick = Some(input.tick);
         if self.inputs.len() == self.capacity {
             self.inputs.pop_front();
+            self.dropped.push(InputDropReason::Overflow);
         }
         self.inputs.push_back(input);
         true
@@ -44,11 +54,26 @@ impl InputQueue {
         self.credit = (self.credit + 1).min(self.max_burst.max(1));
         let count = (self.credit as usize).min(self.inputs.len());
         self.credit -= count as u32;
-        self.inputs.drain(..count).collect()
+        let due = self.inputs.drain(..count).collect();
+        self.behind_ticks = if self.inputs.len() > TOLERATED_BACKLOG { self.behind_ticks + 1 } else { 0 };
+        if self.behind_ticks > BACKLOG_GRACE_TICKS {
+            self.dropped.extend(self.inputs.drain(..).map(|_| InputDropReason::Overflow));
+            self.behind_ticks = 0;
+        }
+        due
+    }
+
+    pub fn note_dropped(&mut self, reason: InputDropReason) {
+        self.dropped.push(reason);
+    }
+
+    pub fn drain_dropped(&mut self) -> impl Iterator<Item = InputDropReason> + '_ {
+        self.dropped.drain(..)
     }
 
     pub fn clear(&mut self) {
         self.inputs.clear();
+        self.behind_ticks = 0;
     }
 
     pub fn len(&self) -> usize {
@@ -140,6 +165,54 @@ mod tests {
         assert_eq!(ticks(&queue.take_due()), vec![3]);
         assert_eq!(ticks(&queue.take_due()), vec![4]);
         assert_eq!(ticks(&queue.take_due()), vec![5]);
+    }
+
+    #[test]
+    fn a_lasting_backlog_is_dropped_so_the_server_catches_up() {
+        let mut queue = InputQueue::new(40, 10);
+        for tick in 1..=40 {
+            queue.push(input(tick));
+        }
+        let mut simulated = 0;
+        for tick in 41..=80 {
+            queue.push(input(tick));
+            simulated += queue.take_due().len();
+        }
+        assert!(queue.is_empty(), "{}", queue.len());
+        assert!(simulated <= 40 + 10, "{simulated}");
+        queue.push(input(81));
+        assert_eq!(ticks(&queue.take_due()), vec![81]);
+    }
+
+    #[test]
+    fn a_short_backlog_after_a_stall_drains_without_loss() {
+        let mut queue = InputQueue::new(40, 10);
+        for _ in 0..12 {
+            queue.take_due();
+        }
+        for tick in 1..=12 {
+            queue.push(input(tick));
+        }
+        let mut simulated = queue.take_due().len();
+        for tick in 13..=60 {
+            queue.push(input(tick));
+            simulated += queue.take_due().len();
+        }
+        assert_eq!(simulated + queue.len(), 60);
+        assert_eq!(queue.drain_dropped().count(), 0);
+    }
+
+    #[test]
+    fn every_discarded_input_names_its_reason() {
+        let mut queue = InputQueue::new(1, 10);
+        queue.push(input(500));
+        queue.push(input(500));
+        queue.push(input(501));
+        queue.push(input(3));
+        assert_eq!(
+            queue.drain_dropped().collect::<Vec<_>>(),
+            vec![InputDropReason::Stale, InputDropReason::Overflow, InputDropReason::TickReset]
+        );
     }
 
     #[test]

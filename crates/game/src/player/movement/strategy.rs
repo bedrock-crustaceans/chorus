@@ -1,4 +1,4 @@
-use super::message::{ClientResyncRequest, MovementCorrection, MovementKickRequest};
+use super::message::{ClientResyncRequest, InputDropped, MovementCorrection, MovementKickRequest};
 use super::{AuthoritativeMovement, Frozen};
 use crate::actor::physics::MovingShapes;
 use crate::entity::components::transform::Transform;
@@ -50,6 +50,11 @@ pub struct MovementSubject {
 }
 
 impl MovementSubjectItem<'_, '_> {
+    pub fn report_dropped(&mut self, dropped: &mut MessageWriter<InputDropped>) {
+        let entity = self.entity;
+        dropped.write_batch(self.movement.queue.drain_dropped().map(|reason| InputDropped { entity, reason }));
+    }
+
     pub fn resync_teleport(&mut self) {
         self.pending.resync(&self.transform);
         self.movement.halt_at(self.transform.position);
@@ -63,6 +68,7 @@ pub struct MovementOutputs<'w> {
     pub kicks: MessageWriter<'w, MovementKickRequest>,
     pub resyncs: MessageWriter<'w, ClientResyncRequest>,
     pub wear: MessageWriter<'w, ItemWearRequest>,
+    pub dropped: MessageWriter<'w, InputDropped>,
 }
 
 pub struct StepEnvironment<'a> {
