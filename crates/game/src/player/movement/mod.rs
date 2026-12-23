@@ -18,7 +18,7 @@ pub use crate::movement::ParametricSimulator;
 pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
 pub use abilities::{MovementAbilities, MovementAbilitySystems};
-pub use message::{ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest};
+pub use message::{ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest, PlayerTeleported, TeleportAcknowledged};
 pub use predicted::PredictedMovement;
 pub use reported::ReportedMovement;
 pub use strategy::{MovementOutputs, MovementStrategy, MovementSubject, StepEnvironment, is_valid_input, sanitized_input};
@@ -28,11 +28,14 @@ use crate::core::config::AppConfigExt;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::{DimensionAccess, Dimensions};
+use crate::network::session::Session;
+use crate::network::session::state::SessionState;
+use crate::player::health::Dead;
 use crate::player::server_auth::{MovementMode, ServerAuthConfig};
-use crate::player::{PLAYER_EYE_HEIGHT, Player};
+use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player};
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::registry::block_registry::BlockRegistry;
-use crate::schedule::{PlayerStage, Players, Receive, ReceiveStage};
+use crate::schedule::{Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage};
 use crate::server::ServerState;
 use crate::world::chunks::net::ClientWorldState;
 use bedrock::protocol::v975::packets::MovementPredictionSyncPacket;
@@ -44,7 +47,7 @@ use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
 use strategy::MovementSubjectItem;
-use tracing::debug;
+use tracing::{debug, info};
 
 const MAX_QUEUED_INPUTS: usize = 40;
 
@@ -158,6 +161,10 @@ impl Plugin for MovementPlugin {
             .add_message::<ClientResyncRequest>()
             .add_message::<ForcedMoveRequest>()
             .add_message::<MovementKickRequest>()
+            .add_message::<PlayerTeleported>()
+            .add_message::<TeleportAcknowledged>()
+            .add_systems(Finish, publish_teleports.in_set(FinishStage::Send))
+            .add_systems(Players, expire_teleports.in_set(MovementStage::Simulate))
             .configure_sets(Receive, MovementStage::Decode.in_set(ReceiveStage::Decode))
             .configure_sets(Players, (MovementStage::Simulate, MovementStage::Encode).chain().in_set(PlayerStage::Move))
             .configure_sets(Receive, MovementAbilitySystems.in_set(ReceiveStage::Start))
@@ -220,7 +227,30 @@ fn resume_after_loading(server_state: Res<ServerState>, mut players: Query<(&mut
     }
 }
 
-fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool) -> bool {
+fn publish_teleports(mut players: Query<(Entity, &mut PendingTeleport)>, mut teleported: MessageWriter<PlayerTeleported>) {
+    for (entity, mut pending) in &mut players {
+        for eye_position in pending.drain_announced() {
+            teleported.write(PlayerTeleported { entity, eye_position });
+        }
+    }
+}
+
+type AwaitedTeleport = (Entity, &'static mut PendingTeleport, Option<&'static ClientWorldState>, Option<&'static Session>);
+
+fn expire_teleports(config: Res<ServerAuthConfig>, server_state: Res<ServerState>, mut players: Query<AwaitedTeleport, Without<Dead>>, mut kicks: MessageWriter<MovementKickRequest>) {
+    let timeout = config.movement.teleport_timeout_ticks;
+    let tick = server_state.tick();
+    for (entity, mut pending, world_state, session) in &mut players {
+        let loading = world_state.is_some_and(|state| state.is_loading(tick));
+        let playing = session.is_none_or(|session| session.get_state() == SessionState::Play);
+        if !loading && playing && pending.is_pending() && pending.expires(timeout) {
+            info!("kicking {entity} for never acknowledging a teleport");
+            kicks.write(MovementKickRequest { entity });
+        }
+    }
+}
+
+fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool, acknowledged: &mut MessageWriter<TeleportAcknowledged>) -> bool {
     if subject.world_state.is_some_and(|state| state.is_loading(tick)) {
         subject.review.restart();
         return false;
@@ -235,11 +265,18 @@ fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_tel
     }
     if was_pending {
         subject.movement.halt_at(subject.transform.position);
+        acknowledged.write(TeleportAcknowledged { entity: subject.entity });
     }
     true
 }
 
-fn ingest_input(mut reader: MessageReader<MovementInputReceived>, config: Res<ServerAuthConfig>, server_state: Res<ServerState>, mut subjects: Query<MovementSubject>) {
+fn ingest_input(
+    mut reader: MessageReader<MovementInputReceived>,
+    config: Res<ServerAuthConfig>,
+    server_state: Res<ServerState>,
+    mut subjects: Query<MovementSubject>,
+    mut acknowledged: MessageWriter<TeleportAcknowledged>,
+) {
     let strategy = strategy_for(config.movement.mode);
     let tick = server_state.tick();
     for message in reader.read() {
@@ -250,7 +287,7 @@ fn ingest_input(mut reader: MessageReader<MovementInputReceived>, config: Res<Se
             debug!("ignoring invalid movement from {}: {} {}", subject.identity.name(), message.input.eye_position, message.input.rotation);
             continue;
         }
-        if !admit_input(&mut subject, tick, message.input.flags.handled_teleport) {
+        if !admit_input(&mut subject, tick, message.input.flags.handled_teleport, &mut acknowledged) {
             continue;
         }
         strategy.ingest(&mut subject, sanitized_input(message.input));

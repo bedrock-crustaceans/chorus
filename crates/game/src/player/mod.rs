@@ -229,7 +229,9 @@ const TELEPORT_RESEND_INPUTS: u32 = 40;
 pub struct PendingTeleport {
     destination: Option<Vec3>,
     waited: u32,
+    unacknowledged_ticks: u32,
     outgoing: Vec<OutgoingTeleport>,
+    announced: Vec<Vec3>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,6 +249,10 @@ impl PendingTeleport {
     }
 
     pub(crate) fn announce(&mut self, eye: Vec3, rotation: Vec2) {
+        if self.destination.is_none() {
+            self.unacknowledged_ticks = 0;
+        }
+        self.announced.push(eye);
         self.destination = Some(eye);
         self.waited = 0;
         self.outgoing.push(OutgoingTeleport { eye, rotation });
@@ -262,6 +268,18 @@ impl PendingTeleport {
 
     pub fn drain_outgoing(&mut self) -> impl Iterator<Item = OutgoingTeleport> + '_ {
         self.outgoing.drain(..)
+    }
+
+    pub(crate) fn drain_announced(&mut self) -> impl Iterator<Item = Vec3> + '_ {
+        self.announced.drain(..)
+    }
+
+    pub(crate) fn expires(&mut self, timeout: u32) -> bool {
+        if self.destination.is_none() {
+            return false;
+        }
+        self.unacknowledged_ticks = self.unacknowledged_ticks.saturating_add(1);
+        self.unacknowledged_ticks == timeout
     }
 
     pub fn is_pending(&self) -> bool {

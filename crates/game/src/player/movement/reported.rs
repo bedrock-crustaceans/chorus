@@ -107,6 +107,7 @@ mod tests {
     use crate::player::movement::limits::MovementLimitsConfig as LimitConfig;
     use crate::player::movement::locomotion::Locomotion;
     use crate::player::movement::message::MovementInputReceived;
+    use crate::player::movement::message::{PlayerTeleported, TeleportAcknowledged};
     use crate::player::movement::{AuthoritativeMovement, MovementPlugin};
     use crate::player::server_auth::{MovementMode, ServerAuthConfig};
     use crate::player::{PendingTeleport, Player, PlayerFlags, TeleportOptions};
@@ -187,6 +188,51 @@ mod tests {
         send_handled(&mut app, entity, Vec3::new(0.0, 65.62, 0.0));
         send(&mut app, entity, Vec3::new(60.0, 65.62, 0.0));
         assert_eq!(kicks(&mut app), 1);
+    }
+
+    fn kicked_after(app: &mut bevy_app::App, ticks: u32) -> usize {
+        let mut kicks = 0;
+        for _ in 0..ticks {
+            app.world_mut().run_schedule(Tick);
+            kicks += app.world_mut().resource_mut::<Messages<MovementKickRequest>>().drain().count();
+        }
+        kicks
+    }
+
+    #[test]
+    fn a_teleport_that_is_never_acknowledged_kicks_once_after_the_timeout() {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        teleport_away(&mut app, entity);
+        assert_eq!(kicked_after(&mut app, 4), 0);
+        assert_eq!(kicked_after(&mut app, 1), 1);
+        assert_eq!(kicked_after(&mut app, 20), 0);
+    }
+
+    #[test]
+    fn an_acknowledged_teleport_never_kicks_and_is_announced_both_ways() {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        teleport_away(&mut app, entity);
+        app.world_mut().run_schedule(crate::schedule::Finish);
+        let teleported: Vec<_> = app.world_mut().resource_mut::<Messages<PlayerTeleported>>().drain().collect();
+        assert_eq!(teleported.len(), 1);
+        assert!(teleported[0].eye_position.distance(Vec3::new(100.0, 65.62, 0.0)) < 1e-4, "{}", teleported[0].eye_position);
+        send_handled(&mut app, entity, Vec3::new(100.0, 65.62, 0.0));
+        assert_eq!(app.world_mut().resource_mut::<Messages<TeleportAcknowledged>>().drain().count(), 1);
+        assert_eq!(kicked_after(&mut app, 20), 0);
+    }
+
+    #[test]
+    fn loading_time_does_not_count_towards_the_teleport_timeout() {
+        let mut app = app(LimitConfig::default());
+        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
+        app.world_mut().entity_mut(entity).insert(crate::world::chunks::net::ClientWorldState::loading_since(0));
+        teleport_away(&mut app, entity);
+        assert_eq!(kicked_after(&mut app, 20), 0);
     }
 
     fn send_handled(app: &mut bevy_app::App, entity: Entity, position: Vec3) {

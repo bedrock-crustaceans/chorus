@@ -40,6 +40,17 @@ pub struct ClientResyncRequest {
 }
 
 #[derive(Message, Clone, Copy, Debug)]
+pub struct PlayerTeleported {
+    pub entity: Entity,
+    pub eye_position: Vec3,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
+pub struct TeleportAcknowledged {
+    pub entity: Entity,
+}
+
+#[derive(Message, Clone, Copy, Debug)]
 pub struct MovementKickRequest {
     pub entity: Entity,
 }

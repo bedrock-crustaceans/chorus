@@ -42,6 +42,7 @@ pub struct MovementConfig {
     pub max_divergence_ticks: u8,
     pub accept_client_position: bool,
     pub max_input_burst_ticks: u32,
+    pub teleport_timeout_ticks: u32,
 }
 
 impl Default for MovementConfig {
@@ -54,6 +55,7 @@ impl Default for MovementConfig {
             max_divergence_ticks: 10,
             accept_client_position: true,
             max_input_burst_ticks: 10,
+            teleport_timeout_ticks: 600,
         }
     }
 }
