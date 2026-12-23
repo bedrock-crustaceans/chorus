@@ -117,7 +117,9 @@ mod tests {
 
     fn app(limits: LimitConfig) -> bevy_app::App {
         let mut app = bevy_app::App::new();
-        app.insert_resource(ServerAuthConfig::default())
+        let mut config = ServerAuthConfig::default();
+        config.movement.mode = MovementMode::Off;
+        app.insert_resource(config)
             .insert_resource(Config::default().with(limits))
             .insert_resource(ServerState::default())
             .init_resource::<crate::registry::item_registry::ItemRegistry>()

@@ -47,7 +47,7 @@ pub struct MovementConfig {
 impl Default for MovementConfig {
     fn default() -> Self {
         Self {
-            mode: MovementMode::Off,
+            mode: MovementMode::Vanilla,
             position_threshold_sq: 0.5,
             rewind_history_size: 40,
             min_correction_delay_ticks: 5,
@@ -76,8 +76,8 @@ impl MovementConfig {
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum MovementMode {
-    #[default]
     Off,
+    #[default]
     Vanilla,
 }
 
