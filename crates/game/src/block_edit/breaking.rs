@@ -8,6 +8,7 @@ const MAX_PLAYER_DISTANCE: f32 = 16.0;
 const HARVEST_DIVISOR: f32 = 30.;
 const NO_HARVEST_DIVISOR: f32 = 100.;
 const FINISH_TOLERANCE_TICKS: f32 = 3.;
+const COMPLETE_PROGRESS: f32 = 0.99999;
 
 pub enum BreakTick {
     Continue { fx: bool },
@@ -15,7 +16,8 @@ pub enum BreakTick {
     Stop,
 }
 
-/// How long the server expects a break to take, with the tool and effects the player had when it started. Zero ticks in creative.
+/// How long the server expects a break to take. At the start this assumes the current tool and effects,
+/// at the end it covers every tool and effect used on the way. Zero ticks in creative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BreakTiming {
     pub expected_ticks: u32,
@@ -26,6 +28,13 @@ impl BreakTiming {
     pub fn new(speed: f32, creative: bool) -> Self {
         Self {
             expected_ticks: break_ticks(speed).filter(|_| !creative).unwrap_or_default(),
+            creative,
+        }
+    }
+
+    pub fn finished(handler: Option<&BlockBreakHandler>, creative: bool) -> Self {
+        Self {
+            expected_ticks: handler.map(BlockBreakHandler::expected_ticks).filter(|_| !creative).unwrap_or_default(),
             creative,
         }
     }
@@ -43,7 +52,7 @@ pub struct BlockBreakHandler {
     block_id: BlockId,
     speed: f32,
     progress: f32,
-    fx_ticker: u32,
+    ticks: u32,
 }
 
 impl BlockBreakHandler {
@@ -54,7 +63,7 @@ impl BlockBreakHandler {
             block_id,
             speed,
             progress: 0.,
-            fx_ticker: 0,
+            ticks: 0,
         }
     }
 
@@ -72,6 +81,21 @@ impl BlockBreakHandler {
 
     pub fn speed(&self) -> f32 {
         self.speed
+    }
+
+    /// Changes the speed for the rest of the break and returns whether it differs from before.
+    pub fn set_speed(&mut self, speed: f32) -> bool {
+        let changed = self.speed != speed;
+        self.speed = speed;
+        changed
+    }
+
+    pub fn expected_ticks(&self) -> u32 {
+        if self.speed <= 0. {
+            return self.ticks;
+        }
+        let remaining = (COMPLETE_PROGRESS - self.progress) / self.speed;
+        self.ticks + remaining.ceil().max(0.) as u32
     }
 
     pub fn set_face(&mut self, face: i32) {
@@ -92,13 +116,13 @@ impl BlockBreakHandler {
             return BreakTick::Stop;
         }
 
-        if self.progress >= 1. {
+        if self.progress >= COMPLETE_PROGRESS {
             return BreakTick::Complete;
         }
         self.progress += self.speed;
 
-        let fx = self.fx_ticker.is_multiple_of(FX_INTERVAL_TICKS);
-        self.fx_ticker += 1;
+        let fx = self.ticks.is_multiple_of(FX_INTERVAL_TICKS);
+        self.ticks += 1;
 
         BreakTick::Continue { fx }
     }
@@ -123,6 +147,30 @@ pub fn break_ticks(speed: f32) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_speed_counts_from_the_tick_it_applies() {
+        let mut handler = ticked(0.02, 10);
+        assert_eq!(handler.expected_ticks(), 50);
+        assert!(handler.set_speed(0.2));
+        assert!(!handler.set_speed(0.2));
+        assert_eq!(handler.expected_ticks(), 14);
+        assert!(!handler.is_complete());
+        handler.update(Vec3::ZERO);
+        assert!(handler.is_complete());
+        handler.set_speed(0.02);
+        assert!(!handler.is_complete());
+        assert_eq!(handler.expected_ticks(), 41);
+    }
+
+    #[test]
+    fn the_expected_time_stays_the_same_while_the_speed_does() {
+        for speed in [1. / 15., 1. / 150., 0.1, 0.3, 1.] {
+            for ticks in [0, 1, 7, 400] {
+                assert_eq!(Some(ticked(speed, ticks).expected_ticks()), break_ticks(speed), "{speed} after {ticks}");
+            }
+        }
+    }
 
     fn ticked(speed: f32, ticks: u32) -> BlockBreakHandler {
         let mut handler = BlockBreakHandler::new(IVec3::ZERO, 1, BlockId(1), speed);

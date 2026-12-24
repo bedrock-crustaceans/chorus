@@ -71,6 +71,7 @@ pub enum BlockEffect {
     Destroyed,
     DestroyedSilently,
     CrackingStarted,
+    CrackingChanged,
     CrackingStopped,
     Cracking { face: i32 },
 }
@@ -1042,18 +1043,10 @@ fn attack_block(
         return;
     };
 
-    let Some(hardness) = registry
-        .get_components(block_id)
-        .and_then(|components| components.get::<MineableComponent>())
-        .map(|mineable| mineable.hardness)
-    else {
+    let Some(speed) = mining_speed(registry, items, block_id, inventory, effects) else {
         skipped("no hardness");
         return;
     };
-    let identifier = registry.get_permutation(block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
-    let mining = mining(identifier, held_tool(inventory, items));
-    let tool_speed = efficiency_speed(mining.speed, inventory.held_item().enchantment_level(enchantment::EFFICIENCY));
-    let speed = break_speed(hardness, tool_speed * effects.mining_multiplier(), mining.can_harvest);
 
     if breaking.current.as_ref().is_some_and(|handler| handler.targets(action.position)) {
         return;
@@ -1080,8 +1073,20 @@ fn attack_block(
         dimension_id: dimension,
         effect: BlockEffect::CrackingStarted,
         position: action.position.as_vec3(),
-        data: (65535. * speed) as i32,
+        data: cracking_rate(speed),
     });
+}
+
+fn cracking_rate(speed: f32) -> i32 {
+    (65535. * speed) as i32
+}
+
+fn mining_speed(registry: &BlockRegistry, items: &ItemRegistry, block_id: BlockId, inventory: &PlayerInventory, effects: &Effects) -> Option<f32> {
+    let hardness = registry.get_components(block_id)?.get::<MineableComponent>()?.hardness;
+    let identifier = registry.get_permutation(block_id).map(|permutation| permutation.get_identifier()).unwrap_or_default();
+    let mining = mining(identifier, held_tool(inventory, items));
+    let tool_speed = efficiency_speed(mining.speed, inventory.held_item().enchantment_level(enchantment::EFFICIENCY));
+    Some(break_speed(hardness, tool_speed * effects.mining_multiplier(), mining.can_harvest))
 }
 
 pub(crate) fn held_tool(inventory: &PlayerInventory, items: &ItemRegistry) -> Option<Tool> {
@@ -1134,7 +1139,7 @@ fn break_block(
     let creative = gamemode == Gamemode::Creative;
     let started = breaking.current.as_ref().filter(|handler| handler.targets(position));
     let completed = creative || started.is_some_and(BlockBreakHandler::is_complete);
-    let timing = BreakTiming::new(started.map_or(0., BlockBreakHandler::speed), creative);
+    let timing = BreakTiming::finished(started, creative);
     if started.is_some() {
         stop_break(breaking, dimension, &mut events.effects);
     } else {
@@ -1255,17 +1260,32 @@ pub fn wear_tools_on_break(
 }
 
 pub fn update_block_breaking(
-    mut query: Query<(Entity, &Transform, &mut BlockBreaking, &ChunkView)>,
+    mut query: Query<(Entity, &Transform, &mut BlockBreaking, &ChunkView, &PlayerInventory, &Effects)>,
     limits: Res<BreakLimitsConfig>,
+    level: Dimensions,
+    registry: Res<BlockRegistry>,
+    items: Res<ItemRegistry>,
     mut events: BreakEvents,
     mut sound_writer: MessageWriter<LevelSoundRequest>,
 ) {
-    for (entity, transform, mut breaking, view) in query.iter_mut() {
+    for (entity, transform, mut breaking, view, inventory, effects) in query.iter_mut() {
         breaking.budget.refill(&limits);
         let dimension_id = view.dimension;
         let Some(handler) = breaking.current.as_mut() else {
             continue;
         };
+
+        let block = level.get_block(dimension_id, handler.position().into(), 0);
+        if let Some(speed) = block.and_then(|block| mining_speed(&registry, &items, block, inventory, effects))
+            && handler.set_speed(speed)
+        {
+            events.effects.write(BlockEffectRequest {
+                dimension_id,
+                effect: BlockEffect::CrackingChanged,
+                position: handler.position().as_vec3(),
+                data: cracking_rate(speed),
+            });
+        }
 
         match handler.update(transform.position) {
             BreakTick::Continue { fx: false } | BreakTick::Complete => {}

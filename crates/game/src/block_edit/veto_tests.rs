@@ -534,6 +534,36 @@ fn a_break_reports_its_start_its_end_and_the_time_it_should_take() {
 }
 
 #[test]
+fn a_tool_swapped_in_during_a_break_changes_the_speed_from_then_on() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:diamond_pickaxe", 1);
+    harness.act(BlockAction::StartBreak, TARGET);
+    harness.world.run_system_once(update_block_breaking).unwrap();
+
+    harness.hold("minecraft:dirt", 1);
+    for _ in 0..20 {
+        harness.world.run_system_once(update_block_breaking).unwrap();
+    }
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert!(drained::<BlockBroken>(&mut harness).is_empty());
+
+    harness.act(BlockAction::StartBreak, TARGET);
+    for _ in 0..30 {
+        harness.world.run_system_once(update_block_breaking).unwrap();
+    }
+    harness.hold("minecraft:diamond_pickaxe", 1);
+    for _ in 0..5 {
+        harness.world.run_system_once(update_block_breaking).unwrap();
+    }
+    harness.act(BlockAction::FinishBreak, TARGET);
+    let broken = drained::<BlockBroken>(&mut harness);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].timing, Some(BreakTiming { expected_ticks: 35, creative: false }));
+    let changes = drained::<BlockEffectRequest>(&mut harness);
+    assert_eq!(changes.iter().filter(|request| matches!(request.effect, BlockEffect::CrackingChanged)).count(), 2);
+}
+
+#[test]
 fn a_break_the_player_walked_away_from_is_aborted_without_a_packet() {
     let mut harness = harness(Gamemode::Survival);
     harness.act(BlockAction::StartBreak, TARGET);
