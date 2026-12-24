@@ -2,7 +2,7 @@ pub mod blob_cache;
 pub mod loader;
 pub mod net;
 
-use crate::block_edit::BlockBreaking;
+use crate::block_edit::{BlockBreakAborted, BlockBreaking};
 use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
@@ -229,11 +229,19 @@ pub fn update_chunk_order(
     view_loaders: Query<(&ChunkLoader, &LoaderOf, Has<Ticking>), With<ViewLoader>>,
     mut switched: MessageWriter<DimensionSwitched>,
     mut changed: MessageWriter<ViewChanged>,
+    mut aborted: MessageWriter<BlockBreakAborted>,
     mut commands: Commands,
 ) {
     for (entity, transform, mut view, mut breaking, dimension, children) in query.iter_mut() {
         if view.dimension != *dimension {
-            breaking.current = None;
+            if let Some(handler) = breaking.current.take() {
+                aborted.write(BlockBreakAborted {
+                    entity,
+                    dimension: view.dimension,
+                    position: handler.position(),
+                    sequence: None,
+                });
+            }
             abandon_view(&mut view, *dimension);
             switched.write(DimensionSwitched { entity, world: *dimension });
         }

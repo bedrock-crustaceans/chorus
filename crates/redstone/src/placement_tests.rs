@@ -86,6 +86,8 @@ pub(super) fn harness() -> Harness {
     world.init_resource::<Messages<BlockEffectRequest>>();
     world.init_resource::<Messages<BlockUpdated>>();
     world.init_resource::<Messages<BlockBroken>>();
+    world.init_resource::<Messages<crate::block_edit::BlockBreakStarted>>();
+    world.init_resource::<Messages<crate::block_edit::BlockBreakAborted>>();
     world.init_resource::<Messages<BlockPlaced>>();
     world.init_resource::<Messages<BlockDestroyed>>();
     world.init_resource::<Messages<BlockEditRejected>>();
@@ -458,6 +460,8 @@ fn breaking_the_arm_in_creative_breaks_the_piston_base_but_not_in_survival() {
                     dimension: DimensionId(0),
                     position: arm_cell,
                     block_id: arm_id,
+                    sequence: None,
+                    timing: None,
                 });
                 harness.world.run_system_once(break_piston_base).expect("base break runs");
                 let remaining = harness.identifier_at(base);

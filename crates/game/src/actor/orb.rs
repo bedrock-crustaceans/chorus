@@ -525,6 +525,8 @@ mod tests {
                 dimension: DimensionId(0),
                 position: IVec3::ZERO,
                 block_id: ore,
+                sequence: None,
+                timing: None,
             });
             schedule.run(&mut world);
             assert_eq!(orbs(&mut world) > 0, expected > 0);

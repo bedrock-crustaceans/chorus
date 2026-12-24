@@ -371,6 +371,7 @@ mod tests {
             let level = world.spawn(Level::in_memory("loaders", 0)).id();
             world.insert_resource(DefaultLevel(level));
             world.init_resource::<bevy_ecs::message::Messages<crate::world::chunks::DimensionSwitched>>();
+            world.init_resource::<bevy_ecs::message::Messages<crate::block_edit::BlockBreakAborted>>();
             world.init_resource::<bevy_ecs::message::Messages<crate::world::chunks::ViewChanged>>();
             world.insert_resource(crate::core::config::LevelConfig {
                 tick_distance: 1,
@@ -493,6 +494,19 @@ mod tests {
 
             world.despawn(player);
             assert_eq!(world.query::<&ChunkLoader>().iter(&world).count(), 0);
+        }
+
+        #[test]
+        fn changing_the_dimension_aborts_the_break_that_was_running() {
+            let (mut world, _, id) = world();
+            let player = player(&mut world, id);
+            let position = glam::IVec3::new(8, 63, 8);
+            world.get_mut::<BlockBreaking>(player).unwrap().current = Some(crate::block_edit::BlockBreakHandler::new(position, 1, crate::block::BlockId(1), 0.1));
+            world.entity_mut(player).insert(DimensionId(id.0 + 1));
+            streaming().run(&mut world);
+            let mut aborted = world.resource_mut::<bevy_ecs::message::Messages<crate::block_edit::BlockBreakAborted>>();
+            let aborted: Vec<_> = aborted.drain().map(|aborted| (aborted.entity, aborted.dimension, aborted.position, aborted.sequence)).collect();
+            assert_eq!(aborted, [(player, id, position, None)]);
         }
 
         #[test]

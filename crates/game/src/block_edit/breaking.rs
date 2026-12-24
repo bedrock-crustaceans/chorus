@@ -14,6 +14,22 @@ pub enum BreakTick {
     Stop,
 }
 
+/// How long the server expects a break to take, with the tool and effects the player had when it started. Zero ticks in creative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BreakTiming {
+    pub expected_ticks: u32,
+    pub creative: bool,
+}
+
+impl BreakTiming {
+    pub fn new(speed: f32, creative: bool) -> Self {
+        Self {
+            expected_ticks: break_ticks(speed).filter(|_| !creative).unwrap_or_default(),
+            creative,
+        }
+    }
+}
+
 #[derive(Component, Default)]
 pub struct BlockBreaking {
     pub current: Option<BlockBreakHandler>,

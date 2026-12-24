@@ -50,7 +50,7 @@ pub mod orientation;
 #[cfg(test)]
 mod veto_tests;
 
-pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, break_speed};
+pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, BreakTiming, break_speed};
 
 const SOUND_HIT: &str = "hit";
 const SOUND_PLACE: &str = "place";
@@ -110,6 +110,27 @@ pub struct BlockBroken {
     pub dimension: DimensionId,
     pub position: IVec3,
     pub block_id: BlockId,
+    pub sequence: Option<u64>,
+    pub timing: Option<BreakTiming>,
+}
+
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockBreakStarted {
+    pub entity: Entity,
+    pub dimension: DimensionId,
+    pub position: IVec3,
+    pub block_id: BlockId,
+    pub timing: BreakTiming,
+    pub sequence: u64,
+}
+
+/// A started break that ended without the player asking to finish it. `sequence` is missing when no packet ended it.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockBreakAborted {
+    pub entity: Entity,
+    pub dimension: DimensionId,
+    pub position: IVec3,
+    pub sequence: Option<u64>,
 }
 
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,6 +342,7 @@ pub struct BlockEdit {
     pub item: ItemStack,
     pub click_position: Vec3,
     pub sequence: Option<u64>,
+    pub timing: Option<BreakTiming>,
     rejection: Option<RejectReason>,
 }
 
@@ -338,8 +360,14 @@ impl BlockEdit {
             item: ItemStack::air(),
             click_position: Vec3::ZERO,
             sequence: None,
+            timing: None,
             rejection: None,
         }
+    }
+
+    pub fn timed(mut self, timing: BreakTiming) -> Self {
+        self.timing = Some(timing);
+        self
     }
 
     pub fn sequenced(mut self, sequence: u64) -> Self {
@@ -559,6 +587,8 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 dimension: edit.dimension,
                 position,
                 block_id: edit.block_id,
+                sequence: edit.sequence,
+                timing: edit.timing,
             });
         }
     }
@@ -605,6 +635,13 @@ impl QueuedBlocks {
 }
 
 #[derive(SystemParam)]
+pub struct BreakEvents<'w> {
+    effects: MessageWriter<'w, BlockEffectRequest>,
+    started: MessageWriter<'w, BlockBreakStarted>,
+    aborted: MessageWriter<'w, BlockBreakAborted>,
+}
+
+#[derive(SystemParam)]
 pub struct BlockActionParams<'w, 's> {
     action_reader: MessageReader<'w, 's, BlockActionRequest>,
     query: Query<'w, 's, Builder>,
@@ -616,7 +653,7 @@ pub struct BlockActionParams<'w, 's> {
     items: Res<'w, ItemRegistry>,
     rules: Res<'w, InteractionRules>,
     commands: Commands<'w, 's>,
-    event_writer: MessageWriter<'w, BlockEffectRequest>,
+    break_events: BreakEvents<'w>,
     rejected: MessageWriter<'w, BlockEditRejected>,
 }
 
@@ -632,7 +669,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         items,
         rules,
         mut commands,
-        mut event_writer,
+        mut break_events,
         mut rejected,
     } = params;
     reserved.clear();
@@ -745,7 +782,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
             .and_then(|block| registry.get_permutation(block))
             .map(|permutation| permutation.get_identifier());
         if !gamemode.allows_editing() && !adventure_permits(*gamemode, &action.action, inventory.held_item(), target) {
-            stop_break(&mut breaking, dimension, &mut event_writer);
+            abort_break(action.entity, Some(action.sequence), &mut breaking, dimension, &mut break_events);
             reject_action(action, *gamemode, &mut rejected);
             continue;
         }
@@ -760,10 +797,10 @@ pub fn handle_block_actions(params: BlockActionParams) {
                     }
                 }
                 BlockAction::StartBreak | BlockAction::ContinueBreak => {
-                    attack_block(action, &reach, &inventory, effects, &mut breaking, dimension, &level, &registry, &items, &mut event_writer);
+                    attack_block(action, &reach, &inventory, effects, &mut breaking, dimension, &level, &registry, &items, &mut break_events);
                 }
                 BlockAction::AbortBreak | BlockAction::StopBreak => {
-                    stop_break(&mut breaking, dimension, &mut event_writer);
+                    abort_break(action.entity, Some(action.sequence), &mut breaking, dimension, &mut break_events);
                 }
                 BlockAction::Place => {
                     place_block(
@@ -794,7 +831,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         dimension,
                         &level,
                         &registry,
-                        &mut event_writer,
+                        &mut break_events,
                         &mut queued,
                         &mut commands,
                         &mut rejected,
@@ -971,7 +1008,7 @@ fn attack_block(
     level: &dyn DimensionAccess,
     registry: &BlockRegistry,
     items: &ItemRegistry,
-    event_writer: &mut MessageWriter<BlockEffectRequest>,
+    events: &mut BreakEvents,
 ) {
     let starting = action.action == BlockAction::StartBreak;
     let skipped = |why: &str| {
@@ -1015,7 +1052,7 @@ fn attack_block(
         return;
     }
 
-    stop_break(breaking, dimension, event_writer);
+    abort_break(action.entity, Some(action.sequence), breaking, dimension, events);
 
     if speed <= 0. {
         skipped("unbreakable");
@@ -1024,7 +1061,15 @@ fn attack_block(
 
     breaking.current = Some(BlockBreakHandler::new(action.position, action.face, block_id, speed));
 
-    event_writer.write(BlockEffectRequest {
+    events.started.write(BlockBreakStarted {
+        entity: action.entity,
+        dimension,
+        position: action.position,
+        block_id,
+        timing: BreakTiming::new(speed, reach.creative),
+        sequence: action.sequence,
+    });
+    events.effects.write(BlockEffectRequest {
         dimension_id: dimension,
         effect: BlockEffect::CrackingStarted,
         position: action.position.as_vec3(),
@@ -1049,6 +1094,18 @@ fn stop_break(breaking: &mut BlockBreaking, dimension: DimensionId, event_writer
     });
 }
 
+fn abort_break(entity: Entity, sequence: Option<u64>, breaking: &mut BlockBreaking, dimension: DimensionId, events: &mut BreakEvents) {
+    if let Some(position) = breaking.current.as_ref().map(BlockBreakHandler::position) {
+        events.aborted.write(BlockBreakAborted {
+            entity,
+            dimension,
+            position,
+            sequence,
+        });
+    }
+    stop_break(breaking, dimension, &mut events.effects);
+}
+
 fn break_block(
     player_entity: Entity,
     action: &BlockActionRequest,
@@ -1057,7 +1114,7 @@ fn break_block(
     dimension: DimensionId,
     level: &dyn DimensionAccess,
     registry: &BlockRegistry,
-    event_writer: &mut MessageWriter<BlockEffectRequest>,
+    events: &mut BreakEvents,
     queued: &mut QueuedBlocks,
     commands: &mut Commands,
     rejected: &mut MessageWriter<BlockEditRejected>,
@@ -1066,8 +1123,15 @@ fn break_block(
     gamemode: Gamemode,
 ) {
     let position = action.position;
-    let completed = gamemode == Gamemode::Creative || breaking.current.as_ref().is_some_and(|handler| handler.targets(position) && handler.is_complete());
-    stop_break(breaking, dimension, event_writer);
+    let creative = gamemode == Gamemode::Creative;
+    let started = breaking.current.as_ref().filter(|handler| handler.targets(position));
+    let completed = creative || started.is_some_and(BlockBreakHandler::is_complete);
+    let timing = BreakTiming::new(started.map_or(0., BlockBreakHandler::speed), creative);
+    if started.is_some() {
+        stop_break(breaking, dimension, &mut events.effects);
+    } else {
+        abort_break(player_entity, Some(action.sequence), breaking, dimension, events);
+    }
 
     let trace = EditTrace {
         level,
@@ -1119,6 +1183,7 @@ fn break_block(
 
     let edit = BlockEdit::new(player_entity, BlockActionKind::Break, dimension, position, block_id, action.face)
         .sequenced(action.sequence)
+        .timed(timing)
         .holding(item.clone());
     queued.queue(commands, edit, air_id);
 }
@@ -1176,8 +1241,8 @@ pub fn wear_tools_on_break(
     }
 }
 
-pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &ChunkView)>, mut event_writer: MessageWriter<BlockEffectRequest>, mut sound_writer: MessageWriter<LevelSoundRequest>) {
-    for (transform, mut breaking, view) in query.iter_mut() {
+pub fn update_block_breaking(mut query: Query<(Entity, &Transform, &mut BlockBreaking, &ChunkView)>, mut events: BreakEvents, mut sound_writer: MessageWriter<LevelSoundRequest>) {
+    for (entity, transform, mut breaking, view) in query.iter_mut() {
         let dimension_id = view.dimension;
         let Some(handler) = breaking.current.as_mut() else {
             continue;
@@ -1188,7 +1253,7 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
             BreakTick::Continue { fx: true } => {
                 let position = handler.position().as_vec3();
 
-                event_writer.write(BlockEffectRequest {
+                events.effects.write(BlockEffectRequest {
                     dimension_id,
                     effect: BlockEffect::Cracking { face: handler.face() },
                     position,
@@ -1203,7 +1268,7 @@ pub fn update_block_breaking(mut query: Query<(&Transform, &mut BlockBreaking, &
                     source: None,
                 });
             }
-            BreakTick::Stop => stop_break(&mut breaking, dimension_id, &mut event_writer),
+            BreakTick::Stop => abort_break(entity, None, &mut breaking, dimension_id, &mut events),
         }
     }
 }

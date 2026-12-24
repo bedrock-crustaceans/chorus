@@ -73,6 +73,8 @@ impl Plugin for WorldPlugin {
             .add_message::<chunks::ViewChanged>()
             .add_message::<chunks::DimensionSwitched>()
             .add_message::<block_edit::BlockBroken>()
+            .add_message::<block_edit::BlockBreakStarted>()
+            .add_message::<block_edit::BlockBreakAborted>()
             .add_message::<block_edit::BlockPlaced>()
             .add_message::<presentation::PlaySoundRequest>()
             .add_message::<presentation::ParticleRequest>()

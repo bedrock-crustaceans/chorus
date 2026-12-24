@@ -46,6 +46,8 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.init_resource::<Messages<LevelSoundRequest>>();
     world.init_resource::<Messages<BlockUpdated>>();
     world.init_resource::<Messages<BlockBroken>>();
+    world.init_resource::<Messages<BlockBreakStarted>>();
+    world.init_resource::<Messages<BlockBreakAborted>>();
     world.init_resource::<Messages<BlockPlaced>>();
     world.init_resource::<Messages<BlockEditRejected>>();
     world.init_resource::<Messages<BlockWindowRequest>>();
@@ -475,4 +477,76 @@ fn a_session_closed_earlier_in_the_tick_cannot_edit_blocks() {
     harness.act(BlockAction::FinishBreak, TARGET);
     assert_eq!(harness.at(TARGET), before);
     assert!(harness.world.resource::<Seen>().0.is_empty());
+}
+
+fn drained<M: bevy_ecs::message::Message>(harness: &mut Harness) -> Vec<M> {
+    harness.world.resource_mut::<Messages<M>>().drain().collect()
+}
+
+#[test]
+fn a_break_reports_its_start_its_end_and_the_time_it_should_take() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.hold("minecraft:diamond_pickaxe", 1);
+    let request = |harness: &Harness, action, position, sequence| BlockActionRequest {
+        sequence,
+        ..harness.request(action, position)
+    };
+    let start = request(&harness, BlockAction::StartBreak, TARGET, 5);
+    harness.send(start);
+    let stone = harness.block("minecraft:stone");
+    let timing = BreakTiming { expected_ticks: 6, creative: false };
+    let started = |position, sequence| BlockBreakStarted {
+        entity: harness.player,
+        dimension: DimensionId(0),
+        position,
+        block_id: stone,
+        timing,
+        sequence,
+    };
+    let (first, next) = (started(TARGET, 5), started(TARGET + IVec3::X, 21));
+    assert_eq!(drained::<BlockBreakStarted>(&mut harness), [first]);
+
+    for _ in 0..timing.expected_ticks {
+        harness.world.run_system_once(update_block_breaking).unwrap();
+    }
+    for (action, position, sequence) in [
+        (BlockAction::ContinueBreak, TARGET, 20),
+        (BlockAction::FinishBreak, TARGET, 21),
+        (BlockAction::ContinueBreak, TARGET + IVec3::X, 21),
+        (BlockAction::AbortBreak, TARGET + IVec3::X, 22),
+        (BlockAction::AbortBreak, TARGET + IVec3::X, 23),
+    ] {
+        let request = request(&harness, action, position, sequence);
+        harness.send(request);
+    }
+    let broken = drained::<BlockBroken>(&mut harness);
+    assert_eq!(broken.len(), 1);
+    assert_eq!((broken[0].position, broken[0].sequence, broken[0].timing), (TARGET, Some(21), Some(timing)));
+    assert_eq!(drained::<BlockBreakStarted>(&mut harness), [next]);
+    let aborted = BlockBreakAborted {
+        entity: harness.player,
+        dimension: DimensionId(0),
+        position: TARGET + IVec3::X,
+        sequence: Some(22),
+    };
+    assert_eq!(drained::<BlockBreakAborted>(&mut harness), [aborted]);
+}
+
+#[test]
+fn a_break_the_player_walked_away_from_is_aborted_without_a_packet() {
+    let mut harness = harness(Gamemode::Survival);
+    harness.act(BlockAction::StartBreak, TARGET);
+    harness.stand_at(Vec3::new(8.5, 4.0, 60.0));
+    harness.world.run_system_once(update_block_breaking).unwrap();
+    let aborted = drained::<BlockBreakAborted>(&mut harness);
+    assert_eq!(aborted.iter().map(|aborted| (aborted.position, aborted.sequence)).collect::<Vec<_>>(), [(TARGET, None)]);
+}
+
+#[test]
+fn a_creative_break_takes_no_time() {
+    let mut harness = harness(Gamemode::Creative);
+    harness.act(BlockAction::FinishBreak, TARGET);
+    let broken = drained::<BlockBroken>(&mut harness);
+    let timing = BreakTiming { expected_ticks: 0, creative: true };
+    assert_eq!(broken[0].timing, Some(timing));
 }
