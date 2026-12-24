@@ -52,36 +52,70 @@ fn skin_json(text: &str, limit: usize) -> bool {
     (text.trim() == "null" || text.trim_start().starts_with('{')) && crate::json::valid(text, limit)
 }
 
-pub fn skin_is_valid(skin: &SerializedSkin<BedrockProtocol>) -> bool {
+fn skin_problem(skin: &SerializedSkin<BedrockProtocol>) -> Option<&'static str> {
     let size = (skin.skin_image_width, skin.skin_image_height);
     let cape = (skin.cape_image_width, skin.cape_image_height);
-    (matches!(size, (64, 32 | 64) | (128, 128)) || (skin.is_persona_skin && matches!(size, (128, 64) | (256, 256) | (512, 512))))
-        && pixels(size.0, size.1, skin.skin_image_bytes.len())
-        && matches!(cape, (0, 0) | (64, 32 | 64) | (128, 64 | 128))
-        && pixels(cape.0, cape.1, skin.cape_image_bytes.len())
-        && skin.animations.len() <= MAX_ANIMATIONS
-        && skin
-            .animations
-            .iter()
-            .try_fold(MAX_ANIMATION_BYTES, |remaining, frame| remaining.checked_sub(frame.image_bytes.len()))
-            .is_some()
-        && skin.animations.iter().all(|frame| {
-            (1..=1024).contains(&frame.image_width)
-                && (1..=1024).contains(&frame.image_height)
-                && pixels(frame.image_width, frame.image_height, frame.image_bytes.len())
-                && (1.0..=1024.0).contains(&frame.frame_count)
-        })
-        && skin.persona_pieces.len() <= MAX_PERSONA_PIECES
-        && skin.piece_tint_colors.len() <= skin.persona_pieces.len()
-        && skin.persona_pieces.iter().all(|p| p.piece_id.len() <= MAX_FIELD_BYTES && p.product_id.len() <= MAX_FIELD_BYTES)
-        && skin.piece_tint_colors.iter().all(|tint| tint.piece_type.len() <= MAX_FIELD_BYTES)
-        && [&skin.skin_id, &skin.cape_id, &skin.geometry_data_engine_version, &skin.trusted_skin_flag, &skin.profile_hash]
-            .iter()
-            .all(|s| s.len() <= MAX_FIELD_BYTES)
-        && skin.full_id.len() <= 2 * MAX_FIELD_BYTES
-        && skin_json(&skin.geometry_data, MAX_GEOMETRY_BYTES)
-        && skin_json(&skin.skin_resource_patch, MAX_PATCH_BYTES)
-        && (skin.animation_data.is_empty() || crate::json::valid(&skin.animation_data, MAX_ANIMATION_BYTES))
+    let checks = [
+        (
+            matches!(size, (64, 32 | 64) | (128, 128)) || (skin.is_persona_skin && matches!(size, (128, 64) | (256, 256) | (512, 512))),
+            "skin size",
+        ),
+        (pixels(size.0, size.1, skin.skin_image_bytes.len()), "skin pixels"),
+        (matches!(cape, (0, 0) | (64, 32 | 64) | (128, 64 | 128)), "cape size"),
+        (pixels(cape.0, cape.1, skin.cape_image_bytes.len()), "cape pixels"),
+        (skin.animations.len() <= MAX_ANIMATIONS, "animation count"),
+        (
+            skin.animations
+                .iter()
+                .try_fold(MAX_ANIMATION_BYTES, |remaining, frame| remaining.checked_sub(frame.image_bytes.len()))
+                .is_some(),
+            "animation bytes",
+        ),
+        (
+            skin.animations.iter().all(|frame| {
+                (1..=1024).contains(&frame.image_width)
+                    && (1..=1024).contains(&frame.image_height)
+                    && pixels(frame.image_width, frame.image_height, frame.image_bytes.len())
+                    && (1.0..=1024.0).contains(&frame.frame_count)
+            }),
+            "animation frame",
+        ),
+        (skin.persona_pieces.len() <= MAX_PERSONA_PIECES, "persona piece count"),
+        (skin.piece_tint_colors.len() <= skin.persona_pieces.len(), "piece tint count"),
+        (
+            skin.persona_pieces.iter().all(|p| p.piece_id.len() <= MAX_FIELD_BYTES && p.product_id.len() <= MAX_FIELD_BYTES)
+                && skin.piece_tint_colors.iter().all(|tint| tint.piece_type.len() <= MAX_FIELD_BYTES)
+                && [&skin.skin_id, &skin.cape_id, &skin.geometry_data_engine_version, &skin.trusted_skin_flag, &skin.profile_hash]
+                    .iter()
+                    .all(|s| s.len() <= MAX_FIELD_BYTES)
+                && skin.full_id.len() <= 2 * MAX_FIELD_BYTES,
+            "text field length",
+        ),
+    ];
+    if let Some((_, problem)) = checks.into_iter().find(|(passed, _)| !passed) {
+        return Some(problem);
+    }
+    if !skin_json(&skin.geometry_data, MAX_GEOMETRY_BYTES) {
+        Some("geometry")
+    } else if !skin_json(&skin.skin_resource_patch, MAX_PATCH_BYTES) {
+        Some("resource patch")
+    } else if !skin.animation_data.is_empty() && !crate::json::valid(&skin.animation_data, MAX_ANIMATION_BYTES) {
+        Some("animation data")
+    } else {
+        None
+    }
+}
+
+pub fn skin_is_valid(skin: &SerializedSkin<BedrockProtocol>) -> bool {
+    skin_problem(skin).is_none()
+}
+
+fn accept_skin(mut skin: SerializedSkin<BedrockProtocol>) -> Result<SerializedSkin<BedrockProtocol>, &'static str> {
+    if let Some(problem) = skin_problem(&skin) {
+        return Err(problem);
+    }
+    skin.trusted_skin_flag = is_trusted(&skin).to_string();
+    Ok(skin)
 }
 
 pub fn default_skin() -> SerializedSkin<BedrockProtocol> {
@@ -252,15 +286,34 @@ fn claims_fit(claims: &ClientData) -> bool {
             .is_some()
 }
 
+fn log_skin_claims(name: &str, claims: &ClientData) {
+    tracing::debug!(
+        address = ?claims.server_address.chars().take(MAX_FIELD_BYTES).collect::<String>(),
+        skin = %format_args!("{}x{}", claims.skin_image_width, claims.skin_image_height),
+        skin_base64 = claims.skin_data.len(),
+        geometry_base64 = claims.skin_geometry.len(),
+        persona = claims.persona_skin,
+        premium = claims.premium_skin,
+        trusted = claims.trusted_skin,
+        overrides_appearance = claims.override_skin,
+        cape = %format_args!("{}x{}", claims.cape_image_width, claims.cape_image_height),
+        cape_base64 = claims.cape_data.len(),
+        has_cape_id = !claims.cape_id.is_empty(),
+        cape_on_classic = claims.cape_on_classic_skin,
+        persona_cape = claims.persona_pieces.iter().any(|piece| matches!(persona_piece_type(&piece.piece_type), PersonaPieceType::Capes)),
+        has_play_fab_id = !claims.play_fab_id.is_empty(),
+        "login skin of {name}"
+    );
+}
+
 impl PlayerAppearance {
-    pub fn from_client_data(claims: &ClientData) -> Self {
-        let skin = if let Some(mut parsed) = claims_fit(claims).then(|| Self::parse_skin(claims)).filter(skin_is_valid) {
-            parsed.trusted_skin_flag = is_trusted(&parsed).to_string();
-            parsed
-        } else {
-            tracing::debug!("invalid skin replaced with the default");
+    pub fn from_client_data(name: &str, claims: &ClientData) -> Self {
+        log_skin_claims(name, claims);
+        let skin = if claims_fit(claims) { accept_skin(Self::parse_skin(claims)) } else { Err("claim size") };
+        let skin = skin.unwrap_or_else(|problem| {
+            tracing::warn!("{name} logged in with an invalid skin ({problem}), using the default");
             default_skin()
-        };
+        });
         Self {
             uuid: Uuid::new_v4(),
             skin,
@@ -416,7 +469,7 @@ mod tests {
         let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
         claims.trusted_skin = true;
         claims.skin_image_width = 5000;
-        let appearance = PlayerAppearance::from_client_data(&claims);
+        let appearance = PlayerAppearance::from_client_data("Steve", &claims);
         assert!(skin_is_valid(&appearance.skin));
         assert_eq!(appearance.skin.skin_image_width, 64);
     }
@@ -424,7 +477,7 @@ mod tests {
     #[test]
     fn the_resource_patch_goes_out_as_json_not_base64() {
         let claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
-        let appearance = PlayerAppearance::from_client_data(&claims);
+        let appearance = PlayerAppearance::from_client_data("Steve", &claims);
         assert_eq!(appearance.skin.skin_resource_patch, r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
     }
 
@@ -456,8 +509,23 @@ mod tests {
     #[test]
     fn the_skin_pixels_and_version_are_decoded() {
         let claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
-        let appearance = PlayerAppearance::from_client_data(&claims);
+        let appearance = PlayerAppearance::from_client_data("Steve", &claims);
         assert_eq!(appearance.skin.geometry_data_engine_version, "1.14.60");
         assert_eq!(appearance.skin.skin_image_bytes.len() as u32, appearance.skin.skin_image_width * appearance.skin.skin_image_height * 4);
+    }
+
+    #[test]
+    fn a_rejected_skin_names_the_failed_check() {
+        let mut skin = steve();
+        assert_eq!(skin_problem(&skin), None);
+        skin.cape_image_width = 22;
+        skin.cape_image_height = 17;
+        assert_eq!(skin_problem(&skin), Some("cape size"));
+        skin.cape_image_width = 64;
+        skin.cape_image_height = 32;
+        assert_eq!(skin_problem(&skin), Some("cape pixels"));
+        skin.cape_image_bytes = vec![0; 8192];
+        skin.geometry_data = String::new();
+        assert_eq!(skin_problem(&skin), Some("geometry"));
     }
 }

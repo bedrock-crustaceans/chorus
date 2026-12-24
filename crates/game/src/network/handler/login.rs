@@ -66,7 +66,8 @@ pub fn handle_login(
         let player = PlayerIdentity::new(identity.display_name.clone(), identity.xuid.clone(), identity.identity.as_deref());
         let uuid = player.uuid();
 
-        commands.entity(entity).insert((player, PlayerAppearance::from_client_data(&login.client_data)));
+        let appearance = PlayerAppearance::from_client_data(&identity.display_name, &login.client_data);
+        commands.entity(entity).insert((player, appearance));
         session.set_state(SessionState::Resource, &mut writer);
 
         let earlier: Vec<Entity> = logged_in.iter().filter(|(other, id)| *id == uuid && *other != entity).map(|(other, _)| *other).collect();
