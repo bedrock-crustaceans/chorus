@@ -12,6 +12,7 @@ commands! {
     help::HELP_COMMAND,
     status::STATUS_COMMAND,
     list::LIST_COMMAND,
+    ping::PING_COMMAND,
     say::SAY_COMMAND,
     save::SAVE_COMMAND,
     stop::STOP_COMMAND,
