@@ -1,14 +1,19 @@
 use crate::actor::display::npc_dialogue_data;
-use crate::dialogue::{CloseDialogueRequest, OpenDialogueRequest, PendingDialogue};
+use crate::dialogue::{CloseDialogueRequest, DialogueResponded, DialogueResponse, OpenDialogueRequest, PendingDialogue};
 use crate::entity::components::actor_id::ActorId;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::protocol::BedrockProtocol;
 use bedrock::protocol::v662::packets::{NpcDialogueActionType, NpcDialoguePacket};
-use bevy_ecs::message::MessageReader;
+use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::Query;
 
-pub fn send_open_dialogues(mut reader: MessageReader<OpenDialogueRequest>, mut players: Query<(&mut PendingDialogue, &mut Session)>, npcs: Query<&ActorId>) {
+pub fn send_open_dialogues(
+    mut reader: MessageReader<OpenDialogueRequest>,
+    mut players: Query<(&mut PendingDialogue, &mut Session)>,
+    npcs: Query<&ActorId>,
+    mut responses: MessageWriter<DialogueResponded>,
+) {
     for request in reader.read() {
         let Ok((mut pending, mut session)) = players.get_mut(request.entity) else {
             continue;
@@ -19,6 +24,9 @@ pub fn send_open_dialogues(mut reader: MessageReader<OpenDialogueRequest>, mut p
         let Ok(npc_id) = npcs.get(request.npc) else {
             continue;
         };
+        if let Some(replaced) = pending.take() {
+            responses.write(replaced.respond(request.entity, DialogueResponse::Closed));
+        }
         let (scene_name, action_json) = pending.open_with(request.npc, npc_id, &request.dialogue, request.context.clone(), request.responder);
         session.send(npc_dialogue_data(npc_id, &request.dialogue.body, &action_json));
         session.send(BedrockProtocol::NpcDialoguePacket(
@@ -43,15 +51,15 @@ pub fn send_close_dialogues(mut reader: MessageReader<CloseDialogueRequest>, mut
         if session.get_state() != SessionState::Play || session.is_closed() {
             continue;
         }
-        let Some(active) = pending.take() else {
+        let Some(window) = pending.close_window() else {
             continue;
         };
         session.send(BedrockProtocol::NpcDialoguePacket(
             NpcDialoguePacket {
-                npc_raw_id: active.npc_unique_id as u64,
+                npc_raw_id: window.npc_unique_id as u64,
                 npc_dialogue_action_type: NpcDialogueActionType::Close,
                 dialogue: String::new(),
-                scene_name: active.scene_name,
+                scene_name: window.scene_name,
                 npc_name: String::new(),
                 action_json: String::new(),
             }

@@ -34,25 +34,13 @@ pub fn decode_npc_requests(
                 let Some(active) = pending.take() else {
                     continue;
                 };
-                responses.write(DialogueResponded {
-                    entity: ev.entity,
-                    npc: active.npc,
-                    response: DialogueResponse::Button(index),
-                    context: active.context,
-                    responder: active.responder,
-                });
+                responses.write(active.respond(ev.entity, DialogueResponse::Button(index)));
             }
             RequestType::ExecuteClosingCommands => {
                 let Some(active) = pending.take_matching(runtime_id, scene_name) else {
                     continue;
                 };
-                responses.write(DialogueResponded {
-                    entity: ev.entity,
-                    npc: active.npc,
-                    response: DialogueResponse::Closed,
-                    context: active.context,
-                    responder: active.responder,
-                });
+                responses.write(active.respond(ev.entity, DialogueResponse::Closed));
             }
             RequestType::ExecuteOpeningCommands | RequestType::SetActions | RequestType::SetName | RequestType::SetSkin | RequestType::SetInteractText => {}
         }

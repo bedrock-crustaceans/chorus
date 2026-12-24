@@ -94,10 +94,30 @@ pub struct ActiveDialogue {
     pub responder: Option<DialogueResponder>,
 }
 
+impl ActiveDialogue {
+    fn respond(self, entity: Entity, response: DialogueResponse) -> DialogueResponded {
+        DialogueResponded {
+            entity,
+            npc: self.npc,
+            response,
+            context: self.context,
+            responder: self.responder,
+        }
+    }
+}
+
+struct DialogueWindow {
+    npc_unique_id: i64,
+    npc_runtime_id: u64,
+    scene_name: String,
+}
+
+/// The client keeps the window open after a button click, so `window` outlives `active` until either side closes it.
 #[derive(Component, Default)]
 pub struct PendingDialogue {
     next_scene: u64,
     active: Option<ActiveDialogue>,
+    window: Option<DialogueWindow>,
 }
 
 impl PendingDialogue {
@@ -111,6 +131,11 @@ impl PendingDialogue {
             }
         };
         let action_json = dialogue.action_json();
+        self.window = Some(DialogueWindow {
+            npc_unique_id: npc_id.unique_id,
+            npc_runtime_id: npc_id.runtime_id,
+            scene_name: scene_name.clone(),
+        });
         self.active = Some(ActiveDialogue {
             npc,
             npc_unique_id: npc_id.unique_id,
@@ -136,8 +161,14 @@ impl PendingDialogue {
     }
 
     pub fn take_matching(&mut self, npc_runtime_id: u64, scene_name: &str) -> Option<ActiveDialogue> {
-        let matches = self.active.as_ref().is_some_and(|active| active.npc_runtime_id == npc_runtime_id && active.scene_name == scene_name);
-        if matches { self.active.take() } else { None }
+        self.window
+            .take_if(|window| window.npc_runtime_id == npc_runtime_id && window.scene_name == scene_name)
+            .and_then(|_| self.active.take())
+    }
+
+    fn close_window(&mut self) -> Option<DialogueWindow> {
+        self.active = None;
+        self.window.take()
     }
 }
 
@@ -500,5 +531,66 @@ mod tests {
         assert_eq!(decoded.npc_raw_id, 100);
         assert_eq!(decoded.scene_name, "shop");
         assert!(matches!(decoded.npc_dialogue_action_type, NpcDialogueActionType::Close));
+    }
+
+    #[test]
+    fn opening_another_dialogue_closes_the_first() {
+        #[derive(Resource, Default)]
+        struct Closed(Vec<(Entity, GuideMenu)>);
+
+        let mut app = dialogue_app();
+        app.init_resource::<Closed>();
+        app.add_observer(|ev: On<DialogueClosed<GuideMenu>>, mut closed: ResMut<Closed>| closed.0.push((ev.npc, ev.context.clone())));
+        let player = spawn_player(&mut app);
+        let guide = spawn_npc(&mut app, 1, 1);
+        let merchant = spawn_npc(&mut app, 2, 2);
+
+        for (npc, menu) in [(guide, "first"), (merchant, "second")] {
+            app.world_mut()
+                .write_message(OpenDialogueRequest::typed(player, npc, NpcDialogue::new("Title", "Body"), GuideMenu(menu)));
+            app.world_mut().run_schedule(Tick);
+        }
+        app.world_mut().run_schedule(Tick);
+
+        assert_eq!(app.world().resource::<Closed>().0, vec![(guide, GuideMenu("first"))]);
+        assert_eq!(app.world().get::<PendingDialogue>(player).unwrap().active().unwrap().npc, merchant);
+    }
+
+    #[test]
+    fn the_server_can_close_the_window_after_a_button_click() {
+        let mut app = dialogue_app();
+        let player = spawn_player(&mut app);
+        let npc = spawn_npc(&mut app, 100, 12);
+        app.world_mut()
+            .write_message(OpenDialogueRequest::new(player, npc, NpcDialogue::new("Merchant", "Buy?").scene_name("shop").button("Yes"), ()));
+        app.world_mut().run_schedule(Tick);
+        app.world_mut().write_message(RawPacketReceived {
+            entity: player,
+            packet: BedrockProtocol::NpcRequestPacket(
+                NpcRequestPacket {
+                    npc_runtime_id: ActorRuntimeID(12),
+                    request_type: RequestType::ExecuteAction,
+                    actions: String::new(),
+                    action_index: 0,
+                    scene_name: "shop".into(),
+                }
+                .into(),
+            ),
+        });
+        app.world_mut().run_schedule(Tick);
+        assert!(!app.world().get::<PendingDialogue>(player).unwrap().is_open());
+        app.world_mut().get_mut::<Session>(player).unwrap().take_outgoing();
+
+        for _ in 0..2 {
+            app.world_mut().write_message(CloseDialogueRequest { entity: player });
+            app.world_mut().run_schedule(Tick);
+        }
+
+        let [BedrockProtocol::NpcDialoguePacket(close)] = app.world().get::<Session>(player).unwrap().queued() else {
+            panic!("expected exactly one close packet");
+        };
+        assert_eq!(close.npc_raw_id, 100);
+        assert_eq!(close.scene_name, "shop");
+        assert!(matches!(close.npc_dialogue_action_type, NpcDialogueActionType::Close));
     }
 }
