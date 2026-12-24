@@ -38,6 +38,7 @@ fn harness(gamemode: Gamemode) -> Harness {
     world.insert_resource(blocks);
     tests::spawn_level(&mut world, dimension);
     world.insert_resource(InteractionRules::default());
+    world.init_resource::<BreakLimitsConfig>();
     world.init_resource::<BlockUpdates>();
     world.init_resource::<Seen>();
     world.init_resource::<Clicks>();
@@ -549,4 +550,71 @@ fn a_creative_break_takes_no_time() {
     let broken = drained::<BlockBroken>(&mut harness);
     let timing = BreakTiming { expected_ticks: 0, creative: true };
     assert_eq!(broken[0].timing, Some(timing));
+}
+
+fn send_all(harness: &mut Harness, requests: Vec<BlockActionRequest>) {
+    harness.world.resource_mut::<Messages<BlockActionRequest>>().write_batch(requests);
+    harness.world.run_system_once(handle_block_actions).unwrap();
+    harness.world.resource_mut::<Messages<BlockActionRequest>>().clear();
+    harness.world.run_system_once(update_block_breaking).unwrap();
+}
+
+fn cells() -> impl Iterator<Item = IVec3> {
+    (0..4).flat_map(|y| (6..11).flat_map(move |x| (5..10).map(move |z| IVec3::new(x, y, z))))
+}
+
+fn instant_breaks(harness: &mut Harness, cells: &[IVec3]) -> Vec<BlockActionRequest> {
+    cells.iter().for_each(|cell| harness.set(*cell, "minecraft:slime"));
+    let pair = |cell: &IVec3| [BlockAction::StartBreak, BlockAction::FinishBreak].map(|action| harness.request(action, *cell));
+    cells.iter().flat_map(pair).collect()
+}
+
+#[test]
+fn a_nuker_burst_is_cut_off_and_the_blocks_come_back() {
+    for gamemode in [Gamemode::Creative, Gamemode::Survival] {
+        let mut harness = harness(gamemode);
+        let cells: Vec<IVec3> = cells().collect();
+        let burst = harness.world.resource::<BreakLimitsConfig>().burst as usize;
+        let requests = instant_breaks(&mut harness, &cells);
+        send_all(&mut harness, requests);
+
+        assert_eq!(drained::<BlockBroken>(&mut harness).len(), burst);
+        harness.world.run_system_once(resync_rejected_edits).unwrap();
+        let resent = harness.resent_blocks();
+        let slime = harness.block("minecraft:slime");
+        assert!(cells[burst..].iter().all(|cell| harness.at(*cell) == slime && resent.contains(&(*cell, slime.raw() as u32))));
+        let rejections = harness.rejections();
+        assert_eq!(rejections.len(), cells.len() - burst);
+        assert!(rejections.iter().all(|(_, kind, reason)| (*kind, *reason) == (BlockActionKind::Break, RejectReason::TooManyBreaks)));
+
+        let by_server = BlockEdit::new(harness.player, BlockActionKind::Break, DimensionId(0), cells[burst], slime, UP);
+        edit_command(by_server).apply(&mut harness.world);
+        assert_eq!(drained::<BlockBroken>(&mut harness).len(), 1);
+    }
+}
+
+#[test]
+fn instant_breaking_every_tick_and_a_stall_of_two_seconds_stay_within_the_budget() {
+    const STALL_TICKS: usize = 40;
+    for gamemode in [Gamemode::Creative, Gamemode::Survival] {
+        let mut harness = harness(gamemode);
+        let cells: Vec<IVec3> = cells().collect();
+        for tick in 0..200 {
+            let requests = instant_breaks(&mut harness, &cells[tick % cells.len()..][..1]);
+            send_all(&mut harness, requests);
+        }
+        assert_eq!(drained::<BlockBroken>(&mut harness).len(), 200);
+        for _ in 0..STALL_TICKS {
+            send_all(&mut harness, Vec::new());
+        }
+        for _ in 0..2 {
+            let requests = instant_breaks(&mut harness, &cells[..STALL_TICKS]);
+            send_all(&mut harness, requests);
+            assert_eq!(drained::<BlockBroken>(&mut harness).len(), STALL_TICKS);
+            for _ in 0..STALL_TICKS {
+                send_all(&mut harness, Vec::new());
+            }
+        }
+        assert!(harness.rejections().is_empty());
+    }
 }

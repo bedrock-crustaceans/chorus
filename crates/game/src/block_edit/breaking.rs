@@ -1,3 +1,4 @@
+use super::limits::BreakBudget;
 use crate::block::BlockId;
 use bevy_ecs::prelude::Component;
 use glam::{IVec3, Vec3};
@@ -33,6 +34,7 @@ impl BreakTiming {
 #[derive(Component, Default)]
 pub struct BlockBreaking {
     pub current: Option<BlockBreakHandler>,
+    pub budget: BreakBudget,
 }
 
 pub struct BlockBreakHandler {

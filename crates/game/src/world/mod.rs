@@ -1,4 +1,5 @@
 use crate::block_edit;
+use crate::core::config::AppConfigExt;
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{BlockStage, Blocks, DimensionStage, Dimensions, Finish, FinishStage, PlayerStage, Players, Receive, ReceiveStage};
 use crate::{Priority, Scheduler};
@@ -42,6 +43,7 @@ pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<crate::player::Player, crate::block_edit::BlockBreaking>();
+        app.init_config::<block_edit::limits::BreakLimitsConfig>();
         Scheduler::register::<chunks::ChunkSendTask, _>(app.world_mut(), Priority::Io, chunks::net::transmit_pending_chunks);
         app.add_message::<crate::player::wear::ItemWearRequest>()
             .route_packet::<ClientCacheStatusPacket>()

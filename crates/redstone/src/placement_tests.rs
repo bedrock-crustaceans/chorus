@@ -71,6 +71,7 @@ pub(super) fn harness() -> Harness {
     };
     world.spawn((level, InLevel(level_entity)));
     world.insert_resource(InteractionRules::default());
+    world.init_resource::<crate::block_edit::limits::BreakLimitsConfig>();
     world.insert_resource(RedstoneConfig::default());
     world.insert_resource(RedstoneState::default());
     world.init_resource::<crate::plugin::Relocations>();

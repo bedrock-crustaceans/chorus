@@ -45,10 +45,13 @@ use tracing::{debug, warn};
 
 pub mod block_use;
 pub mod breaking;
+pub mod limits;
 pub mod net;
 pub mod orientation;
 #[cfg(test)]
 mod veto_tests;
+
+use limits::BreakLimitsConfig;
 
 pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, BreakTiming, break_speed};
 
@@ -163,6 +166,7 @@ pub enum RejectReason {
     Unsupported,
     Vetoed,
     TooEarly,
+    TooManyBreaks,
 }
 
 impl RejectReason {
@@ -652,6 +656,7 @@ pub struct BlockActionParams<'w, 's> {
     registry: Res<'w, BlockRegistry>,
     items: Res<'w, ItemRegistry>,
     rules: Res<'w, InteractionRules>,
+    break_limits: Res<'w, BreakLimitsConfig>,
     commands: Commands<'w, 's>,
     break_events: BreakEvents<'w>,
     rejected: MessageWriter<'w, BlockEditRejected>,
@@ -668,6 +673,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
         registry,
         items,
         rules,
+        break_limits,
         mut commands,
         mut break_events,
         mut rejected,
@@ -838,6 +844,7 @@ pub fn handle_block_actions(params: BlockActionParams) {
                         items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
                         inventory.held_item(),
                         *gamemode,
+                        &break_limits,
                     );
                 }
             }
@@ -1121,6 +1128,7 @@ fn break_block(
     held: Option<&str>,
     item: &ItemStack,
     gamemode: Gamemode,
+    limits: &BreakLimitsConfig,
 ) {
     let position = action.position;
     let creative = gamemode == Gamemode::Creative;
@@ -1169,6 +1177,11 @@ fn break_block(
     if unbreakable || block_id == air_id {
         let reason = if unbreakable { RejectReason::Unbreakable } else { RejectReason::Stale };
         trace.reject(rejected, reason);
+        return;
+    }
+
+    if !breaking.budget.spend(limits) {
+        trace.reject(rejected, RejectReason::TooManyBreaks);
         return;
     }
 
@@ -1241,8 +1254,14 @@ pub fn wear_tools_on_break(
     }
 }
 
-pub fn update_block_breaking(mut query: Query<(Entity, &Transform, &mut BlockBreaking, &ChunkView)>, mut events: BreakEvents, mut sound_writer: MessageWriter<LevelSoundRequest>) {
+pub fn update_block_breaking(
+    mut query: Query<(Entity, &Transform, &mut BlockBreaking, &ChunkView)>,
+    limits: Res<BreakLimitsConfig>,
+    mut events: BreakEvents,
+    mut sound_writer: MessageWriter<LevelSoundRequest>,
+) {
     for (entity, transform, mut breaking, view) in query.iter_mut() {
+        breaking.budget.refill(&limits);
         let dimension_id = view.dimension;
         let Some(handler) = breaking.current.as_mut() else {
             continue;
