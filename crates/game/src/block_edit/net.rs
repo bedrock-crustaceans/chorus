@@ -1,3 +1,4 @@
+use crate::actor::physics::collision_volumes_of;
 use crate::block::BlockId;
 use crate::block_edit::{BlockAction, BlockActionKind, BlockActionRequest};
 use crate::block_edit::{BlockEditRejected, BlockEffect, BlockEffectRequest, LAYERS};
@@ -11,6 +12,7 @@ use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::protocol::{BedrockProtocol, PacketReceived, write_in_arrival_order};
+use crate::registry::block_registry::BlockRegistry;
 use bedrock::protocol::v662::enums::ItemUseInventoryTransactionType;
 use bedrock::protocol::v662::enums::PlayerActionType as BlockActionType;
 use bedrock::protocol::v662::packets::LevelEventPacket;
@@ -27,6 +29,7 @@ use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::*;
 use glam::{IVec3, Vec3};
+use std::collections::HashSet;
 use tracing::debug;
 
 macro_rules! action_mapper {
@@ -194,6 +197,27 @@ pub fn resync_cells(rejection: &BlockEditRejected) -> Vec<IVec3> {
     cells
 }
 
+/// Breaking a block only changes the client's view of a neighbour that can be its other half or stand on it.
+/// Air and full blocks are neither.
+fn may_follow_a_break(level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId, cell: IVec3) -> bool {
+    let air = registry.air();
+    level.get_block(dimension, cell.into(), 0).is_some_and(|block| {
+        let mut full = false;
+        collision_volumes_of(registry, block, Some(air), IVec3::ZERO, &mut |min, max| {
+            full |= min.cmple(Vec3::ZERO).all() && max.cmpge(Vec3::ONE).all();
+        });
+        block != air && !full
+    })
+}
+
+fn cells_to_resend(rejection: &BlockEditRejected, level: &dyn DimensionAccess, registry: &BlockRegistry, dimension: DimensionId) -> Vec<IVec3> {
+    let mut cells = resync_cells(rejection);
+    if rejection.kind == BlockActionKind::Break {
+        cells.retain(|cell| *cell == rejection.target || *cell == rejection.position || may_follow_a_break(level, registry, dimension, *cell));
+    }
+    cells
+}
+
 pub fn authoritative_blocks(level: &dyn DimensionAccess, dimension: DimensionId, cells: &[IVec3]) -> Vec<BlockUpdated> {
     cells
         .iter()
@@ -230,11 +254,13 @@ fn update_block_packet(message: &BlockUpdated, flags: u32) -> BedrockProtocol {
 pub fn resync_rejected_edits(
     mut reader: MessageReader<BlockEditRejected>,
     level: Dimensions,
+    registry: Res<BlockRegistry>,
     block_entities: (BlockEntityAt, Query<&ClientNbt>),
     mut players: Query<(&mut Session, &ChunkView, &PlayerInventory)>,
 ) {
     let (at, client) = block_entities;
     let mut held_resynced = Vec::new();
+    let mut resent = HashSet::new();
     for rejection in reader.read().filter(|rejection| rejection.predicted) {
         let Ok((mut session, view, inventory)) = players.get_mut(rejection.entity) else {
             continue;
@@ -243,7 +269,9 @@ pub fn resync_rejected_edits(
             held_resynced.push(rejection.entity);
             send_held_item(&mut session, inventory);
         }
-        let blocks = authoritative_blocks(&level, view.dimension, &resync_cells(rejection));
+        let mut cells = cells_to_resend(rejection, &level, &registry, view.dimension);
+        cells.retain(|cell| resent.insert((rejection.entity, *cell)));
+        let blocks = authoritative_blocks(&level, view.dimension, &cells);
         debug!(
             "resync after rejected {:?} ({:?}) at {} target {}: {} block updates",
             rejection.kind,
@@ -299,7 +327,6 @@ pub fn translate_block_effects(mut reader: MessageReader<BlockEffectRequest>, mu
 mod tests {
     use super::*;
     use crate::block_edit::RejectReason;
-    use crate::registry::block_registry::BlockRegistry;
 
     fn rejection(position: IVec3, target: IVec3) -> BlockEditRejected {
         BlockEditRejected {
@@ -470,6 +497,21 @@ mod tests {
         assert_eq!(at(IVec3::new(8, 3, 8)), Some(stone));
         assert_eq!(blocks.len(), cells.len() * LAYERS);
         assert!(blocks.iter().filter(|block| block.layer == 1).all(|block| block.block == air));
+    }
+
+    #[test]
+    fn a_refused_break_only_resends_neighbours_that_could_have_followed_it() {
+        let registry = registry();
+        let mut level = crate::block_edit::tests::flat_dimension(&registry);
+        let target = IVec3::new(8, 3, 8);
+        let refused = BlockEditRejected {
+            kind: BlockActionKind::Break,
+            ..rejection(target, target)
+        };
+        assert_eq!(cells_to_resend(&refused, &level, &registry, DimensionId(0)), [target]);
+        let torch = registry.get_block_id("minecraft:torch").unwrap();
+        level.set_block((target + IVec3::Y).into(), 0, torch);
+        assert_eq!(cells_to_resend(&refused, &level, &registry, DimensionId(0)), [target, target + IVec3::Y]);
     }
 
     #[test]
