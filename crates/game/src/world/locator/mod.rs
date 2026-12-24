@@ -2,10 +2,11 @@ pub mod sync;
 
 use crate::inventory::PlayerInventory;
 use crate::level::DimensionId;
+use crate::player::Player;
 use crate::registry::item_registry::ItemRegistry;
 use crate::schedule::{Finish, FinishStage};
 use bevy_app::{App, Plugin};
-use bevy_ecs::prelude::{Component, Entity, IntoScheduleConfigs, Resource};
+use bevy_ecs::prelude::{Component, Entity, IntoScheduleConfigs, On, Remove, ResMut, Resource};
 use glam::{Vec2, Vec3};
 use rustc_hash::FxHashMap;
 use uuid::Uuid;
@@ -29,8 +30,13 @@ impl Plugin for LocatorBarPlugin {
         app.init_resource::<LocatorBar>()
             .init_resource::<LocatorBarRules>()
             .init_resource::<sync::LocatorBarSync>()
+            .add_observer(remove_waypoints_of_leaving_player)
             .add_systems(Finish, sync::sync_locator_bar.in_set(FinishStage::Send));
     }
+}
+
+fn remove_waypoints_of_leaving_player(player: On<Remove<Player>>, mut bar: ResMut<LocatorBar>) {
+    bar.remove_for_player(player.entity);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -323,6 +329,24 @@ mod tests {
         assert_eq!(bar.remove_for_player(player), 1);
         assert!(bar.is_empty());
         assert!(!bar.update(id, |_| {}));
+    }
+
+    #[test]
+    fn a_leaving_player_takes_only_their_own_waypoints() {
+        let mut app = App::new();
+        app.add_plugins(LocatorBarPlugin);
+        let leaving = app.world_mut().spawn(Player).id();
+        let staying = app.world_mut().spawn(Player).id();
+        let mut bar = app.world_mut().resource_mut::<LocatorBar>();
+        let waypoint = Waypoint::new(DimensionId(0), Vec3::ZERO);
+        let lost = bar.add(waypoint.clone().for_player(leaving));
+        let kept = [bar.add(waypoint.clone().for_player(staying)), bar.add(waypoint)];
+
+        app.world_mut().entity_mut(leaving).despawn();
+
+        let bar = app.world().resource::<LocatorBar>();
+        assert!(bar.get(lost).is_none());
+        assert!(kept.iter().all(|id| bar.get(*id).is_some()));
     }
 
     #[test]
