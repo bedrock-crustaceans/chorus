@@ -4,6 +4,7 @@ use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
 use crate::protocol::BedrockProtocol;
 use crate::protocol::PacketReceived;
+use crate::server::ServerState;
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use bedrock::auth::ClientData;
@@ -18,10 +19,11 @@ use bedrock::protocol::v2225::types::PieceTintColorsEntry;
 use bedrock::protocol::v2225::types::SerializedSkin;
 use bedrock::protocol::v2225::types::SerializedSkinAnimationFrame;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Has, Query};
+use bevy_ecs::prelude::{Component, Entity, Has, Query, Res};
 use uuid::Uuid;
 
 #[derive(Component, Clone, Debug)]
+#[require(RequestedSkin)]
 pub struct PlayerAppearance {
     pub uuid: Uuid,
     pub skin: SerializedSkin<BedrockProtocol>,
@@ -29,6 +31,14 @@ pub struct PlayerAppearance {
     pub device_id: String,
 }
 
+/// The latest skin the player asked for. It waits here while an earlier change is too recent, because every change goes to all players.
+#[derive(Component, Default)]
+pub struct RequestedSkin {
+    skin: Option<SerializedSkin<BedrockProtocol>>,
+    locked_until: i64,
+}
+
+const SKIN_COOLDOWN_TICKS: i64 = 200;
 const MAX_ANIMATIONS: usize = 32;
 const MAX_GEOMETRY_BYTES: usize = 256 * 1024;
 const MAX_PATCH_BYTES: usize = 16 * 1024;
@@ -131,14 +141,24 @@ pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
 
 pub fn handle_skin_changes(
     mut reader: MessageReader<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>,
-    mut appearances: Query<(&PlayerIdentity, &mut PlayerAppearance, Has<Hidden>)>,
+    mut appearances: Query<(Entity, &PlayerIdentity, &mut PlayerAppearance, &mut RequestedSkin, Has<Hidden>)>,
     mut sessions: Query<(Entity, &mut Session)>,
     mut changed: MessageWriter<PlayerSkinChanged>,
+    server: Res<ServerState>,
 ) {
     for ev in reader.read() {
-        let packet = &ev.packet;
-        let Ok((identity, mut appearance, hidden)) = appearances.get_mut(ev.entity) else { continue };
-        let skin = accept_skin(packet.serialized_skin.clone()).unwrap_or_else(|problem| {
+        if let Ok((_, _, _, mut requested, _)) = appearances.get_mut(ev.entity) {
+            requested.skin = Some(ev.packet.serialized_skin.clone());
+        }
+    }
+    let tick = server.tick();
+    for (player, identity, mut appearance, mut requested, hidden) in &mut appearances {
+        if requested.skin.is_none() || tick < requested.locked_until {
+            continue;
+        }
+        let Some(skin) = requested.skin.take() else { continue };
+        requested.locked_until = tick + SKIN_COOLDOWN_TICKS;
+        let skin = accept_skin(skin).unwrap_or_else(|problem| {
             tracing::warn!("{} changed to an invalid skin ({problem}), using the default", identity.name());
             default_skin()
         });
@@ -153,11 +173,11 @@ pub fn handle_skin_changes(
             .into(),
         );
         for (entity, mut session) in &mut sessions {
-            if session.get_state() == SessionState::Play && (!hidden || entity == ev.entity) {
+            if session.get_state() == SessionState::Play && (!hidden || entity == player) {
                 session.send(update.clone());
             }
         }
-        changed.write(PlayerSkinChanged { entity: ev.entity });
+        changed.write(PlayerSkinChanged { entity: player });
     }
 }
 
@@ -530,9 +550,10 @@ mod tests {
         assert_eq!(skin_problem(&skin), Some("geometry"));
     }
 
-    fn change_skin(skin: SerializedSkin<BedrockProtocol>) -> (SerializedSkin<BedrockProtocol>, usize) {
+    fn skin_app() -> (bevy_app::App, Entity) {
         let mut app = bevy_app::App::new();
-        app.add_message::<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>()
+        app.insert_resource(ServerState::new())
+            .add_message::<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>()
             .add_message::<PlayerSkinChanged>()
             .add_systems(bevy_app::Update, handle_skin_changes);
         let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
@@ -541,6 +562,10 @@ mod tests {
             .world_mut()
             .spawn((PlayerIdentity::new("Steve".into(), String::new(), None), PlayerAppearance::from_client_data("Steve", &claims)))
             .id();
+        (app, entity)
+    }
+
+    fn request_skin(app: &mut bevy_app::App, entity: Entity, skin: SerializedSkin<BedrockProtocol>) -> usize {
         app.world_mut().write_message(PacketReceived {
             entity,
             sequence: 0,
@@ -552,8 +577,37 @@ mod tests {
             },
         });
         app.update();
-        let changes = app.world_mut().resource_mut::<bevy_ecs::message::Messages<PlayerSkinChanged>>().drain().count();
-        (app.world().get::<PlayerAppearance>(entity).unwrap().skin.clone(), changes)
+        announced(app)
+    }
+
+    fn announced(app: &mut bevy_app::App) -> usize {
+        app.world_mut().resource_mut::<bevy_ecs::message::Messages<PlayerSkinChanged>>().drain().count()
+    }
+
+    fn worn(app: &bevy_app::App, entity: Entity) -> SerializedSkin<BedrockProtocol> {
+        app.world().get::<PlayerAppearance>(entity).unwrap().skin.clone()
+    }
+
+    fn change_skin(skin: SerializedSkin<BedrockProtocol>) -> (SerializedSkin<BedrockProtocol>, usize) {
+        let (mut app, entity) = skin_app();
+        let changes = request_skin(&mut app, entity, skin);
+        (worn(&app, entity), changes)
+    }
+
+    #[test]
+    fn quick_skin_changes_wait_and_only_the_latest_is_announced() {
+        let (mut app, entity) = skin_app();
+        let named = |name: &str| SerializedSkin { skin_id: name.into(), ..steve() };
+        assert_eq!(request_skin(&mut app, entity, named("first")), 1);
+        assert_eq!(request_skin(&mut app, entity, named("second")), 0);
+        assert_eq!(request_skin(&mut app, entity, named("third")), 0);
+        assert_eq!(worn(&app, entity).skin_id, "first");
+        app.world_mut().get_mut::<RequestedSkin>(entity).unwrap().locked_until = 0;
+        app.update();
+        assert_eq!((announced(&mut app), worn(&app, entity).skin_id), (1, "third".to_owned()));
+        app.world_mut().get_mut::<RequestedSkin>(entity).unwrap().locked_until = 0;
+        app.update();
+        assert_eq!(announced(&mut app), 0);
     }
 
     #[test]

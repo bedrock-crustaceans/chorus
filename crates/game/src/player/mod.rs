@@ -57,7 +57,7 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
-        app.route_packet::<PlayerSkinPacket<BedrockProtocol>>()
+        app.route_play_packet::<PlayerSkinPacket<BedrockProtocol>>()
             .add_message::<skin::PlayerSkinChanged>()
             .add_systems(Receive, skin::handle_skin_changes.in_set(ReceiveStage::Connect))
             .add_systems(
