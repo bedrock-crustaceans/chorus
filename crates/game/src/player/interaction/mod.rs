@@ -40,12 +40,59 @@ pub struct AttackAttempt {
     #[event_target]
     pub attacker: Entity,
     pub target: Entity,
-    pub click_position: Vec3,
-    pub sequence: u64,
+    pub spin_attack: bool,
+    /// Where the client clicked. A spin attack has no click.
+    pub click_position: Option<Vec3>,
+    /// The packet that asked for the attack. The server starts spin attacks itself.
+    pub sequence: Option<u64>,
     cancelled: Option<Option<String>>,
 }
 
 crate::request::attempt!(AttackAttempt);
+
+impl AttackAttempt {
+    pub fn click(request: &AttackRequest, target: Entity) -> Self {
+        Self {
+            attacker: request.entity,
+            target,
+            spin_attack: false,
+            click_position: Some(request.click_position),
+            sequence: Some(request.sequence),
+            cancelled: None,
+        }
+    }
+
+    pub fn spin(attacker: Entity, target: Entity) -> Self {
+        Self {
+            attacker,
+            target,
+            spin_attack: true,
+            click_position: None,
+            sequence: None,
+            cancelled: None,
+        }
+    }
+
+    /// Asks every observer and reports the attack unless one of them cancels it. Returns whether it goes ahead.
+    pub fn run(mut self, world: &mut World) -> bool {
+        world.trigger_ref(&mut self);
+        match self.cancelled {
+            None => {
+                world.write_message(PlayerAttacked {
+                    attacker: self.attacker,
+                    target: self.target,
+                    spin_attack: self.spin_attack,
+                });
+                return true;
+            }
+            Some(Some(text)) => {
+                world.write_message(crate::chat::PlayerTextRequest { entity: self.attacker, text });
+            }
+            Some(None) => {}
+        }
+        false
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttackRejectReason {
@@ -150,28 +197,9 @@ pub(crate) fn body_bounds(transform: &Transform, movement: Option<&Authoritative
 }
 
 fn attempt_attack(commands: &mut Commands, request: &AttackRequest, target: Entity) {
-    let mut attempt = AttackAttempt {
-        attacker: request.entity,
-        target,
-        click_position: request.click_position,
-        sequence: request.sequence,
-        cancelled: None,
-    };
+    let attempt = AttackAttempt::click(request, target);
     commands.queue(move |world: &mut World| {
-        world.trigger_ref(&mut attempt);
-        match attempt.cancelled {
-            None => {
-                world.write_message(PlayerAttacked {
-                    attacker: attempt.attacker,
-                    target: attempt.target,
-                    spin_attack: false,
-                });
-            }
-            Some(Some(text)) => {
-                world.write_message(crate::chat::PlayerTextRequest { entity: attempt.attacker, text });
-            }
-            Some(None) => {}
-        }
+        attempt.run(world);
     });
 }
 
@@ -303,7 +331,7 @@ mod tests {
         world.init_resource::<Messages<AttackRejected>>();
         world.add_observer(ActorIndex::track_actor_added);
         world.add_observer(|attempt: On<AttackAttempt>, mut attempts: ResMut<Attempts>| {
-            attempts.0.push((attempt.attacker, attempt.target, attempt.click_position, attempt.sequence));
+            attempts.0.push((attempt.attacker, attempt.target, attempt.click_position.unwrap(), attempt.sequence.unwrap()));
         });
         world
     }

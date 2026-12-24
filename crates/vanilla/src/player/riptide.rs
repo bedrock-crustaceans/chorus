@@ -8,12 +8,12 @@ use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{Dead, Health};
-use crate::player::interaction::PlayerAttacked;
+use crate::player::interaction::AttackAttempt;
 use crate::player::item_use::{ItemUseKind, ItemUsed};
 use crate::player::{Player, PlayerFlags};
 use crate::registry::item_registry::ItemRegistry;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, ParamSet, Query, Res, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, ParamSet, Query, Res, With, Without, World};
 use glam::Vec3;
 use serde::Deserialize;
 
@@ -139,22 +139,15 @@ type Spinning = (
     &'static DimensionId,
     &'static PlayerInventory,
     &'static mut PlayerFlags,
-    Option<&'static mut FallTracker>,
     Has<Dead>,
 );
 
-pub fn tick_spin(
-    mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dead>)>, Query<Spinning>)>,
-    projectiles: Res<Projectiles>,
-    items: Res<ItemRegistry>,
-    mut attacks: MessageWriter<PlayerAttacked>,
-    mut commands: Commands,
-) {
+pub fn tick_spin(mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dead>)>, Query<Spinning>)>, projectiles: Res<Projectiles>, items: Res<ItemRegistry>, mut commands: Commands) {
     let spinning: Vec<Entity> = queries.p1().iter().map(|spinner| spinner.0).collect();
     for entity in spinning {
         let (riptide, area, dimension) = {
             let mut spinners = queries.p1();
-            let Ok((_, _, body, dimension, inventory, mut flags, _, dead)) = spinners.get_mut(entity) else {
+            let Ok((_, _, body, dimension, inventory, mut flags, dead)) = spinners.get_mut(entity) else {
                 continue;
             };
             let Some(riptide) = projectiles.launcher(&items, inventory.held_item().id).and_then(|launcher| launcher.riptide) else {
@@ -169,46 +162,49 @@ pub fn tick_spin(
             (riptide, area, dimension.0)
         };
         let (low, high) = (area.min - Vec3::splat(riptide.reach), area.max + Vec3::splat(riptide.reach));
-        let mut hits = 0;
+        let mut victims = Vec::new();
         for (victim, victim_actor, victim_dimension, presence) in &queries.p0() {
             if victim == entity || victim_dimension.0 != dimension || !presence.is_present() {
                 continue;
             }
             let Some(victim_area) = victim_actor.aabb() else { continue };
             if victim_area.min.cmple(high).all() && victim_area.max.cmpge(low).all() {
-                attacks.write(PlayerAttacked {
-                    attacker: entity,
-                    target: victim,
-                    spin_attack: true,
-                });
-                hits += 1;
+                victims.push(victim);
             }
         }
         let mut spinners = queries.p1();
-        let Ok((_, mut spin, mut body, _, _, mut flags, fall, _)) = spinners.get_mut(entity) else {
+        let Ok((_, mut spin, body, _, _, mut flags, _)) = spinners.get_mut(entity) else {
             continue;
         };
         let Some((on_ground, collided)) = body.movement.as_deref().map(|movement| (movement.state.on_ground, movement.state.horizontal_collision)) else {
             continue;
         };
-        let finished = if hits > 0 {
-            let velocity = body.view().velocity() * riptide.recoil.powi(hits);
-            body.knockback(velocity);
-            if let Some(mut fall) = fall {
-                fall.reset();
-            }
-            true
-        } else if collided {
-            true
-        } else {
-            let counter = spin.counter;
-            spin.counter += 1;
-            riptide.spin_ends(counter, on_ground)
-        };
-        if finished {
+        let counter = spin.counter;
+        spin.counter += 1;
+        if !victims.is_empty() {
+            commands.queue(move |world: &mut World| hit_victims(world, entity, victims, riptide.recoil));
+        }
+        if collided || riptide.spin_ends(counter, on_ground) {
             stop(&mut commands, entity, &mut flags);
         }
     }
+}
+
+/// The first tick that lands a hit ends the spin and throws the player back.
+fn hit_victims(world: &mut World, entity: Entity, victims: Vec<Entity>, recoil: f32) {
+    let hits = victims.into_iter().filter(|victim| AttackAttempt::spin(entity, *victim).run(world)).count();
+    if hits == 0 {
+        return;
+    }
+    let mut spinners = world.query::<(Actor, &mut PlayerFlags, Option<&mut FallTracker>)>();
+    let Ok((mut body, mut flags, fall)) = spinners.get_mut(world, entity) else { return };
+    let velocity = body.view().velocity() * recoil.powi(hits as i32);
+    body.knockback(velocity);
+    flags.spinning = false;
+    if let Some(mut fall) = fall {
+        fall.reset();
+    }
+    world.entity_mut(entity).remove::<SpinAttack>();
 }
 
 fn stop(commands: &mut Commands, entity: Entity, flags: &mut PlayerFlags) {
@@ -220,6 +216,10 @@ fn stop(commands: &mut Commands, entity: Entity, flags: &mut PlayerFlags) {
 mod tests {
     use super::*;
     use crate::actor::projectile::SoundName;
+    use crate::entity::components::transform::Transform;
+    use crate::player::interaction::PlayerAttacked;
+    use bevy_ecs::message::Messages;
+    use bevy_ecs::prelude::On;
     use glam::Vec2;
 
     fn riptide() -> Riptide {
@@ -261,6 +261,40 @@ mod tests {
         assert!(riptide.spin_ends(5, true));
         assert!(!riptide.spin_ends(18, false));
         assert!(riptide.spin_ends(19, false));
+    }
+
+    fn spin_into_two_victims(spared: usize) -> (usize, Vec3, bool) {
+        let mut world = World::new();
+        world.init_resource::<Messages<PlayerAttacked>>();
+        let victims: Vec<Entity> = (0..2).map(|_| world.spawn_empty().id()).collect();
+        let protected = victims[..spared].to_vec();
+        world.add_observer(move |mut attempt: On<AttackAttempt>| {
+            assert!(attempt.spin_attack && attempt.click_position.is_none() && attempt.sequence.is_none());
+            if protected.contains(&attempt.target) {
+                attempt.cancel();
+            }
+        });
+        let body = Transform {
+            velocity: Vec3::X,
+            ..Transform::default()
+        };
+        let flags = PlayerFlags {
+            spinning: true,
+            ..PlayerFlags::default()
+        };
+        let spinner = world.spawn((body, flags, SpinAttack { level: 1, counter: 0 })).id();
+        hit_victims(&mut world, spinner, victims, -0.5);
+        let attacks = world.resource_mut::<Messages<PlayerAttacked>>().drain().filter(|attack| attack.spin_attack).count();
+        let spinning = world.get::<PlayerFlags>(spinner).unwrap().spinning;
+        assert_eq!(world.get::<SpinAttack>(spinner).is_some(), spinning);
+        (attacks, world.get::<Transform>(spinner).unwrap().velocity, spinning)
+    }
+
+    #[test]
+    fn a_cancelled_spin_hit_neither_hurts_nor_stops_the_spin() {
+        assert_eq!(spin_into_two_victims(0), (2, Vec3::X * 0.25, false));
+        assert_eq!(spin_into_two_victims(1), (1, Vec3::X * -0.5, false));
+        assert_eq!(spin_into_two_victims(2), (0, Vec3::X, true));
     }
 
     #[test]
