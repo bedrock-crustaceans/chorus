@@ -361,6 +361,28 @@ mod tests {
         assert_eq!(offset(Some(0.0)), 0.0);
     }
 
+    #[test]
+    fn hostile_client_ticks_are_simulated_and_corrected() {
+        let mut app = vanilla_app_with_floor();
+        let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
+        let entity = spawn_player(&mut app, start);
+        let ticks = [1 << 63, 0, u64::MAX, 1, u64::MAX - 1, 200, (1 << 63) + 200];
+        for tick in ticks {
+            send_input(
+                &mut app,
+                entity,
+                MovementInput {
+                    eye_position: start + Vec3::new(5.0, 0.0, 0.0),
+                    tick,
+                    ..MovementInput::default()
+                },
+            );
+        }
+        let stepped: Vec<u64> = app.world_mut().resource_mut::<Messages<MovementStepped>>().drain().map(|step| step.tick).collect();
+        assert_eq!(stepped, ticks);
+        assert!(app.world().get::<Transform>(entity).unwrap().position.distance(start) < 1e-3);
+    }
+
     fn send_handled(app: &mut bevy_app::App, entity: Entity, position: Vec3) {
         let input = MovementInput {
             eye_position: position,
