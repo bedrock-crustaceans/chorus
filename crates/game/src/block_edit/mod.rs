@@ -20,7 +20,6 @@ use crate::level::block_entity::{BlockEntityAt, DropsWithheld};
 use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, levels};
 use crate::network::session::Session;
-use crate::network::session::state::SessionState;
 use crate::player::chunk_view::ChunkView;
 use crate::player::effect::Effects;
 use crate::player::gamemode::Gamemode;
@@ -648,8 +647,15 @@ pub fn handle_block_actions(params: BlockActionParams) {
             creative: *gamemode == Gamemode::Creative,
             origin: player_feet(transform, movement),
         };
-        if dead || session.get_state() != SessionState::Play {
-            debug!("block {:?} dropped: player={:?} dead={} state={:?}", action.action, action.entity, dead, session.get_state());
+        if dead || !session.is_playing() {
+            debug!(
+                "block {:?} dropped: player={:?} dead={} state={:?} closed={}",
+                action.action,
+                action.entity,
+                dead,
+                session.get_state(),
+                session.is_closed()
+            );
             continue;
         }
         if let (BlockAction::Place, Some(slot)) = (&action.action, action.slot)

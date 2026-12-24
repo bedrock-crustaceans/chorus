@@ -273,8 +273,9 @@ impl Session {
         self.encryption = encryption;
     }
 
+    /// States only advance: a closed session keeps its state, and no session returns to an earlier one.
     pub fn set_state(&mut self, state: SessionState, writer: &mut MessageWriter<SessionStateChanged>) {
-        if state == self.state {
+        if self.closed || state <= self.state {
             return;
         }
 
@@ -323,6 +324,14 @@ impl Session {
 
     pub fn is_closed(&self) -> bool {
         self.closed
+    }
+
+    pub fn is_logged_in(&self) -> bool {
+        !self.closed && self.state != SessionState::Negotiating
+    }
+
+    pub fn is_playing(&self) -> bool {
+        !self.closed && self.state == SessionState::Play
     }
 
     pub fn on_login_success(&mut self) {

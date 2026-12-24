@@ -281,7 +281,7 @@ pub struct SignPlugin;
 impl Plugin for SignPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((BlockEntityPlugin::<SignComponent, Sign>::new(Sign::load, Sign::save), BlockEntitySyncPlugin::<Sign>::default()))
-            .route_packet::<BlockActorDataPacket<BedrockProtocol>>()
+            .route_play_packet::<BlockActorDataPacket<BedrockProtocol>>()
             .add_systems(Players, (open_placed_signs.in_set(BlockEditStage::Done), (use_signs, edit_signs).in_set(PlayerStage::Act)));
     }
 }

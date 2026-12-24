@@ -94,7 +94,7 @@ impl Plugin for LecternPlugin {
             BlockEntityPlugin::<LecternComponent, Lectern>::new(Lectern::load, Lectern::save),
             BlockEntitySyncPlugin::<Lectern>::default(),
         ))
-        .route_packet::<LecternUpdatePacket<BedrockProtocol>>()
+        .route_play_packet::<LecternUpdatePacket<BedrockProtocol>>()
         .add_observer(drop_book);
         app.world_mut().resource_mut::<WindowBehaviors>().register(window_kind::LECTERN, Arc::new(LecternWindow));
         app.add_systems(Players, (use_lectern, punch_lectern, turn_page).in_set(PlayerStage::Act));

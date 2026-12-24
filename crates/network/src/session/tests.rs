@@ -3,6 +3,9 @@ use crate::login::login_config;
 use crate::protocol::ProtoVersionPackets;
 use crate::protocol::codec::Packet;
 use bedrock::protocol::v662::packets::RequestChunkRadiusPacket;
+use bevy_ecs::message::Messages;
+use bevy_ecs::system::RunSystemOnce;
+use bevy_ecs::world::World;
 use chorus_core::config::{NetworkConfig, ServerConfig};
 use std::time::Duration;
 
@@ -87,4 +90,32 @@ fn every_default_packet_rate_names_a_real_packet() {
     ];
     names.sort_unstable();
     assert_eq!(NetworkLimitsConfig::default().packets.into_keys().collect::<Vec<_>>(), names);
+}
+
+fn states_after(mut session: Session, requests: &[SessionState]) -> (SessionState, usize) {
+    let mut world = World::new();
+    world.init_resource::<Messages<SessionStateChanged>>();
+    let requests = requests.to_vec();
+    let state = world
+        .run_system_once(move |mut writer: MessageWriter<SessionStateChanged>| {
+            for state in &requests {
+                session.set_state(state.clone(), &mut writer);
+            }
+            session.get_state()
+        })
+        .unwrap();
+    (state, world.resource::<Messages<SessionStateChanged>>().len())
+}
+
+#[test]
+fn a_session_never_returns_to_an_earlier_state() {
+    let requests = [SessionState::Resource, SessionState::Setup, SessionState::Play, SessionState::Setup, SessionState::Negotiating];
+    assert_eq!(states_after(session(), &requests), (SessionState::Play, 3));
+}
+
+#[test]
+fn a_closed_session_keeps_its_state() {
+    let mut session = session();
+    session.close(None);
+    assert_eq!(states_after(session, &[SessionState::Resource, SessionState::Play]), (SessionState::Negotiating, 0));
 }

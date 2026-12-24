@@ -1,5 +1,6 @@
 use crate::block_edit::net::decode_block_actions;
 use crate::inventory::net::send_initial_inventory;
+use crate::network::NetworkSystems;
 use crate::network::handler::login::handle_login;
 use crate::network::handler::play::{PlayerConnectionChanged, PlayerInputReceived, handle_play, on_enter_play, on_quit};
 use crate::network::handler::resource::{ResourcePackResponded, handle_resource};
@@ -31,13 +32,13 @@ pub struct PacketHandlers;
 
 impl Plugin for PacketHandlers {
     fn build(&self, app: &mut App) {
-        app.route_packet::<PlayerActionPacket<BedrockProtocol>>()
+        app.route_play_packet::<PlayerActionPacket<BedrockProtocol>>()
             .route_packet::<RespawnPacket<BedrockProtocol>>()
             .route_packet::<TextPacket<BedrockProtocol>>()
             .route_packet::<CommandRequestPacket<BedrockProtocol>>()
             .route_packet::<ModalFormResponsePacket<BedrockProtocol>>()
-            .route_packet::<PlayerAuthInputPacket<BedrockProtocol>>()
-            .route_packet::<InventoryTransactionPacket<BedrockProtocol>>()
+            .route_play_packet::<PlayerAuthInputPacket<BedrockProtocol>>()
+            .route_play_packet::<InventoryTransactionPacket<BedrockProtocol>>()
             .route_packet::<ResourcePackChunkRequestPacket>()
             .route_packet::<ResourcePackClientResponsePacket>()
             .route_packet::<RequestChunkRadiusPacket>()
@@ -47,8 +48,9 @@ impl Plugin for PacketHandlers {
             .add_systems(
                 Receive,
                 (
+                    handle_login.in_set(ReceiveStage::Start).before(NetworkSystems::Route),
                     (
-                        (handle_login, handle_resource).chain(),
+                        handle_resource,
                         (on_enter_setup, handle_setup).chain(),
                         (on_enter_play, send_initial_inventory, stop_gliding_without_ability, handle_play, on_quit).chain(),
                     )

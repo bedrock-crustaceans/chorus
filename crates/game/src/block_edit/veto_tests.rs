@@ -5,7 +5,7 @@ use crate::block::state::block_state::BlockState;
 use crate::chat::PlayerTextRequest;
 use crate::core::config::NetworkLimitsConfig;
 use crate::network::session::login::LoginConfig;
-use crate::network::session::state::SessionStateChanged;
+use crate::network::session::state::{SessionState, SessionStateChanged};
 use crate::network::transport::SessionId;
 use crate::protocol::BedrockProtocol;
 use bedrock::network::login::{LoginOptions, NetworkSettings};
@@ -465,4 +465,14 @@ fn cocoa_beans_do_not_plant_into_a_replaceable_cell() {
     assert_eq!(harness.at(TARGET + IVec3::NEG_Z), harness.block("minecraft:short_grass"));
     assert_eq!(harness.rejections(), vec![(TARGET + IVec3::NEG_Z, BlockActionKind::Place, RejectReason::Occupied)]);
     assert_eq!(harness.held_count(), 2);
+}
+
+#[test]
+fn a_session_closed_earlier_in_the_tick_cannot_edit_blocks() {
+    let mut harness = harness(Gamemode::Creative);
+    let before = harness.at(TARGET);
+    harness.world.get_mut::<Session>(harness.player).unwrap().close(None);
+    harness.act(BlockAction::FinishBreak, TARGET);
+    assert_eq!(harness.at(TARGET), before);
+    assert!(harness.world.resource::<Seen>().0.is_empty());
 }

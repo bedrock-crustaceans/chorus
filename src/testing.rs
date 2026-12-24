@@ -206,6 +206,12 @@ impl TestApp {
         }
     }
 
+    pub fn before_login() -> Self {
+        let mut app = Self::new();
+        app.session = open_session(app.app.world_mut());
+        app
+    }
+
     pub fn world(&self) -> &World {
         self.app.world()
     }
@@ -263,7 +269,7 @@ fn pregenerate(world: &mut World) {
     settle(world);
 }
 
-fn connect(world: &mut World) -> Entity {
+fn open_session(world: &mut World) -> Entity {
     let entity = world.spawn_empty().id();
     let session = Session::new(
         entity,
@@ -279,6 +285,12 @@ fn connect(world: &mut World) -> Entity {
         },
         &NetworkLimitsConfig::default(),
     );
+    world.entity_mut(entity).insert(session);
+    entity
+}
+
+fn connect(world: &mut World) -> Entity {
+    let entity = open_session(world);
     let identity = PlayerIdentity::new(PLAYER_NAME.to_string(), String::new(), None);
     let appearance = PlayerAppearance {
         uuid: identity.uuid(),
@@ -286,7 +298,7 @@ fn connect(world: &mut World) -> Entity {
         play_fab_id: String::new(),
         device_id: String::new(),
     };
-    world.entity_mut(entity).insert((session, identity, appearance));
+    world.entity_mut(entity).insert((identity, appearance));
     world
         .run_system_once(
             move |mut sessions: bevy_ecs::prelude::Query<&mut Session>,

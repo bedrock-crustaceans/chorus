@@ -1,6 +1,6 @@
 use bevy_ecs::prelude::{Entity, Message};
 
-#[derive(PartialEq, Eq, Clone, Debug)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Debug)]
 pub enum SessionState {
     Negotiating,
     Resource,
