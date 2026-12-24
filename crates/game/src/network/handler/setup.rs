@@ -380,6 +380,7 @@ pub fn handle_setup(
     properties: Option<Res<ActorPropertyRegistry>>,
     mut state_writer: MessageWriter<SessionStateChanged>,
     mut query: Query<(&mut ChunkView, &mut Session)>,
+    server: Res<ServerState>,
 ) {
     for ev in requests.read() {
         let Ok((mut view, mut session)) = query.get_mut(ev.entity) else {
@@ -388,8 +389,26 @@ pub fn handle_setup(
         if session.is_closed() || !matches!(session.get_state(), SessionState::Setup | SessionState::Play) {
             continue;
         }
+        if session.get_state() == SessionState::Play {
+            view.request_radius(clamp_chunk_radius(ev.packet.chunk_radius, level.view_distance));
+            continue;
+        }
         handle_request_chunk_radius(&level, &ev.packet, &mut view, &mut session, &items, &recipes, properties.as_deref(), &mut state_writer);
     }
+    let tick = server.tick();
+    for (mut view, mut session) in &mut query {
+        if !view.has_due_radius(tick) || session.is_closed() {
+            continue;
+        }
+        if let Some(radius) = view.apply_requested_radius(tick) {
+            debug!("RequestChunkRadius: applied={radius}");
+            session.send(radius_updated(radius));
+        }
+    }
+}
+
+fn radius_updated(radius: i32) -> BedrockProtocol {
+    BedrockProtocol::ChunkRadiusUpdatedPacket(ChunkRadiusUpdatedPacket { chunk_radius: radius }.into())
 }
 
 fn clamp_chunk_radius(requested: i32, view_distance: i32) -> i32 {
@@ -409,12 +428,8 @@ fn handle_request_chunk_radius(
     let radius = clamp_chunk_radius(packet.chunk_radius, level.view_distance);
     debug!("RequestChunkRadius: requested={}, capped={}", packet.chunk_radius, radius);
 
-    if view.radius != radius {
-        view.center = None;
-    }
-    view.radius = radius;
-
-    session.send(BedrockProtocol::ChunkRadiusUpdatedPacket(ChunkRadiusUpdatedPacket { chunk_radius: radius }.into()));
+    view.set_radius(radius);
+    session.send(radius_updated(radius));
 
     if !session.take_first_setup_response() {
         return;

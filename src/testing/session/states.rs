@@ -118,3 +118,24 @@ fn packets_of_a_closed_session_are_ignored() {
     assert_eq!(client.app.session_state(), None);
     assert_eq!(floor_block(&client.app), before);
 }
+
+#[test]
+fn a_client_switching_its_chunk_radius_back_and_forth_waits_between_changes() {
+    let mut client = join(TestApp::new());
+    let since = client.app.tick + 1;
+    for radius in [2, 4, 2, 4] {
+        client.send(chunk_radius(radius));
+        client.step(1);
+    }
+    let answers = |client: &Client| -> Vec<i32> {
+        let packets = client.app.sent_since(since);
+        let radius = |packet: &BedrockProtocol| match packet {
+            BedrockProtocol::ChunkRadiusUpdatedPacket(packet) => Some(packet.chunk_radius),
+            _ => None,
+        };
+        packets.filter_map(radius).collect()
+    };
+    assert_eq!(answers(&client), [2, 2]);
+    client.step(100);
+    assert_eq!(answers(&client), [2, 2, 4]);
+}
