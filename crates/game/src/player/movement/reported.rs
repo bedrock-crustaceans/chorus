@@ -383,6 +383,60 @@ mod tests {
         assert!(app.world().get::<Transform>(entity).unwrap().position.distance(start) < 1e-3);
     }
 
+    const FLOOR: f32 = 4.0;
+
+    fn steps_claiming(height: f32, offset: Vec3, knockback: Option<Vec3>) -> Vec<MovementStepped> {
+        let mut app = vanilla_app_with_floor();
+        let entity = spawn_player(&mut app, Vec3::new(8.0, FLOOR + height + 1.62, 8.0));
+        for tick in 1..=30 {
+            let mut movement = app.world_mut().get_mut::<AuthoritativeMovement>(entity).unwrap();
+            if let Some(velocity) = knockback.filter(|_| tick == 20) {
+                movement.knockback(velocity);
+            }
+            let expected = movement.state.position + movement.state.velocity;
+            let input = MovementInput {
+                eye_position: expected.with_y(expected.y.max(FLOOR)) + offset + Vec3::Y * 1.62,
+                tick,
+                ..MovementInput::default()
+            };
+            send_input(&mut app, entity, input);
+        }
+        let mut messages = app.world_mut().resource_mut::<Messages<MovementStepped>>();
+        messages.drain().collect()
+    }
+
+    fn widest(steps: &[MovementStepped], of: impl Fn(&MovementStepped) -> Vec3) -> f32 {
+        steps.iter().map(|step| of(step).length()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn claims_never_enter_the_published_velocity() {
+        for (height, offset, influence) in [
+            (0.0, Vec3::new(0.0045, 0.0, 0.0), 0.005),
+            (0.0, Vec3::new(0.3, 0.0, 0.0), 0.005),
+            (60.0, Vec3::new(0.0045, 0.0, 0.0), 0.03),
+            (60.0, Vec3::new(0.0, 0.0045, 0.0), 0.06),
+            (60.0, Vec3::new(0.09, 0.0, 0.0), 0.0),
+        ] {
+            let honest = steps_claiming(height, Vec3::ZERO, None);
+            let claimed = steps_claiming(height, offset, None);
+            assert_eq!(honest.len(), claimed.len());
+            for (honest, claimed) in honest.iter().zip(&claimed) {
+                assert!((honest.velocity - claimed.velocity).length() < 2e-4, "{offset}: {} {}", honest.velocity, claimed.velocity);
+            }
+            assert!(widest(&honest, |step| step.client_velocity) < 1e-3);
+            assert!(widest(&claimed, |step| step.client_velocity) >= influence);
+        }
+    }
+
+    #[test]
+    fn a_velocity_the_server_sets_is_not_the_clients() {
+        let offset = Vec3::new(0.0045, 0.0, 0.0);
+        let steps = steps_claiming(60.0, offset, Some(Vec3::new(0.0, 0.4, 0.0)));
+        assert!(steps[18].client_velocity.x > 0.02, "{}", steps[18].client_velocity);
+        assert_eq!(steps[19].client_velocity, Vec3::ZERO);
+    }
+
     fn send_handled(app: &mut bevy_app::App, entity: Entity, position: Vec3) {
         let input = MovementInput {
             eye_position: position,

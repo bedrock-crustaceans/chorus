@@ -103,7 +103,10 @@ impl MovementStrategy for PredictedMovement {
             if silent {
                 movement.state.acceptance.pause();
             }
+            movement.claimed_velocity.forget_replaced(movement.state.velocity);
+            let before = movement.state.clone();
             let output = environment.simulator.step(&mut movement.state, &input, &world);
+            let simulated_velocity = movement.claimed_velocity.simulated_velocity(before, &output, environment.simulator, &input, &world);
             if silent {
                 movement.state.acceptance = acceptance;
             }
@@ -120,7 +123,8 @@ impl MovementStrategy for PredictedMovement {
                 claimed_feet: (!silent).then(|| movement.state.feet_from_eye(input.eye_position)),
                 server_feet: output.position,
                 eye_position: movement.state.eye_position(),
-                velocity: output.velocity,
+                velocity: simulated_velocity,
+                client_velocity: output.velocity - simulated_velocity,
                 accepted_offset: output.accepted_offset,
                 on_ground: output.on_ground,
                 corrected: action == StepAction::Corrected,
@@ -140,11 +144,14 @@ impl MovementStrategy for PredictedMovement {
                 }
                 StepAction::Nudged | StepAction::AcceptedClient | StepAction::KeptServer => {
                     if let Some(target) = target {
-                        movement.state.velocity += target - movement.state.position;
+                        let offset = target - movement.state.position;
+                        movement.state.velocity += offset;
+                        movement.claimed_velocity.add(offset);
                     }
                     transform.position = movement.state.eye_position();
                 }
             }
+            movement.claimed_velocity.settle(movement.state.velocity);
             let jumped = input.flags.jumping && on_ground_before;
             locomotion.travel(eye_before, movement.state.eye_position());
             locomotion.grounded = movement.state.on_ground;

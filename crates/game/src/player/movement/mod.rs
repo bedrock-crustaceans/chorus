@@ -1,6 +1,7 @@
 pub mod abilities;
 #[cfg(test)]
 mod benchmark;
+pub mod claimed_velocity;
 pub mod diagnostics;
 pub mod input_queue;
 pub mod limits;
@@ -78,6 +79,7 @@ pub struct AuthoritativeMovement {
     pub rider_input: Option<MovementInput>,
     pub input_tick: u64,
     pub motion: UnsentMotion,
+    pub claimed_velocity: claimed_velocity::ClaimedVelocity,
 }
 
 #[derive(Default, Debug)]
@@ -121,6 +123,7 @@ impl AuthoritativeMovement {
             rider_input: None,
             input_tick: 0,
             motion: UnsentMotion::default(),
+            claimed_velocity: claimed_velocity::ClaimedVelocity::default(),
         }
     }
 

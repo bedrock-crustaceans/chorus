@@ -73,7 +73,9 @@ pub struct MovementStepped {
     pub claimed_feet: Option<Vec3>,
     pub server_feet: Vec3,
     pub eye_position: Vec3,
+    /// What the server simulated. The velocity it moves the player with adds `client_velocity`, the damped rest of accepted and nudged claims; a rest below 0.0001 is not split off.
     pub velocity: Vec3,
+    pub client_velocity: Vec3,
     pub accepted_offset: Vec3,
     pub on_ground: bool,
     pub corrected: bool,
