@@ -110,9 +110,14 @@ struct DialogueWindow {
     npc_unique_id: i64,
     npc_runtime_id: u64,
     scene_name: String,
+    closes_in: Option<u32>,
 }
 
-/// The client keeps the window open after a button click, so `window` outlives `active` until either side closes it.
+/// Vanilla gives a button this long to open the next dialogue before it closes the window.
+const CLOSE_DELAY_TICKS: u32 = 5;
+
+/// The client locks the window after a button click and waits for the server to close or replace it,
+/// so `window` outlives `active`.
 #[derive(Component, Default)]
 pub struct PendingDialogue {
     next_scene: u64,
@@ -135,6 +140,7 @@ impl PendingDialogue {
             npc_unique_id: npc_id.unique_id,
             npc_runtime_id: npc_id.runtime_id,
             scene_name: scene_name.clone(),
+            closes_in: None,
         });
         self.active = Some(ActiveDialogue {
             npc,
@@ -158,6 +164,26 @@ impl PendingDialogue {
 
     pub fn take(&mut self) -> Option<ActiveDialogue> {
         self.active.take()
+    }
+
+    fn take_answered(&mut self) -> Option<ActiveDialogue> {
+        if let Some(window) = &mut self.window {
+            window.closes_in = Some(CLOSE_DELAY_TICKS);
+        }
+        self.active.take()
+    }
+
+    fn is_closing(&self) -> bool {
+        self.window.as_ref().is_some_and(|window| window.closes_in.is_some())
+    }
+
+    fn tick_closing(&mut self) -> Option<DialogueWindow> {
+        let ticks = self.window.as_mut()?.closes_in.as_mut()?;
+        if *ticks == 0 {
+            return self.close_window();
+        }
+        *ticks -= 1;
+        None
     }
 
     pub fn take_matching(&mut self, npc_runtime_id: u64, scene_name: &str) -> Option<ActiveDialogue> {
@@ -295,7 +321,9 @@ impl Plugin for DialoguePlugin {
             .add_systems(crate::schedule::Players, trigger_dialogue_events.in_set(crate::schedule::PlayerStage::Request))
             .add_systems(
                 crate::schedule::Finish,
-                (sync::send_open_dialogues, sync::send_close_dialogues).chain().in_set(crate::schedule::FinishStage::Send),
+                (sync::send_open_dialogues, sync::send_close_dialogues, sync::close_answered_dialogues)
+                    .chain()
+                    .in_set(crate::schedule::FinishStage::Send),
             );
     }
 }
@@ -556,11 +584,9 @@ mod tests {
         assert_eq!(app.world().get::<PendingDialogue>(player).unwrap().active().unwrap().npc, merchant);
     }
 
-    #[test]
-    fn the_server_can_close_the_window_after_a_button_click() {
-        let mut app = dialogue_app();
-        let player = spawn_player(&mut app);
-        let npc = spawn_npc(&mut app, 100, 12);
+    fn click_shop_button(app: &mut App) -> (Entity, Entity) {
+        let player = spawn_player(app);
+        let npc = spawn_npc(app, 100, 12);
         app.world_mut()
             .write_message(OpenDialogueRequest::new(player, npc, NpcDialogue::new("Merchant", "Buy?").scene_name("shop").button("Yes"), ()));
         app.world_mut().run_schedule(Tick);
@@ -580,8 +606,48 @@ mod tests {
         app.world_mut().run_schedule(Tick);
         assert!(!app.world().get::<PendingDialogue>(player).unwrap().is_open());
         app.world_mut().get_mut::<Session>(player).unwrap().take_outgoing();
+        (player, npc)
+    }
 
-        for _ in 0..2 {
+    fn run_ticks(app: &mut App, ticks: u32) {
+        for _ in 0..ticks {
+            app.world_mut().run_schedule(Tick);
+        }
+    }
+
+    #[test]
+    fn a_clicked_window_closes_by_itself_after_the_delay() {
+        let mut app = dialogue_app();
+        let (player, _) = click_shop_button(&mut app);
+        run_ticks(&mut app, CLOSE_DELAY_TICKS - 1);
+        assert!(app.world().get::<Session>(player).unwrap().queued().is_empty());
+        run_ticks(&mut app, 10);
+        let [BedrockProtocol::NpcDialoguePacket(close)] = app.world().get::<Session>(player).unwrap().queued() else {
+            panic!("expected exactly one close packet");
+        };
+        assert_eq!((close.npc_raw_id, close.scene_name.as_str()), (100, "shop"));
+        assert!(matches!(close.npc_dialogue_action_type, NpcDialogueActionType::Close));
+    }
+
+    #[test]
+    fn a_dialogue_opened_by_the_click_stays_open() {
+        let mut app = dialogue_app();
+        let (player, npc) = click_shop_button(&mut app);
+        app.world_mut()
+            .write_message(OpenDialogueRequest::new(player, npc, NpcDialogue::new("Merchant", "Sure?").button("Yes"), ()));
+        run_ticks(&mut app, 20);
+        assert!(app.world().get::<PendingDialogue>(player).unwrap().is_open());
+        let session = app.world().get::<Session>(player).unwrap();
+        let closed = |packet: &BedrockProtocol| matches!(packet, BedrockProtocol::NpcDialoguePacket(packet) if matches!(packet.npc_dialogue_action_type, NpcDialogueActionType::Close));
+        assert!(!session.queued().iter().any(closed));
+    }
+
+    #[test]
+    fn the_server_can_close_the_window_after_a_button_click() {
+        let mut app = dialogue_app();
+        let (player, _) = click_shop_button(&mut app);
+
+        for _ in 0..10 {
             app.world_mut().write_message(CloseDialogueRequest { entity: player });
             app.world_mut().run_schedule(Tick);
         }

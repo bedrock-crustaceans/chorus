@@ -31,7 +31,7 @@ pub fn decode_npc_requests(
                 if !valid {
                     continue;
                 }
-                let Some(active) = pending.take() else {
+                let Some(active) = pending.take_answered() else {
                     continue;
                 };
                 responses.write(active.respond(ev.entity, DialogueResponse::Button(index)));
