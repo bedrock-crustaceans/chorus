@@ -170,7 +170,7 @@ impl Session {
                 return Err(Violation::PacketRate(name));
             }
         }
-        packets.retain(input::valid);
+        packets.retain_mut(input::retain_valid);
         Ok(packets)
     }
 

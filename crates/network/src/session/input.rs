@@ -28,7 +28,8 @@ fn stack(actions: &[ItemStackRequestActionType<BedrockProtocol>]) -> bool {
     })
 }
 
-pub(super) fn valid(packet: &BedrockProtocol) -> bool {
+/// Cuts invalid items from player input so its movement survives, and returns whether to keep the packet.
+pub(super) fn retain_valid(packet: &mut BedrockProtocol) -> bool {
     match packet {
         BedrockProtocol::BlockActorDataPacket(data) => nbt::valid_compound(data.actor_data_tags.iter().map(|(key, value)| (key.len(), value))),
         BedrockProtocol::MobEquipmentPacket(data) => item(&data.item.user_data_buffer),
@@ -43,10 +44,9 @@ pub(super) fn valid(packet: &BedrockProtocol) -> bool {
         }
         BedrockProtocol::ItemStackRequestPacket(data) => data.requests.iter().all(|request| stack(&request.actions)),
         BedrockProtocol::PlayerAuthInputPacket(data) => {
-            data.item_use_transaction
-                .as_ref()
-                .is_none_or(|tx| inventory(&tx.actions.action) && item(&tx.item_use.held_item.user_data_buffer))
-                && data.item_stack_request.as_ref().is_none_or(|request| stack(&request.actions))
+            data.item_use_transaction.take_if(|tx| !inventory(&tx.actions.action) || !item(&tx.item_use.held_item.user_data_buffer));
+            data.item_stack_request.take_if(|request| !stack(&request.actions));
+            true
         }
         _ => true,
     }

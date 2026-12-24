@@ -2,11 +2,21 @@ use super::*;
 use crate::login::login_config;
 use crate::protocol::ProtoVersionPackets;
 use crate::protocol::codec::Packet;
+use bedrock::protocol::v662::enums::TextProcessingEventOrigin;
 use bedrock::protocol::v662::packets::RequestChunkRadiusPacket;
+use bedrock::protocol::v662::types::{InventoryTransaction, ItemUseTransactionWithActions};
+use bedrock::protocol::v944::types::NetworkBlockPosition;
+use bedrock::protocol::v2168::enums::NewInteractionModel;
+use bedrock::protocol::v2168::types::NetworkItemStackDescriptorV2;
+use bedrock::protocol::v2193::packets::player_auth_input_packet::PerformItemStackRequestData;
+use bedrock::protocol::v2193::packets::{ClientPlayMode, PlayerAuthInputPacket};
+use bedrock::protocol::v2193::types::ItemUseTransactionData;
+use bedrock::protocol::v2259::enums::{InputMode, ItemStackRequestActionType};
 use bevy_ecs::message::Messages;
 use bevy_ecs::system::RunSystemOnce;
 use bevy_ecs::world::World;
 use chorus_core::config::{NetworkConfig, ServerConfig};
+use chorus_core::nbt;
 use std::time::Duration;
 
 const MAX_BATCH: usize = 1024;
@@ -66,6 +76,82 @@ fn an_undecodable_batch_is_dropped_without_closing_the_session() {
     let mut session = session();
     assert!(session.receive(vec![0], MAX_BATCH, Instant::now()).is_empty());
     assert!(!session.is_closed());
+}
+
+fn input_using_item(user_data_buffer: Vec<u8>) -> BedrockProtocol {
+    BedrockProtocol::PlayerAuthInputPacket(
+        PlayerAuthInputPacket {
+            player_rotation: (0.0, 0.0),
+            player_position: (1.0, 2.0, 3.0),
+            move_vector: (0.0, 1.0),
+            player_head_rotation: 0.0,
+            input_data: vec![],
+            input_mode: InputMode::Mouse,
+            play_mode: ClientPlayMode::Normal,
+            new_interaction_model: NewInteractionModel::Crosshair,
+            interact_rotation: (0.0, 0.0),
+            client_tick: 7,
+            pos_delta: (0.0, 0.0, 0.0),
+            item_use_transaction: Some(ItemUseTransactionWithActions {
+                legacy_request_id: 0,
+                legacy_set_item_slots: None,
+                actions: InventoryTransaction { action: vec![] },
+                item_use: ItemUseTransactionData {
+                    action_type: 0,
+                    trigger_type: 0,
+                    block_position: NetworkBlockPosition { x: 0, y: 0, z: 0 },
+                    block_face: 0,
+                    hotbar_slot: 0,
+                    hand: 0,
+                    held_item: NetworkItemStackDescriptorV2 {
+                        id: 1,
+                        stack_size: 1,
+                        aux_value: 0,
+                        net_id: None,
+                        block_runtime_id: 0,
+                        user_data_buffer,
+                    },
+                    player_position: (1.0, 2.0, 3.0),
+                    click_position: (0.0, 0.0, 0.0),
+                    block_runtime_id: 0,
+                    client_prediction: 0,
+                    client_cooldown_state: 0,
+                },
+            }),
+            item_stack_request: Some(PerformItemStackRequestData {
+                client_request_id: -1,
+                actions: vec![ItemStackRequestActionType::CraftCreative {
+                    creative_item_network_id: 1,
+                    number_of_requested_crafts: 1,
+                }],
+                strings_to_filter: vec![],
+                strings_to_filter_origin: TextProcessingEventOrigin::Unknown,
+            }),
+            player_block_actions: None,
+            vehicle_rotation: None,
+            client_predicted_vehicle: None,
+            analog_move_vector: (0.0, 0.0),
+            camera_orientation: (1.0, 0.0, 0.0),
+            raw_move_vector: (0.0, 0.0),
+        }
+        .into(),
+    )
+}
+
+#[test]
+fn an_oversized_item_is_cut_from_player_input_without_losing_the_movement() {
+    for (len, keeps_item_use) in [(nbt::MAX_BYTES, true), (nbt::MAX_BYTES + 1, false)] {
+        let batch = version::encode(&[input_using_item(vec![0; len])], &mut None, None, None).unwrap();
+        let packets = session().receive(batch, 2 * nbt::MAX_BYTES, Instant::now());
+
+        let [BedrockProtocol::PlayerAuthInputPacket(input)] = packets.as_slice() else {
+            panic!("the input packet was dropped");
+        };
+        assert_eq!(input.player_position, (1.0, 2.0, 3.0));
+        assert_eq!(input.client_tick, 7);
+        assert_eq!(input.item_use_transaction.is_some(), keeps_item_use);
+        assert!(input.item_stack_request.is_some());
+    }
 }
 
 #[test]
