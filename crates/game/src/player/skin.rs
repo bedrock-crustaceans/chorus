@@ -1,6 +1,7 @@
 use crate::actor::viewers::Hidden;
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
+use crate::player::identity::PlayerIdentity;
 use crate::protocol::BedrockProtocol;
 use crate::protocol::PacketReceived;
 use base64::Engine;
@@ -130,18 +131,18 @@ pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
 
 pub fn handle_skin_changes(
     mut reader: MessageReader<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>,
-    mut appearances: Query<(&mut PlayerAppearance, Has<Hidden>)>,
+    mut appearances: Query<(&PlayerIdentity, &mut PlayerAppearance, Has<Hidden>)>,
     mut sessions: Query<(Entity, &mut Session)>,
     mut changed: MessageWriter<PlayerSkinChanged>,
 ) {
     for ev in reader.read() {
         let packet = &ev.packet;
-        let Ok((mut appearance, hidden)) = appearances.get_mut(ev.entity) else { continue };
-        if !skin_is_valid(&packet.serialized_skin) {
-            appearance.skin = default_skin();
-            continue;
-        }
-        let old_skin_name = std::mem::replace(&mut appearance.skin, packet.serialized_skin.clone()).skin_id;
+        let Ok((identity, mut appearance, hidden)) = appearances.get_mut(ev.entity) else { continue };
+        let skin = accept_skin(packet.serialized_skin.clone()).unwrap_or_else(|problem| {
+            tracing::warn!("{} changed to an invalid skin ({problem}), using the default", identity.name());
+            default_skin()
+        });
+        let old_skin_name = std::mem::replace(&mut appearance.skin, skin).skin_id;
         let update = BedrockProtocol::PlayerSkinPacket(
             PlayerSkinPacket {
                 uuid: appearance.uuid,
@@ -527,5 +528,51 @@ mod tests {
         skin.cape_image_bytes = vec![0; 8192];
         skin.geometry_data = String::new();
         assert_eq!(skin_problem(&skin), Some("geometry"));
+    }
+
+    fn change_skin(skin: SerializedSkin<BedrockProtocol>) -> (SerializedSkin<BedrockProtocol>, usize) {
+        let mut app = bevy_app::App::new();
+        app.add_message::<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>()
+            .add_message::<PlayerSkinChanged>()
+            .add_systems(bevy_app::Update, handle_skin_changes);
+        let mut claims = ClientData::offline("1.21.0", "127.0.0.1", "Steve");
+        claims.skin_id = "old".into();
+        let entity = app
+            .world_mut()
+            .spawn((PlayerIdentity::new("Steve".into(), String::new(), None), PlayerAppearance::from_client_data("Steve", &claims)))
+            .id();
+        app.world_mut().write_message(PacketReceived {
+            entity,
+            sequence: 0,
+            packet: PlayerSkinPacket::<BedrockProtocol> {
+                uuid: Uuid::nil(),
+                serialized_skin: skin,
+                new_skin_name: String::new(),
+                old_skin_name: String::new(),
+            },
+        });
+        app.update();
+        let changes = app.world_mut().resource_mut::<bevy_ecs::message::Messages<PlayerSkinChanged>>().drain().count();
+        (app.world().get::<PlayerAppearance>(entity).unwrap().skin.clone(), changes)
+    }
+
+    #[test]
+    fn a_rejected_skin_change_is_announced_as_the_default() {
+        let mut skin = steve();
+        skin.skin_id = "broken".into();
+        skin.skin_image_width = 5000;
+        let (stored, changes) = change_skin(skin);
+        assert_eq!(stored.skin_image_bytes, default_skin().skin_image_bytes);
+        assert_eq!(changes, 1);
+    }
+
+    #[test]
+    fn a_skin_change_cannot_claim_trust() {
+        let mut skin = steve();
+        skin.trusted_skin_flag = "true".into();
+        assert_eq!(change_skin(skin.clone()).0.trusted_skin_flag, "false");
+        skin.is_premium_skin = true;
+        skin.trusted_skin_flag = "false".into();
+        assert_eq!(change_skin(skin).0.trusted_skin_flag, "true");
     }
 }
