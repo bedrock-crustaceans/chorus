@@ -1,7 +1,8 @@
 use super::*;
 use crate::block_edit::BlockActionRequest;
 use crate::network::session::Session;
-use crate::player::Player;
+use crate::player::movement::MovementAbilities;
+use crate::player::{Player, PlayerFlags};
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::{Add, On, ResMut, Resource};
 
@@ -138,4 +139,17 @@ fn a_client_switching_its_chunk_radius_back_and_forth_waits_between_changes() {
     assert_eq!(answers(&client), [2, 2]);
     client.step(100);
     assert_eq!(answers(&client), [2, 2, 4]);
+}
+
+#[test]
+fn gliding_needs_an_elytra_when_the_client_asks_with_an_action() {
+    let mut client = join(TestApp::new());
+    client.action(PlayerActionType::StartGliding, IVec3::ZERO, UP);
+    client.step(1);
+    let player = client.app.session;
+    assert!(!client.app.world().get::<PlayerFlags>(player).unwrap().gliding);
+    client.app.app.world_mut().get_mut::<MovementAbilities>(player).unwrap().can_glide = true;
+    client.action(PlayerActionType::StartGliding, IVec3::ZERO, UP);
+    client.step(1);
+    assert!(client.app.world().get::<PlayerFlags>(player).unwrap().gliding);
 }

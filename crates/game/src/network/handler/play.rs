@@ -17,6 +17,7 @@ use crate::player::gamemode::{Flight, FlySpeed, Gamemode, MayFly};
 use crate::player::health::{Health, RespawnPointRequest, RespawnRequest};
 use crate::player::hunger::{Hunger, MAX_FOOD, START_SATURATION};
 use crate::player::identity::PlayerIdentity;
+use crate::player::movement::MovementAbilities;
 use crate::player::recipe_book::{RecipeBook, SentRecipeBook, join_packet};
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::command_registry::CommandRegistry;
@@ -165,7 +166,13 @@ pub struct PlayerInputReceived {
     pub jumped: bool,
 }
 
-type PlayingActor = (&'static mut PendingForms, &'static mut Session, &'static PlayerIdentity, &'static mut PlayerFlags);
+type PlayingActor = (
+    &'static mut PendingForms,
+    &'static mut Session,
+    &'static PlayerIdentity,
+    &'static mut PlayerFlags,
+    &'static MovementAbilities,
+);
 
 #[derive(SystemParam)]
 pub struct PlayParams<'w, 's> {
@@ -203,12 +210,15 @@ pub fn handle_play(params: PlayParams) {
         mut query,
     } = params;
     for ev in actions.read() {
-        let Ok((_, session, _, mut flags)) = query.get_mut(ev.entity) else { continue };
+        let Ok((_, session, _, mut flags, abilities)) = query.get_mut(ev.entity) else { continue };
         if session.get_state() != SessionState::Play {
             continue;
         }
         if matches!(ev.packet.action, PlayerActionType::Respawn) {
             respawn_writer.write(RespawnRequest { entity: ev.entity });
+            continue;
+        }
+        if matches!(ev.packet.action, PlayerActionType::StartGliding) && !abilities.can_glide {
             continue;
         }
         let mut next = *flags;
@@ -217,14 +227,14 @@ pub fn handle_play(params: PlayParams) {
     }
 
     for ev in respawns.read() {
-        let playing = query.get(ev.entity).is_ok_and(|(_, session, _, _)| session.get_state() == SessionState::Play);
+        let playing = query.get(ev.entity).is_ok_and(|(_, session, ..)| session.get_state() == SessionState::Play);
         if playing && matches!(ev.packet.state, PlayerRespawnState::ClientReadyToSpawn) {
             respawn_point_writer.write(RespawnPointRequest { entity: ev.entity });
         }
     }
 
     for ev in texts.read() {
-        let Ok((_, mut session, identity, _)) = query.get_mut(ev.entity) else { continue };
+        let Ok((_, mut session, identity, ..)) = query.get_mut(ev.entity) else { continue };
         if session.get_state() != SessionState::Play {
             continue;
         }
@@ -232,7 +242,7 @@ pub fn handle_play(params: PlayParams) {
     }
 
     for ev in command_lines.read() {
-        let Ok((_, session, identity, _)) = query.get(ev.entity) else { continue };
+        let Ok((_, session, identity, ..)) = query.get(ev.entity) else { continue };
         if session.get_state() != SessionState::Play {
             continue;
         }
@@ -251,7 +261,7 @@ pub fn handle_play(params: PlayParams) {
     }
 
     for ev in form_responses.read() {
-        let Ok((mut forms, session, _, _)) = query.get_mut(ev.entity) else { continue };
+        let Ok((mut forms, session, ..)) = query.get_mut(ev.entity) else { continue };
         if session.get_state() != SessionState::Play {
             continue;
         }
