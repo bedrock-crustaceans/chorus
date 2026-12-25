@@ -164,13 +164,15 @@ impl Client {
             raw_id,
         };
         self.request_id -= 2;
+        let items = self.app.world().resource::<ItemRegistry>();
+        let stack = items.get(identifier).map_or(64, |id| items.max_stack_size(id));
         let actions = vec![
             ItemStackRequestActionType::CraftCreative {
                 creative_item_network_id: self.creative_network_id(identifier),
                 number_of_requested_crafts: 1,
             },
             ItemStackRequestActionType::Place {
-                amount: 64,
+                amount: stack as i8,
                 source: slot(ContainerEnumName::CreatedOutputContainer, CREATED_OUTPUT_SLOT, -1),
                 destination: slot(ContainerEnumName::HotbarContainer, hotbar, 0),
             },

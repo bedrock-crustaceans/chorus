@@ -12,6 +12,9 @@ pub fn max_stack_size(identifier: &str) -> u16 {
         "_leggings",
         "_boots",
         "_horse_armor",
+        "_nautilus_armor",
+        "_harness",
+        "_spear",
         "_boat",
         "_chest_boat",
         "_raft",
@@ -23,6 +26,8 @@ pub fn max_stack_size(identifier: &str) -> u16 {
         "_banner_pattern",
     ];
     const SINGLE_NAMES: &[&str] = &[
+        "bed",
+        "wolf_armor",
         "bow",
         "crossbow",
         "trident",
@@ -55,7 +60,7 @@ pub fn max_stack_size(identifier: &str) -> u16 {
         "shulker_box",
         "goat_horn",
     ];
-    const SIXTEEN_NAMES: &[&str] = &["bucket", "ender_pearl", "snowball", "egg", "honey_bottle", "armor_stand"];
+    const SIXTEEN_NAMES: &[&str] = &["bucket", "ender_pearl", "snowball", "egg", "blue_egg", "brown_egg", "honey_bottle", "armor_stand", "banner"];
     const SIXTEEN_SUFFIXES: &[&str] = &["_sign", "_hanging_sign", "_banner"];
 
     if SINGLE_NAMES.contains(&name) || name.starts_with("music_disc_") || SINGLE_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)) || (name.ends_with("_bucket") && name != "bucket") {
@@ -91,7 +96,10 @@ mod tests {
             "minecraft:potion",
             "minecraft:splash_potion",
             "minecraft:water_bucket",
-            "minecraft:red_bed",
+            "minecraft:bed",
+            "minecraft:iron_spear",
+            "minecraft:white_harness",
+            "minecraft:wolf_armor",
             "minecraft:oak_boat",
             "minecraft:music_disc_13",
         ] {
@@ -106,8 +114,9 @@ mod tests {
             "minecraft:ender_pearl",
             "minecraft:snowball",
             "minecraft:egg",
+            "minecraft:brown_egg",
             "minecraft:oak_sign",
-            "minecraft:white_banner",
+            "minecraft:banner",
         ] {
             assert_eq!(max_stack_size(item), 16, "{item}");
         }
