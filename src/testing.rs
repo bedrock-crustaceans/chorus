@@ -129,8 +129,9 @@ fn capture_outgoing(mut sends: MessageReader<SendBatchRequest>, mut outgoing: Re
         if send.id.transport != TRANSPORT {
             continue;
         }
-        let packets = crate::protocol::version::decode(send.batch.data.clone(), &mut None, None, None, usize::MAX).expect("test batches decode");
-        outgoing.0.extend(packets);
+        let batch = crate::protocol::version::decode(send.batch.data.clone(), &mut None, None, None, usize::MAX).expect("test batches decode");
+        assert!(batch.undecodable.is_empty(), "the server sent undecodable packets: {:?}", batch.undecodable);
+        outgoing.0.extend(batch.packets);
     }
 }
 

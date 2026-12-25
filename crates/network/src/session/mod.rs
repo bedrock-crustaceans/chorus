@@ -1,5 +1,5 @@
 use crate::protocol::BedrockProtocol;
-use crate::protocol::version::{self, CANONICAL_PALETTE_VERSION, ProtocolVersion, VersionAdapter};
+use crate::protocol::version::{self, CANONICAL_PALETTE_VERSION, DecodedBatch, ProtocolVersion, VersionAdapter};
 use crate::session::limits::{Expiry, OutgoingBudget, PacketBudget, PacketTypeBudget, Violation, budget_for, expiry};
 use crate::session::state::{SessionState, SessionStateChanged};
 use crate::transport::SessionId;
@@ -150,17 +150,20 @@ impl Session {
         if !self.budget.charge(0, stream.len(), now) {
             return Err(Violation::Budget);
         }
-        let mut packets = match self.try_decode(stream, max_batch_size) {
+        let DecodedBatch { mut packets, undecodable } = match self.try_decode(stream, max_batch_size) {
             Ok(packets) => packets,
             Err(NetworkCodecError::CompressionError(CompressionError::DecompressedSizeExceeded(_)) | NetworkCodecError::PacketCountExceeded(_)) => {
                 return Err(Violation::OversizedBatch);
             }
             Err(err) => {
                 debug!("error decoding packets, dropping batch {:?}", err);
-                vec![]
+                DecodedBatch::default()
             }
         };
-        if !self.charge(packets.len(), 0, now) {
+        for (id, err) in &undecodable {
+            debug!(transport = self.id.transport, key = %self.id.key, id, "undecodable packet skipped: {err:?}");
+        }
+        if !self.charge(packets.len() + undecodable.len(), 0, now) {
             return Err(Violation::Budget);
         }
         for packet in &packets {
@@ -175,13 +178,17 @@ impl Session {
     }
 
     pub fn decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Vec<BedrockProtocol> {
-        self.try_decode(stream, max_batch_size).unwrap_or_else(|err| {
+        let decoded = self.try_decode(stream, max_batch_size).unwrap_or_else(|err| {
             error!("error decoding packets, dropping batch {:?}", err);
-            vec![]
-        })
+            DecodedBatch::default()
+        });
+        for (id, err) in &decoded.undecodable {
+            error!(id, "undecodable packet skipped: {err:?}");
+        }
+        decoded.packets
     }
 
-    fn try_decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Result<Vec<BedrockProtocol>, NetworkCodecError> {
+    fn try_decode(&mut self, stream: Vec<u8>, max_batch_size: usize) -> Result<DecodedBatch, NetworkCodecError> {
         version::decode(stream, &mut self.adapter, self.compression.as_ref(), self.encryption.as_mut(), max_batch_size)
     }
 

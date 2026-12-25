@@ -2,6 +2,7 @@ use super::*;
 use crate::login::login_config;
 use crate::protocol::ProtoVersionPackets;
 use crate::protocol::codec::Packet;
+use bedrock::network::codec::{join_batch, split_batch};
 use bedrock::protocol::v662::enums::TextProcessingEventOrigin;
 use bedrock::protocol::v662::packets::RequestChunkRadiusPacket;
 use bedrock::protocol::v662::types::{InventoryTransaction, ItemUseTransactionWithActions};
@@ -76,6 +77,30 @@ fn an_undecodable_batch_is_dropped_without_closing_the_session() {
     let mut session = session();
     assert!(session.receive(vec![0], MAX_BATCH, Instant::now()).is_empty());
     assert!(!session.is_closed());
+}
+
+fn with_broken_packets(good: usize, broken: usize) -> Vec<u8> {
+    let batch = radius_batch(1, None);
+    let frame = split_batch(&batch).unwrap()[0].to_vec();
+    let truncated = frame[..frame.len() - 1].to_vec();
+    let mut frames = vec![truncated; broken];
+    frames.extend(vec![frame; good]);
+    join_batch(&frames)
+}
+
+#[test]
+fn an_undecodable_packet_does_not_take_its_batch_with_it() {
+    let mut session = session();
+    assert_eq!(session.receive(with_broken_packets(2, 1), MAX_BATCH, Instant::now()).len(), 2);
+    assert!(!session.is_closed());
+}
+
+#[test]
+fn undecodable_packets_count_against_the_budget() {
+    let burst = NetworkConfig::default().limits.login.packet_burst as usize;
+    let mut session = session();
+    session.receive(with_broken_packets(0, burst + 1), usize::MAX, Instant::now());
+    assert!(session.is_closed());
 }
 
 fn input_using_item(user_data_buffer: Vec<u8>) -> BedrockProtocol {

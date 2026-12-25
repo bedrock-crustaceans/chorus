@@ -1,5 +1,5 @@
 use crate::protocol::{BedrockProtocol, ProtoVersion};
-use bedrock::network::codec::{compress_packets, decompress_packets, decrypt_packets, encrypt_packets, join_batch, split_batch};
+use bedrock::network::codec::{UnreadBytes, compress_packets, decode_packets_each, decompress_packets, decrypt_packets, encrypt_packets, join_batch, split_batch};
 use bedrock::network::compression::Compression;
 use bedrock::network::encryption::Encryption;
 use bedrock::network::error::{LoginError, NetworkCodecError};
@@ -86,19 +86,33 @@ pub fn encode(
     encrypt_packets(compress_packets(join_batch(&frames), compression)?, encryption)
 }
 
+#[derive(Default)]
+pub struct DecodedBatch {
+    pub packets: Vec<BedrockProtocol>,
+    pub undecodable: Vec<(u16, NetworkCodecError)>,
+}
+
+/// Decodes every packet of a batch on its own, so an undecodable one does not take the others with it.
 pub fn decode(
     stream: Vec<u8>,
     adapter: &mut Option<Box<dyn VersionAdapter>>,
     compression: Option<&Compression>,
     encryption: Option<&mut Encryption>,
     max_batch_size: usize,
-) -> Result<Vec<BedrockProtocol>, NetworkCodecError> {
+) -> Result<DecodedBatch, NetworkCodecError> {
+    let mut decoded = DecodedBatch::default();
     let Some(adapter) = adapter else {
-        let packets = bedrock::network::codec::decode_packets(stream, compression, encryption, max_batch_size, bedrock::network::codec::UnreadBytes::default())?;
-        return Ok(packets.into_iter().map(|(_, packet)| packet).collect());
+        for (header, packet) in decode_packets_each(stream, compression, encryption, max_batch_size, UnreadBytes::default())? {
+            match packet {
+                Ok(packet) => decoded.packets.push(packet),
+                Err(err) => decoded.undecodable.push((header.packet_id, err)),
+            }
+        }
+        return Ok(decoded);
     };
     let batch = decompress_packets(decrypt_packets(stream, encryption)?, compression, max_batch_size)?;
-    Ok(split_batch(&batch)?.into_iter().filter_map(|frame| adapter.decode(frame)).collect())
+    decoded.packets = split_batch(&batch)?.into_iter().filter_map(|frame| adapter.decode(frame)).collect();
+    Ok(decoded)
 }
 
 #[cfg(test)]
@@ -139,9 +153,12 @@ mod tests {
         let adapted = encode(&statuses(), &mut adapter, Some(&compression), None).unwrap();
         assert_eq!(plain, adapted);
 
-        let decoded = decode(adapted, &mut adapter, Some(&compression), None, usize::MAX).unwrap();
+        let decoded = decode(adapted, &mut adapter, Some(&compression), None, usize::MAX).unwrap().packets;
         assert_eq!(format!("{decoded:?}"), format!("{:?}", statuses()));
-        assert_eq!(format!("{:?}", decode(plain, &mut None, Some(&compression), None, usize::MAX).unwrap()), format!("{:?}", statuses()));
+        assert_eq!(
+            format!("{:?}", decode(plain, &mut None, Some(&compression), None, usize::MAX).unwrap().packets),
+            format!("{:?}", statuses())
+        );
     }
 
     #[test]
