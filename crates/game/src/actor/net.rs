@@ -273,7 +273,11 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
             .into(),
         ));
         session.send(held_packet(actor, inventory.held_item(), inventory.held_slot()));
-        session.send(armor_packet(actor, &SyncedEquipment::of(inventory).armor));
+        let equipment = SyncedEquipment::of(inventory);
+        if !equipment.offhand.is_empty() {
+            session.send(offhand_packet(actor, &equipment.offhand));
+        }
+        session.send(armor_packet(actor, &equipment.armor));
         if let Some(emotes) = emotes
             && !emotes.0.is_empty()
         {
@@ -329,13 +333,21 @@ pub fn flags_packet(actor: &ActorId, gamemode: &Gamemode, flags: &PlayerFlags) -
 }
 
 pub(crate) fn held_packet(actor: &ActorId, item: &ItemStack, slot: u8) -> BedrockProtocol {
+    equipment_packet(actor, item, slot, ContainerID::INVENTORY)
+}
+
+fn offhand_packet(actor: &ActorId, item: &ItemStack) -> BedrockProtocol {
+    equipment_packet(actor, item, 0, ContainerID::OFFHAND)
+}
+
+fn equipment_packet(actor: &ActorId, item: &ItemStack, slot: u8, container_id: ContainerID) -> BedrockProtocol {
     BedrockProtocol::MobEquipmentPacket(
         MobEquipmentPacket {
             target_runtime_id: ActorRuntimeID(actor.runtime_id),
             item: item.to_descriptor(None),
             slot: slot as i8,
             selected_slot: slot as i8,
-            container_id: ContainerID::INVENTORY,
+            container_id,
         }
         .into(),
     )
@@ -377,6 +389,9 @@ pub fn broadcast_equipment(
         }
         if current.held != synced.held || current.held_slot != synced.held_slot {
             send_to_viewers(viewers, &mut sessions, &held_packet(actor, &current.held, current.held_slot));
+        }
+        if current.offhand != synced.offhand {
+            send_to_viewers(viewers, &mut sessions, &offhand_packet(actor, &current.offhand));
         }
         if current.armor != synced.armor {
             send_to_viewers(viewers, &mut sessions, &armor_packet(actor, &current.armor));
@@ -1313,6 +1328,62 @@ mod tests {
         assert!(world.get::<PlayerEmotes>(sender).unwrap().0.is_empty());
         let queued = world.get::<Session>(viewer).unwrap().queued();
         assert!(matches!(queued, [_, BedrockProtocol::EmoteListPacket(packet)] if packet.emote_piece_ids.is_empty()));
+    }
+
+    #[test]
+    fn the_offhand_is_shown_to_viewers_when_it_changes_and_when_they_come() {
+        use bevy_ecs::system::RunSystemOnce;
+
+        let mut world = bevy_ecs::world::World::new();
+        world.init_resource::<bevy_ecs::message::Messages<crate::network::session::state::SessionStateChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<ArmorChanged>>();
+        world.init_resource::<bevy_ecs::message::Messages<ActorShown>>();
+        let viewer = world.spawn(session("viewer")).id();
+        let late_viewer = world.spawn(session("late")).id();
+        for entity in [viewer, late_viewer] {
+            playing_session(&mut world, entity, SessionState::Play);
+        }
+        let holder = world
+            .spawn((
+                ActorId { unique_id: 5, runtime_id: 55 },
+                PlayerIdentity::new("Steve".into(), String::new(), None),
+                Transform::at(Vec3::ZERO),
+                PlayerAppearance {
+                    uuid: Uuid::from_u128(5),
+                    skin: crate::player::skin::default_skin(),
+                    play_fab_id: String::new(),
+                    device_id: String::new(),
+                },
+                Gamemode::Survival,
+                PlayerInventory::new(),
+                PlayerFlags::default(),
+                SyncedVisibleEffects::default(),
+                SyncedEquipment::default(),
+                Viewers([viewer].into_iter().collect()),
+            ))
+            .id();
+        let offhands = |world: &bevy_ecs::world::World, viewer| -> Vec<u64> {
+            let queued = world.get::<Session>(viewer).unwrap().queued();
+            queued
+                .iter()
+                .filter_map(|packet| match packet {
+                    BedrockProtocol::MobEquipmentPacket(packet) if packet.container_id == ContainerID::OFFHAND => Some(packet.target_runtime_id.0),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        world.run_system_once(broadcast_equipment).unwrap();
+        assert!(offhands(&world, viewer).is_empty());
+        let shield = ItemStack { id: 7, count: 1, ..ItemStack::air() };
+        world.get_mut::<PlayerInventory>(holder).unwrap().offhand_mut().set(0, shield);
+        world.run_system_once(broadcast_equipment).unwrap();
+        world.run_system_once(broadcast_equipment).unwrap();
+        assert_eq!(offhands(&world, viewer), [55]);
+
+        world.write_message(ActorShown { actor: holder, viewer: late_viewer });
+        world.run_system_once(send_player_spawns).unwrap();
+        assert_eq!(offhands(&world, late_viewer), [55]);
     }
 
     #[test]

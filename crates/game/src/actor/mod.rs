@@ -136,7 +136,12 @@ impl Plugin for ActorPlugin {
             )
             .configure_sets(Dimensions, (SpawnSystems::Actors, SpawnSystems::PlayerLists).chain().in_set(ReplicateStage::Spawn))
             .add_systems(Dimensions, (net::send_actor_removed, net::send_actor_hidden).chain().in_set(ReplicateStage::Despawn))
-            .add_systems(Dimensions, (net::send_player_spawns, net::send_actor_spawns).chain().in_set(SpawnSystems::Actors))
+            .add_systems(
+                Dimensions,
+                (net::send_player_spawns, net::send_actor_spawns, riding::net::send_links_to_new_viewers)
+                    .chain()
+                    .in_set(SpawnSystems::Actors),
+            )
             .add_systems(
                 Dimensions,
                 (net::send_player_lists_on_join, net::send_player_lists_on_quit, net::send_hidden_player_lists)

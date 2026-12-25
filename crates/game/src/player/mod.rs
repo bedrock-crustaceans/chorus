@@ -207,6 +207,7 @@ pub struct ArmorChanged {
 pub struct SyncedEquipment {
     pub held: ItemStack,
     pub held_slot: u8,
+    pub offhand: ItemStack,
     pub armor: [ItemStack; ARMOR_SIZE],
 }
 
@@ -219,6 +220,7 @@ impl SyncedEquipment {
         Self {
             held: inventory.held_item().clone(),
             held_slot: inventory.held_slot(),
+            offhand: inventory.offhand().get(0).cloned().unwrap_or_else(ItemStack::air),
             armor,
         }
     }
