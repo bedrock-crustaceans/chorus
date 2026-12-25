@@ -499,6 +499,30 @@ impl DamageDealt {
     }
 }
 
+/// A hit about to kill its target, triggered before [`ActorDying`]. An observer that saves the target
+/// sets its health and calls [`LethalHit::survive`].
+#[derive(EntityEvent, Clone, Debug)]
+pub struct LethalHit {
+    #[event_target]
+    pub entity: Entity,
+    pub source: DamageSource,
+    survived: bool,
+}
+
+impl LethalHit {
+    pub fn new(entity: Entity, source: DamageSource) -> Self {
+        Self { entity, source, survived: false }
+    }
+
+    pub fn survive(&mut self) {
+        self.survived = true;
+    }
+
+    pub fn is_survived(&self) -> bool {
+        self.survived
+    }
+}
+
 #[derive(EntityEvent, Clone, Debug)]
 pub struct ActorDying {
     #[event_target]
@@ -856,8 +880,15 @@ pub fn apply_damage(params: ApplyDamageParams) {
                     push: hit.push,
                     cancelled: false,
                 };
+                let survived = message(amount, false);
                 commands.queue(move |world: &mut World| {
                     let mut dying = event;
+                    let mut lethal = LethalHit::new(dying.entity, dying.source);
+                    world.trigger_ref(&mut lethal);
+                    if lethal.is_survived() {
+                        world.write_message(survived);
+                        return;
+                    }
                     world.trigger_ref(&mut dying);
                     if !dying.cancelled {
                         kill(world, &dying);

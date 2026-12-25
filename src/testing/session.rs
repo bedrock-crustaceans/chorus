@@ -483,6 +483,7 @@ session_without! {
     the_session_runs_without_enchanting: crate::world::enchanting::EnchantingPlugin,
     the_session_runs_without_anvil: crate::world::anvil::AnvilPlugin,
     the_session_runs_without_tnt: crate::world::tnt::TntPlugin,
+    the_session_runs_without_cake: crate::world::cake::CakePlugin,
     the_session_runs_without_jukebox: crate::world::jukebox::JukeboxPlugin,
     the_session_runs_without_locator_bar: crate::world::locator::VanillaLocatorBarPlugin,
     the_session_runs_without_scaffolding: crate::world::scaffolding::ScaffoldingPlugin,
@@ -498,6 +499,7 @@ session_without! {
     the_session_runs_without_potion: crate::player::potion::PotionPlugin,
     the_session_runs_without_armor: crate::player::wear::ArmorPlugin,
     the_session_runs_without_shield: crate::player::shield::ShieldPlugin,
+    the_session_runs_without_totem: crate::player::totem::TotemPlugin,
     the_session_runs_without_mace: crate::player::smash::MacePlugin,
     the_session_runs_without_crossbow: crate::player::crossbow::CrossbowPlugin,
     the_session_runs_without_brush: crate::player::brush::BrushPlugin,
@@ -517,5 +519,9 @@ mod attacks;
 mod mining;
 
 mod offhand;
+
+mod totem;
+
+mod cake;
 
 mod states;

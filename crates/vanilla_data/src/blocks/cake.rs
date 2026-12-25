@@ -4,6 +4,7 @@ use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
+use chorus_block::component::interactable_component::InteractableComponent;
 use chorus_block::component::light_dampening_component::LightDampeningComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
@@ -22,6 +23,7 @@ pub static CAKE: BlockDefinition = const_block! {
     states: [BITE_COUNTER],
     components: [
         TransparentComponent { transparent: true },
+        InteractableComponent::always(),
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },
         LightDampeningComponent { dampening: 0 },

@@ -29,6 +29,7 @@ pub mod player {
     pub mod riptide;
     pub mod shield;
     pub mod smash;
+    pub mod totem;
     pub mod trident;
     pub mod wear;
 }
@@ -49,6 +50,7 @@ pub mod world {
     pub mod bed;
     pub mod brewing;
     pub mod bucket;
+    pub mod cake;
     pub mod containers;
     pub mod door;
     pub mod enchanting;

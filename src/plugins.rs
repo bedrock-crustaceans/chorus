@@ -41,6 +41,7 @@ use crate::player::potion::PotionPlugin;
 use crate::player::server_auth::ServerAuthPlugin;
 use crate::player::shield::ShieldPlugin;
 use crate::player::smash::MacePlugin;
+use crate::player::totem::TotemPlugin;
 use crate::player::trident::TridentPlugin;
 use crate::player::wear::ArmorPlugin;
 use crate::redstone::RedstonePlugin;
@@ -58,6 +59,7 @@ use crate::world::bed::BedPlugin;
 use crate::world::behavior::BlockBehaviorPlugin;
 use crate::world::brewing::BrewingPlugin;
 use crate::world::bucket::BucketPlugin;
+use crate::world::cake::CakePlugin;
 use crate::world::containers::ContainerWindowsPlugin;
 use crate::world::door::DoorPlugin;
 use crate::world::enchanting::EnchantingPlugin;
@@ -171,6 +173,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(AnvilPlugin)
             .add(TntPlugin)
             .add(JukeboxPlugin)
+            .add(CakePlugin)
             .add(LecternPlugin)
             .add(VanillaLocatorBarPlugin)
             .add(SignPlugin)
@@ -188,6 +191,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(PotionPlugin)
             .add(ArmorPlugin)
             .add(ShieldPlugin)
+            .add(TotemPlugin)
             .add(MacePlugin)
             .add(CrossbowPlugin)
             .add(BrushPlugin)
