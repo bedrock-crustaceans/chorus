@@ -21,9 +21,9 @@ use std::process::exit;
 
 const CONFIG_PATH: &str = "chorus.toml";
 
+/// A table of the config. A dotted `NAME` puts it inside another section, which leaves tables it does not know to them.
 pub trait ConfigSection: Resource + Serialize + DeserializeOwned + Default {
     const NAME: &'static str;
-    const NESTED: &'static [&'static str] = &[];
 
     fn validate(&self) -> Result<(), String> {
         Ok(())
@@ -33,7 +33,6 @@ pub trait ConfigSection: Resource + Serialize + DeserializeOwned + Default {
 #[derive(Clone, Debug)]
 struct Registered {
     name: &'static str,
-    nested: &'static [&'static str],
     value: Option<toml::Value>,
 }
 
@@ -51,7 +50,7 @@ impl Config {
 
     pub fn with<T: ConfigSection>(mut self, section: T) -> Self {
         if let Ok(value) = toml::Value::try_from(&section) {
-            insert_at(&mut self.table, T::NAME, value, T::NESTED);
+            insert_at(&mut self.table, T::NAME, value);
         }
         self
     }
@@ -63,7 +62,7 @@ impl Config {
     pub fn try_get<T: ConfigSection>(&self) -> Result<T, ConfigError> {
         match value_at(&self.table, T::NAME) {
             None => Ok(T::default()),
-            Some(raw) => without_nested(raw.clone(), T::NESTED)
+            Some(raw) => own_part(raw, defaults::<T>().as_ref())
                 .try_into()
                 .map_err(|source| ConfigError::Section { name: T::NAME.to_owned(), source }),
         }
@@ -93,7 +92,6 @@ impl Config {
         if !self.registered.iter().any(|registered| registered.name == T::NAME) {
             self.registered.push(Registered {
                 name: T::NAME,
-                nested: T::NESTED,
                 value: toml::Value::try_from(&section).ok(),
             });
         }
@@ -106,7 +104,7 @@ impl Config {
         let mut table = self.table.clone();
         for registered in &self.registered {
             if let Some(value) = &registered.value {
-                insert_at(&mut table, registered.name, value.clone(), registered.nested);
+                insert_at(&mut table, registered.name, value.clone());
             }
         }
         let Ok(text) = toml::to_string(&table) else { return };
@@ -121,11 +119,11 @@ impl Config {
         let top = self.table.keys().filter(|name| !is_registered(name)).cloned();
         let nested = self.registered.iter().flat_map(|registered| {
             let present = value_at(&self.table, registered.name).and_then(toml::Value::as_table);
-            registered
-                .nested
-                .iter()
-                .filter(move |key| present.is_some_and(|table| table.contains_key(**key)))
-                .map(move |key| format!("{}.{key}", registered.name))
+            present
+                .into_iter()
+                .flatten()
+                .filter(|(key, value)| is_nested(key, value, registered.value.as_ref()))
+                .map(|(key, _)| format!("{}.{key}", registered.name))
         });
         top.chain(nested.filter(|name| !is_registered(name))).collect()
     }
@@ -139,14 +137,23 @@ fn value_at<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
     parent.get(key)
 }
 
-fn without_nested(mut value: toml::Value, nested: &[&str]) -> toml::Value {
-    if let Some(table) = value.as_table_mut() {
-        table.retain(|key, _| !nested.contains(&key));
-    }
-    value
+fn defaults<T: ConfigSection>() -> Option<toml::Value> {
+    toml::Value::try_from(T::default()).ok()
 }
 
-fn insert_at(table: &mut toml::Table, path: &str, mut value: toml::Value, nested: &[&str]) {
+fn is_nested(key: &str, value: &toml::Value, section: Option<&toml::Value>) -> bool {
+    value.is_table() && section.is_none_or(|section| section.get(key).is_none())
+}
+
+fn own_part(raw: &toml::Value, defaults: Option<&toml::Value>) -> toml::Value {
+    let mut own = raw.clone();
+    if let Some(table) = own.as_table_mut() {
+        table.retain(|key, value| !is_nested(key, value, defaults));
+    }
+    own
+}
+
+fn insert_at(table: &mut toml::Table, path: &str, mut value: toml::Value) {
     let (parent, key) = match path.rsplit_once('.') {
         Some((parent_path, key)) => {
             let Some(parent) = table_at(table, parent_path) else { return };
@@ -155,9 +162,9 @@ fn insert_at(table: &mut toml::Table, path: &str, mut value: toml::Value, nested
         None => (table, path),
     };
     if let (Some(old), Some(new)) = (parent.get(key).and_then(toml::Value::as_table), value.as_table_mut()) {
-        for name in nested {
-            if let Some(kept) = old.get(*name) {
-                new.insert((*name).to_owned(), kept.clone());
+        for (name, kept) in old {
+            if kept.is_table() && !new.contains_key(name) {
+                new.insert(name.clone(), kept.clone());
             }
         }
     }
@@ -376,7 +383,6 @@ tick_distance = 2"
 
     impl ConfigSection for Parent {
         const NAME: &'static str = "parent";
-        const NESTED: &'static [&'static str] = &["child"];
     }
 
     #[derive(Resource, Serialize, Deserialize, Default, PartialEq, Debug)]
@@ -413,6 +419,19 @@ limit = 4",
 
         config.register::<Child>().unwrap();
         assert!(config.unregistered().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_key_that_is_not_a_table_is_still_refused() {
+        assert!(config("[parent]\nnmae = \"p\"").try_get::<Parent>().is_err());
+    }
+
+    #[test]
+    fn replacing_a_section_keeps_the_ones_inside_it() {
+        let config = config("[parent]\nname = \"old\"\n[parent.child]\nlimit = 4").with(Parent { name: "new".to_owned() });
+
+        assert_eq!(config.get::<Parent>().name, "new");
+        assert_eq!(config.get::<Child>().limit, 4);
     }
 
     #[test]
