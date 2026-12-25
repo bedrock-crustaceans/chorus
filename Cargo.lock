@@ -284,7 +284,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "bedrock"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_auth",
  "bedrock_form",
@@ -299,7 +299,7 @@ dependencies = [
 [[package]]
 name = "bedrock_auth"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "base64 0.23.1",
  "md-5 0.11.0",
@@ -316,7 +316,7 @@ dependencies = [
 [[package]]
 name = "bedrock_form"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "facet",
  "facet-format",
@@ -327,7 +327,7 @@ dependencies = [
 [[package]]
 name = "bedrock_level"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_shared",
  "bstr",
@@ -348,7 +348,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "aes 0.9.4",
  "bedrock_auth",
@@ -369,7 +369,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_core"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "byteorder",
  "nbtx",
@@ -383,7 +383,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_macros"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -393,7 +393,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_protocol"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_version_traits",
@@ -430,7 +430,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_traits"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
 ]
@@ -438,7 +438,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_unknown"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -450,7 +450,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v1001"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -484,7 +484,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2168"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -517,7 +517,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2168hotfix4"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -550,7 +550,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2169"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_version_v1001",
@@ -579,7 +579,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2193"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -613,7 +613,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2225"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -650,7 +650,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v2259"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -688,7 +688,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v662"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -704,7 +704,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v671"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -718,7 +718,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v685"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -734,7 +734,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v686"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -748,7 +748,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v712"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -764,7 +764,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v729"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -781,7 +781,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v748"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -800,7 +800,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v766"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -820,7 +820,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v776"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -841,7 +841,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v786"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -862,7 +862,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v800"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -885,7 +885,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v818"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -909,7 +909,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v819"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -932,7 +932,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v827"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -957,7 +957,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v844"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -983,7 +983,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v859"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -1010,7 +1010,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v898"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -1038,7 +1038,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v924"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -1067,7 +1067,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v944"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -1099,7 +1099,7 @@ dependencies = [
 [[package]]
 name = "bedrock_network_version_v975"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -1130,7 +1130,7 @@ dependencies = [
 [[package]]
 name = "bedrock_shared"
 version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#ca936cbfb0f36839a612ad8e4d2095403ab90d5e"
+source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
 dependencies = [
  "bedrock_network_core",
  "bedrock_network_macros",
