@@ -2,8 +2,8 @@ use crate::entity::components::actor_id::ActorId;
 use crate::inventory::stack_request::{Applied, Container, SlotAddress, SlotRef, StackAction};
 use crate::inventory::window::{OpenWindows, Window as OpenWindow, WindowBehavior, WindowBehaviors, WindowCloseRequest, WindowRefreshRequest};
 use crate::inventory::{
-    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE, OFFHAND_SIZE, PlayerInventory,
-    RequestTag, SlotSnapshot, UI_CURSOR,
+    ARMOR_SIZE, CraftOffers, HOTBAR_SIZE, Inventory, InventoryActivity, InventoryOutcome, InventoryRequest, InventoryRequested, InventoryResolved, MAIN_SIZE, PlayerInventory, RequestTag,
+    SlotSnapshot, UI_CURSOR,
 };
 use crate::item::item_stack::ItemStack;
 use crate::item::recipe::{self, GRID_SIZE};
@@ -522,6 +522,9 @@ fn slot_ref(info: &<BedrockProtocol as ProtoVersionTypes>::ItemStackRequestSlotI
     Some(SlotRef { address, stack_id: info.raw_id })
 }
 
+/// The client counts both hands as one container, the offhand comes second.
+const OFFHAND_REQUEST_SLOT: usize = 1;
+
 /// Maps a request's container and slot onto the player's inventories. The hotbar is the first nine
 /// slots of the main inventory, so the containers that cover it share the same indices.
 fn slot_address(container: &FullContainerName<BedrockProtocol>, slot: i8, window: Window) -> Option<SlotAddress> {
@@ -537,7 +540,7 @@ fn slot_address(container: &FullContainerName<BedrockProtocol>, slot: i8, window
         ContainerEnumName::InventoryContainer => (Container::Main, HOTBAR_SIZE..MAIN_SIZE),
         ContainerEnumName::CombinedHotbarAndInventoryContainer => (Container::Main, 0..MAIN_SIZE),
         ContainerEnumName::ArmorContainer => (Container::Armor, 0..ARMOR_SIZE),
-        ContainerEnumName::OffhandContainer => (Container::Offhand, 0..OFFHAND_SIZE),
+        ContainerEnumName::OffhandContainer => return (slot == OFFHAND_REQUEST_SLOT).then_some(SlotAddress::new(Container::Offhand, 0)),
         ContainerEnumName::CraftingInputContainer if !has_open || window.large_grid() => return recipe::grid_slot(slot, window.large_grid()).map(|_| SlotAddress::new(Container::Ui, slot)),
         ContainerEnumName::CreatedOutputContainer => return Some(SlotAddress::new(Container::CreatedOutput, 0)),
         _ => return ui_address(&container.container, slot, window),
@@ -1054,6 +1057,14 @@ mod tests {
         assert_eq!(ui(address(ContainerEnumName::EnchantingInputContainer, 14, Some(&Inputs))), Some((Container::Ui, 14)));
         assert_eq!(ui(address(ContainerEnumName::EnchantingMaterialContainer, 0, Some(&Inputs))), Some((Container::Ui, 15)));
         assert_eq!(ui(address(ContainerEnumName::AnvilInputContainer, 1, Some(&Inputs))), None);
+    }
+
+    #[test]
+    fn the_offhand_is_the_second_slot_of_its_container() {
+        let offhand = |slot| address(ContainerEnumName::OffhandContainer, slot, None).map(|address| (address.container, address.slot));
+        assert_eq!(offhand(1), Some((Container::Offhand, 0)));
+        assert_eq!(offhand(0), None);
+        assert_eq!(offhand(2), None);
     }
 
     #[test]

@@ -516,4 +516,6 @@ mod attacks;
 
 mod mining;
 
+mod offhand;
+
 mod states;

@@ -599,7 +599,7 @@ fn ui_items_that_do_not_fit_are_dropped() {
 }
 
 #[test]
-fn the_cursor_stays_where_it_is_when_a_window_closes() {
+fn the_cursor_returns_to_the_inventory_when_a_window_closes() {
     use crate::inventory::UI_CURSOR;
     let (mut world, player) = ui_world(false, false);
     let stone = world.resource::<ItemRegistry>().get("minecraft:stone").expect("stone exists");
@@ -613,5 +613,7 @@ fn the_cursor_stays_where_it_is_when_a_window_closes() {
     );
     world.write_message(close_message(player));
     world.run_system_once(settle_closed_ui).expect("system runs");
-    assert_eq!(world.get::<PlayerInventory>(player).unwrap().ui().get(UI_CURSOR).map(|stack| stack.count), Some(1));
+    let inventory = world.get::<PlayerInventory>(player).unwrap();
+    assert!(inventory.ui().get(UI_CURSOR).is_some_and(ItemStack::is_empty));
+    assert!(inventory.main().slots().iter().any(|stack| stack.id == stone));
 }

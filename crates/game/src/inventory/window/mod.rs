@@ -9,7 +9,7 @@ use crate::block::BlockId;
 use crate::block::component::window_component::WindowKind;
 use crate::chat::PlayerTextRequest;
 use crate::inventory::block_window;
-use crate::inventory::{CraftOffer, Inventory, InventoryActivity, InventoryStage, PlayerInventory, UI_CRAFTING, UI_LARGE_GRID};
+use crate::inventory::{CraftOffer, Inventory, InventoryActivity, InventoryStage, PlayerInventory, UI_CRAFTING, UI_CURSOR, UI_LARGE_GRID};
 use crate::item::item_stack::ItemStack;
 use crate::level::{BlockUpdated, DimensionId, LevelSoundRequest};
 use crate::level::{DimensionAccessMut, DimensionsMut};
@@ -455,7 +455,12 @@ pub struct UiReturn {
 
 pub fn return_ui(inventory: &mut PlayerInventory, ui_slots: &[Range<usize>], items: &ItemRegistry) -> UiReturn {
     let grid_held = inventory.ui().slots()[UI_CRAFTING].iter().any(|stack| !stack.is_empty());
-    let returned: Vec<ItemStack> = ui_slots.iter().cloned().chain([UI_CRAFTING]).flat_map(|range| inventory.ui_mut().take_range(range)).collect();
+    let returned: Vec<ItemStack> = ui_slots
+        .iter()
+        .cloned()
+        .chain([UI_CRAFTING, UI_CURSOR..UI_CURSOR + 1])
+        .flat_map(|range| inventory.ui_mut().take_range(range))
+        .collect();
     let changed = !returned.is_empty();
     let dropped = returned.into_iter().filter(|stack| !inventory.main_mut().add(stack.clone(), items.max_stack_size(stack.id))).collect();
     UiReturn {
