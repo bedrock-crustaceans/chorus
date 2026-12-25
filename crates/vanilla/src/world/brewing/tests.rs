@@ -552,9 +552,10 @@ mod stand {
     #[test]
     fn container_names_map_onto_stand_slots() {
         assert_eq!(slot_of(&ContainerEnumName::BrewingStandInputContainer, 0), Some(INGREDIENT_SLOT));
-        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 0), Some(FIRST_BOTTLE_SLOT));
-        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 2), Some(FIRST_BOTTLE_SLOT + 2));
-        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 3), None);
+        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 0), None);
+        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 1), Some(FIRST_BOTTLE_SLOT));
+        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 3), Some(FIRST_BOTTLE_SLOT + 2));
+        assert_eq!(slot_of(&ContainerEnumName::BrewingStandResultContainer, 4), None);
         assert_eq!(slot_of(&ContainerEnumName::BrewingStandFuelContainer, 0), Some(FUEL_SLOT));
         assert_eq!(slot_of(&ContainerEnumName::BrewingStandFuelContainer, 4), Some(FUEL_SLOT));
         assert_eq!(slot_of(&ContainerEnumName::BrewingStandInputContainer, 1), None);

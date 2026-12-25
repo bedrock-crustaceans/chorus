@@ -17,11 +17,11 @@ const DATA_BREW_TIME: i32 = 0;
 const DATA_FUEL_AMOUNT: i32 = 1;
 const DATA_FUEL_TOTAL: i32 = 2;
 
-fn slot_container(slot: usize) -> Option<(ContainerEnumName, usize)> {
+fn slot_container(slot: usize) -> Option<ContainerEnumName> {
     match slot {
-        INGREDIENT_SLOT => Some((ContainerEnumName::BrewingStandInputContainer, 0)),
-        FIRST_BOTTLE_SLOT..=3 => Some((ContainerEnumName::BrewingStandResultContainer, slot - FIRST_BOTTLE_SLOT)),
-        FUEL_SLOT => Some((ContainerEnumName::BrewingStandFuelContainer, 0)),
+        INGREDIENT_SLOT => Some(ContainerEnumName::BrewingStandInputContainer),
+        FIRST_BOTTLE_SLOT..=3 => Some(ContainerEnumName::BrewingStandResultContainer),
+        FUEL_SLOT => Some(ContainerEnumName::BrewingStandFuelContainer),
         _ => None,
     }
 }
@@ -29,19 +29,19 @@ fn slot_container(slot: usize) -> Option<(ContainerEnumName, usize)> {
 pub fn slot_of(container: &ContainerEnumName, slot: usize) -> Option<usize> {
     match container {
         ContainerEnumName::BrewingStandInputContainer => (slot == 0).then_some(INGREDIENT_SLOT),
-        ContainerEnumName::BrewingStandResultContainer => (slot < BOTTLE_SLOTS).then_some(FIRST_BOTTLE_SLOT + slot),
+        ContainerEnumName::BrewingStandResultContainer => (FIRST_BOTTLE_SLOT..FIRST_BOTTLE_SLOT + BOTTLE_SLOTS).contains(&slot).then_some(slot),
         ContainerEnumName::BrewingStandFuelContainer => (slot == 0 || slot == FUEL_SLOT).then_some(FUEL_SLOT),
         _ => None,
     }
 }
 
 fn slot_packet(window: ContainerID, inventory: &Inventory, slot: usize) -> Option<BedrockProtocol> {
-    let (container, local) = slot_container(slot)?;
+    let container = slot_container(slot)?;
     let item = inventory.get(slot).cloned().unwrap_or_else(ItemStack::air);
     Some(BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: window.0 as u32,
-            slot: local as u32,
+            slot: slot as u32,
             container_name_data: Some(FullContainerName { container, dynamic_id: None }),
             storage_item: Some(ItemStack::air().to_descriptor(None)),
             item: item.to_descriptor((!item.is_empty()).then(|| inventory.stack_id(slot))),
