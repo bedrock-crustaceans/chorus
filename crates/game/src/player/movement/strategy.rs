@@ -10,9 +10,8 @@ use crate::player::effect::Effects;
 use crate::player::gamemode::{FlySpeed, Gamemode, MayFly};
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
-use crate::player::movement::limits::MovementLimitsConfig as LimitConfig;
-use crate::player::movement::locomotion::{Locomotion, MovementState as ReviewState};
-use crate::player::server_auth::MovementConfig;
+use crate::player::movement::MovementConfig;
+use crate::player::movement::locomotion::Locomotion;
 use crate::player::wear::ItemWearRequest;
 use crate::player::{PendingTeleport, PlayerFlags};
 use crate::registry::block_registry::BlockRegistry;
@@ -40,7 +39,6 @@ pub struct MovementSubject {
     pub may_fly: Option<&'static MayFly>,
     pub pending: &'static mut PendingTeleport,
     pub locomotion: &'static mut Locomotion,
-    pub review: &'static mut ReviewState,
     pub flags: &'static mut PlayerFlags,
     pub effects: &'static Effects,
     pub identity: &'static PlayerIdentity,
@@ -75,7 +73,6 @@ pub struct MovementOutputs<'w> {
 
 pub struct StepEnvironment<'a> {
     pub config: &'a MovementConfig,
-    pub limits: &'a LimitConfig,
     pub tick: i64,
     pub simulator: &'a dyn MovementSimulator,
     pub world: Option<(&'a dyn DimensionAccess, &'a BlockRegistry)>,

@@ -162,11 +162,11 @@ impl TestApp {
     }
 
     pub fn predicted_movement() -> Self {
-        let movement = crate::player::server_auth::MovementConfig {
-            mode: crate::player::server_auth::MovementMode::Vanilla,
+        let movement = crate::player::movement::MovementConfig {
+            authoritative: true,
             ..Default::default()
         };
-        Self::with_plugins(DefaultPlugins.build(), config().with(crate::player::server_auth::ServerAuthConfig { movement, ..Default::default() }))
+        Self::with_plugins(DefaultPlugins.build(), config().with(movement))
     }
 
     pub fn server_only() -> Self {

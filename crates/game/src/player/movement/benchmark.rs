@@ -7,7 +7,6 @@ use crate::network::handler::play::PlayerInputReceived;
 use crate::player::Player;
 use crate::player::gamemode::Gamemode;
 use crate::player::movement::message::{MovementCorrection, MovementInputReceived};
-use crate::player::server_auth::{MovementMode, ServerAuthConfig};
 use crate::registry::block_registry::BlockRegistry;
 use crate::server::ServerState;
 use crate::worldgen::flat::{FlatGenerator, FlatLayer};
@@ -82,9 +81,7 @@ fn flying_player_under_constant_corrections() {
     let dimension = flat_dimension(&blocks);
 
     let mut app = bevy_app::App::new();
-    let mut config = ServerAuthConfig::default();
-    config.movement.mode = MovementMode::Vanilla;
-    app.insert_resource(config)
+    app.insert_resource(crate::core::config::Config::default())
         .insert_resource(crate::core::config::ServerConfig::default())
         .insert_resource(ServerState::default())
         .insert_resource(blocks)

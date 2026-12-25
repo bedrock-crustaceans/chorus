@@ -11,8 +11,8 @@ use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::player::enchant_seed::{ENCHANT_SEED_KEY, EnchantSeed};
 use crate::player::gamemode::Gamemode;
+use crate::player::movement::MovementConfig;
 use crate::player::persistence::JoinState;
-use crate::player::server_auth::ServerAuthConfig;
 use crate::protocol::ProtoVersion;
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::block_registry::BlockRegistry;
@@ -73,7 +73,7 @@ pub struct SetupParams<'w, 's> {
     properties: Option<Res<'w, ActorPropertyRegistry>>,
     actors: Option<Res<'w, ActorRegistry>>,
     states: LevelStates<'w, 's>,
-    config: Res<'w, ServerAuthConfig>,
+    config: Res<'w, MovementConfig>,
     state_reader: MessageReader<'w, 's, SessionStateChanged>,
     commands: Commands<'w, 's>,
 }
@@ -174,7 +174,7 @@ pub fn on_enter_setup(params: SetupParams) {
             levels.default().spawn,
             player_properties,
             start_game_block_properties(&blocks),
-            config.movement.rewind_history_size(),
+            config.rewind_history_size(),
             enchant_seed,
             &mut session,
         );

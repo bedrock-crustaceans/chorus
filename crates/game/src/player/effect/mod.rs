@@ -32,7 +32,6 @@ pub const SPEED_PER_LEVEL: f32 = 0.2;
 pub const SLOWNESS_PER_LEVEL: f32 = 0.15;
 pub const HASTE_PER_LEVEL: f32 = 0.2;
 pub const MINING_FATIGUE_FACTOR: f32 = 0.3;
-pub const JUMP_RISE_PER_LEVEL: f32 = 0.1;
 pub const TICKS_PER_SECOND: i32 = 20;
 
 const MAX_SHIFT: u32 = 30;
@@ -307,18 +306,6 @@ pub enum EffectTick {
     Feed(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MoveAllowance {
-    pub speed: f32,
-    pub jump: u32,
-}
-
-impl Default for MoveAllowance {
-    fn default() -> Self {
-        Self { speed: 1.0, jump: 0 }
-    }
-}
-
 pub fn periodic_due(base_interval: i32, amplifier: u8, remaining: i32) -> bool {
     let interval = base_interval >> u32::from(amplifier).min(MAX_SHIFT);
     interval <= 0 || remaining % interval == 0
@@ -582,13 +569,6 @@ impl Effects {
         let speed = 1.0 + self.level(EffectKind::Speed) as f32 * SPEED_PER_LEVEL;
         let slowness = (1.0 - self.level(EffectKind::Slowness) as f32 * SLOWNESS_PER_LEVEL).max(0.0);
         speed * slowness
-    }
-
-    pub fn move_allowance(&self) -> MoveAllowance {
-        MoveAllowance {
-            speed: self.movement_multiplier(),
-            jump: self.level(EffectKind::JumpBoost),
-        }
     }
 
     pub fn apply_to_movement(&self, movement: &mut MovementEffects) {
@@ -1202,7 +1182,7 @@ mod tests {
         assert_eq!(effects.movement_multiplier(), 0.0);
 
         effects.set(EffectKind::JumpBoost, ActiveEffect::new(1, 100));
-        assert_eq!(effects.move_allowance().jump, 2);
+        assert_eq!(effects.level(EffectKind::JumpBoost), 2);
         assert_eq!(effects.fall_forgiveness(), 2.0);
         effects.set(EffectKind::SlowFalling, ActiveEffect::new(0, 100));
         assert!(effects.fall_forgiveness().is_infinite());

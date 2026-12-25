@@ -1,13 +1,10 @@
 use super::MAX_QUEUED_INPUTS;
-use super::message::{InputDropReason, MovementKickRequest};
+use super::message::InputDropReason;
 use super::strategy::{MovementOutputs, MovementStrategy, MovementSubjectItem, StepEnvironment, apply_input_flags};
 use crate::movement::{InputFlags, MovementInput};
 use crate::network::handler::play::PlayerInputReceived;
 use crate::player::fall::is_standing;
-use crate::player::gamemode::Flight;
-use crate::player::movement::locomotion::{MoveVerdict, glide_allowance};
 use glam::Vec3;
-use tracing::{debug, info};
 
 const FROZEN_DRIFT: f32 = 0.05;
 
@@ -32,7 +29,6 @@ impl MovementStrategy for ReportedMovement {
         for input in inputs {
             subject.movement.input_tick = input.tick;
             let position = input.eye_position;
-            let limits = environment.limits;
             if subject.pending.is_pending() {
                 break;
             }
@@ -40,23 +36,6 @@ impl MovementStrategy for ReportedMovement {
             if subject.frozen {
                 hold_frozen(subject, &input);
                 continue;
-            }
-
-            if limits.enabled {
-                let flight = Flight::of(subject.gamemode, subject.may_fly).allowed || subject.flags.gliding;
-                let allowance = glide_allowance(subject.effects.move_allowance(), subject.flags.gliding);
-                match subject.review.review(limits, subject.transform.position, position, environment.tick, flight, allowance) {
-                    MoveVerdict::Accepted => {}
-                    verdict => {
-                        debug!("rejecting movement from {}: {} to {}", subject.identity.name(), subject.transform.position, position);
-                        subject.resync_teleport();
-                        if verdict == MoveVerdict::Kick {
-                            info!("{} was kicked for repeated invalid movement", subject.identity.name());
-                            outputs.kicks.write(MovementKickRequest { entity: subject.entity });
-                        }
-                        continue;
-                    }
-                }
             }
 
             subject.locomotion.travel(subject.transform.position, position);
@@ -106,24 +85,24 @@ mod tests {
     use crate::actor::query::Actor;
     use crate::core::config::Config;
     use crate::entity::components::transform::Transform;
-    use crate::player::movement::limits::MovementLimitsConfig as LimitConfig;
+    use crate::player::movement::MovementConfig;
     use crate::player::movement::locomotion::Locomotion;
     use crate::player::movement::message::MovementInputReceived;
-    use crate::player::movement::message::{KnockbackApplied, MovementStepped, PlayerTeleported, TeleportAcknowledged};
+    use crate::player::movement::message::{KnockbackApplied, MovementKickRequest, MovementStepped, PlayerTeleported, TeleportAcknowledged};
     use crate::player::movement::{AuthoritativeMovement, MovementPlugin};
-    use crate::player::server_auth::{MovementMode, ServerAuthConfig};
     use crate::player::{PendingTeleport, Player, PlayerFlags, TeleportOptions};
     use crate::server::ServerState;
     use bevy_ecs::message::Messages;
     use bevy_ecs::prelude::*;
     use glam::Vec3;
 
-    fn app(limits: LimitConfig) -> bevy_app::App {
+    fn app() -> bevy_app::App {
         let mut app = bevy_app::App::new();
-        let mut config = ServerAuthConfig::default();
-        config.movement.mode = MovementMode::Off;
+        let config = Config::default().with(MovementConfig {
+            authoritative: false,
+            ..MovementConfig::default()
+        });
         app.insert_resource(config)
-            .insert_resource(Config::default().with(limits))
             .insert_resource(ServerState::default())
             .init_resource::<crate::registry::item_registry::ItemRegistry>()
             .add_message::<PlayerInputReceived>()
@@ -156,7 +135,7 @@ mod tests {
 
     #[test]
     fn the_movement_system_applies_the_reported_position_and_counts_distance() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         send(&mut app, entity, Vec3::new(0.3, 65.62, 0.4));
         let world = app.world_mut();
@@ -166,30 +145,16 @@ mod tests {
     }
 
     #[test]
-    fn an_implausible_jump_is_rejected_and_resynced() {
-        let mut app = app(LimitConfig::default());
+    fn reported_positions_are_never_rejected_or_kicked_for() {
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
-        send(&mut app, entity, Vec3::new(50.0, 65.62, 0.0));
-        let world = app.world_mut();
-        assert_eq!(world.get::<Transform>(entity).unwrap().position, Vec3::new(0.0, 65.62, 0.0));
-        assert!(world.get::<PendingTeleport>(entity).unwrap().is_pending());
-        assert_eq!(world.get_mut::<PendingTeleport>(entity).unwrap().drain_outgoing().count(), 1);
-    }
-
-    #[test]
-    fn repeated_violations_kick() {
-        let limits = LimitConfig {
-            max_violations: 2,
-            ..LimitConfig::default()
-        };
-        let mut app = app(limits);
-        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
-        send(&mut app, entity, Vec3::new(50.0, 65.62, 0.0));
-        let kicks = |app: &mut bevy_app::App| app.world().resource::<Messages<MovementKickRequest>>().len();
-        assert_eq!(kicks(&mut app), 0);
-        send_handled(&mut app, entity, Vec3::new(0.0, 65.62, 0.0));
-        send(&mut app, entity, Vec3::new(60.0, 65.62, 0.0));
-        assert_eq!(kicks(&mut app), 1);
+        for step in 1..=50 {
+            let position = Vec3::new(step as f32 * 50.0, 65.62 + step as f32 * 10.0, 0.0);
+            send(&mut app, entity, position);
+            assert_eq!(app.world().get::<Transform>(entity).unwrap().position, position);
+            assert!(!app.world().get::<PendingTeleport>(entity).unwrap().is_pending());
+            assert_eq!(app.world_mut().resource_mut::<Messages<MovementKickRequest>>().drain().count(), 0);
+        }
     }
 
     fn kicked_after(app: &mut bevy_app::App, ticks: u32) -> usize {
@@ -203,8 +168,8 @@ mod tests {
 
     #[test]
     fn a_teleport_that_is_never_acknowledged_kicks_once_after_the_timeout() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().teleport_timeout_ticks = 5;
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         teleport_away(&mut app, entity);
         assert_eq!(kicked_after(&mut app, 4), 0);
@@ -214,8 +179,8 @@ mod tests {
 
     #[test]
     fn an_acknowledged_teleport_never_kicks_and_is_announced_both_ways() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().teleport_timeout_ticks = 5;
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         teleport_away(&mut app, entity);
         app.world_mut().run_schedule(crate::schedule::Finish);
@@ -229,17 +194,17 @@ mod tests {
 
     #[test]
     fn loading_time_does_not_count_towards_the_teleport_timeout() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.teleport_timeout_ticks = 5;
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().teleport_timeout_ticks = 5;
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         app.world_mut().entity_mut(entity).insert(crate::world::chunks::net::ClientWorldState::loading_since(0));
         teleport_away(&mut app, entity);
         assert_eq!(kicked_after(&mut app, 20), 0);
     }
 
-    fn vanilla_app_with_floor() -> bevy_app::App {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+    fn authoritative_app_with_floor() -> bevy_app::App {
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().authoritative = true;
         let mut blocks = crate::registry::block_registry::BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         app.world_mut().init_resource::<crate::level::DimensionIndex>();
@@ -260,8 +225,8 @@ mod tests {
 
     #[test]
     fn a_silent_player_falls_and_takes_knockback_after_the_grace() {
-        let mut app = vanilla_app_with_floor();
-        let grace = ServerAuthConfig::default().movement.silent_input_grace_ticks;
+        let mut app = authoritative_app_with_floor();
+        let grace = MovementConfig::default().silent_input_grace_ticks;
         let floor = 4.0;
         let start = Vec3::new(8.0, floor + 10.0 + 1.62, 8.0);
         let entity = spawn_player(&mut app, start);
@@ -287,8 +252,8 @@ mod tests {
 
     #[test]
     fn a_silent_player_hovers_when_the_grace_is_disabled() {
-        let mut app = vanilla_app_with_floor();
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.silent_input_grace_ticks = 0;
+        let mut app = authoritative_app_with_floor();
+        app.world_mut().resource_mut::<MovementConfig>().silent_input_grace_ticks = 0;
         let entity = spawn_player(&mut app, Vec3::new(8.0, 100.0, 8.0));
         send_input(
             &mut app,
@@ -306,7 +271,7 @@ mod tests {
 
     #[test]
     fn each_simulated_step_and_knockback_is_published() {
-        let mut app = vanilla_app_with_floor();
+        let mut app = authoritative_app_with_floor();
         let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
         let entity = spawn_player(&mut app, start);
         send_input(
@@ -332,7 +297,7 @@ mod tests {
     #[test]
     fn the_acceptance_scale_bounds_how_far_a_claim_moves_the_server() {
         let offset = |scale: Option<f32>| {
-            let mut app = vanilla_app_with_floor();
+            let mut app = authoritative_app_with_floor();
             let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
             let entity = spawn_player(&mut app, start);
             if let Some(scale) = scale {
@@ -363,7 +328,7 @@ mod tests {
 
     #[test]
     fn hostile_client_ticks_are_simulated_and_corrected() {
-        let mut app = vanilla_app_with_floor();
+        let mut app = authoritative_app_with_floor();
         let start = Vec3::new(8.0, 4.0 + 1.62, 8.0);
         let entity = spawn_player(&mut app, start);
         let ticks = [1 << 63, 0, u64::MAX, 1, u64::MAX - 1, 200, (1 << 63) + 200];
@@ -386,7 +351,7 @@ mod tests {
     const FLOOR: f32 = 4.0;
 
     fn steps_claiming(height: f32, offset: Vec3, knockback: Option<Vec3>) -> Vec<MovementStepped> {
-        let mut app = vanilla_app_with_floor();
+        let mut app = authoritative_app_with_floor();
         let entity = spawn_player(&mut app, Vec3::new(8.0, FLOOR + height + 1.62, 8.0));
         for tick in 1..=30 {
             let mut movement = app.world_mut().get_mut::<AuthoritativeMovement>(entity).unwrap();
@@ -458,7 +423,7 @@ mod tests {
 
     #[test]
     fn inputs_are_dropped_until_the_client_reports_the_teleport_handled() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         teleport_away(&mut app, entity);
         send(&mut app, entity, Vec3::new(0.2, 65.62, 0.0));
@@ -473,7 +438,7 @@ mod tests {
 
     #[test]
     fn flags_of_inputs_dropped_for_a_teleport_are_not_applied() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         teleport_away(&mut app, entity);
         let sneaking = MovementInput {
@@ -488,9 +453,9 @@ mod tests {
     }
 
     #[test]
-    fn vanilla_mode_queues_nothing_until_the_teleport_is_handled_and_then_starts_from_that_input() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+    fn server_authoritative_movement_queues_nothing_until_the_teleport_is_handled_and_then_starts_from_that_input() {
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().authoritative = true;
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         teleport_away(&mut app, entity);
         send(&mut app, entity, Vec3::new(0.1, 65.62, 0.0));
@@ -503,7 +468,7 @@ mod tests {
 
     #[test]
     fn inputs_are_dropped_while_the_client_is_loading() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         app.world_mut().entity_mut(entity).insert(crate::world::chunks::net::ClientWorldState::loading_since(0));
         send(&mut app, entity, Vec3::new(0.3, 65.62, 0.0));
@@ -514,20 +479,8 @@ mod tests {
     }
 
     #[test]
-    fn disabled_limits_still_wait_for_the_teleport() {
-        let limits = LimitConfig {
-            enabled: false,
-            ..LimitConfig::default()
-        };
-        let mut app = app(limits);
-        let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
-        send(&mut app, entity, Vec3::new(500.0, 65.62, 0.0));
-        assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(500.0, 65.62, 0.0));
-    }
-
-    #[test]
     fn flags_follow_the_reported_input() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         let input = MovementInput {
             eye_position: Vec3::new(0.1, 65.62, 0.0),
@@ -576,9 +529,9 @@ mod tests {
     }
 
     #[test]
-    fn vanilla_mode_leaves_the_transform_to_the_simulator() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+    fn server_authoritative_movement_leaves_the_transform_to_the_simulator() {
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().authoritative = true;
         let entity = spawn_player(&mut app, Vec3::new(0.0, 65.62, 0.0));
         send(&mut app, entity, Vec3::new(0.3, 65.62, 0.4));
         assert_eq!(app.world().get::<Transform>(entity).unwrap().position, Vec3::new(0.0, 65.62, 0.0));
@@ -592,7 +545,7 @@ mod tests {
 
     #[test]
     fn a_frozen_player_is_resynced_to_where_it_froze_but_may_look_around() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let start = Vec3::new(0.0, 65.62, 0.0);
         let entity = spawn_player(&mut app, start);
         app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);
@@ -615,7 +568,7 @@ mod tests {
 
     #[test]
     fn a_frozen_player_standing_still_is_left_alone_and_thawing_lets_it_move() {
-        let mut app = app(LimitConfig::default());
+        let mut app = app();
         let start = Vec3::new(0.0, 65.62, 0.0);
         let entity = spawn_player(&mut app, start);
         app.world_mut().entity_mut(entity).insert(crate::player::movement::Frozen);
@@ -627,9 +580,9 @@ mod tests {
     }
 
     #[test]
-    fn a_frozen_player_is_corrected_back_under_vanilla_movement() {
-        let mut app = app(LimitConfig::default());
-        app.world_mut().resource_mut::<ServerAuthConfig>().movement.mode = MovementMode::Vanilla;
+    fn a_frozen_player_is_corrected_back_under_server_authoritative_movement() {
+        let mut app = app();
+        app.world_mut().resource_mut::<MovementConfig>().authoritative = true;
         let mut blocks = crate::registry::block_registry::BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         app.insert_resource(blocks);

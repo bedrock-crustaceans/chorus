@@ -2,9 +2,9 @@ pub mod abilities;
 #[cfg(test)]
 mod benchmark;
 pub mod claimed_velocity;
+pub mod config;
 pub mod diagnostics;
 pub mod input_queue;
-pub mod limits;
 pub mod locomotion;
 pub mod message;
 pub mod net;
@@ -19,6 +19,7 @@ pub use crate::movement::ParametricSimulator;
 pub use crate::movement::profile::vanilla::{FLY_SPEED, VERTICAL_FLY_SPEED};
 pub use crate::movement::{InputFlags, MovementInput, MovementOutput, MovementSimulator, MovementState};
 pub use abilities::{MovementAbilities, MovementAbilitySystems};
+pub use config::MovementConfig;
 pub use message::{ClientReported, ClientResyncRequest, ForcedMoveRequest, MovementCorrection, MovementInputReceived, MovementKickRequest, PlayerTeleported, TeleportAcknowledged};
 pub use message::{InputDropReason, InputDropped, KnockbackApplied, MovementStepped};
 pub use predicted::PredictedMovement;
@@ -33,7 +34,6 @@ use crate::level::{DimensionAccess, Dimensions};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::health::Dead;
-use crate::player::server_auth::{MovementMode, ServerAuthConfig};
 use crate::player::{PLAYER_EYE_HEIGHT, PendingTeleport, Player};
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::registry::block_registry::BlockRegistry;
@@ -165,8 +165,7 @@ pub struct MovementPlugin;
 impl Plugin for MovementPlugin {
     fn build(&self, app: &mut App) {
         app.register_required_components::<Player, crate::player::movement::locomotion::Locomotion>();
-        app.register_required_components::<Player, crate::player::movement::locomotion::MovementState>();
-        app.init_config::<limits::MovementLimitsConfig>();
+        app.init_config::<MovementConfig>();
         app.insert_resource(MovementSimulatorResource::new(ParametricSimulator::vanilla()))
             .add_message::<MovementInputReceived>()
             .add_message::<ClientReported>()
@@ -215,25 +214,22 @@ impl Plugin for MovementPlugin {
     }
 }
 
-pub fn movement_enabled(config: Res<ServerAuthConfig>) -> bool {
-    config.movement.mode != MovementMode::Off
+pub fn movement_enabled(config: Res<MovementConfig>) -> bool {
+    config.authoritative
 }
 
-fn init_authoritative_movement(trigger: On<Add<Player>>, transforms: Query<&Transform>, config: Res<ServerAuthConfig>, mut commands: Commands) {
+fn init_authoritative_movement(trigger: On<Add<Player>>, transforms: Query<&Transform>, config: Res<MovementConfig>, mut commands: Commands) {
     let Ok(transform) = transforms.get(trigger.entity) else {
         return;
     };
     let feet = transform.position - Vec3::new(0.0, PLAYER_EYE_HEIGHT, 0.0);
     commands
         .entity(trigger.entity)
-        .insert(AuthoritativeMovement::new(feet, input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.movement.max_input_burst_ticks)));
+        .insert(AuthoritativeMovement::new(feet, input_queue::InputQueue::new(MAX_QUEUED_INPUTS, config.max_input_burst_ticks)));
 }
 
-fn strategy_for(mode: MovementMode) -> &'static dyn MovementStrategy {
-    match mode {
-        MovementMode::Off => &ReportedMovement,
-        MovementMode::Vanilla => &PredictedMovement,
-    }
+fn strategy_for(config: &MovementConfig) -> &'static dyn MovementStrategy {
+    if config.authoritative { &PredictedMovement } else { &ReportedMovement }
 }
 
 fn resume_after_loading(server_state: Res<ServerState>, mut players: Query<(&mut ClientWorldState, &mut AuthoritativeMovement, &Transform)>) {
@@ -260,8 +256,8 @@ fn publish_teleports(mut players: Query<(Entity, &mut PendingTeleport)>, mut tel
 
 type AwaitedTeleport = (Entity, &'static mut PendingTeleport, Option<&'static ClientWorldState>, Option<&'static Session>);
 
-fn expire_teleports(config: Res<ServerAuthConfig>, server_state: Res<ServerState>, mut players: Query<AwaitedTeleport, Without<Dead>>, mut kicks: MessageWriter<MovementKickRequest>) {
-    let timeout = config.movement.teleport_timeout_ticks;
+fn expire_teleports(config: Res<MovementConfig>, server_state: Res<ServerState>, mut players: Query<AwaitedTeleport, Without<Dead>>, mut kicks: MessageWriter<MovementKickRequest>) {
+    let timeout = config.teleport_timeout_ticks;
     let tick = server_state.tick();
     for (entity, mut pending, world_state, session) in &mut players {
         let loading = world_state.is_some_and(|state| state.is_loading(tick));
@@ -275,12 +271,10 @@ fn expire_teleports(config: Res<ServerAuthConfig>, server_state: Res<ServerState
 
 fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_teleport: bool, acknowledged: &mut MessageWriter<TeleportAcknowledged>) -> Result<(), InputDropReason> {
     if subject.world_state.is_some_and(|state| state.is_loading(tick)) {
-        subject.review.restart();
         return Err(InputDropReason::Loading);
     }
     let was_pending = subject.pending.is_pending();
     if !subject.pending.admits(handled_teleport) {
-        subject.review.restart();
         if subject.pending.take_resend() {
             subject.resync_teleport();
         }
@@ -295,13 +289,13 @@ fn admit_input(subject: &mut MovementSubjectItem<'_, '_>, tick: i64, handled_tel
 
 fn ingest_input(
     mut reader: MessageReader<MovementInputReceived>,
-    config: Res<ServerAuthConfig>,
+    config: Res<MovementConfig>,
     server_state: Res<ServerState>,
     mut subjects: Query<MovementSubject>,
     mut acknowledged: MessageWriter<TeleportAcknowledged>,
     mut dropped: MessageWriter<InputDropped>,
 ) {
-    let strategy = strategy_for(config.movement.mode);
+    let strategy = strategy_for(&config);
     let tick = server_state.tick();
     for message in reader.read() {
         let Ok(mut subject) = subjects.get_mut(message.entity) else {
@@ -326,8 +320,7 @@ fn ingest_input(
 
 fn simulate_movement(
     simulator: Res<MovementSimulatorResource>,
-    config: Res<ServerAuthConfig>,
-    limits: Res<limits::MovementLimitsConfig>,
+    config: Res<MovementConfig>,
     server_state: Res<ServerState>,
     level: Option<Dimensions>,
     blocks: Option<Res<BlockRegistry>>,
@@ -343,10 +336,9 @@ fn simulate_movement(
             world::CollidableBox { dimension: *dimension, min, max }
         })
         .collect();
-    let strategy = strategy_for(config.movement.mode);
+    let strategy = strategy_for(&config);
     let environment = StepEnvironment {
-        config: &config.movement,
-        limits: &limits,
+        config: &config,
         tick: server_state.tick(),
         simulator: &**simulator,
         world: level.as_ref().map(|level| level as &dyn DimensionAccess).zip(blocks.as_deref()),

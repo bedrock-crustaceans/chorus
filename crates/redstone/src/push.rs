@@ -11,9 +11,9 @@ use crate::math::Aabb;
 use crate::movement::push::{Ignoring, PISTON_STEP, PushRequest, axis_inside, carry_layer, is_carried, launch_velocity, push_move};
 use crate::movement::{Bounds, CollisionParameters, CollisionWorld};
 use crate::player::Player;
+use crate::player::movement::MovementConfig;
 use crate::player::movement::world::LevelCollision;
 use crate::player::movement::{AuthoritativeMovement, ForcedMoveRequest};
-use crate::player::server_auth::{MovementMode, ServerAuthConfig};
 use crate::registry::block_registry::BlockRegistry;
 use bevy_ecs::entity::Entity;
 use bevy_ecs::message::{MessageReader, MessageWriter};
@@ -185,7 +185,7 @@ pub fn push_entities(
     blocks: Res<BlockRegistry>,
     redstone_blocks: Res<RedstoneBlocks>,
     mut moving: ResMut<MovingShapes>,
-    config: Option<Res<ServerAuthConfig>>,
+    config: Option<Res<MovementConfig>>,
     mob_simulator: Option<Res<MobSimulator>>,
     mut players: Query<PushedPlayer, With<Player>>,
     mut mobs: Query<PushedMob, Without<Player>>,
@@ -207,7 +207,7 @@ pub fn push_entities(
     }
     let player_parameters = crate::movement::profile::vanilla::parameters();
     let mob_step = mob_simulator.map_or(player_parameters.body.step_height, |simulator| simulator.0.parameters.body.step_height);
-    let players_simulated = config.is_some_and(|config| config.movement.mode != MovementMode::Off);
+    let players_simulated = config.is_some_and(|config| config.authoritative);
     let collision = &player_parameters.collision;
     for piston in &mut active.0 {
         piston.step();
