@@ -250,6 +250,7 @@ impl LocatorBar {
 pub struct WaypointTextureTier {
     pub min_distance: f32,
     pub texture_path: String,
+    /// A scale, 1 is the full size of a dot.
     pub icon_size: Vec2,
 }
 
@@ -321,7 +322,7 @@ mod tests {
             Waypoint::new(DimensionId(0), Vec3::new(10.0, 64.0, -20.0))
                 .for_player(player)
                 .color(WaypointColor::rgb(255, 0, 0))
-                .icon("textures/ui/locator_bar_dot_0", Vec2::splat(7.0)),
+                .icon("textures/ui/locator_bar_dot_0", Vec2::splat(1.0)),
         );
         assert_eq!(bar.len(), 1);
         assert!(bar.update(id, |wp| wp.position = Vec3::new(20.0, 64.0, -20.0)));
@@ -355,7 +356,7 @@ mod tests {
             WaypointTextureTier {
                 min_distance: 0.0,
                 texture_path: "near".to_owned(),
-                icon_size: Vec2::splat(7.0),
+                icon_size: Vec2::splat(1.0),
             },
             WaypointTextureTier {
                 min_distance: 179.0,

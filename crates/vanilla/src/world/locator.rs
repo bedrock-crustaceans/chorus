@@ -24,22 +24,22 @@ pub fn vanilla_player_texture_tiers() -> Vec<WaypointTextureTier> {
         WaypointTextureTier {
             min_distance: 0.0,
             texture_path: "textures/ui/locator_bar_dot_0".to_owned(),
-            icon_size: Vec2::new(7.0, 7.0),
+            icon_size: Vec2::splat(1.0),
         },
         WaypointTextureTier {
             min_distance: 179.0,
             texture_path: "textures/ui/locator_bar_dot_1".to_owned(),
-            icon_size: Vec2::new(7.0, 7.0),
+            icon_size: Vec2::splat(1.0),
         },
         WaypointTextureTier {
             min_distance: 230.0,
             texture_path: "textures/ui/locator_bar_dot_2".to_owned(),
-            icon_size: Vec2::new(5.0, 5.0),
+            icon_size: Vec2::splat(0.6),
         },
         WaypointTextureTier {
             min_distance: 281.0,
             texture_path: "textures/ui/locator_bar_dot_3".to_owned(),
-            icon_size: Vec2::new(3.0, 3.0),
+            icon_size: Vec2::splat(0.2),
         },
     ]
 }
@@ -171,7 +171,7 @@ mod tests {
         assert_eq!(added.len(), 1);
         assert!(matches!(added[0].action, LocatorBarPayloadAction::Add));
         assert_eq!(added[0].waypoint.texture_path.as_deref(), Some("textures/ui/locator_bar_dot_0"));
-        assert_eq!(added[0].waypoint.icon_size, Some((7.0, 7.0)));
+        assert_eq!(added[0].waypoint.icon_size, Some((1.0, 1.0)));
 
         // Iron helmet keeps the waypoint visible.
         let iron = stack(app.world().resource::<ItemRegistry>(), "minecraft:iron_helmet");
@@ -227,6 +227,6 @@ mod tests {
         assert_ne!(updated[0].waypoint.update_flag & update_flags::TEXTURE_PATH, 0);
         assert_ne!(updated[0].waypoint.update_flag & update_flags::ICON_SIZE, 0);
         assert_eq!(updated[0].waypoint.texture_path.as_deref(), Some("textures/ui/locator_bar_dot_3"));
-        assert_eq!(updated[0].waypoint.icon_size, Some((3.0, 3.0)));
+        assert_eq!(updated[0].waypoint.icon_size, Some((0.2, 0.2)));
     }
 }
