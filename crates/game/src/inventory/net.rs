@@ -585,11 +585,25 @@ fn ui_offset(container: &ContainerEnumName) -> Option<usize> {
     })
 }
 
-fn error_response(client_request_id: i32) -> ItemStackResponseInfo<BedrockProtocol> {
+pub(super) fn error_response(client_request_id: i32) -> ItemStackResponseInfo<BedrockProtocol> {
     ItemStackResponseInfo {
         result: ItemStackNetResult::Error,
         client_request_id,
         containers: None,
+    }
+}
+
+pub(super) fn slot_info(slot: i8, stack: &ItemStack, stack_id: i32) -> ItemStackResponseSlotInfo<BedrockProtocol> {
+    ItemStackResponseSlotInfo {
+        requested_slot: slot,
+        slot,
+        amount: stack.count.min(i8::MAX as u16) as i8,
+        item_stack_net_id: (!stack.is_empty()).then_some(stack_id),
+        custom_name: RedactableString {
+            unredacted: String::new(),
+            redacted: None,
+        },
+        durability_correction: stack.damage(),
     }
 }
 
@@ -604,18 +618,7 @@ fn success_response(client_request_id: i32, applied: &Applied, slots: &[SlotSnap
         let Some(snapshot) = slots.iter().find(|snapshot| snapshot.address == *address) else {
             continue;
         };
-        let stack = &snapshot.stack;
-        let info = ItemStackResponseSlotInfo {
-            requested_slot: *requested,
-            slot: *requested,
-            amount: stack.count.min(i8::MAX as u16) as i8,
-            item_stack_net_id: (!stack.is_empty()).then_some(snapshot.stack_id),
-            custom_name: RedactableString {
-                unredacted: String::new(),
-                redacted: None,
-            },
-            durability_correction: 0,
-        };
+        let info = slot_info(*requested, &snapshot.stack, snapshot.stack_id);
 
         match containers
             .iter_mut()
@@ -1303,6 +1306,14 @@ mod tests {
         let mut fixture = sync_fixture();
         fixture.inventory().set_held_slot(3);
         assert_eq!(fixture.sync(), vec![Sent::Hotbar(3)]);
+    }
+
+    #[test]
+    fn a_response_carries_the_real_damage_of_the_stack() {
+        let mut tool = stack(5, 1);
+        tool.edit_data(|data| data.damage = 7);
+        let info = slot_info(2, &tool, 9);
+        assert_eq!((info.slot, info.amount, info.item_stack_net_id, info.durability_correction), (2, 1, Some(9), 7));
     }
 
     #[test]

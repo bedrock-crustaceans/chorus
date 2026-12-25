@@ -16,6 +16,7 @@ use bedrock::protocol::v975::packets::MobEquipmentPacket;
 use bedrock::protocol::v2168::enums::NewInteractionModel;
 use bedrock::protocol::v2168::packets::ResourcePackClientResponsePacket;
 use bedrock::protocol::v2168::types::ItemStackRequestSlotInfo;
+use bedrock::protocol::v2193::packets::player_auth_input_packet::PerformItemStackRequestData;
 use bedrock::protocol::v2193::packets::{ClientPlayMode, InventoryTransactionPacket, PlayerAuthInputPacket};
 use bedrock::protocol::v2259::enums::TextPacketType;
 use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType, ItemStackRequestActionType};
@@ -33,6 +34,8 @@ const WALK_STEP: f32 = 0.3;
 const UP: i32 = 1;
 const CREATED_OUTPUT_SLOT: i8 = 50;
 
+type InputBlockAction = <BedrockProtocol as ProtoVersionTypes>::PlayerBlockActionData;
+type InputStackRequest = PerformItemStackRequestData<BedrockProtocol>;
 type CommandOriginData = <BedrockProtocol as ProtoVersionTypes>::CommandOriginData;
 type CommandOriginType = <BedrockProtocol as ProtoVersionEnums>::CommandOriginType;
 
@@ -91,6 +94,10 @@ impl Client {
     }
 
     fn input(&mut self, delta: Vec3) {
+        self.input_with(delta, None, None);
+    }
+
+    fn input_with(&mut self, delta: Vec3, item_stack_request: Option<InputStackRequest>, player_block_actions: Option<Vec<InputBlockAction>>) {
         self.client_tick += 1;
         self.position += delta;
         let eye = self.position + Vec3::Y * EYE_HEIGHT;
@@ -108,8 +115,8 @@ impl Client {
                 client_tick: self.client_tick,
                 pos_delta: (delta.x, delta.y, delta.z),
                 item_use_transaction: None,
-                item_stack_request: None,
-                player_block_actions: None,
+                item_stack_request,
+                player_block_actions,
                 vehicle_rotation: None,
                 client_predicted_vehicle: None,
                 analog_move_vector: (0.0, 0.0),
@@ -504,5 +511,7 @@ mod flight;
 mod beds;
 
 mod attacks;
+
+mod mining;
 
 mod states;

@@ -2,6 +2,7 @@ pub mod block_window;
 pub mod container;
 pub mod craft;
 pub mod messages;
+pub mod mining;
 pub mod net;
 pub mod offers;
 pub mod pick;
@@ -27,6 +28,7 @@ use bedrock::protocol::v685::packets::ContainerClosePacket;
 use bedrock::protocol::v898::packets::InteractPacket;
 use bedrock::protocol::v975::packets::MobEquipmentPacket;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
+use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
 
 pub struct InventoryPlugin;
 
@@ -52,10 +54,18 @@ impl bevy_app::Plugin for InventoryPlugin {
             .route_packet::<InventoryTransactionPacket<BedrockProtocol>>()
             .route_packet::<BlockPickRequestPacket<BedrockProtocol>>()
             .route_packet::<ItemStackRequestPacket<BedrockProtocol>>()
+            .route_packet::<PlayerAuthInputPacket<BedrockProtocol>>()
             .init_resource::<net::InventoryReplies>()
-            .add_systems(crate::schedule::Receive, net::decode_inventory_requests.in_set(crate::schedule::ReceiveStage::Decode))
+            .init_resource::<mining::MineRequests>()
+            .add_systems(
+                crate::schedule::Receive,
+                (net::decode_inventory_requests, mining::decode_mine_requests).in_set(crate::schedule::ReceiveStage::Decode),
+            )
             .add_systems(crate::schedule::Players, net::send_inventory_results.in_set(InventoryStage::Encode))
-            .add_systems(crate::schedule::Actors, net::sync_player_inventories.in_set(crate::schedule::SyncStage::State));
+            .add_systems(
+                crate::schedule::Actors,
+                (net::sync_player_inventories, mining::answer_mine_requests).chain().in_set(crate::schedule::SyncStage::State),
+            );
     }
 }
 
