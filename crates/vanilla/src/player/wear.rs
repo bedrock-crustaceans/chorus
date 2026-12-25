@@ -6,6 +6,7 @@ use crate::level::{DimensionId, LevelSoundRequest};
 use crate::player::ArmorChanged;
 use crate::player::combat::armor_stats;
 use crate::player::elytra::{GlideTime, grant_glide, is_elytra, wear_elytra};
+use crate::player::equip::equip_from_hand;
 use crate::player::health::{DamageDealt, DamageSource, DamageStage};
 use crate::player::movement::MovementAbilitySystems;
 use crate::player::powder_snow::{grant_mob_powder_snow_walking, grant_powder_snow_walking};
@@ -31,6 +32,7 @@ impl Plugin for ArmorPlugin {
         app.add_message::<ItemWearRequest>()
             .add_systems(crate::schedule::Receive, (grant_glide, grant_powder_snow_walking).in_set(MovementAbilitySystems))
             .add_systems(crate::schedule::Players, (grant_glide, grant_powder_snow_walking).in_set(MovementAbilitySystems))
+            .add_systems(crate::schedule::Players, equip_from_hand.in_set(crate::schedule::PlayerStage::Act))
             .add_systems(
                 crate::schedule::Actors,
                 (

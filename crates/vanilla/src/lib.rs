@@ -21,6 +21,7 @@ pub mod player {
     pub mod combat;
     pub mod crossbow;
     pub mod elytra;
+    pub mod equip;
     pub mod fall;
     pub mod food;
     pub mod hunger;
