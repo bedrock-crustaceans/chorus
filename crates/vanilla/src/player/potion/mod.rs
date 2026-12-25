@@ -183,7 +183,7 @@ impl Potions {
 }
 
 pub fn splash_scale(radius: f32, distance: f32) -> Option<f32> {
-    (distance < radius).then(|| 1.0 - distance / radius)
+    (distance < radius).then_some(1.0 - distance / radius)
 }
 
 impl Shattering {
