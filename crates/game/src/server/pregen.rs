@@ -1,6 +1,6 @@
 use crate::level::DimensionId;
-use crate::level::{DimensionAccessMut, DimensionsMut, Levels};
-use bevy_ecs::prelude::{Commands, ResMut, Resource};
+use crate::level::{DimensionAccessMut, DimensionsMut, Levels, OpenStorages};
+use bevy_ecs::prelude::{Commands, Res, ResMut, Resource};
 use indicatif::ProgressBar;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -76,13 +76,14 @@ impl Pregen {
         )
     }
 
-    pub fn run(mut commands: Commands, pregen: Option<ResMut<Pregen>>, mut level: DimensionsMut, levels: Levels) {
+    pub fn run(mut commands: Commands, pregen: Option<ResMut<Pregen>>, mut level: DimensionsMut, levels: Levels, open: Res<OpenStorages>) {
         let Some(mut pregen) = pregen else { return };
         let _tag = tracing::info_span!("pregen").entered();
-        let writes_backed_up = levels.default().storage().is_some_and(|storage| storage.pending_writes() > MAX_PENDING_WRITES);
-        if writes_backed_up && let Some(storage) = levels.default().storage() {
-            storage.schedule_flush();
-        }
+        let writes_backed_up = levels
+            .default()
+            .storage()
+            .and_then(|storage| open.get(storage.path()))
+            .is_some_and(|storage| storage.pending_writes() > MAX_PENDING_WRITES);
         let Some(dimension) = level.dimension_mut(pregen.dimension) else {
             warn!("stopping, dimension {} is gone", pregen.dimension);
             commands.remove_resource::<Pregen>();

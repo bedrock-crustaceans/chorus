@@ -5,8 +5,8 @@ use crate::item::item_data::ItemData;
 use crate::item::item_stack::ItemStack;
 use crate::level::DimensionId;
 use crate::level::player_data::{PlayerData, StoredItem, StoredSlot, StoredSpawn, StoredVitals};
-use crate::level::storage::LevelStorage;
-use crate::level::{DimensionAccess, Dimensions, Level, LevelStates, Levels};
+use crate::level::storage::{PlayerRead, StorageError, StorageHandle};
+use crate::level::{DefaultLevel, DimensionAccess, Dimensions, Level, LevelStates, Levels};
 use crate::network::handler::play::PlayerConnectionChanged;
 use crate::network::handler::setup::on_enter_setup;
 use crate::network::session::state::{SessionState, SessionStateChanged};
@@ -26,10 +26,11 @@ use crate::save::LevelSaving;
 use crate::schedule::{Finish, FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::MessageReader;
-use bevy_ecs::prelude::{Add, Commands, Component, EntityRef, Has, On, Query, Res, Resource};
+use bevy_ecs::prelude::{Add, Commands, Component, Entity, EntityRef, Has, Local, On, Query, Res, Resource};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use bevy_ecs::system::EntityCommands;
 
+use crossbeam_channel::{Receiver, TryRecvError, unbounded};
 use facet::Facet;
 use glam::{Vec2, Vec3};
 use tracing::{error, warn};
@@ -118,9 +119,28 @@ pub struct JoinState {
     pub data: JoinData,
 }
 
+#[derive(Component)]
+pub struct PlayerPrefetch(Receiver<PlayerRead>);
+
+impl PlayerPrefetch {
+    pub fn start(storage: &StorageHandle, identity: &PlayerIdentity) -> Self {
+        let (reply, read) = unbounded();
+        storage.request_player(&identity.uuid().to_string(), reply);
+        Self(read)
+    }
+
+    pub fn poll(&self) -> Option<PlayerRead> {
+        match self.0.try_recv() {
+            Ok(read) => Some(read),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(Err(StorageError::Database("the level database closed before answering".to_owned()))),
+        }
+    }
+}
+
 impl JoinState {
-    pub fn for_player(identity: &PlayerIdentity, level: &Level, dimensions: &dyn DimensionAccess, items: &ItemRegistry, default_gamemode: Gamemode) -> Self {
-        let stored = stored_data(level, identity);
+    pub fn for_player(identity: &PlayerIdentity, read: Option<PlayerRead>, level: &Level, dimensions: &dyn DimensionAccess, items: &ItemRegistry, default_gamemode: Gamemode) -> Self {
+        let stored = stored_data(level, identity, read);
         let mut state = stored
             .as_ref()
             .map_or_else(|| Self::fresh(level, default_gamemode), |data| Self::restore(data, items, level, dimensions));
@@ -177,8 +197,9 @@ impl JoinState {
     }
 }
 
-fn stored_data(level: &Level, identity: &PlayerIdentity) -> Option<PlayerData> {
-    match level.storage()?.load_player(&identity.uuid().to_string()) {
+fn stored_data(level: &Level, identity: &PlayerIdentity, read: Option<PlayerRead>) -> Option<PlayerData> {
+    let storage = level.storage()?;
+    match read?.and_then(|bytes| storage.decode_player(&identity.uuid().to_string(), bytes)) {
         Ok(data) => data,
         Err(err) => {
             error!("failed to load the data of {}: {err}", identity.name());
@@ -365,7 +386,7 @@ fn snapshot(entity: EntityRef, dead: bool, (transform, dimension, gamemode, inve
     }
 }
 
-fn store(storage: &LevelStorage, identity: &PlayerIdentity, data: &PlayerData) {
+fn store(storage: &StorageHandle, identity: &PlayerIdentity, data: &PlayerData) {
     if let Err(err) = storage.save_player(&identity.uuid().to_string(), data) {
         error!("failed to save the data of {}: {err}", identity.name());
     }
@@ -400,7 +421,6 @@ pub fn save_players(
             ),
         );
     }
-    storage.schedule_flush();
 }
 
 pub struct PlayerPersistencePlugin;
@@ -409,14 +429,27 @@ impl Plugin for PlayerPersistencePlugin {
     fn build(&self, app: &mut App) {
         app.register_persistent::<EnchantSeed>(ENCHANT_SEED_KEY);
         app.add_observer(save_players)
+            .add_observer(prefetch_player)
             .add_systems(Receive, restore_joining_players.in_set(ReceiveStage::Connect).before(on_enter_setup));
         app.add_systems(Finish, save_quitting_players.in_set(FinishStage::Cleanup));
     }
 }
 
+fn prefetch_player(added: On<Add<PlayerIdentity>>, identities: Query<(Entity, &PlayerIdentity)>, default: Option<Res<DefaultLevel>>, levels: Query<&Level>, mut commands: Commands) {
+    let Some(storage) = default.and_then(|default| levels.get(default.0).ok()).and_then(Level::storage) else {
+        return;
+    };
+    let Ok((joining, identity)) = identities.get(added.entity) else { return };
+    let still_online = identities.iter().any(|(entity, other)| entity != joining && other.uuid() == identity.uuid());
+    if !still_online {
+        commands.entity(joining).insert(PlayerPrefetch::start(storage, identity));
+    }
+}
+
 fn restore_joining_players(
     mut changes: MessageReader<SessionStateChanged>,
-    identities: Query<&PlayerIdentity>,
+    mut waiting: Local<Vec<Entity>>,
+    joining: Query<(&PlayerIdentity, Option<&PlayerPrefetch>)>,
     levels: Levels,
     dimensions: Dimensions,
     items: Res<ItemRegistry>,
@@ -424,16 +457,24 @@ fn restore_joining_players(
     mut commands: Commands,
 ) {
     let default_gamemode = Gamemode::from_id(states.default().default_gamemode).unwrap_or_default();
-    for change in changes.read() {
-        if change.to != SessionState::Setup {
-            continue;
-        }
-        if let Ok(identity) = identities.get(change.entity) {
-            commands
-                .entity(change.entity)
-                .insert(JoinState::for_player(identity, levels.default(), &dimensions, &items, default_gamemode));
-        }
-    }
+    waiting.extend(changes.read().filter(|change| change.to == SessionState::Setup).map(|change| change.entity));
+    waiting.retain(|&entity| {
+        let Ok((identity, prefetch)) = joining.get(entity) else { return false };
+        let read = match (levels.default().storage(), prefetch) {
+            (None, _) => None,
+            (Some(storage), None) => {
+                commands.entity(entity).insert(PlayerPrefetch::start(storage, identity));
+                return true;
+            }
+            (Some(_), Some(prefetch)) => match prefetch.poll() {
+                None => return true,
+                read => read,
+            },
+        };
+        let state = JoinState::for_player(identity, read, levels.default(), &dimensions, &items, default_gamemode);
+        commands.entity(entity).remove::<PlayerPrefetch>().insert(state);
+        false
+    });
 }
 
 pub fn save_quitting_players(
@@ -453,7 +494,6 @@ pub fn save_quitting_players(
         dimensions: &dimensions,
         components: components.as_deref(),
     };
-    let mut saved = false;
     for message in quits.read() {
         let PlayerConnectionChanged::Quit { entity, .. } = message else { continue };
         if let Ok((entity, identity, dead, transform, dimension, gamemode, inventory, ender_chest, health, hunger, effects, experience, spawn)) = players.get(*entity) {
@@ -467,11 +507,7 @@ pub fn save_quitting_players(
                     &context,
                 ),
             );
-            saved = true;
         }
-    }
-    if saved {
-        storage.schedule_flush();
     }
 }
 
@@ -554,6 +590,73 @@ mod tests {
         assert_eq!(total("minecraft:stick"), 3);
         assert_eq!(total("minecraft:coal"), 5);
         assert_eq!(inventory.main().slots().iter().filter(|slot| !slot.is_empty()).count(), 1);
+    }
+
+    fn fetch(world: &mut World, identity: &PlayerIdentity) -> PlayerRead {
+        let storage = levels::default_storage_mut(world).unwrap();
+        let prefetch = PlayerPrefetch::start(storage, identity);
+        loop {
+            storage.drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
+            if let Some(read) = prefetch.poll() {
+                return read;
+            }
+        }
+    }
+
+    fn join(world: &mut World, identity: &PlayerIdentity, gamemode: Gamemode) -> JoinState {
+        let read = fetch(world, identity);
+        let (level, dimension) = (levels::default_level(world), levels::dimension(world, DimensionId(0)).unwrap());
+        JoinState::for_player(identity, Some(read), level, dimension, world.resource::<ItemRegistry>(), gamemode)
+    }
+
+    #[test]
+    fn a_joining_player_waits_for_its_stored_data_without_blocking() {
+        let directory = std::env::temp_dir().join(format!("chorus_player_prefetch_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut world = World::new();
+        world.run_system_once(ItemRegistry::init).unwrap();
+        world.run_system_once(BlockRegistry::init).unwrap();
+        world.init_resource::<bevy_ecs::message::Messages<SessionStateChanged>>();
+        let (level, state) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
+        let storage = level.storage().cloned().expect("storage opens");
+        let level = world.spawn((level, state)).id();
+        world.insert_resource(DefaultLevel(level));
+        world.add_observer(prefetch_player);
+        let restore = world.register_system(restore_joining_players);
+        let identity = || PlayerIdentity::new("Steve".into(), String::new(), None);
+        let mut data = PlayerData::from_nbt(&nbtx::Value::Compound(nbtx::Compound::new())).unwrap();
+        data.selected_slot = 4;
+        storage.save_player(&identity().uuid().to_string(), &data).unwrap();
+
+        let player = world.spawn(identity()).id();
+        let duplicate = world.spawn(identity()).id();
+        assert!(world.get::<PlayerPrefetch>(player).is_some());
+        assert!(world.get::<PlayerPrefetch>(duplicate).is_none(), "the earlier session still has to save");
+        for entity in [player, duplicate] {
+            world.write_message(SessionStateChanged {
+                entity,
+                from: SessionState::Resource,
+                to: SessionState::Setup,
+            });
+        }
+        world.run_system(restore).unwrap();
+        for entity in [player, duplicate] {
+            assert!(world.get::<JoinState>(entity).is_none());
+            assert!(world.get::<PlayerPrefetch>(entity).is_some());
+        }
+
+        let database = levels::default_storage_mut(&mut world).unwrap();
+        while database.has_work() {
+            database.drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
+        }
+        world.run_system(restore).unwrap();
+        for entity in [player, duplicate] {
+            assert_eq!(world.get::<JoinState>(entity).unwrap().inventory.held_slot(), 4);
+            assert!(world.get::<PlayerPrefetch>(entity).is_none());
+        }
+        drop(world);
+        drop(storage);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
@@ -650,12 +753,11 @@ mod tests {
             experience,
         ));
 
-        assert!(storage.load_player(&identity.uuid().to_string()).unwrap().is_none());
+        assert!(levels::default_storage_mut(&mut world).unwrap().load_player(&identity.uuid().to_string()).unwrap().is_none());
         world.trigger(LevelSaving);
-        storage.flush_blocking().unwrap();
+        levels::default_storage_mut(&mut world).unwrap().flush_blocking().unwrap();
 
-        let (level, dimension) = (levels::default_level(&world), levels::dimension(&world, DimensionId(0)).unwrap());
-        let joined = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        let joined = join(&mut world, &identity, Gamemode::Survival);
         assert_eq!(joined.position, transform.position);
         assert_eq!(joined.rotation, transform.rotation);
         assert_eq!(joined.gamemode, Gamemode::Creative);
@@ -687,10 +789,10 @@ mod tests {
         assert_eq!((joined_hunger.food, joined_hunger.saturation, joined_hunger.exhaustion), (9.0, 2.5, 1.25));
 
         let other = PlayerIdentity::new("Alex".into(), String::new(), None);
-        let fresh = JoinState::for_player(&other, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Adventure);
+        let fresh = join(&mut world, &other, Gamemode::Adventure);
         assert_eq!(fresh.gamemode, Gamemode::Adventure);
         assert_eq!(fresh.spawn, None);
-        let returning = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Adventure);
+        let returning = join(&mut world, &identity, Gamemode::Adventure);
         assert_eq!(returning.gamemode, Gamemode::Creative);
         assert_eq!((fresh.health, Hunger::from_join(&fresh.data).food), (Health::default(), 20.0));
         assert!(fresh.inventory.main().slots().iter().all(ItemStack::is_empty));
@@ -700,20 +802,19 @@ mod tests {
         let player = world.query_filtered::<bevy_ecs::entity::Entity, bevy_ecs::query::With<Player>>().single(&world).unwrap();
         world.entity_mut(player).insert(crate::player::health::Dead);
         world.trigger(LevelSaving);
-        storage.flush_blocking().unwrap();
-        let (level, dimension) = (levels::default_level(&world), levels::dimension(&world, DimensionId(0)).unwrap());
-        let respawning = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        levels::default_storage_mut(&mut world).unwrap().flush_blocking().unwrap();
+        let respawning = join(&mut world, &identity, Gamemode::Survival);
         assert_eq!(respawning.health.current(), respawning.health.max());
         let respawning_hunger = Hunger::from_join(&respawning.data);
         assert_eq!((respawning_hunger.food, respawning_hunger.saturation, respawning_hunger.exhaustion), (20.0, 5.0, 0.0));
 
         let uuid = identity.uuid().to_string();
-        let mut stored = storage.load_player(&uuid).unwrap().unwrap();
+        let mut stored = levels::default_storage_mut(&mut world).unwrap().load_player(&uuid).unwrap().unwrap();
         stored.dimension = 1;
         storage.save_player(&uuid, &stored).unwrap();
-        let displaced = JoinState::for_player(&identity, level, dimension, world.resource::<ItemRegistry>(), Gamemode::Survival);
+        let displaced = join(&mut world, &identity, Gamemode::Survival);
         assert_eq!(displaced.dimension, DimensionId(0));
-        assert_eq!(displaced.position, level.spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5));
+        assert_eq!(displaced.position, levels::default_level(&world).spawn.as_vec3() + Vec3::new(0.5, PLAYER_EYE_HEIGHT, 0.5));
         assert_eq!(displaced.inventory.main().get(2), Some(&stone_stack));
         assert_eq!(displaced.gamemode, Gamemode::Creative);
 
@@ -728,7 +829,6 @@ mod tests {
         app.world_mut().run_system_once(ItemRegistry::init).unwrap();
         app.world_mut().run_system_once(BlockRegistry::init).unwrap();
         let (level, _) = Level::open(&directory, "test", 0, app.world().resource::<BlockRegistry>(), 1);
-        let storage = level.storage().cloned().expect("storage opens");
         let level = app.world_mut().spawn(level).id();
         app.world_mut().insert_resource(DefaultLevel(level));
         if plugin {
@@ -747,10 +847,10 @@ mod tests {
             Experience::default(),
         ));
         app.world_mut().trigger(LevelSaving);
+        let storage = levels::default_storage_mut(app.world_mut()).unwrap();
         storage.flush_blocking().unwrap();
         let saved = storage.load_player(&identity.uuid().to_string()).unwrap().is_some();
         drop(app);
-        drop(storage);
         let _ = std::fs::remove_dir_all(directory);
         saved
     }

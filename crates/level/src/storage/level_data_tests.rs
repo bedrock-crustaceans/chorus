@@ -1,4 +1,6 @@
 use super::*;
+use crate::storage::LevelStorage;
+use crate::storage::test_support::*;
 
 fn sample() -> LevelData {
     LevelData {
@@ -143,4 +145,57 @@ fn a_new_world_without_a_generator_is_infinite() {
         panic!("level.dat is a compound")
     };
     assert!(matches!(tag.get("Generator".as_bytes()), Some(nbtx::Value::Int(1))));
+}
+
+#[test]
+fn the_chorus_compound_survives_in_the_level_data() {
+    let world = TempWorld::new("generator-settings");
+    let mut storage = LevelStorage::open(&world.0, &registry(), 4).unwrap();
+    let mut data = LevelData {
+        name: "settings".into(),
+        seed: 42,
+        spawn: IVec3::new(1, 2, 3),
+        generator: None,
+        start_count: 1,
+        chorus: nbtx::Compound::from_iter([
+            (
+                "generator".into(),
+                nbtx::Value::Compound(nbtx::Compound::from_iter([("preset".into(), nbtx::Value::String("amplified".into()))])),
+            ),
+            ("extra".into(), nbtx::Value::Int(7)),
+        ]),
+        state: WorldState::default(),
+    };
+    storage.write_level_data(&data).unwrap();
+    let read = storage.read_level_data().unwrap().unwrap().chorus;
+    assert_eq!(read.len(), 2);
+    assert!(matches!(read.get("extra".as_bytes()), Some(nbtx::Value::Int(7))));
+    assert!(matches!(read.get("generator".as_bytes()), Some(nbtx::Value::Compound(generator)) if generator.len() == 1));
+
+    data.chorus.clear();
+    storage.write_level_data(&data).unwrap();
+    assert!(storage.read_level_data().unwrap().unwrap().chorus.is_empty());
+}
+
+#[test]
+fn a_damaged_level_dat_falls_back_to_the_previous_one() {
+    let world = TempWorld::new("level-dat-old");
+    let registry = registry();
+    let mut storage = LevelStorage::open(&world.0, &registry, 4).unwrap();
+    let mut data = LevelData {
+        name: "world".to_owned(),
+        seed: 42,
+        spawn: IVec3::new(1, 70, -3),
+        generator: None,
+        start_count: 1,
+        chorus: nbtx::Compound::new(),
+        state: WorldState::default(),
+    };
+    storage.write_level_data(&data).unwrap();
+    data.start_count = 2;
+    storage.write_level_data(&data).unwrap();
+    assert!(!world.0.join("level.dat.tmp").exists());
+    std::fs::write(world.0.join("level.dat"), [1, 2, 3]).unwrap();
+    let read = storage.read_level_data().unwrap().expect("the previous level.dat is used");
+    assert_eq!((read.seed, read.start_count), (42, 1));
 }

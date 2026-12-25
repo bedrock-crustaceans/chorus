@@ -587,7 +587,6 @@ mod tests {
         kinds.register(ORB_KIND);
         world.insert_resource(kinds);
         let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let storage = level.storage().cloned().expect("storage opens");
         let level = world.spawn(level).id();
         world.insert_resource(DefaultLevel(level));
 
@@ -604,7 +603,7 @@ mod tests {
 
         crate::actor::storage::save_all_actors(&mut world);
         world.despawn(entity);
-        let saved = storage.load_entities(DimensionType::Overworld, 1, -1).unwrap();
+        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
         assert_eq!(saved.len(), 1);
 
         let loaded = load_orb(&mut world, &saved[0], DimensionId(0)).expect("orb loads");
@@ -615,7 +614,6 @@ mod tests {
         assert!((loaded.get::<Transform>().unwrap().position - position).length() < 1e-5);
 
         drop(world);
-        drop(storage);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

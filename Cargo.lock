@@ -90,6 +90,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -288,7 +297,6 @@ source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941
 dependencies = [
  "bedrock_auth",
  "bedrock_form",
- "bedrock_level",
  "bedrock_network",
  "bedrock_network_core",
  "bedrock_network_macros",
@@ -321,27 +329,6 @@ dependencies = [
  "facet",
  "facet-format",
  "facet-json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "bedrock_level"
-version = "0.1.0"
-source = "git+https://github.com/bedrock-crustaceans/bedrock-rs?branch=main#5941817c8da4256cbd845e86f9968307ce5ab70c"
-dependencies = [
- "bedrock_shared",
- "bstr",
- "bytemuck",
- "byteorder",
- "facet",
- "indexmap",
- "leveldb",
- "miniz_oxide",
- "nbtx",
- "nohash-hasher",
- "paste",
- "rustc-hash 2.1.4",
- "smallvec 1.16.6",
  "thiserror 2.0.21",
 ]
 
@@ -1157,6 +1144,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bevy-leveldb"
+version = "0.1.0"
+source = "git+https://github.com/bedrock-crustaceans/leveldb?branch=main#749cea9c58fe17d52a310ba32228e0479eea0b14"
+dependencies = [
+ "arc-swap",
+ "bevy_app",
+ "bevy_ecs",
+ "bevy_tasks",
+ "crossbeam-channel",
+ "crossbeam-queue",
+ "futures-lite",
+ "leveldb",
+ "leveldb-files",
+ "rustc-hash 2.1.4",
+ "tracing",
+]
+
+[[package]]
 name = "bevy-nethernet"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1453,6 +1458,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "boxcar"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36f64beae40a84da1b4b26ff2761a5b895c12adc41dc25aaee1c4f2bbfe97a6e"
+
+[[package]]
 name = "brotli"
 version = "9.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1480,7 +1491,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
 dependencies = [
  "memchr",
- "regex-automata",
  "serde_core",
 ]
 
@@ -1769,6 +1779,7 @@ version = "0.0.1"
 dependencies = [
  "atomicow",
  "bedrock",
+ "bevy-leveldb",
  "bevy_app",
  "bevy_ecs",
  "bevy_tasks",
@@ -3276,14 +3287,31 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "leveldb"
-version = "4.0.1"
-source = "git+https://github.com/bedrock-crustaceans/leveldb#d55e7aa10e74a7e81340812f63608dd2066aef45"
+version = "0.1.0"
+source = "git+https://github.com/bedrock-crustaceans/leveldb?branch=main#749cea9c58fe17d52a310ba32228e0479eea0b14"
 dependencies = [
+ "bytes",
  "crc32c",
+ "flate2",
  "integer-encoding",
- "parking_lot",
- "rand",
+ "lru",
+ "rustc-hash 2.1.4",
+ "smallvec 1.16.6",
  "snap",
+ "tracing",
+]
+
+[[package]]
+name = "leveldb-files"
+version = "0.1.0"
+source = "git+https://github.com/bedrock-crustaceans/leveldb?branch=main#749cea9c58fe17d52a310ba32228e0479eea0b14"
+dependencies = [
+ "arc-swap",
+ "boxcar",
+ "leveldb",
+ "libc",
+ "papaya",
+ "rustc-hash 2.1.4",
 ]
 
 [[package]]
@@ -3355,6 +3383,15 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "lru"
+version = "0.19.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
+dependencies = [
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "lzma-rust2"
@@ -3704,6 +3741,16 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2",
+]
+
+[[package]]
+name = "papaya"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da2442474a9404698c42509b8967f437249dbc7b50493e83020333d3943ec0ae"
+dependencies = [
+ "equivalent",
+ "seize",
 ]
 
 [[package]]
@@ -4477,6 +4524,16 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seize"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
+dependencies = [
+ "libc",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

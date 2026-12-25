@@ -17,7 +17,7 @@ use crate::generator::phase::Phase;
 use crate::level::Level;
 use crate::levels::{DimensionIndex, InLevel};
 use crate::light::{Chunks, Light, LightEngine, LightTable};
-use crate::storage::{LevelStorage, StorageResult, spawn_io};
+use crate::storage::{LoadResult, StorageHandle};
 use crate::tick::ChunkPos;
 use crate::tick::{PendingTick, TickArea, TickRegion, TickScheduler};
 use crate::tick_world::{BlockSwap, BlockSwaps, Gate, TickChange, block_in, chunk_is_tickable};
@@ -123,7 +123,7 @@ pub struct Dimension {
     tick_changes: Vec<TickChange>,
     block_swaps: BlockSwaps,
     area: TickArea,
-    storage: Option<Arc<LevelStorage>>,
+    storage: Option<Arc<StorageHandle>>,
     chunk_saving: ChunkSaving,
     persist: HashSet<(i32, i32)>,
     available: Vec<(i32, i32)>,
@@ -142,8 +142,6 @@ pub struct Dimension {
     light: Option<LightEngine>,
     sky_darken: u8,
 }
-
-type LoadResult = (i32, i32, StorageResult<Option<Chunk>>);
 
 fn join_level(mut world: DeferredWorld, context: HookContext) {
     let entity = context.entity;
@@ -324,16 +322,16 @@ impl Dimension {
         self.keep_loaded = keep_loaded;
     }
 
-    pub fn with_storage(mut self, storage: Arc<LevelStorage>) -> Self {
+    pub fn with_storage(mut self, storage: Arc<StorageHandle>) -> Self {
         self.storage = Some(storage);
         self
     }
 
-    pub fn set_storage(&mut self, storage: Arc<LevelStorage>) {
+    pub fn set_storage(&mut self, storage: Arc<StorageHandle>) {
         self.storage = Some(storage);
     }
 
-    pub fn storage(&self) -> Option<&Arc<LevelStorage>> {
+    pub fn storage(&self) -> Option<&Arc<StorageHandle>> {
         self.storage.as_ref()
     }
 
@@ -437,11 +435,7 @@ impl Dimension {
     }
 
     pub fn save(&mut self, stored: &StoredBlockEntities) -> usize {
-        let saved = self.write_dirty_chunks(stored);
-        if let Some(storage) = &self.storage {
-            storage.schedule_flush();
-        }
-        saved
+        self.write_dirty_chunks(stored)
     }
 
     pub fn dirty_chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
@@ -456,7 +450,6 @@ impl Dimension {
                 error!("failed to save chunk ({}, {}) in {}: {err}", chunk.x, chunk.z, self.name());
             }
         }
-        storage.schedule_flush();
     }
 
     pub fn write_dirty_chunks(&mut self, stored: &StoredBlockEntities) -> usize {
@@ -532,10 +525,7 @@ impl Dimension {
         if !self.loading.insert((x, z)) {
             return;
         }
-        let (storage, sender, dimension_type, definition) = (storage.clone(), self.loads.0.clone(), self.dimension_type, self.definition);
-        spawn_io(move || {
-            let _ = sender.send((x, z, storage.load_chunk(dimension_type, definition, x, z)));
-        });
+        storage.request_chunk(self.dimension_type, self.definition, x, z, self.loads.0.clone());
     }
 
     pub fn request_chunks(&mut self, positions: &[(i32, i32)]) {
@@ -661,11 +651,6 @@ impl Dimension {
             self.unloaded.push(position);
             self.record(ChunkEvent::Unloaded(position.0, position.1));
             report.unloaded += 1;
-        }
-        if report.saved > 0
-            && let Some(storage) = &self.storage
-        {
-            storage.schedule_flush();
         }
         report
     }

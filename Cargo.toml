@@ -51,8 +51,9 @@ bevy_platform = "0.20.1"
 futures-lite = "2.7"
 bevy_tasks = { version = "0.20.1", features = ["multi_threaded"] }
 
-bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["level", "network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259"] }
+bedrock = { git = "https://github.com/bedrock-crustaceans/bedrock-rs", branch = "main", features = ["network", "protocol", "auth", "form-facet", "protocol-packet-meta", "protocol-packet-dyn", "protocol-unknown", "protocol-v2259"] }
 bevy-nethernet = "0.1"
+bevy-leveldb = { git = "https://github.com/bedrock-crustaceans/leveldb", branch = "main", features = ["zlib"] }
 # TODO: use crates.io after 4.0.0 release
 nbtx = { git = "https://github.com/bedrock-crustaceans/nbtx" }
 molang = { version = "1.0.0", features = ["vm"] }

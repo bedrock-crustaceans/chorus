@@ -1,7 +1,6 @@
 extern crate self as chorus;
 
 use crate::core::config::LevelConfig;
-use crate::level::levels;
 use bevy_app::{App, AppExit, Plugin};
 use tracing::{info, warn};
 
@@ -76,12 +75,17 @@ pub fn shutdown(world: &mut bevy_ecs::prelude::World) {
     }
     if let Some(saved) = save::save_world(world, save::SaveMode::Blocking) {
         info!("saved {saved} chunks before exiting");
-        if compact {
-            for storage in levels::level_storages(world) {
+    }
+    if let Some(mut open) = world.get_resource_mut::<level::OpenStorages>() {
+        for storage in open.iter_mut() {
+            if compact {
                 info!("compacting {} before exiting", storage.path().display());
                 if let Err(err) = storage.compact_blocking() {
                     warn!("failed to compact {}: {err}", storage.path().display());
                 }
+            }
+            if let Err(err) = storage.close() {
+                warn!("failed to close {}: {err}", storage.path().display());
             }
         }
     }
@@ -685,6 +689,7 @@ mod startup_tests {
     fn writing_app_exit_saves_the_level_in_the_same_update() {
         use crate::block::VanillaBlocks;
         use crate::level::dimension_type::DimensionType;
+        use crate::level::levels;
         use crate::registry::block_registry::BlockRegistry;
         use crate::worldgen::void::VoidGenerator;
         use bevy_ecs::system::RunSystemOnce;
@@ -699,7 +704,6 @@ mod startup_tests {
         let registry = app.world().resource::<BlockRegistry>();
         let (air, stone) = (registry.air(), registry.get_block_id("minecraft:stone").unwrap());
         let (level, _) = level::Level::open(&directory, "test", 0, registry, 1);
-        let storage = level.storage().cloned().expect("storage opens");
         let level = {
             let level = app.world_mut().spawn(level).id();
             app.world_mut().insert_resource(crate::level::DefaultLevel(level));
@@ -717,12 +721,18 @@ mod startup_tests {
             ),
             crate::level::InLevel(level),
         ));
-        let mut overworld = levels::dimension_mut(app.world_mut(), DimensionType::Overworld.into()).expect("overworld dimension not initialised");
-        overworld.request_chunk(0, 0);
-        while overworld.get_chunk(0, 0).is_none() {
-            overworld.tick();
-            std::thread::yield_now();
+        let overworld = |app: &mut App, step: fn(&mut level::Dimension)| {
+            let mut dimension = levels::dimension_mut(app.world_mut(), DimensionType::Overworld.into()).expect("overworld dimension not initialised");
+            step(&mut dimension);
+            dimension.get_chunk(0, 0).is_some()
+        };
+        overworld(&mut app, |dimension| dimension.request_chunk(0, 0));
+        while !overworld(&mut app, |dimension| drop(dimension.tick())) {
+            levels::default_storage_mut(app.world_mut())
+                .unwrap()
+                .drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
         }
+        let mut overworld = levels::dimension_mut(app.world_mut(), DimensionType::Overworld.into()).expect("overworld dimension not initialised");
         assert!(overworld.set_block(BlockPos::new(1, 64, 1), 0, stone));
         assert!(levels::unsaved_chunks(app.world_mut()) > 0);
 
@@ -730,13 +740,14 @@ mod startup_tests {
         app.update();
 
         assert_eq!(levels::unsaved_chunks(app.world_mut()), 0);
-        let saved = storage
+        drop(app);
+        let registry = BlockRegistry::vanilla();
+        let saved = level::storage::LevelStorage::open(&directory, &registry, 1)
+            .unwrap()
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
             .unwrap()
             .expect("chunk was saved");
         assert_eq!(saved.get_block(1, 64, 1, 0), Some(stone.raw()));
-        drop(app);
-        drop(storage);
         let _ = std::fs::remove_dir_all(directory);
     }
 }

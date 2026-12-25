@@ -511,7 +511,6 @@ mod tests {
         kinds.register(ITEM_KIND);
         world.insert_resource(kinds);
         let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let storage = level.storage().cloned().expect("storage opens");
         let level = world.spawn(level).id();
         world.insert_resource(DefaultLevel(level));
 
@@ -537,7 +536,7 @@ mod tests {
 
         save_all_actors(&mut world);
         world.despawn(entity);
-        let saved = storage.load_entities(DimensionType::Overworld, 1, -1).unwrap();
+        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
         assert_eq!(saved.len(), 1);
 
         let loaded = load_item(&mut world, &saved[0], DimensionId(0)).expect("item loads");
@@ -550,11 +549,24 @@ mod tests {
         let moved = loaded.id();
         world.get_mut::<Transform>(moved).unwrap().position = Vec3::new(40.0, 64.0, 40.0);
         save_all_actors(&mut world);
-        assert!(storage.load_entities(DimensionType::Overworld, 1, -1).unwrap().is_empty(), "the old chunk no longer lists it");
-        assert_eq!(storage.load_entities(DimensionType::Overworld, 2, 2).unwrap().len(), 1);
+        assert!(
+            crate::level::levels::default_storage_mut(&mut world)
+                .unwrap()
+                .load_entities(DimensionType::Overworld, 1, -1)
+                .unwrap()
+                .is_empty(),
+            "the old chunk no longer lists it"
+        );
+        assert_eq!(
+            crate::level::levels::default_storage_mut(&mut world)
+                .unwrap()
+                .load_entities(DimensionType::Overworld, 2, 2)
+                .unwrap()
+                .len(),
+            1
+        );
 
         drop(world);
-        drop(storage);
         let _ = std::fs::remove_dir_all(directory);
     }
 

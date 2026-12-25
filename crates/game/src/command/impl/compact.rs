@@ -3,7 +3,7 @@ use crate::level::levels;
 use chorus_core::permission::PermissionLevel;
 
 pub static COMPACT_COMMAND: CommandDefinition = CommandDefinition::new("compact", "Compacts the level database in the background", |context, _| {
-    let storage = levels::default_level(context.world()).storage().cloned().ok_or("this level is not saved to disk")?;
+    let storage = levels::default_storage_mut(context.world_mut()).ok_or("this level is not saved to disk")?;
     if !storage.schedule_compaction() {
         return Err("the level database is already being compacted".into());
     }

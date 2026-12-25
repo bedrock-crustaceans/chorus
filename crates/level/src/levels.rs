@@ -1,17 +1,21 @@
 use crate::generator::dimension::Dimension;
 use crate::level::Level;
 use crate::light::Light;
-use crate::storage::LevelStorage;
+use crate::storage::{LevelStorage, StorageHandle, StorageJobsTask, StorageRequestsTask};
 use crate::world_state::WorldState;
 use crate::{BlockUpdated, DimensionId};
-use bevy_ecs::prelude::{Component, Entity, MessageWriter, Query, Res, Resource, World};
+use bevy_ecs::prelude::{Component, Entity, In, MessageWriter, Query, Res, ResMut, Resource, World};
 use bevy_ecs::system::SystemParam;
 use bevy_ecs::world::Mut;
+use bevy_leveldb::Drive;
 use chorus_block::BlockId;
 use chorus_core::math::BlockPos;
+use chorus_core::schedule::{Budget, Priority, Scheduler, Wake};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
+use std::time::Instant;
+use tracing::error;
 
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DefaultLevel(pub Entity);
@@ -359,8 +363,13 @@ pub fn save_levels(world: &mut World) -> usize {
 
 pub fn save_levels_blocking(world: &mut World) -> usize {
     let saved = save_levels(world);
-    for level in world.query::<&Level>().iter(world) {
-        level.flush_blocking();
+    let storages = level_storages(world);
+    if let Some(mut open) = world.get_resource_mut::<OpenStorages>() {
+        for storage in storages {
+            if let Some(Err(err)) = open.get_mut(storage.path()).map(LevelStorage::flush_blocking) {
+                error!("failed to write {} to disk: {err}", storage.path().display());
+            }
+        }
     }
     saved
 }
@@ -369,20 +378,83 @@ pub fn unsaved_chunks(world: &mut World) -> usize {
     world.query::<&Dimension>().iter(world).map(Dimension::unsaved_count).sum()
 }
 
-pub fn level_storages(world: &mut World) -> Vec<Arc<LevelStorage>> {
+pub fn default_storage_mut(world: &mut World) -> Option<&mut LevelStorage> {
+    let storage = default_level(world).storage()?.clone();
+    world.get_resource_mut::<OpenStorages>()?.into_inner().get_mut(storage.path())
+}
+
+pub fn level_storages(world: &mut World) -> Vec<Arc<StorageHandle>> {
     world.query::<&Level>().iter(world).filter_map(Level::storage).cloned().collect()
 }
 
-#[derive(Resource, Debug, Default)]
-pub struct OpenStorages(HashMap<PathBuf, Weak<LevelStorage>>);
+#[derive(Resource, Default)]
+pub struct OpenStorages(HashMap<PathBuf, LevelStorage>);
 
 impl OpenStorages {
-    pub fn get(&mut self, path: &Path) -> Option<Arc<LevelStorage>> {
-        self.0.retain(|_, storage| storage.strong_count() > 0);
-        self.0.get(path)?.upgrade()
+    pub fn get(&self, path: &Path) -> Option<&LevelStorage> {
+        self.0.get(path)
     }
 
-    pub fn insert(&mut self, storage: &Arc<LevelStorage>) {
-        self.0.insert(storage.path().to_path_buf(), Arc::downgrade(storage));
+    pub fn get_mut(&mut self, path: &Path) -> Option<&mut LevelStorage> {
+        self.0.get_mut(path)
+    }
+
+    pub fn insert(&mut self, storage: LevelStorage) {
+        self.0.insert(storage.path().to_path_buf(), storage);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &LevelStorage> {
+        self.0.values()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut LevelStorage> {
+        self.0.values_mut()
+    }
+
+    pub fn drive_requests(&mut self, deadline: Instant) -> Drive {
+        self.drive(deadline, LevelStorage::drive_requests)
+    }
+
+    pub fn drive_jobs(&mut self, deadline: Instant) -> Drive {
+        self.drive(deadline, LevelStorage::drive_jobs)
+    }
+
+    fn drive(&mut self, deadline: Instant, step: fn(&mut LevelStorage, Instant) -> Drive) -> Drive {
+        let mut busy: Vec<&mut LevelStorage> = self.iter_mut().filter(|storage| storage.has_work()).collect();
+        let count = busy.len();
+        let mut next = Drive::Idle;
+        for (index, storage) in busy.iter_mut().enumerate() {
+            let now = Instant::now();
+            let share = deadline.saturating_duration_since(now) / (count - index) as u32;
+            next = match (next, step(storage, now + share)) {
+                (Drive::Busy, _) | (_, Drive::Busy) => Drive::Busy,
+                (Drive::At(first), Drive::At(second)) => Drive::At(first.min(second)),
+                (Drive::At(at), Drive::Idle) | (Drive::Idle, Drive::At(at)) => Drive::At(at),
+                (Drive::Idle, Drive::Idle) => Drive::Idle,
+            };
+        }
+        self.0.retain(|_, storage| !storage.is_abandoned());
+        next
+    }
+
+    pub fn register_tasks(world: &mut World) {
+        world.init_resource::<Self>();
+        Scheduler::register::<StorageRequestsTask, _>(world, Priority::Io, |budget: In<Budget>, mut open: ResMut<Self>| wake(open.drive_requests(budget.deadline())));
+        Scheduler::register::<StorageJobsTask, _>(world, Priority::Background, |budget: In<Budget>, mut open: ResMut<Self>| wake(open.drive_jobs(budget.deadline())));
+    }
+
+    pub fn wake_tasks(open: Res<Self>, mut scheduler: ResMut<Scheduler>) {
+        if open.iter().any(|storage| storage.has_work() || storage.is_abandoned()) {
+            scheduler.wake::<StorageRequestsTask>();
+            scheduler.wake::<StorageJobsTask>();
+        }
+    }
+}
+
+fn wake(drive: Drive) -> Wake {
+    match drive {
+        Drive::Idle => Wake::Done,
+        Drive::Busy => Wake::Now,
+        Drive::At(at) => Wake::At(at),
     }
 }

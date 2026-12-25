@@ -7,7 +7,7 @@ use crate::command::report::{Report, Value, duration_text};
 use crate::command::style::CommandStyle;
 use crate::format::{decimal, percent, thousands, tps_tone, usage_tone};
 use crate::level::DimensionId;
-use crate::level::levels;
+use crate::level::{OpenStorages, levels};
 use crate::network::bandwidth::BandwidthTracker;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -212,8 +212,10 @@ fn storage(context: &CommandContext, report: &mut Report) {
             Some(storage) => {
                 report.row("Path", storage.path().display().to_string());
                 report.row("Database size", Value::bytes(storage.disk_size()));
-                report.row("Pending writes", Value::count(storage.pending_writes()));
-                report.row("Compacting", if storage.is_compacting() { "yes" } else { "no" });
+                if let Some(database) = context.world().get_resource::<OpenStorages>().and_then(|open| open.get(storage.path())) {
+                    report.row("Pending writes", Value::count(database.pending_writes()));
+                    report.row("Compacting", if database.is_compacting() { "yes" } else { "no" });
+                }
             }
             None => report.hint("this level is not saved to disk"),
         }

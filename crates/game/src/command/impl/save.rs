@@ -4,7 +4,7 @@ use crate::command::context::CommandContext;
 use crate::command::parameter::{CommandEnum, CommandParameter};
 use crate::level::levels;
 use crate::registry::WORLDS_DIRECTORY;
-use crate::save::{SaveHold, SaveQuery, SavedFile, hold_saves, resume_saves};
+use crate::save::{SaveQuery, SavedFile, hold_saves, query_hold, resume_saves};
 use crate::values;
 use chorus_core::permission::PermissionLevel;
 use std::path::Path;
@@ -44,13 +44,13 @@ fn hold(context: &mut CommandContext) -> Result<(), CommandMessage> {
 }
 
 fn query(context: &mut CommandContext) -> Result<(), CommandMessage> {
-    match context.world().get_resource::<SaveHold>().map(SaveHold::query) {
-        Some(SaveQuery::Ready(files)) => {
+    match query_hold(context.world()) {
+        SaveQuery::Ready(files) => {
             context.reply("Data saved. Files are now ready to be copied.");
             context.reply(file_list(&files));
             Ok(())
         }
-        Some(SaveQuery::Failed(error)) => {
+        SaveQuery::Failed(error) => {
             warn!("the held save failed: {error}");
             Err(format!("The save failed: {error}").into())
         }

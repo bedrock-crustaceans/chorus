@@ -653,7 +653,15 @@ fn storage_world(path: &std::path::Path, world_ticks: i64) -> (App, Entity) {
     let level = world.spawn((level, WorldState { world_ticks, ..state })).id();
     world.insert_resource(DefaultLevel(level));
     let dimension = world.spawn((Dimension::new(DimensionType::Overworld, generator), InLevel(level))).id();
-    load_surroundings(&mut world.get_mut::<Dimension>(dimension).expect("the dimension"));
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        world.get_mut::<Dimension>(dimension).expect("the dimension").request_chunk(x, z);
+    }
+    while world.get::<Dimension>(dimension).expect("the dimension").loaded_chunks().count() < 9 {
+        levels::default_storage_mut(world)
+            .expect("the storage")
+            .drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
+        world.get_mut::<Dimension>(dimension).expect("the dimension").tick();
+    }
     (app, dimension)
 }
 

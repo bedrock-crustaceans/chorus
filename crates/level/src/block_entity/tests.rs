@@ -249,10 +249,10 @@ fn an_unloaded_chunk_keeps_its_entities_as_nbt_and_brings_them_back() {
 #[test]
 fn a_despawned_dimension_saves_its_live_block_entities() {
     let world = TempWorld::new("despawn");
-    let storage = Arc::new(LevelStorage::open(&world.0, &registry(), 4).unwrap());
+    let mut storage = LevelStorage::open(&world.0, &registry(), 4).unwrap();
     let pos = IVec3::new(3, 10, 4);
     let (mut app, dimension) = app_with(|registry| {
-        let mut dimension = dimension(registry).with_storage(storage.clone());
+        let mut dimension = dimension(registry).with_storage(storage.handle().clone());
         dimension.insert_chunk(0, 0, Arc::new(empty_chunk(registry, 0, 0)));
         dimension
     });

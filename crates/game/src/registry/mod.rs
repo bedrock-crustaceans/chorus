@@ -4,7 +4,7 @@ use crate::level::dimension_type::DimensionType;
 use crate::level::generators::{DimensionGenerators, GeneratorContext, SeedParser, SpawnFinder, SpawnStep};
 use crate::level::level::{LightTask, PollGenerationTask, ReleaseGenerationTask};
 use crate::level::world_state::WorldState;
-use crate::level::{DefaultLevel, Dimension, DimensionAccessMut, DimensionsMut, InLevel, Level, LevelDimensions, LevelsMut, levels};
+use crate::level::{DefaultLevel, Dimension, DimensionAccessMut, DimensionsMut, InLevel, Level, LevelDimensions, LevelsMut, OpenStorages, levels};
 use crate::registry::block_registry::BlockRegistry;
 use crate::schedule::{FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, AppExit, Plugin, Startup, Update};
@@ -109,6 +109,7 @@ impl Plugin for Registry {
         Scheduler::register::<PollGenerationTask, _>(app.world_mut(), Priority::Background, Level::poll_generation);
         Scheduler::register::<ReleaseGenerationTask, _>(app.world_mut(), Priority::Background, Level::release_generation);
         Scheduler::register::<LightTask, _>(app.world_mut(), Priority::Background, Level::light_chunks);
+        OpenStorages::register_tasks(app.world_mut());
 
         app.add_systems(
             Startup,
@@ -121,7 +122,7 @@ impl Plugin for Registry {
         .configure_sets(Startup, (StartupStage::Open, StartupStage::Dimensions, StartupStage::Defaults).chain())
         .add_systems(Update, Level::queue_poll_generation)
         .add_systems(Receive, crate::server::pregen::Pregen::run.after(crate::server::Server::start_tick).in_set(ReceiveStage::Start))
-        .add_systems(Finish, (sync_current_tick, autosave, compact_level).chain().in_set(FinishStage::End));
+        .add_systems(Finish, (sync_current_tick, autosave, flush_memtables, OpenStorages::wake_tasks).chain().in_set(FinishStage::End));
     }
 }
 
@@ -136,14 +137,10 @@ fn interval_elapsed(last: &mut Option<Instant>, interval: Interval) -> bool {
     true
 }
 
-fn compact_level(levels: Query<&Level>, settings: Res<LevelConfig>, mut last: Local<Option<Instant>>) {
-    let storages: Vec<_> = levels.iter().filter_map(Level::storage).collect();
-    for storage in &storages {
-        storage.step_compaction();
-    }
+fn flush_memtables(mut open: ResMut<OpenStorages>, settings: Res<LevelConfig>, mut last: Local<Option<Instant>>) {
     if interval_elapsed(&mut last, settings.database.auto_compaction) {
-        for storage in storages {
-            let _ = storage.schedule_compaction();
+        for storage in open.iter_mut() {
+            storage.flush_memtable();
         }
     }
 }
@@ -323,6 +320,82 @@ mod tests {
         app.world_mut().insert_resource(DefaultLevel(level));
         Scheduler::register::<SpawnSearchTask, _>(app.world_mut(), Priority::Background, search_spawn);
         app
+    }
+
+    #[test]
+    fn chunks_load_and_save_through_the_storage_tasks_on_the_scheduler() {
+        use crate::level::storage::StorageRequestsTask;
+        use crate::level::{Dimension, DimensionId};
+        use crate::worldgen::void::VoidGenerator;
+        use bevy_ecs::system::RunSystemOnce;
+        use chorus_core::math::BlockPos;
+        use chorus_core::schedule::run_tasks;
+        use chorus_vanilla_data::VanillaBlocks;
+
+        bevy_tasks::ComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        bevy_tasks::AsyncComputeTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        bevy_tasks::IoTaskPool::get_or_init(bevy_tasks::TaskPool::default);
+        let directory = |index: i32| std::env::temp_dir().join(format!("chorus_storage_tasks_{index}_{}", std::process::id()));
+        let mut app = App::new();
+        app.add_plugins(SchedulerPlugin).add_systems(Update, OpenStorages::wake_tasks);
+        OpenStorages::register_tasks(app.world_mut());
+        app.world_mut().run_system_once(BlockRegistry::init).unwrap();
+        let registry = app.world().resource::<BlockRegistry>();
+        let (air, stone) = (registry.air(), registry.get_block_id("minecraft:stone").unwrap());
+        let mut dimensions = Vec::new();
+        for index in 0..2 {
+            let _ = std::fs::remove_dir_all(directory(index));
+            let (level, _) = Level::open(directory(index), "storage", 0, app.world().resource::<BlockRegistry>(), 1);
+            let level = app.world_mut().spawn(level).id();
+            let generator = VoidGenerator {
+                biome: 1,
+                air_id: air.raw(),
+                min_sub_chunk_y: DimensionType::Overworld.min_sub_chunk_y(),
+                sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
+            };
+            let storage = app.world().get::<Level>(level).unwrap().storage().cloned().unwrap();
+            let mut dimension = Dimension::new(DimensionType::Overworld, generator).with_world_id(DimensionId(100 + index)).with_storage(storage);
+            dimension.request_chunk(0, 0);
+            dimensions.push(app.world_mut().spawn(dimension).id());
+        }
+
+        let give_up = Instant::now() + Duration::from_secs(30);
+        let run_until = |app: &mut App, done: &dyn Fn(&mut World) -> bool| {
+            while !done(app.world_mut()) {
+                assert!(Instant::now() < give_up, "the storage tasks stalled");
+                app.update();
+                run_tasks(app.world_mut(), Instant::now() + Duration::from_millis(5));
+            }
+        };
+        for &entity in &dimensions {
+            run_until(&mut app, &|world| {
+                let mut dimension = world.get_mut::<Dimension>(entity).unwrap();
+                dimension.tick();
+                dimension.get_chunk(0, 0).is_some()
+            });
+            let mut dimension = app.world_mut().get_mut::<Dimension>(entity).unwrap();
+            assert!(dimension.set_block(BlockPos::new(1, 64, 1), 0, stone));
+        }
+        for entity in dimensions {
+            app.world_mut().despawn(entity);
+        }
+        run_until(&mut app, &|world| world.resource::<OpenStorages>().iter().all(|storage| !storage.has_work()));
+        assert!(app.world().resource::<Scheduler>().stats::<StorageRequestsTask>().runs > 0);
+
+        let storages: Vec<_> = app.world_mut().resource_mut::<OpenStorages>().into_inner().iter_mut().collect();
+        assert_eq!(storages.len(), 2);
+        for storage in storages {
+            assert_eq!(storage.pending_writes(), 0);
+            let saved = storage
+                .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, 0)
+                .unwrap()
+                .expect("chunk was saved");
+            assert_eq!(saved.get_block(1, 64, 1, 0), Some(stone.raw()));
+        }
+        drop(app);
+        for index in 0..2 {
+            let _ = std::fs::remove_dir_all(directory(index));
+        }
     }
 
     #[test]

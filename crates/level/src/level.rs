@@ -1,10 +1,10 @@
 use crate::generator::dimension::Dimension;
-use crate::levels::DimensionIndex;
+use crate::levels::{DimensionIndex, OpenStorages};
 use crate::light::LightTable;
-use crate::storage::{LevelData, LevelStorage, StorageResult};
+use crate::storage::{LevelData, LevelStorage, StorageHandle, StorageResult};
 use crate::world_state::WorldState;
 use bevy_ecs::lifecycle::HookContext;
-use bevy_ecs::world::DeferredWorld;
+use bevy_ecs::world::{DeferredWorld, World};
 use chorus_block::block_registry::BlockRegistry;
 use chorus_block::hash::HashUtils;
 use chorus_core::config::ChunkSaving;
@@ -22,7 +22,7 @@ use tracing::{error, info, warn};
 const IDLE_POLL_WAIT: Duration = Duration::from_micros(500);
 const DEFAULT_COMPRESSION_LEVEL: u8 = 6;
 
-pub fn resolve_block_tag(storage: Option<&LevelStorage>, tag: &nbtx::Compound) -> Option<i32> {
+pub fn resolve_block_tag(storage: Option<&StorageHandle>, tag: &nbtx::Compound) -> Option<i32> {
     match storage {
         Some(storage) => storage.resolve_block_tag(tag),
         None => match (tag.get("name".as_bytes()), tag.get("states".as_bytes())) {
@@ -40,7 +40,7 @@ pub struct ReleaseGenerationTask;
 pub struct LightTask;
 
 pub struct DimensionSettings {
-    storage: Option<Arc<LevelStorage>>,
+    storage: Option<Arc<StorageHandle>>,
     keep_loaded: bool,
     chunk_saving: ChunkSaving,
     chunk_cache: f64,
@@ -68,7 +68,7 @@ impl DimensionSettings {
 }
 
 #[derive(Component)]
-#[component(on_add = ensure_dimension_index, on_despawn = save_level_on_despawn)]
+#[component(on_add = register_level, on_despawn = save_level_on_despawn)]
 #[require(WorldState)]
 pub struct Level {
     pub name: String,
@@ -76,7 +76,8 @@ pub struct Level {
     pub spawn: IVec3,
     pub start_count: i64,
     pub chorus: nbtx::Compound,
-    storage: Option<Arc<LevelStorage>>,
+    storage: Option<Arc<StorageHandle>>,
+    opened: Option<LevelStorage>,
     compression_level: u8,
     chunk_saving: ChunkSaving,
     retention_budget: f64,
@@ -87,9 +88,16 @@ pub struct Level {
     light_table: Option<Arc<LightTable>>,
 }
 
-fn ensure_dimension_index(mut world: DeferredWorld, _: HookContext) {
+fn register_level(mut world: DeferredWorld, context: HookContext) {
     if !world.contains_resource::<DimensionIndex>() {
         world.commands().init_resource::<DimensionIndex>();
+    }
+    let Some(storage) = world.get_mut::<Level>(context.entity).and_then(|mut level| level.opened.take()) else {
+        return;
+    };
+    match world.get_resource_mut::<OpenStorages>() {
+        Some(mut open) => open.insert(storage),
+        None => world.commands().queue(move |world: &mut World| world.get_resource_or_init::<OpenStorages>().insert(storage)),
     }
 }
 
@@ -103,8 +111,8 @@ impl Level {
     #[tracing::instrument(name = "level", skip_all)]
     pub fn open(path: impl AsRef<Path>, name: impl Into<String>, seed: i64, registry: &BlockRegistry, compression_level: u8) -> (Self, WorldState) {
         let (path, name) = (path.as_ref(), name.into());
-        let storage = match LevelStorage::open(path, registry, compression_level) {
-            Ok(storage) => Arc::new(storage),
+        let mut storage = match LevelStorage::open(path, registry, compression_level) {
+            Ok(storage) => storage,
             Err(err) => {
                 error!("failed to open level \"{name}\" at {}, it will not be saved: {err}", path.display());
                 return (Self::in_memory(name, seed), WorldState::default());
@@ -112,7 +120,8 @@ impl Level {
         };
         let mut level = Self::in_memory(name, seed);
         level.compression_level = compression_level;
-        let state = level.load_from(storage, path);
+        let state = level.load_from(&mut storage);
+        level.opened = Some(storage);
         level.light_table = Some(Arc::new(LightTable::from_registry(registry)));
         (level, state)
     }
@@ -125,6 +134,7 @@ impl Level {
             start_count: 0,
             chorus: nbtx::Compound::new(),
             storage: None,
+            opened: None,
             compression_level: DEFAULT_COMPRESSION_LEVEL,
             chunk_saving: ChunkSaving::default(),
             retention_budget: 8.0,
@@ -136,7 +146,7 @@ impl Level {
         }
     }
 
-    pub fn derive(&self, name: impl Into<String>, storage: Option<Arc<LevelStorage>>) -> (Self, WorldState) {
+    pub fn derive(&self, name: impl Into<String>, storage: Option<&mut LevelStorage>) -> (Self, WorldState) {
         let mut level = Self {
             spawn: self.spawn,
             compression_level: self.compression_level,
@@ -149,16 +159,13 @@ impl Level {
             ..Self::in_memory(name, self.seed)
         };
         let state = match storage {
-            Some(storage) => {
-                let path = storage.path().to_path_buf();
-                level.load_from(storage, &path)
-            }
+            Some(storage) => level.load_from(storage),
             None => WorldState::default(),
         };
         (level, state)
     }
 
-    fn load_from(&mut self, storage: Arc<LevelStorage>, path: &Path) -> WorldState {
+    fn load_from(&mut self, storage: &mut LevelStorage) -> WorldState {
         let mut state = WorldState::default();
         let stored = storage.read_level_data().unwrap_or_else(|err| {
             warn!("failed to read the level data of \"{}\", starting it over: {err}", self.name);
@@ -168,7 +175,7 @@ impl Level {
             if data.seed != self.seed {
                 warn!("\"{}\" was created with seed {}, ignoring seed {}", self.name, data.seed, self.seed);
             }
-            info!("loaded \"{}\" from {}", self.name, path.display());
+            info!("loaded \"{}\" from {}", self.name, storage.path().display());
             self.seed = data.seed;
             self.spawn = data.spawn;
             self.start_count = data.start_count;
@@ -176,10 +183,10 @@ impl Level {
             state = data.state;
             self.is_new = false;
         } else {
-            info!("created \"{}\" at {} with seed {}", self.name, path.display(), self.seed);
+            info!("created \"{}\" at {} with seed {}", self.name, storage.path().display(), self.seed);
         }
         self.start_count += 1;
-        self.storage = Some(storage);
+        self.storage = Some(storage.handle().clone());
         state
     }
 
@@ -232,12 +239,12 @@ impl Level {
         self.chorus.insert(key.into(), value);
     }
 
-    pub fn storage(&self) -> Option<&Arc<LevelStorage>> {
+    pub fn storage(&self) -> Option<&Arc<StorageHandle>> {
         self.storage.as_ref()
     }
 
-    pub fn open_storage(&self, path: impl AsRef<Path>, registry: &BlockRegistry) -> StorageResult<Arc<LevelStorage>> {
-        Ok(Arc::new(LevelStorage::open(path.as_ref(), registry, self.compression_level)?))
+    pub fn open_storage(&self, path: impl AsRef<Path>, registry: &BlockRegistry) -> StorageResult<LevelStorage> {
+        LevelStorage::open(path.as_ref(), registry, self.compression_level)
     }
 
     pub fn resolve_block_tag(&self, tag: &nbtx::Compound) -> Option<i32> {
@@ -258,16 +265,8 @@ impl Level {
 
     #[tracing::instrument(name = "level", skip_all)]
     pub fn save_level_data(&self, state: &WorldState) {
-        let Some(storage) = &self.storage else { return };
-        if let Err(err) = storage.write_level_data(&self.level_data(state)) {
-            error!("failed to write level data: {err}");
-        }
-    }
-
-    pub fn flush_blocking(&self) {
-        let Some(storage) = &self.storage else { return };
-        if let Err(err) = storage.flush_blocking() {
-            error!("failed to write {} to disk: {err}", storage.path().display());
+        if let Some(storage) = &self.storage {
+            storage.save_level_data(self.level_data(state));
         }
     }
 

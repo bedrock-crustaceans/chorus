@@ -183,7 +183,6 @@ mod tests {
         world.insert_resource(ServerState::new());
         world.insert_resource(vanilla_actors());
         let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let storage = level.storage().cloned().expect("storage opens");
         let level = world.spawn(level).id();
         world.insert_resource(DefaultLevel(level));
 
@@ -196,7 +195,7 @@ mod tests {
         save_all_actors(&mut world);
         world.despawn(pig);
         world.despawn(stand);
-        let saved = storage.load_entities(DimensionType::Overworld, 1, -1).unwrap();
+        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
         assert_eq!(saved.len(), 2);
 
         for nbt in &saved {
@@ -228,7 +227,6 @@ mod tests {
         }
 
         drop(world);
-        drop(storage);
         let _ = std::fs::remove_dir_all(directory);
     }
 

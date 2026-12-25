@@ -12,7 +12,7 @@ use crate::player::chunk_view::ChunkView;
 use crate::player::enchant_seed::{ENCHANT_SEED_KEY, EnchantSeed};
 use crate::player::gamemode::Gamemode;
 use crate::player::movement::MovementConfig;
-use crate::player::persistence::JoinState;
+use crate::player::persistence::{JoinState, PlayerPrefetch};
 use crate::protocol::ProtoVersion;
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::block_registry::BlockRegistry;
@@ -54,7 +54,7 @@ use bedrock::protocol::v2225::types::GameRuleLegacyType;
 use bedrock::protocol::v2225::types::LevelSettings;
 use bedrock::protocol::v2259::packets::StartGamePacket;
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Query};
+use bevy_ecs::prelude::{Commands, Entity, Has, Local, Query};
 use bevy_ecs::system::{Res, ResMut, SystemParam};
 use glam::{IVec3, Vec2, Vec3};
 use indexmap::IndexMap;
@@ -64,7 +64,8 @@ use uuid::Uuid;
 
 #[derive(SystemParam)]
 pub struct SetupParams<'w, 's> {
-    sessions: Query<'w, 's, (&'static mut Session, Option<&'static mut JoinState>)>,
+    sessions: Query<'w, 's, (&'static mut Session, Option<&'static mut JoinState>, Has<PlayerPrefetch>)>,
+    waiting: Local<'s, Vec<Entity>>,
     server_state: ResMut<'w, ServerState>,
     items: Res<'w, ItemRegistry>,
     blocks: Res<'w, BlockRegistry>,
@@ -82,6 +83,7 @@ pub struct SetupParams<'w, 's> {
 pub fn on_enter_setup(params: SetupParams) {
     let SetupParams {
         mut sessions,
+        mut waiting,
         mut server_state,
         items,
         blocks,
@@ -96,14 +98,16 @@ pub fn on_enter_setup(params: SetupParams) {
         mut commands,
     } = params;
 
-    for ev in state_reader.read() {
-        if ev.to != SessionState::Setup {
-            continue;
-        }
-
-        let Ok((mut session, stored)) = sessions.get_mut(ev.entity) else {
+    let entered = state_reader.read().filter(|ev| ev.to == SessionState::Setup).map(|ev| ev.entity);
+    let candidates: Vec<Entity> = std::mem::take(&mut *waiting).into_iter().chain(entered).collect();
+    for entity in candidates {
+        let Ok((mut session, stored, loading)) = sessions.get_mut(entity) else {
             continue;
         };
+        if loading {
+            waiting.push(entity);
+            continue;
+        }
 
         let actor = ActorId {
             unique_id: rand::random(),
@@ -190,7 +194,7 @@ pub fn on_enter_setup(params: SetupParams) {
 
         session.send_immediate(BedrockProtocol::ItemComponentPacket(items.to_packet().into()));
 
-        commands.entity(ev.entity).remove::<JoinState>().insert((
+        commands.entity(entity).remove::<JoinState>().insert((
             Player,
             actor,
             Transform { rotation, ..Transform::at(position) },
@@ -207,7 +211,7 @@ pub fn on_enter_setup(params: SetupParams) {
             enchant_seed,
         ));
         if let Some(spawn) = spawn {
-            commands.entity(ev.entity).insert(spawn);
+            commands.entity(entity).insert(spawn);
         }
     }
 }

@@ -34,7 +34,7 @@ impl WorldTemplate {
         }
     }
 
-    pub fn read(storage: &LevelStorage, dimension: DimensionType, chunks: impl IntoIterator<Item = (i32, i32)>) -> Self {
+    pub fn read(storage: &mut LevelStorage, dimension: DimensionType, chunks: impl IntoIterator<Item = (i32, i32)>) -> Self {
         let chunks = chunks
             .into_iter()
             .filter_map(|(x, z)| match storage.load_chunk(dimension, dimension.definition(), x, z) {
@@ -155,7 +155,9 @@ impl Worlds<'_, '_> {
     }
 
     pub fn create<G: Generator>(&mut self, builder: WorldBuilder<G>) -> StorageResult<DimensionId> {
-        let storage = builder.folder.as_deref().map(|folder| self.open_storage(folder)).transpose()?;
+        if let Some(folder) = &builder.folder {
+            self.open_storage(folder)?;
+        }
         let id = DimensionId(FIRST_INSTANCE_ID.0 + self.instances.next);
         self.instances.next += 1;
         let name = builder
@@ -163,6 +165,7 @@ impl Worlds<'_, '_> {
             .as_deref()
             .and_then(Path::file_name)
             .map_or_else(|| format!("world {}", id.raw()), |name| name.to_string_lossy().into_owned());
+        let storage = builder.folder.as_deref().and_then(|folder| self.open.get_mut(folder));
         let (level, stored) = self.levels.default().derive(name, storage);
         let default = *self.states.default();
         let state = match level.is_new() {
@@ -188,19 +191,16 @@ impl Worlds<'_, '_> {
         Ok(id)
     }
 
-    fn open_storage(&mut self, folder: &Path) -> StorageResult<Arc<LevelStorage>> {
-        if let Some(storage) = self.open.get(folder) {
-            return Ok(storage);
+    fn open_storage(&mut self, folder: &Path) -> StorageResult<()> {
+        if self.open.get(folder).is_some() {
+            return Ok(());
         }
-        if let Some(storage) = self.hold.as_deref().and_then(|hold| hold.storage_at(folder)) {
-            return Ok(storage);
-        }
-        let storage = self.levels.default().open_storage(folder, &self.blocks)?;
+        let mut storage = self.levels.default().open_storage(folder, &self.blocks)?;
         if let Some(hold) = self.hold.as_deref_mut() {
-            hold.include(&storage);
+            hold.include(&mut storage);
         }
-        self.open.insert(&storage);
-        Ok(storage)
+        self.open.insert(storage);
+        Ok(())
     }
 
     pub fn unload(&mut self, id: DimensionId) -> bool {
@@ -312,7 +312,7 @@ mod tests {
         let id = create_stored(&mut world, &folder.0);
         assert!(levels::dimension(&world, id).unwrap().is_persistent());
         assert!(folder.0.join("db").is_dir());
-        let data = levels::dimension(&world, id).unwrap().storage().unwrap().read_level_data().unwrap().expect("a level.dat");
+        let data = world.resource_mut::<OpenStorages>().get_mut(&folder.0).unwrap().read_level_data().unwrap().expect("a level.dat");
         assert_eq!(data.name, folder.0.file_name().unwrap().to_string_lossy());
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         let reopened = create_stored(&mut world, &folder.0);
@@ -328,7 +328,8 @@ mod tests {
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         assert!(levels::dimension(&world, id).is_none());
         let started = std::time::Instant::now();
-        while world.resource_mut::<OpenStorages>().get(&folder.0).is_some() {
+        while world.resource::<OpenStorages>().get(&folder.0).is_some() {
+            world.resource_mut::<OpenStorages>().drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
             assert!(started.elapsed() < std::time::Duration::from_secs(10), "the storage stays open");
             std::thread::yield_now();
         }
@@ -351,8 +352,11 @@ mod tests {
         }
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         let reopened = create_stored(&mut world, &folder.0);
-        let storage = levels::dimension(&world, reopened).unwrap().storage().unwrap();
-        let chunk = storage
+        assert!(levels::dimension(&world, reopened).unwrap().is_persistent());
+        let chunk = world
+            .resource_mut::<OpenStorages>()
+            .get_mut(&folder.0)
+            .unwrap()
             .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 0, -1)
             .unwrap()
             .expect("the edited chunk was saved");
@@ -370,7 +374,8 @@ mod tests {
         let storage = levels::dimension(&world, id).unwrap().storage().cloned().unwrap();
         assert!(crate::save::hold_saves(&mut world));
         let started = std::time::Instant::now();
-        while !matches!(world.resource::<SaveHold>().query(), crate::save::SaveQuery::Ready(_)) {
+        while !matches!(crate::save::query_hold(&world), crate::save::SaveQuery::Ready(_)) {
+            world.resource_mut::<OpenStorages>().drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
             std::thread::yield_now();
         }
@@ -382,18 +387,27 @@ mod tests {
             dimension.set_block(BlockPos::new(33, 70, 33), 0, stone);
         }
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
-        assert!(storage.pending_writes() > 0);
+        assert!(world.resource::<OpenStorages>().get(&folder.0).unwrap().pending_writes() > 0);
         assert_eq!(storage.files().unwrap(), files);
 
         let reopened = create_stored(&mut world, &folder.0);
         assert!(Arc::ptr_eq(levels::dimension(&world, reopened).unwrap().storage().unwrap(), &storage));
         assert!(crate::save::resume_saves(&mut world));
         let started = std::time::Instant::now();
-        while storage.pending_writes() > 0 {
+        while world.resource::<OpenStorages>().get(&folder.0).unwrap().pending_writes() > 0 {
+            world.resource_mut::<OpenStorages>().drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
             assert!(started.elapsed() < std::time::Duration::from_secs(10));
             std::thread::yield_now();
         }
-        assert!(storage.load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, 2).unwrap().is_some());
+        assert!(
+            world
+                .resource_mut::<OpenStorages>()
+                .get_mut(&folder.0)
+                .unwrap()
+                .load_chunk(DimensionType::Overworld, DimensionType::Overworld.definition(), 2, 2)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
@@ -458,7 +472,8 @@ mod tests {
         levels::state_mut(&mut world, id).expect("the world has a state").daylight_cycle = false;
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());
         let started = std::time::Instant::now();
-        while world.resource_mut::<OpenStorages>().get(&folder.0).is_some() {
+        while world.resource::<OpenStorages>().get(&folder.0).is_some() {
+            world.resource_mut::<OpenStorages>().drive_requests(std::time::Instant::now() + std::time::Duration::from_millis(1));
             assert!(started.elapsed() < std::time::Duration::from_secs(10), "the storage stays open");
             std::thread::yield_now();
         }
