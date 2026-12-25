@@ -101,7 +101,7 @@ impl Config {
         Ok(section)
     }
 
-    pub(crate) fn create_missing(&self) {
+    pub fn create_missing(&self) {
         let Some(path) = &self.create_at else { return };
         let mut table = self.table.clone();
         for registered in &self.registered {

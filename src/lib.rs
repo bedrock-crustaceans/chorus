@@ -387,6 +387,20 @@ mod startup_tests {
     }
 
     #[test]
+    fn a_created_config_is_accepted_on_the_next_start() {
+        let path = std::env::temp_dir().join(format!("chorus_created_config_{}.toml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let start = || {
+            let config = Config::open(&path).unwrap();
+            initialise_every_schedule(DefaultPlugins.build().set(ConfigPlugin { config: Some(config) }))
+        };
+        start().world().resource::<Config>().create_missing();
+        assert!(path.exists());
+        let _ = start();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn query_builds_with_minimal_and_server_plugins() {
         use network::query::{QueryConfig, QueryPlugin};
         for group in [with_default_config(MinimalPlugins).add(QueryPlugin), with_default_config(ServerPlugins)] {

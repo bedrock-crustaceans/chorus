@@ -308,7 +308,7 @@ impl Default for DatabaseConfig {
 
 impl ConfigSection for ServerConfig {
     const NAME: &'static str = "server";
-    const NESTED: &'static [&'static str] = &["movement"];
+    const NESTED: &'static [&'static str] = &["movement", "block_breaking"];
 }
 
 impl ConfigSection for NetworkConfig {
