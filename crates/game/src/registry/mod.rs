@@ -10,6 +10,7 @@ use crate::schedule::{FinishStage, Receive, ReceiveStage};
 use bevy_app::{App, AppExit, Plugin, Startup, Update};
 use bevy_ecs::prelude::{Changed, Commands, In, IntoScheduleConfigs, Local, Query, Res, ResMut, Resource, SystemSet, World, not, resource_exists};
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};
+use camera_registry::{CameraPreset, CameraRegistry};
 use chorus_core::schedule::{Budget, Finish, Priority, Scheduler, Wake, run_tasks};
 use chorus_level::storage::UNSET_SPAWN_Y;
 use command_registry::CommandRegistry;
@@ -24,6 +25,7 @@ const SPAWN_SEARCH_POLL: Duration = Duration::from_millis(1);
 const SPAWN_SEARCH_SLICE: Duration = Duration::from_millis(50);
 const POOL_TICKS: usize = 100;
 
+pub mod camera_registry;
 pub mod command_registry;
 pub mod stored;
 
@@ -40,7 +42,8 @@ impl Plugin for RegistriesPlugin {
         app.init_resource::<BlockRegistry>()
             .init_resource::<ItemRegistry>()
             .init_resource::<RecipeRegistry>()
-            .init_resource::<CommandRegistry>();
+            .init_resource::<CommandRegistry>()
+            .init_resource::<CameraRegistry>();
     }
 }
 
@@ -51,6 +54,7 @@ pub trait AppRegistryExt {
     fn register_item(&mut self, item: item_registry::CustomItem) -> &mut Self;
     fn register_actor(&mut self, kind: crate::actor::kind::ActorKind) -> &mut Self;
     fn register_client_actor(&mut self, actor: crate::actor::identifiers::ClientActor) -> &mut Self;
+    fn register_camera_preset(&mut self, preset: CameraPreset) -> &mut Self;
 }
 
 impl AppRegistryExt for App {
@@ -82,6 +86,11 @@ impl AppRegistryExt for App {
 
     fn register_client_actor(&mut self, actor: crate::actor::identifiers::ClientActor) -> &mut Self {
         self.world_mut().get_resource_or_init::<crate::actor::kind::ActorRegistry>().register_client(actor);
+        self
+    }
+
+    fn register_camera_preset(&mut self, preset: CameraPreset) -> &mut Self {
+        self.world_mut().get_resource_or_init::<CameraRegistry>().register(preset);
         self
     }
 }

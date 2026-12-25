@@ -1,5 +1,3 @@
-pub mod presets;
-
 use crate::actor::query::ActorView;
 use crate::command::args::ParsedArgs;
 use crate::command::command_definition::CommandDefinition;
@@ -9,9 +7,9 @@ use crate::command::parameter::{ArgumentType, CommandEnum, CommandParameter};
 use crate::entity::components::actor_id::ActorId;
 use crate::network::session::Session;
 use crate::protocol::BedrockProtocol;
-use crate::command::r#impl::camera::presets::{preset_has_offsets, preset_index};
+use crate::registry::camera_registry::CameraRegistry;
+use crate::registry::command_registry::CommandRegistry;
 use crate::{overloads, values};
-use atomicow::CowArc;
 use bedrock::protocol::v662::enums::EasingType;
 use bedrock::protocol::v662::types::ActorUniqueID;
 use bedrock::protocol::v924::packets::CameraInstructionPacket;
@@ -23,6 +21,7 @@ use bedrock::protocol::v924::types::FieldOfViewInstruction;
 use bedrock::protocol::v924::types::SetInstruction;
 use bedrock::protocol::v924::types::TargetInstruction;
 use bedrock::protocol::v924::types::TimeData;
+use bevy_ecs::prelude::{DetectChanges, Local, Res, ResMut};
 use chorus_core::permission::PermissionLevel;
 use glam::{DVec3, Vec2};
 
@@ -74,18 +73,11 @@ easings! {
     "in_out_elastic" => InOutElastic,
 }
 
-const PRESET_NAMES: &[CowArc<'static, str>] = values![
-    "minecraft:first_person",
-    "minecraft:fixed_boom",
-    "minecraft:follow_orbit",
-    "minecraft:free",
-    "minecraft:third_person",
-    "minecraft:third_person_front"
-];
+const PRESET_ENUM: &str = "CameraPreset";
 
 const PLAYERS: CommandParameter = CommandParameter::new("players", ArgumentType::Target);
 const SET: CommandParameter = CommandParameter::literal("set");
-const PRESET: CommandParameter = CommandParameter::soft_enum_with("preset", "CameraPreset", PRESET_NAMES);
+const PRESET: CommandParameter = CommandParameter::soft_enum("preset", PRESET_ENUM);
 const EASE: CommandParameter = CommandParameter::literal("ease");
 const EASE_TIME: CommandParameter = CommandParameter::new("easeTime", ArgumentType::Float);
 const EASE_TYPE: CommandParameter = CommandParameter::enumeration("easeType", EASE_TYPES);
@@ -199,7 +191,8 @@ fn within(value: f32, limit: f32, what: &str) -> Result<f32, String> {
 
 fn set_instruction(context: &CommandContext, args: &ParsedArgs) -> Result<Instruction, String> {
     let name = args.string("preset").unwrap_or_default();
-    let runtime_id = preset_index(name).ok_or("Unknown camera preset name")?;
+    let cameras = context.world().resource::<CameraRegistry>();
+    let runtime_id = cameras.index(name).ok_or("Unknown camera preset name")?;
     let origin = origin(context);
 
     let ease_data = match ease_time(args)? {
@@ -235,7 +228,7 @@ fn set_instruction(context: &CommandContext, args: &ParsedArgs) -> Result<Instru
         )),
         _ => None,
     };
-    if (view_offset.is_some() || entity_offset.is_some()) && !preset_has_offsets(runtime_id) {
+    if (view_offset.is_some() || entity_offset.is_some()) && !cameras.has_offsets(name) {
         return Err("Entity and view offset can only be applied to the follow_orbit camera".to_owned());
     }
 
@@ -420,20 +413,35 @@ pub static CAMERA_COMMAND: CommandDefinition = CommandDefinition::new("camera", 
     ],
 ]);
 
+pub fn sync_preset_enum(cameras: Res<CameraRegistry>, registry: Option<ResMut<CommandRegistry>>, mut synced: Local<bool>) {
+    if *synced && !cameras.is_changed() {
+        return;
+    }
+    let Some(mut registry) = registry else { return };
+    registry.set_soft_enum(PRESET_ENUM, cameras.names());
+    *synced = true;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::camera_registry::CameraPreset;
+    use bevy_ecs::prelude::{Schedule, World};
 
     #[test]
-    fn the_soft_enum_defaults_list_the_bundled_presets_in_runtime_id_order() {
-        let listed: Vec<&str> = PRESET_NAMES.iter().map(|value| &**value).collect();
-        assert_eq!(listed, crate::command::r#impl::camera::presets::preset_names().collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn registering_the_command_seeds_the_soft_enum() {
-        let mut registry = crate::registry::command_registry::CommandRegistry::new();
-        registry.register(&CAMERA_COMMAND);
-        assert_eq!(registry.soft_enum("CameraPreset").map(indexmap::IndexSet::len), Some(PRESET_NAMES.len()));
+    fn registered_presets_are_offered_by_the_command() {
+        let mut world = World::new();
+        let mut commands = CommandRegistry::new();
+        commands.register(&CAMERA_COMMAND);
+        world.insert_resource(commands);
+        world.init_resource::<CameraRegistry>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(sync_preset_enum);
+        schedule.run(&mut world);
+        world.resource_mut::<CameraRegistry>().register(CameraPreset::new("test:eyes"));
+        schedule.run(&mut world);
+        let commands = world.resource::<CommandRegistry>();
+        assert_eq!(commands.find_enum(PRESET_ENUM, "minecraft:free").as_deref(), Some("minecraft:free"));
+        assert_eq!(commands.find_enum(PRESET_ENUM, "test:eyes").as_deref(), Some("test:eyes"));
     }
 }

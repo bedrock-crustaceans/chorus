@@ -16,6 +16,7 @@ use crate::player::persistence::JoinState;
 use crate::protocol::ProtoVersion;
 use crate::protocol::{BedrockProtocol, PacketReceived};
 use crate::registry::block_registry::BlockRegistry;
+use crate::registry::camera_registry::CameraRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use crate::registry::recipe_registry::RecipeRegistry;
 use crate::server::ServerState;
@@ -377,6 +378,7 @@ pub fn handle_setup(
     mut requests: MessageReader<PacketReceived<RequestChunkRadiusPacket>>,
     items: Res<ItemRegistry>,
     recipes: Res<RecipeRegistry>,
+    cameras: Res<CameraRegistry>,
     properties: Option<Res<ActorPropertyRegistry>>,
     mut state_writer: MessageWriter<SessionStateChanged>,
     mut query: Query<(&mut ChunkView, &mut Session)>,
@@ -393,7 +395,7 @@ pub fn handle_setup(
             view.request_radius(clamp_chunk_radius(ev.packet.chunk_radius, level.view_distance));
             continue;
         }
-        handle_request_chunk_radius(&level, &ev.packet, &mut view, &mut session, &items, &recipes, properties.as_deref(), &mut state_writer);
+        handle_request_chunk_radius(&level, &ev.packet, &mut view, &mut session, &items, &recipes, &cameras, properties.as_deref(), &mut state_writer);
     }
     let tick = server.tick();
     for (mut view, mut session) in &mut query {
@@ -422,6 +424,7 @@ fn handle_request_chunk_radius(
     session: &mut Session,
     items: &ItemRegistry,
     recipes: &RecipeRegistry,
+    cameras: &CameraRegistry,
     properties: Option<&ActorPropertyRegistry>,
     state_writer: &mut MessageWriter<SessionStateChanged>,
 ) {
@@ -441,7 +444,7 @@ fn handle_request_chunk_radius(
 
     session.send(BedrockProtocol::BiomeDefinitionListPacket(crate::level::biome::definitions::definition_list().into()));
 
-    session.send(crate::command::r#impl::camera::presets::presets_packet());
+    session.send(cameras.to_packet());
     session.send(BedrockProtocol::CraftingDataPacket(recipes.to_crafting_packet(items).into()));
     session.send(BedrockProtocol::CreativeContentPacket(items.to_creative_packet().into()));
 
