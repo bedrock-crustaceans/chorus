@@ -1,5 +1,5 @@
 use super::ConfigSection;
-use super::values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, Threads};
+use super::values::{ChunkSaving, Interval, LevelSeed, LimitAction, NetworkCompression, Threads};
 use crate::permission::PermissionLevel;
 use bevy_ecs::prelude::Resource;
 use serde::{Deserialize, Serialize};
@@ -155,24 +155,32 @@ impl Default for BudgetConfig {
 pub struct PacketRateConfig {
     pub per_second: u32,
     pub burst: u32,
+    /// Left out, the packet type keeps its default action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<LimitAction>,
 }
 
 const PACKET_RATES: [(&str, PacketRateConfig); 11] = {
-    const fn rate(per_second: u32, burst: u32) -> PacketRateConfig {
-        PacketRateConfig { per_second, burst }
+    const fn rate(per_second: u32, burst: u32, action: LimitAction) -> PacketRateConfig {
+        PacketRateConfig {
+            per_second,
+            burst,
+            action: Some(action),
+        }
     }
+    use LimitAction::{Ignore, Kick};
     [
-        ("AnimatePacket", rate(60, 300)),
-        ("BlockActorDataPacket", rate(10, 40)),
-        ("CommandRequestPacket", rate(10, 40)),
-        ("EmoteListPacket", rate(2, 20)),
-        ("EmotePacket", rate(5, 20)),
-        ("ItemStackRequestPacket", rate(60, 300)),
-        ("ModalFormResponsePacket", rate(20, 60)),
-        ("PlayerSkinPacket", rate(1, 10)),
-        ("RequestChunkRadiusPacket", rate(5, 30)),
-        ("ServerSettingsRequestPacket", rate(5, 20)),
-        ("TextPacket", rate(10, 40)),
+        ("AnimatePacket", rate(200, 600, Ignore)),
+        ("BlockActorDataPacket", rate(10, 40, Kick)),
+        ("CommandRequestPacket", rate(10, 40, Kick)),
+        ("EmoteListPacket", rate(2, 20, Kick)),
+        ("EmotePacket", rate(5, 20, Kick)),
+        ("ItemStackRequestPacket", rate(60, 300, Kick)),
+        ("ModalFormResponsePacket", rate(20, 60, Kick)),
+        ("PlayerSkinPacket", rate(1, 10, Kick)),
+        ("RequestChunkRadiusPacket", rate(5, 30, Kick)),
+        ("ServerSettingsRequestPacket", rate(5, 20, Kick)),
+        ("TextPacket", rate(10, 40, Kick)),
     ]
 };
 
@@ -208,10 +216,14 @@ impl Default for NetworkLimitsConfig {
 }
 
 impl NetworkLimitsConfig {
-    /// The limit of a packet type. Types the config leaves out keep their default.
+    /// The limit of a packet type. Types and actions the config leaves out keep their default.
     pub fn packet_rate(&self, name: &str) -> Option<PacketRateConfig> {
-        let default = || PACKET_RATES.iter().find(|(packet, _)| *packet == name).map(|(_, rate)| *rate);
-        self.packets.get(name).copied().or_else(default)
+        let default = PACKET_RATES.iter().find(|(packet, _)| *packet == name).map(|(_, rate)| *rate);
+        let Some(configured) = self.packets.get(name) else { return default };
+        Some(PacketRateConfig {
+            action: configured.action.or(default.and_then(|rate| rate.action)),
+            ..*configured
+        })
     }
 }
 

@@ -9,7 +9,7 @@ pub use sections::{
     BudgetConfig, DatabaseConfig, LevelConfig, NetworkChunksConfig, NetworkConfig, NetworkLimitsConfig, PacketRateConfig, PermissionConfig, PlayerPermission, PlayerPermissionDetails, ServerConfig,
     SnappyConfig, ZLibConfig,
 };
-pub use values::{ChunkSaving, Interval, LevelSeed, NetworkCompression, ThreadMode, Threads};
+pub use values::{ChunkSaving, Interval, LevelSeed, LimitAction, NetworkCompression, ThreadMode, Threads};
 
 use bevy_ecs::prelude::Resource;
 use serde::Serialize;
@@ -369,10 +369,36 @@ tick_distance = 2"
             .unwrap()
             .limits;
 
-        assert_eq!(limits.packet_rate("TextPacket"), Some(PacketRateConfig { per_second: 1, burst: 2 }));
-        assert_eq!(limits.packet_rate("InteractPacket"), Some(PacketRateConfig { per_second: 3, burst: 4 }));
+        assert_eq!(
+            limits.packet_rate("TextPacket"),
+            Some(PacketRateConfig {
+                per_second: 1,
+                burst: 2,
+                action: Some(LimitAction::Kick)
+            })
+        );
+        assert_eq!(
+            limits.packet_rate("InteractPacket"),
+            Some(PacketRateConfig {
+                per_second: 3,
+                burst: 4,
+                action: None
+            })
+        );
         assert_eq!(limits.packet_rate("EmotePacket"), NetworkLimitsConfig::default().packet_rate("EmotePacket"));
         assert_eq!(limits.packet_rate("PlayerAuthInputPacket"), None);
+    }
+
+    #[test]
+    fn packet_limit_actions_are_read_from_the_config() {
+        let action = |text: &str, name: &str| {
+            let network = config(&format!("[network.limits.packets]\n{text}")).try_get::<NetworkConfig>().unwrap();
+            network.limits.packet_rate(name).unwrap().action
+        };
+
+        assert_eq!(action("AnimatePacket = { per_second = 60, burst = 300 }", "AnimatePacket"), Some(LimitAction::Ignore));
+        assert_eq!(action("AnimatePacket = { per_second = 60, burst = 300, action = \"kick\" }", "AnimatePacket"), Some(LimitAction::Kick));
+        assert_eq!(action("TextPacket = { per_second = 1, burst = 2, action = \"ignore\" }", "TextPacket"), Some(LimitAction::Ignore));
     }
 
     #[derive(Resource, Serialize, Deserialize, Default, PartialEq, Debug)]

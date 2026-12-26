@@ -13,7 +13,7 @@ use bedrock::protocol::v712::packets::DisconnectMessage;
 use bedrock::protocol::v712::packets::DisconnectPacket;
 use bedrock::protocol::v2259::enums::ConnectionFailReason;
 use bevy_ecs::prelude::{Component, Entity, MessageWriter};
-use chorus_core::config::NetworkLimitsConfig;
+use chorus_core::config::{LimitAction, NetworkLimitsConfig};
 use std::collections::HashMap;
 use std::mem::take;
 use std::time::Duration;
@@ -166,12 +166,19 @@ impl Session {
         if !self.charge(packets.len() + undecodable.len(), 0, now) {
             return Err(Violation::Budget);
         }
-        for packet in &packets {
+        let mut violation = None;
+        packets.retain(|packet| {
             let packet = packet.as_ref();
             let name = packet.meta().name;
-            if !self.type_budget.charge(packet.id(), name, &self.limits, now) {
-                return Err(Violation::PacketRate(name));
+            match self.type_budget.charge(packet.id(), name, &self.limits, now) {
+                None => return true,
+                Some(LimitAction::Ignore) => debug!(transport = self.id.transport, key = %self.id.key, "ignoring {name}, it is over its limit"),
+                Some(LimitAction::Kick) => violation = violation.or(Some(Violation::PacketRate(name))),
             }
+            false
+        });
+        if let Some(violation) = violation {
+            return Err(violation);
         }
         packets.retain_mut(input::retain_valid);
         Ok(packets)

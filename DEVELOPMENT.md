@@ -45,10 +45,12 @@ A session has a packet and byte budget for its state (`login`, `setup`, `play` u
 
 ```toml
 [network.limits.packets]
-TextPacket = { per_second = 10, burst = 40 }
+TextPacket = { per_second = 10, burst = 40, action = "kick" }
 ```
 
-Going over a limit, or sending a batch larger than `network.max_batch_size` before or after decompression, closes the session.
+`action` is what happens to a packet over the rate of its type: `kick` closes the session, `ignore` drops the packet. Left out, the type keeps its default action, which is `ignore` for AnimatePacket and `kick` for all others. Ignored packets still count towards the budget of the session state.
+
+Going over a session budget, or sending a batch larger than `network.max_batch_size` before or after decompression, closes the session.
 
 Under `[network.limits]`, chat and expanded /say lines allow 512 Unicode characters including the announcement prefix (`max_chat_length`). Commands allow 2048 (`max_command_length`). Control characters and line breaks are rejected.
 
