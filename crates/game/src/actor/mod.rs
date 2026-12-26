@@ -142,12 +142,7 @@ impl Plugin for ActorPlugin {
                     .chain()
                     .in_set(SpawnSystems::Actors),
             )
-            .add_systems(
-                Dimensions,
-                (net::send_player_lists_on_join, net::send_player_lists_on_quit, net::send_hidden_player_lists)
-                    .chain()
-                    .in_set(SpawnSystems::PlayerLists),
-            )
+            .add_systems(Dimensions, net::player_list_systems().in_set(SpawnSystems::PlayerLists))
             .add_systems(Actors, movement_sync::broadcast_movement.in_set(SyncStage::Movement))
             .add_systems(
                 Actors,

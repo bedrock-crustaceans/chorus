@@ -63,6 +63,8 @@ use bedrock::protocol::v2225::packets::PlayerListPacket;
 use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
+use bevy_ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
+use bevy_ecs::system::ScheduleSystem;
 use glam::Vec3;
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -148,7 +150,7 @@ pub fn send_item_stack_sizes(mut reader: MessageReader<ItemStackChanged>, viewer
 
 fn list_entry(identity: &PlayerIdentity, actor: &ActorId, appearance: &PlayerAppearance) -> PlayerListEntry<BedrockProtocol> {
     PlayerListEntry::Add(AddPlayerListEntry {
-        uuid: appearance.uuid,
+        uuid: identity.uuid(),
         target_actor_id: ActorUniqueID(actor.unique_id),
         player_name: identity.name().to_owned(),
         xbl_xuid: identity.xuid().to_owned(),
@@ -167,6 +169,10 @@ fn list_packet(entries: Vec<PlayerListEntry<BedrockProtocol>>) -> BedrockProtoco
     BedrockProtocol::PlayerListPacket(PlayerListPacket { entries }.into())
 }
 
+pub fn player_list_systems() -> ScheduleConfigs<ScheduleSystem> {
+    (send_player_lists_on_quit, send_player_lists_on_join, send_hidden_player_lists).chain()
+}
+
 pub fn send_player_lists_on_join(
     mut joins: MessageReader<PlayerConnectionChanged>,
     players: Query<(Entity, &PlayerIdentity, &ActorId, &PlayerAppearance, Has<Hidden>)>,
@@ -175,6 +181,9 @@ pub fn send_player_lists_on_join(
     for message in joins.read() {
         let PlayerConnectionChanged::Joined { entity, .. } = message else { continue };
         let Ok((_, identity, actor, appearance, hidden)) = players.get(*entity) else { continue };
+        if !is_open(&sessions, *entity) {
+            continue;
+        }
         if !hidden {
             send_to_playing(
                 players.iter().map(|(other, ..)| other),
@@ -185,13 +194,17 @@ pub fn send_player_lists_on_join(
         }
         let listed = players
             .iter()
-            .filter(|(other, .., hidden)| *other == *entity || !hidden)
+            .filter(|(other, .., hidden)| (*other == *entity || !hidden) && is_open(&sessions, *other))
             .map(|(_, identity, actor, appearance, _)| list_entry(identity, actor, appearance))
             .collect();
         if let Ok(mut session) = sessions.get_mut(*entity) {
             session.send(list_packet(listed));
         }
     }
+}
+
+fn is_open(sessions: &Query<&mut Session>, player: Entity) -> bool {
+    sessions.get(player).is_ok_and(|session| !session.is_closed())
 }
 
 fn send_to_playing(recipients: impl Iterator<Item = Entity>, except: Entity, sessions: &mut Query<&mut Session>, packet: &BedrockProtocol) {
@@ -230,7 +243,7 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
         let rotation = transform.rotation;
         session.send(BedrockProtocol::AddPlayerPacket(
             AddPlayerPacket {
-                uuid: appearance.uuid,
+                uuid: identity.uuid(),
                 player_name: identity.name().to_owned(),
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 platform_chat_id: String::new(),
@@ -518,32 +531,32 @@ pub fn broadcast_gamemode_changes(changed: Query<(&ActorId, &Gamemode, &Viewers)
 
 pub fn send_player_lists_on_quit(
     mut quits: MessageReader<PlayerConnectionChanged>,
-    leaving: Query<(&ActorId, &PlayerAppearance, Option<&Viewers>, Has<Hidden>)>,
+    leaving: Query<(&ActorId, &PlayerIdentity, Option<&Viewers>, Has<Hidden>)>,
     players: Query<Entity, With<PlayerIdentity>>,
     mut sessions: Query<&mut Session>,
 ) {
     for message in quits.read() {
         let PlayerConnectionChanged::Quit { entity, .. } = message else { continue };
-        let Ok((actor, appearance, viewers, hidden)) = leaving.get(*entity) else { continue };
+        let Ok((actor, identity, viewers, hidden)) = leaving.get(*entity) else { continue };
         if let Some(viewers) = viewers {
             send_to_viewers(viewers, &mut sessions, &remove_packet(actor.unique_id));
         }
         if hidden {
             continue;
         }
-        send_to_playing(players.iter(), *entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]));
+        send_to_playing(players.iter(), *entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
     }
 }
 
 pub fn send_hidden_player_lists(
-    hidden: Query<(Entity, &PlayerAppearance), Added<Hidden>>,
+    hidden: Query<(Entity, &PlayerIdentity), Added<Hidden>>,
     mut shown: RemovedComponents<Hidden>,
     listed: Query<(&PlayerIdentity, &ActorId, &PlayerAppearance), Without<Hidden>>,
     players: Query<Entity, With<PlayerIdentity>>,
     mut sessions: Query<&mut Session>,
 ) {
-    for (entity, appearance) in &hidden {
-        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: appearance.uuid }]));
+    for (entity, identity) in &hidden {
+        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
     }
     for entity in shown.read() {
         let Ok((identity, actor, appearance)) = listed.get(entity) else { continue };
@@ -1003,13 +1016,12 @@ mod tests {
         let entity = world
             .spawn((
                 session(name),
-                PlayerIdentity::new(name.into(), String::new(), None),
+                PlayerIdentity::new(name.into(), String::new(), Some(&Uuid::from_u128(unique_id as u128).to_string())),
                 ActorId {
                     unique_id,
                     runtime_id: unique_id as u64,
                 },
                 PlayerAppearance {
-                    uuid: uuid::Uuid::from_u128(unique_id as u128),
                     skin: crate::player::skin::default_skin(),
                     play_fab_id: String::new(),
                     device_id: String::new(),
@@ -1071,6 +1083,25 @@ mod tests {
         assert_eq!(list_changes(&world, joiner), vec![(true, 2), (true, 3)]);
         assert_eq!(list_changes(&world, other), vec![(true, 3)]);
         assert_eq!(list_changes(&world, hidden), vec![(true, 3), (true, 2), (true, 3), (true, 1)]);
+    }
+
+    #[test]
+    fn a_player_replacing_their_own_session_stays_listed() {
+        let mut world = list_world();
+        let earlier = listed_player(&mut world, "player", 1);
+        let other = listed_player(&mut world, "other", 2);
+        let later = listed_player(&mut world, "player", 1);
+        world.get_mut::<Session>(earlier).unwrap().close(None);
+        world.write_message(PlayerConnectionChanged::Joined { entity: later, name: "player".into() });
+        world.write_message(PlayerConnectionChanged::Quit {
+            entity: earlier,
+            name: "player".into(),
+        });
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(player_list_systems());
+        schedule.run(&mut world);
+        assert_eq!(list_changes(&world, other), vec![(false, 1), (true, 1)]);
+        assert_eq!(list_changes(&world, later), vec![(false, 1), (true, 2), (true, 1)]);
     }
 
     #[test]
@@ -1232,7 +1263,6 @@ mod tests {
                 PlayerIdentity::new("Steve".into(), String::new(), None),
                 Transform::at(Vec3::ZERO),
                 PlayerAppearance {
-                    uuid: Uuid::from_u128(5),
                     skin: crate::player::skin::default_skin(),
                     play_fab_id: String::new(),
                     device_id: String::new(),
@@ -1352,7 +1382,6 @@ mod tests {
                 PlayerIdentity::new("Steve".into(), String::new(), None),
                 Transform::at(Vec3::ZERO),
                 PlayerAppearance {
-                    uuid: Uuid::from_u128(5),
                     skin: crate::player::skin::default_skin(),
                     play_fab_id: String::new(),
                     device_id: String::new(),

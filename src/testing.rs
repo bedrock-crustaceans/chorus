@@ -294,7 +294,6 @@ fn connect(world: &mut World) -> Entity {
     let entity = open_session(world);
     let identity = PlayerIdentity::new(PLAYER_NAME.to_string(), String::new(), None);
     let appearance = PlayerAppearance {
-        uuid: identity.uuid(),
         skin: default_skin(),
         play_fab_id: String::new(),
         device_id: String::new(),
