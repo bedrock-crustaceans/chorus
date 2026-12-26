@@ -624,6 +624,16 @@ fn a_nuker_burst_is_cut_off_and_the_blocks_come_back() {
 }
 
 #[test]
+fn a_player_without_a_session_can_break_blocks() {
+    let mut harness = harness(Gamemode::Creative);
+    harness.world.entity_mut(harness.player).remove::<Session>();
+    let cells: Vec<IVec3> = cells().collect();
+    let requests = instant_breaks(&mut harness, &cells[..1]);
+    send_all(&mut harness, requests);
+    assert_eq!(drained::<BlockBroken>(&mut harness).len(), 1);
+}
+
+#[test]
 fn instant_breaking_every_tick_and_a_stall_of_two_seconds_stay_within_the_budget() {
     const STALL_TICKS: usize = 40;
     for gamemode in [Gamemode::Creative, Gamemode::Survival] {

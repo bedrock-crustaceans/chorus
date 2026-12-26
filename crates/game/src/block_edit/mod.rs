@@ -600,7 +600,7 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
 }
 
 type Builder = (
-    &'static Session,
+    Option<&'static Session>,
     &'static Transform,
     &'static mut BlockBreaking,
     &'static mut PlayerInventory,
@@ -691,14 +691,14 @@ pub fn handle_block_actions(params: BlockActionParams) {
             creative: *gamemode == Gamemode::Creative,
             origin: player_feet(transform, movement),
         };
-        if dead || !session.is_playing() {
+        if dead || session.is_some_and(|session| !session.is_playing()) {
             debug!(
-                "block {:?} dropped: player={:?} dead={} state={:?} closed={}",
+                "block {:?} dropped: player={:?} dead={} state={:?} closed={:?}",
                 action.action,
                 action.entity,
                 dead,
-                session.get_state(),
-                session.is_closed()
+                session.map(Session::get_state),
+                session.map(Session::is_closed)
             );
             continue;
         }

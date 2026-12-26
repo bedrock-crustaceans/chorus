@@ -31,17 +31,19 @@ pub fn teleport_packet(actor: &ActorId, eye: Vec3, rotation: Vec2) -> BedrockPro
     )
 }
 
-pub fn send_teleports(mut players: Query<(&mut Session, &ActorId, &mut PendingTeleport)>) {
+pub fn send_teleports(mut players: Query<(Option<&mut Session>, &ActorId, &mut PendingTeleport)>) {
     for (mut session, actor, mut pending) in &mut players {
         for teleport in pending.drain_outgoing() {
+            let Some(session) = session.as_mut() else { continue };
             session.send(teleport_packet(actor, teleport.eye, teleport.rotation));
         }
     }
 }
 
-pub fn send_motion(mut players: Query<(&mut Session, &ActorId, &mut AuthoritativeMovement)>) {
+pub fn send_motion(mut players: Query<(Option<&mut Session>, &ActorId, &mut AuthoritativeMovement)>) {
     for (mut session, actor, mut movement) in &mut players {
         for (input_tick, motion) in movement.motion.drain() {
+            let Some(session) = session.as_mut() else { continue };
             session.send(BedrockProtocol::SetActorMotionPacket(
                 SetActorMotionPacket {
                     target_runtime_id: ActorRuntimeID(actor.runtime_id),
@@ -114,6 +116,16 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_player_without_a_session_does_not_pile_up_motion() {
+        let mut world = World::new();
+        let player = spawn_player(&mut world);
+        world.entity_mut(player).remove::<Session>();
+        push(&mut world, player, Vec3::new(1.0, 0.0, 0.0));
+        world.run_system_once(send_motion).unwrap();
+        assert_eq!(world.get_mut::<AuthoritativeMovement>(player).unwrap().motion.drain().count(), 0);
     }
 
     #[test]
