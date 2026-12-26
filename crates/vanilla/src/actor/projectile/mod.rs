@@ -491,6 +491,9 @@ impl Projectiles {
     }
 }
 
+/// How close a block has to be to hold a projectile, in blocks.
+const STUCK_REACH: f32 = 0.05;
+
 #[derive(Component, Clone, Debug)]
 pub struct Projectile {
     pub identifier: String,
@@ -610,6 +613,21 @@ pub fn raycast_blocks(collision: &BlockCollision, from: Vec3, to: Vec3) -> Optio
         }
     }
     best
+}
+
+/// Whether something solid still touches a projectile that is stuck there.
+fn is_held(collision: &BlockCollision, position: Vec3) -> bool {
+    let (low, high) = (position - Vec3::splat(STUCK_REACH), position + Vec3::splat(STUCK_REACH));
+    let (min, max) = (low.floor().as_ivec3() - IVec3::Y, high.floor().as_ivec3());
+    let mut held = false;
+    for x in min.x..=max.x {
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                collision.collision_boxes(IVec3::new(x, y, z), &mut |from, to| held |= low.cmple(to).all() && high.cmpge(from).all());
+            }
+        }
+    }
+    held
 }
 
 pub fn body_box(feet: Vec3, width: f32, height: f32) -> (Vec3, Vec3) {
@@ -1049,11 +1067,22 @@ pub fn tick_projectiles(
         let persists = definitions.traits.get(&projectile.identifier).is_some_and(|traits| traits.persists_for_player_owner);
         let owned_by_player = retrievable.is_some_and(|retrievable| retrievable.player_owned) || projectile.owner.is_some_and(|owner| players.contains(owner));
         let kept = persistent || (persists && owned_by_player);
+        let collision = BlockCollision {
+            level: &level,
+            blocks: &blocks,
+            dimension: *dimension,
+            air: blocks.get_block_id("minecraft:air"),
+            moving: None,
+        };
         if let Some(stuck) = projectile.stuck.as_mut() {
             if stick_expired(stuck, kept) {
                 commands.entity(entity).insert(Despawn);
+                continue;
             }
-            continue;
+            if is_held(&collision, transform.position) {
+                continue;
+            }
+            projectile.stuck = None;
         }
         projectile.age += 1;
         let from = transform.position;
@@ -1064,13 +1093,6 @@ pub fn tick_projectiles(
         }
         let velocity = transform.velocity;
         let to = from + velocity;
-        let collision = BlockCollision {
-            level: &level,
-            blocks: &blocks,
-            dimension: *dimension,
-            air: blocks.get_block_id("minecraft:air"),
-            moving: None,
-        };
         let block = raycast_blocks(&collision, from, to);
         let actor = if spent { None } else { actor_hit(&targets, projectile.owner, *dimension, from, to) };
         let hit = match (block, actor) {
@@ -1441,6 +1463,66 @@ mod tests {
         bow.edit_data(|data| data.enchant(enchantment::INFINITY, 1));
         assert!(infinity_spares(&bow, &arrow));
         assert!(!infinity_spares(&bow, &tipped));
+    }
+
+    fn tick_at(level: &mut World, times: usize) {
+        for _ in 0..times {
+            level.run_system_once(tick_projectiles).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_stuck_arrow_falls_once_its_block_is_gone() {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        let mut dimension = crate::tests::flat_dimension(&blocks);
+        dimension.request_chunk(0, 0);
+        while dimension.loaded_chunks().count() < 1 {
+            dimension.tick();
+            std::thread::yield_now();
+        }
+        let (stone, air) = (blocks.get_block_id("minecraft:stone").unwrap(), blocks.get_block_id("minecraft:air").unwrap());
+        let wall = BlockPos::new(8, 20, 8);
+        assert!(dimension.set_block(wall, 0, stone));
+        let id = dimension.id();
+        let mut world = World::new();
+        world.insert_resource(blocks);
+        world.insert_resource(Projectiles {
+            definitions: HashMap::from([("minecraft:arrow".to_owned(), arrow())]),
+            ..Projectiles::default()
+        });
+        world.init_resource::<ShieldRules>();
+        world.init_resource::<bevy_ecs::message::Messages<ProjectileHit>>();
+        let owner = world.spawn(crate::level::Level::in_memory("test", 0)).id();
+        let level = world.spawn((dimension, crate::level::InLevel(owner))).id();
+        let shot = Projectile {
+            identifier: "minecraft:arrow".to_owned(),
+            owner: None,
+            item: ItemStack::default(),
+            age: 0,
+            stuck: None,
+        };
+        let start = Transform {
+            position: Vec3::new(6.5, 20.5, 8.5),
+            velocity: Vec3::X,
+            ..Transform::default()
+        };
+        let projectile = world.spawn((shot, start, id, Active)).id();
+        tick_at(&mut world, 5);
+        let stuck_at = world.get::<Transform>(projectile).unwrap().position;
+        assert!(world.get::<Projectile>(projectile).unwrap().stuck.is_some());
+        assert!((stuck_at.x - 8.0).abs() < 0.001, "{stuck_at}");
+
+        assert!(world.get_mut::<crate::level::generator::dimension::Dimension>(level).unwrap().set_block(wall, 0, air));
+        tick_at(&mut world, 5);
+        assert!(world.get::<Projectile>(projectile).unwrap().stuck.is_none());
+        let now = world.get::<Transform>(projectile).unwrap().position;
+        assert!(now.y < stuck_at.y - 0.2 && now.x == stuck_at.x, "{now}");
+
+        tick_at(&mut world, 60);
+        let landed = world.get::<Transform>(projectile).unwrap().position;
+        assert!(world.get::<Projectile>(projectile).unwrap().stuck.is_some(), "{landed}");
+        assert_eq!(landed.y.fract(), 0.0);
     }
 
     fn arrow() -> ProjectileDefinition {
