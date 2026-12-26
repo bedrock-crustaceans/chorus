@@ -1,5 +1,5 @@
 use crate::session::state::SessionState;
-use chorus_core::config::{BudgetConfig, NetworkLimitsConfig};
+use chorus_core::config::{BudgetConfig, LimitAction, NetworkLimitsConfig};
 use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::time::{Duration, Instant};
@@ -114,16 +114,21 @@ impl PacketBudget {
 /// One bucket per packet type that has a limit, created when the type first arrives.
 #[derive(Clone, Debug, Default)]
 pub struct PacketTypeBudget {
-    buckets: HashMap<u16, Option<TokenBucket>>,
+    buckets: HashMap<u16, Option<(TokenBucket, LimitAction)>>,
 }
 
 impl PacketTypeBudget {
-    pub fn charge(&mut self, id: u16, name: &str, limits: &NetworkLimitsConfig, now: Instant) -> bool {
-        self.buckets
+    /// Counts a packet and returns the action to take when it is over the limit.
+    pub fn charge(&mut self, id: u16, name: &str, limits: &NetworkLimitsConfig, now: Instant) -> Option<LimitAction> {
+        let (bucket, action) = self
+            .buckets
             .entry(id)
-            .or_insert_with(|| limits.packet_rate(name).map(|rate| TokenBucket::new(rate.per_second, rate.burst, now)))
-            .as_mut()
-            .is_none_or(|bucket| bucket.try_take(1, now))
+            .or_insert_with(|| {
+                let rate = limits.packet_rate(name)?;
+                Some((TokenBucket::new(rate.per_second, rate.burst, now), rate.action.unwrap_or_default()))
+            })
+            .as_mut()?;
+        (!bucket.try_take(1, now)).then_some(*action)
     }
 }
 

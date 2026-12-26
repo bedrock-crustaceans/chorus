@@ -64,6 +64,7 @@ use bevy_ecs::change_detection::DetectChanges;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
 use glam::Vec3;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const MAX_EMOTE_LIST: usize = 32;
@@ -409,9 +410,10 @@ pub fn broadcast_equipment(
 }
 
 pub fn broadcast_swings(mut reader: MessageReader<PacketReceived<AnimatePacket<BedrockProtocol>>>, players: Query<(&ActorId, &Viewers, Has<Dead>)>, mut sessions: Query<&mut Session>) {
+    let mut swung = HashSet::new();
     for message in reader.read() {
         let packet = &message.packet;
-        if !matches!(packet.action, AnimatePacketAction::Swing) {
+        if !matches!(packet.action, AnimatePacketAction::Swing) || !swung.insert((message.entity, packet.hand)) {
             continue;
         }
         let Ok((actor, viewers, dead)) = players.get(message.entity) else { continue };
@@ -1412,6 +1414,7 @@ mod tests {
         playing_session(&mut world, setup, SessionState::Setup);
 
         for (entity, action, hand, source) in [
+            (sender, AnimatePacketAction::Swing, 1, Some(SwingSource::Attack)),
             (sender, AnimatePacketAction::Swing, 1, Some(SwingSource::Attack)),
             (sender, AnimatePacketAction::CriticalHit, 0, None),
             (sender, AnimatePacketAction::MagicCriticalHit, 0, None),

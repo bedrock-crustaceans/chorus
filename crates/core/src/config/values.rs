@@ -115,6 +115,15 @@ impl<'de> Deserialize<'de> for Interval {
     }
 }
 
+/// What happens to a packet over the rate of its type.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitAction {
+    #[default]
+    Kick,
+    Ignore,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ChunkSaving {

@@ -16,7 +16,7 @@ use bedrock::protocol::v2259::enums::{InputMode, ItemStackRequestActionType};
 use bevy_ecs::message::Messages;
 use bevy_ecs::system::RunSystemOnce;
 use bevy_ecs::world::World;
-use chorus_core::config::{NetworkConfig, ServerConfig};
+use chorus_core::config::{LimitAction, NetworkConfig, PacketRateConfig, ServerConfig};
 use chorus_core::nbt;
 use std::time::Duration;
 
@@ -44,6 +44,23 @@ fn a_packet_type_past_its_rate_closes_the_session() {
 
     assert!(session.receive(radius_batch(1, None), MAX_BATCH, start + Duration::from_secs(1)).is_empty());
     assert!(session.is_closed());
+}
+
+#[test]
+fn a_packet_type_with_the_ignore_action_drops_the_excess() {
+    let mut session = session();
+    let rate = PacketRateConfig {
+        per_second: 5,
+        burst: 30,
+        action: Some(LimitAction::Ignore),
+    };
+    session.limits.packets.insert("RequestChunkRadiusPacket".to_owned(), rate);
+    let start = Instant::now();
+
+    assert_eq!(session.receive(radius_batch(40, None), MAX_BATCH, start).len(), 30);
+    assert!(session.receive(radius_batch(1, None), MAX_BATCH, start).is_empty());
+    assert_eq!(session.receive(radius_batch(10, None), MAX_BATCH, start + Duration::from_secs(1)).len(), 5);
+    assert!(!session.is_closed());
 }
 
 #[test]
