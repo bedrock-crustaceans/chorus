@@ -1,4 +1,5 @@
 use super::{FLOOR_HEIGHT, PLAYER_NAME, Sent, TestApp};
+use crate::actor::fishing::ActiveHook;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, levels};
@@ -20,7 +21,7 @@ use bedrock::protocol::v2193::packets::player_auth_input_packet::PerformItemStac
 use bedrock::protocol::v2193::packets::{ClientPlayMode, InventoryTransactionPacket, PlayerAuthInputPacket};
 use bedrock::protocol::v2259::enums::TextPacketType;
 use bedrock::protocol::v2259::enums::{ContainerEnumName, ContainerType, ItemStackRequestActionType};
-use bedrock::protocol::v2259::enums::{InputMode, PlayerActionType};
+use bedrock::protocol::v2259::enums::{InputMode, PlayerActionType, PlayerAuthInputData};
 use bedrock::protocol::v2259::packets::PlayerActionPacket;
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, HashMap};
@@ -32,6 +33,7 @@ const EYE_HEIGHT: f32 = 1.62;
 const WALK_STEPS: usize = 10;
 const WALK_STEP: f32 = 0.3;
 const UP: i32 = 1;
+const NO_FACE: i32 = 255;
 const CREATED_OUTPUT_SLOT: i8 = 50;
 
 type InputBlockAction = <BedrockProtocol as ProtoVersionTypes>::PlayerBlockActionData;
@@ -97,7 +99,15 @@ impl Client {
         self.input_with(delta, None, None);
     }
 
+    fn input_started_using(&mut self) {
+        self.input_flagged(Vec3::ZERO, vec![PlayerAuthInputData::StartUsingItem], None, None);
+    }
+
     fn input_with(&mut self, delta: Vec3, item_stack_request: Option<InputStackRequest>, player_block_actions: Option<Vec<InputBlockAction>>) {
+        self.input_flagged(delta, vec![], item_stack_request, player_block_actions);
+    }
+
+    fn input_flagged(&mut self, delta: Vec3, input_data: Vec<PlayerAuthInputData>, item_stack_request: Option<InputStackRequest>, player_block_actions: Option<Vec<InputBlockAction>>) {
         self.client_tick += 1;
         self.position += delta;
         let eye = self.position + Vec3::Y * EYE_HEIGHT;
@@ -107,7 +117,7 @@ impl Client {
                 player_position: (eye.x, eye.y, eye.z),
                 move_vector: if delta == Vec3::ZERO { (0.0, 0.0) } else { (0.0, 1.0) },
                 player_head_rotation: -90.0,
-                input_data: vec![],
+                input_data,
                 input_mode: InputMode::Mouse,
                 play_mode: ClientPlayMode::Normal,
                 new_interaction_model: NewInteractionModel::Crosshair,
@@ -213,6 +223,14 @@ impl Client {
     }
 
     fn click(&mut self, position: IVec3, face: i32, slot: i8) {
+        self.use_item(ItemUseInventoryTransactionType::Place, position, face, slot);
+    }
+
+    fn click_air(&mut self, slot: i8) {
+        self.use_item(ItemUseInventoryTransactionType::Use, IVec3::ZERO, NO_FACE, slot);
+    }
+
+    fn use_item(&mut self, action: ItemUseInventoryTransactionType, position: IVec3, face: i32, slot: i8) {
         let eye = self.position + Vec3::Y * EYE_HEIGHT;
         let held_item = self.held(slot).to_descriptor(None);
         let block_runtime_id = crate::level::levels::dimension(self.app.world(), DimensionId(0))
@@ -224,7 +242,7 @@ impl Client {
                 legacy_set_item_slots: None,
                 actions: vec![],
                 data: InventoryTransactionData::ItemUse(bedrock::protocol::v2193::types::ItemUseTransactionData {
-                    action_type: ItemUseInventoryTransactionType::Place as i32,
+                    action_type: action as i32,
                     trigger_type: 0,
                     block_position: NetworkBlockPosition {
                         x: position.x,
@@ -411,6 +429,33 @@ fn capture(sent: &[Sent], unique_id: i64) -> String {
 
 fn chat_echo(packet: &BedrockProtocol) -> bool {
     matches!(packet, BedrockProtocol::TextPacket(text) if matches!(&text.message_type, TextPacketType::Chat { message, .. } if message == CHAT))
+}
+
+#[test]
+fn a_rod_click_whose_start_using_flag_arrives_a_tick_later_toggles_the_hook_once() {
+    let mut client = join(TestApp::new());
+    client.command("/gamemode creative");
+    client.step(3);
+    client.take_creative("minecraft:fishing_rod", 0);
+    client.step(2);
+    client.select(0);
+    client.step(1);
+    let hook = |client: &Client| client.app.world().get::<ActiveHook>(client.app.session).map(|active| active.0);
+
+    client.click_air(0);
+    client.step(1);
+    let cast = hook(&client);
+    assert!(cast.is_some(), "the click casts a hook");
+    client.input_started_using();
+    client.step(1);
+    assert_eq!(hook(&client), cast, "the flag leaves the hook out");
+
+    client.click_air(0);
+    client.step(1);
+    assert_eq!(hook(&client), None, "the second click pulls the hook in");
+    client.input_started_using();
+    client.step(1);
+    assert_eq!(hook(&client), None, "the flag does not cast again");
 }
 
 #[test]

@@ -7,7 +7,6 @@ use bedrock::protocol::v662::enums::ItemUseInventoryTransactionType;
 use bedrock::protocol::v662::types::InventoryTransactionData;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bedrock::protocol::v2193::packets::PlayerAuthInputPacket;
-use bedrock::protocol::v2259::enums::PlayerAuthInputData;
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Query, Res};
 use glam::{IVec3, Vec3};
@@ -23,9 +22,8 @@ fn transaction_kind(packet: &InventoryTransactionPacket<BedrockProtocol>) -> Opt
 }
 
 fn input_kind(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Option<ItemUseKind> {
-    let flagged = packet.input_data.contains(&PlayerAuthInputData::StartUsingItem);
     let clicked = packet.item_use_transaction.as_ref().is_some_and(|transaction| transaction.item_use.action_type == CLICK_AIR);
-    (flagged || clicked).then_some(ItemUseKind::Start)
+    clicked.then_some(ItemUseKind::Start)
 }
 
 fn block_use(is_place: bool, position: (i32, i32, i32), face: i32, click: (f32, f32, f32), slot: i32) -> Option<(IVec3, i32, Vec3, u8)> {
