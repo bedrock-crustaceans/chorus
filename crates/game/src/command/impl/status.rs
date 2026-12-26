@@ -9,6 +9,7 @@ use crate::format::{decimal, percent, thousands, tps_tone, usage_tone};
 use crate::level::DimensionId;
 use crate::level::{OpenStorages, levels};
 use crate::network::bandwidth::BandwidthTracker;
+use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::server::pregen::Pregen;
@@ -233,7 +234,7 @@ fn players(context: &CommandContext, dimension: Option<DimensionId>) -> usize {
     context
         .world()
         .iter_entities()
-        .filter(|entity| entity.contains::<Player>())
+        .filter(|entity| entity.contains::<Player>() && entity.contains::<Session>())
         .filter(|entity| dimension.is_none_or(|id| entity.get::<DimensionId>().is_some_and(|dimension| *dimension == id)))
         .count()
 }

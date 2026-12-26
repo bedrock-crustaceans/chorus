@@ -1,5 +1,6 @@
 use crate::core::config::{ServerConfig};
 use crate::command::command_definition::CommandDefinition;
+use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::identity::PlayerIdentity;
 
@@ -7,7 +8,7 @@ pub static LIST_COMMAND: CommandDefinition = CommandDefinition::new("list", "Lis
     let mut names: Vec<String> = context
         .world()
         .iter_entities()
-        .filter(|entity| entity.contains::<Player>())
+        .filter(|entity| entity.contains::<Player>() && entity.contains::<Session>())
         .filter_map(|entity| entity.get::<PlayerIdentity>().map(|identity| identity.name().to_owned()))
         .collect();
     names.sort_unstable();
