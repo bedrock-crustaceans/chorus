@@ -1,3 +1,4 @@
+use crate::actor::net::flags_packet;
 use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::inventory::PlayerInventory;
@@ -45,14 +46,8 @@ const SOUL_SPEED_MODIFIER_NAME: &str = "Sprinting speed boost";
 const MOVE_ON_GROUND: i8 = 1;
 const MOVE_FORCE_LOCAL_ENTITY: i8 = 4;
 
-const MODE_FLAGS: [ActorFlags; 6] = [
-    ActorFlags::HasGravity,
-    ActorFlags::Breathing,
-    ActorFlags::CanWalk,
-    ActorFlags::CanClimb,
-    ActorFlags::HasCollision,
-    ActorFlags::Silent,
-];
+/// Breathing is missing here, as the client turns it off by itself under water.
+const MODE_FLAGS: [ActorFlags; 5] = [ActorFlags::HasGravity, ActorFlags::CanWalk, ActorFlags::CanClimb, ActorFlags::HasCollision, ActorFlags::Silent];
 
 fn bit(flag: ActorFlags) -> u128 {
     1u128 << flag as u32
@@ -236,13 +231,13 @@ pub fn decode_player_input(
 
 pub fn decode_client_report(
     mut reader: MessageReader<PacketReceived<MovementPredictionSyncPacket<BedrockProtocol>>>,
-    mut players: Query<(&mut Session, &ActorId, &Gamemode)>,
+    mut players: Query<(&mut Session, &ActorId, &Gamemode, &PlayerFlags)>,
     mut writer: MessageWriter<ClientReported>,
 ) {
     let mut corrected: Vec<Entity> = Vec::new();
     for event in reader.read() {
         let packet = &event.packet;
-        let Ok((mut session, actor, gamemode)) = players.get_mut(event.entity) else {
+        let Ok((mut session, actor, gamemode, flags)) = players.get_mut(event.entity) else {
             continue;
         };
         if session.get_state() != SessionState::Play {
@@ -250,7 +245,7 @@ pub fn decode_client_report(
         }
         if (packet.flags ^ gamemode.actor_flag_bits()) & mode_flag_mask() != 0 && !corrected.contains(&event.entity) {
             corrected.push(event.entity);
-            session.send(gamemode.actor_data_packet(actor));
+            session.send(flags_packet(actor, gamemode, flags));
         }
         writer.write(ClientReported {
             entity: event.entity,
@@ -333,9 +328,31 @@ pub fn apply_equipment(items: Res<ItemRegistry>, mut players: Query<(&PlayerInve
     }
 }
 
-pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players: Query<(&mut Session, &ActorId, &Gamemode, &FlySpeed, &CommandPermission, &AuthoritativeMovement, Option<&MayFly>)>) {
+fn with_status(flags: &PlayerFlags, status: StatusFlags) -> PlayerFlags {
+    PlayerFlags {
+        sneaking: status.sneaking,
+        sprinting: status.sprinting,
+        gliding: status.gliding,
+        swimming: status.swimming,
+        crawling: status.crawling,
+        ..*flags
+    }
+}
+
+type Resynced = (
+    &'static mut Session,
+    &'static ActorId,
+    &'static Gamemode,
+    &'static PlayerFlags,
+    &'static FlySpeed,
+    &'static CommandPermission,
+    &'static AuthoritativeMovement,
+    Option<&'static MayFly>,
+);
+
+pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players: Query<Resynced>) {
     for message in reader.read() {
-        let Ok((mut session, actor, gamemode, fly_speed, permission, movement, may_fly)) = players.get_mut(message.entity) else {
+        let Ok((mut session, actor, gamemode, flags, fly_speed, permission, movement, may_fly)) = players.get_mut(message.entity) else {
             continue;
         };
         if message.discrepancy.attributes {
@@ -346,7 +363,7 @@ pub fn send_resyncs(mut reader: MessageReader<ClientResyncRequest>, mut players:
             session.send(gamemode.abilities_packet(actor, permission.0, Flight::of(gamemode, may_fly), Some(movement.state.flying), *fly_speed));
         }
         if message.discrepancy.status {
-            session.send(gamemode.actor_data_packet(actor));
+            session.send(flags_packet(actor, gamemode, &with_status(flags, movement.state.status())));
         }
     }
 }
@@ -448,5 +465,75 @@ mod tests {
             panic!("a correction packet");
         };
         assert_eq!(packet.rotation, (12.5, -90.0));
+    }
+
+    #[test]
+    fn a_swimmer_out_of_breath_is_left_alone_and_a_correction_keeps_them_swimming() {
+        use crate::network::session::state::SessionStateChanged;
+        use bedrock::protocol::v2168::enums::DataItemType;
+        use bevy_ecs::system::RunSystemOnce;
+
+        let swimming = PlayerFlags {
+            swimming: true,
+            ..PlayerFlags::default()
+        };
+        let sent = |lost: ActorFlags| {
+            let mut world = World::new();
+            world.init_resource::<Messages<PacketReceived<MovementPredictionSyncPacket<BedrockProtocol>>>>();
+            world.init_resource::<Messages<ClientReported>>();
+            world.init_resource::<Messages<SessionStateChanged>>();
+            let gamemode = Gamemode::Survival;
+            let actor = ActorId { unique_id: 1, runtime_id: 1 };
+            let session = Session::new(
+                Entity::PLACEHOLDER,
+                crate::network::transport::SessionId {
+                    transport: "test",
+                    key: "swimmer".into(),
+                    encryption: false,
+                },
+                crate::network::session::login::LoginConfig {
+                    options: bedrock::network::login::LoginOptions::default(),
+                    settings: bedrock::network::login::NetworkSettings::default(),
+                    encryption: false,
+                },
+                &crate::core::config::NetworkLimitsConfig::default(),
+            );
+            let entity = world.spawn((session, actor, gamemode, swimming)).id();
+            world
+                .run_system_once(move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<SessionStateChanged>| {
+                    sessions.get_mut(entity).unwrap().set_state(SessionState::Play, &mut writer);
+                })
+                .unwrap();
+            world.write_message(PacketReceived::<MovementPredictionSyncPacket<BedrockProtocol>> {
+                entity,
+                sequence: 0,
+                packet: MovementPredictionSyncPacket {
+                    flags: (gamemode.actor_flag_bits() | bit(ActorFlags::Swimming)) & !bit(lost),
+                    bounding_box: (0.6, 0.6, 0.6),
+                    speed: 0.1,
+                    underwater_speed: 0.02,
+                    lava_speed: 0.02,
+                    jump_strength: 0.42,
+                    health: 20.0,
+                    hunger: 20.0,
+                    friction_modifier: 1.0,
+                    bounciness: 0.0,
+                    air_drag_modifier: 1.0,
+                    runtime_entity_id: ActorRuntimeID(1),
+                    is_flying: false,
+                },
+            });
+            world.run_system_once(decode_client_report).unwrap();
+            world.get::<Session>(entity).unwrap().queued().to_vec()
+        };
+        assert!(sent(ActorFlags::Breathing).is_empty());
+        let corrected = sent(ActorFlags::CanClimb);
+        let [BedrockProtocol::SetActorDataPacket(packet)] = corrected.as_slice() else {
+            panic!("one correction");
+        };
+        let DataItemType::Int64(low) = packet.actor_data[0].data_item_type else {
+            panic!("the flags");
+        };
+        assert_ne!(low & (1 << ActorFlags::Swimming as i64), 0);
     }
 }
