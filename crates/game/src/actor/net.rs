@@ -17,7 +17,7 @@ use crate::player::gamemode::Gamemode;
 use crate::player::health::Dead;
 use crate::player::identity::PlayerIdentity;
 use crate::player::item_use::{ConsumingReported, ItemConsuming};
-use crate::player::{ArmorChanged, NametagVisibility, PlayerEmotes, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
+use crate::player::{ArmorChanged, NametagVisibility, PLAYER_EYE_HEIGHT, PlayerEmotes, PlayerFlags, SyncedEquipment, SyncedVisibleEffects};
 
 use crate::inventory::{ARMOR_SIZE, PlayerInventory};
 use crate::player::effect::sync::visible_effects_item;
@@ -225,14 +225,15 @@ pub fn send_player_spawns(mut reader: MessageReader<ActorShown>, players: Query<
         else {
             continue;
         };
-        let (position, rotation) = (transform.position, transform.rotation);
+        let feet = transform.position - Vec3::Y * PLAYER_EYE_HEIGHT;
+        let rotation = transform.rotation;
         session.send(BedrockProtocol::AddPlayerPacket(
             AddPlayerPacket {
                 uuid: appearance.uuid,
                 player_name: identity.name().to_owned(),
                 target_runtime_id: ActorRuntimeID(actor.runtime_id),
                 platform_chat_id: String::new(),
-                position: (position.x, position.y, position.z),
+                position: (feet.x, feet.y, feet.z),
                 velocity: (transform.velocity.x, transform.velocity.y, transform.velocity.z),
                 rotation: (rotation.x, rotation.y),
                 y_head_rotation: rotation.y,
