@@ -93,7 +93,7 @@ pub fn apply_input_flags(flags: &mut Mut<PlayerFlags>, input: &InputFlags) {
 }
 
 pub fn is_valid_input(input: &MovementInput) -> bool {
-    is_valid_movement(input.eye_position, input.rotation) && input.move_vector.is_finite() && input.analog_move_vector.is_finite() && input.delta.is_finite()
+    is_valid_movement(input.eye_position, input.rotation) && input.interact_rotation.is_finite() && input.move_vector.is_finite() && input.analog_move_vector.is_finite() && input.delta.is_finite()
 }
 
 pub fn sanitized_input(mut input: MovementInput) -> MovementInput {
@@ -118,6 +118,7 @@ mod tests {
         MovementInput {
             eye_position: Vec3::new(0., 64., 0.),
             rotation: Vec2::ZERO,
+            interact_rotation: Vec2::ZERO,
             move_vector,
             analog_move_vector: Vec2::ZERO,
             delta,

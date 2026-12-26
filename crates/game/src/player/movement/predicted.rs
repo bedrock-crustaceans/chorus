@@ -53,6 +53,7 @@ impl MovementStrategy for PredictedMovement {
 
         if movement.riding {
             if let Some(input) = movement.queue.take_due().pop() {
+                movement.interact_rotation = Some(input.interact_rotation);
                 movement.rider_input = Some(input);
             }
             movement.state.position = movement.state.feet_from_eye(transform.position);
@@ -111,6 +112,7 @@ impl MovementStrategy for PredictedMovement {
                 movement.state.acceptance = acceptance;
             }
             movement.input_tick = input.tick;
+            movement.interact_rotation = Some(input.interact_rotation);
 
             let (action, target) = if silent {
                 (StepAction::KeptServer, None)
@@ -186,6 +188,7 @@ fn neutral_input(movement: &AuthoritativeMovement, transform: &Transform) -> Mov
     MovementInput {
         eye_position: movement.state.eye_position(),
         rotation: transform.rotation,
+        interact_rotation: movement.interact_rotation.unwrap_or(transform.rotation),
         tick: movement.input_tick,
         flags: InputFlags {
             sneaking: movement.state.sneaking,
@@ -279,6 +282,7 @@ fn hold_frozen(entity: Entity, movement: &mut AuthoritativeMovement, transform: 
     movement.state.velocity = Vec3::ZERO;
     for input in movement.queue.take_due() {
         movement.input_tick = input.tick;
+        movement.interact_rotation = Some(input.interact_rotation);
         transform.rotation = input.rotation;
         let reported = movement.state.feet_from_eye(input.eye_position);
         if policy.judge(&mut movement.correction, input.tick, movement.state.position, reported) == Verdict::Send {

@@ -1,5 +1,7 @@
 use glam::{IVec3, Vec3};
 
+const SEGMENT_SEARCH_STEPS: usize = 32;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb {
     pub min: Vec3,
@@ -84,6 +86,23 @@ impl Aabb {
         nearest.distance(point)
     }
 
+    pub fn distance_to_segment(&self, from: Vec3, to: Vec3) -> f32 {
+        if self.intersects_segment(from, to) {
+            return 0.0;
+        }
+        let distance_at = |t: f32| self.distance_to(from.lerp(to, t));
+        let (mut low, mut high) = (0.0_f32, 1.0_f32);
+        for _ in 0..SEGMENT_SEARCH_STEPS {
+            let third = (high - low) / 3.0;
+            if distance_at(low + third) <= distance_at(high - third) {
+                high -= third;
+            } else {
+                low += third;
+            }
+        }
+        distance_at((low + high) * 0.5)
+    }
+
     pub fn intersects_segment(&self, from: Vec3, to: Vec3) -> bool {
         let direction = to - from;
         let mut entry = 0.0_f32;
@@ -151,6 +170,15 @@ mod tests {
     #[test]
     fn a_parallel_segment_outside_misses() {
         assert!(!unit().intersects_segment(Vec3::new(-2.0, 2.0, 0.5), Vec3::new(3.0, 2.0, 0.5)));
+    }
+
+    #[test]
+    fn the_distance_to_a_segment_is_the_closest_approach() {
+        let from = Vec3::new(-2.0, 0.5, 0.5);
+        assert_eq!(unit().distance_to_segment(from, Vec3::new(3.0, 0.5, 0.5)), 0.0);
+        assert!((unit().distance_to_segment(from, Vec3::new(-0.5, 0.5, 0.5)) - 0.5).abs() < 1e-3);
+        assert!((unit().distance_to_segment(from, Vec3::new(-6.0, 0.5, 0.5)) - 2.0).abs() < 1e-3);
+        assert!((unit().distance_to_segment(Vec3::new(-2.0, 1.3, 0.5), Vec3::new(3.0, 1.3, 0.5)) - 0.3).abs() < 1e-3);
     }
 
     #[test]

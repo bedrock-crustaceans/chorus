@@ -14,6 +14,7 @@ pub mod ai;
 pub mod crowding;
 pub mod display;
 pub mod fire;
+pub mod history;
 pub mod hostile;
 pub mod item;
 pub mod kind;
@@ -44,6 +45,7 @@ pub enum SpawnSystems {
 
 impl Plugin for ActorPlugin {
     fn build(&self, app: &mut App) {
+        app.register_required_components::<crate::player::health::Health, history::BodyHistory>();
         app.register_required_components::<crate::player::Player, crate::player::experience::Experience>();
         app.register_required_components::<crate::item::item_entity::ItemEntity, item::ClientItemAges>();
         app.register_required_components::<crate::player::Player, crate::player::SyncedEquipment>();
@@ -143,7 +145,7 @@ impl Plugin for ActorPlugin {
                     .in_set(SpawnSystems::Actors),
             )
             .add_systems(Dimensions, net::player_list_systems().in_set(SpawnSystems::PlayerLists))
-            .add_systems(Actors, movement_sync::broadcast_movement.in_set(SyncStage::Movement))
+            .add_systems(Actors, (movement_sync::broadcast_movement, history::record_bodies).in_set(SyncStage::Movement))
             .add_systems(
                 Actors,
                 (

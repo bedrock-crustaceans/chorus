@@ -54,6 +54,20 @@ Going over a session budget, or sending a batch larger than `network.max_batch_s
 
 Under `[network.limits]`, chat and expanded /say lines allow 512 Unicode characters including the announcement prefix (`max_chat_length`). Commands allow 2048 (`max_command_length`). Control characters and line breaks are rejected.
 
+## Attack checks
+
+An attack is checked against the position where the attacker saw its target: the round trip plus the client's interpolation ago, one tick more or less. `max_rewind_ticks` caps this and 0 turns it off. Teleports and dimension changes clear the history.
+
+```toml
+[server_auth]
+interaction = true
+max_rewind_ticks = 8
+strict_aim = false
+strict_aim_margin = 0.5
+```
+
+By default a view that points roughly at the target is accepted even when it misses. With `strict_aim` the view ray has to pass within `strict_aim_margin` blocks of the target. `AttackAttempt`, `PlayerAttacked` and `AttackRejected` carry an `AttackAim` with the miss, both distances, the rewind and the round trip.
+
 ## Player identity and appearance
 
 Offline names allow up to 16 ASCII letters, digits and underscores. Verified names allow up to 32 Unicode characters including letters, numbers and internal spaces. Invalid names fail login. A skin that fails the server checks is replaced with the default.

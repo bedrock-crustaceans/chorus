@@ -1,6 +1,8 @@
 pub mod vanilla {
     use crate::attack::AttackRules;
     use crate::reach::BlockReach;
+    use crate::rewind::RewindRules;
+    use std::time::Duration;
 
     pub const CRITICAL_MULTIPLIER: f32 = 1.5;
 
@@ -14,7 +16,15 @@ pub mod vanilla {
             creative_pick_range: 12.0,
             ray_margin: 0.5,
             ray_extension: 1.0,
-            min_view_alignment: 0.5,
+            min_view_alignment: Some(0.85),
+        }
+    }
+
+    pub fn rewind_rules() -> RewindRules {
+        RewindRules {
+            tick_length: Duration::from_millis(50),
+            interpolation_ticks: 2.0,
+            tolerance_ticks: 1,
         }
     }
 

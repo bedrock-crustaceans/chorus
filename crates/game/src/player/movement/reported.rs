@@ -28,6 +28,7 @@ impl MovementStrategy for ReportedMovement {
         let inputs = std::mem::take(&mut subject.movement.reported);
         for input in inputs {
             subject.movement.input_tick = input.tick;
+            subject.movement.interact_rotation = Some(input.interact_rotation);
             let position = input.eye_position;
             if subject.pending.is_pending() {
                 break;

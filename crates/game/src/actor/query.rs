@@ -1,3 +1,4 @@
+use crate::actor::history::BodyHistory;
 use crate::actor::locomotion::{ArmorKnockbackResistance, MobMovement};
 use crate::actor::physics::Physics;
 use crate::entity::components::transform::Transform;
@@ -19,6 +20,7 @@ pub struct Actor {
     pub armor: Option<&'static ArmorKnockbackResistance>,
     pub physics: Option<&'static Physics>,
     pub pending: Option<&'static mut PendingTeleport>,
+    pub history: Option<&'static mut BodyHistory>,
     pub player: Has<Player>,
 }
 
@@ -140,6 +142,9 @@ impl ActorItem<'_, '_> {
     pub fn teleport(&mut self, feet: Vec3, options: TeleportOptions) {
         if let Some(rotation) = options.rotation {
             self.transform.rotation = rotation;
+        }
+        if let Some(history) = self.history.as_deref_mut() {
+            history.clear();
         }
         if !self.player {
             self.transform.position = feet;

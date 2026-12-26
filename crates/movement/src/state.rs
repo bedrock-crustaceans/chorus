@@ -46,6 +46,7 @@ pub struct InputFlags {
 pub struct MovementInput {
     pub eye_position: Vec3,
     pub rotation: Vec2,
+    pub interact_rotation: Vec2,
     pub move_vector: Vec2,
     pub analog_move_vector: Vec2,
     pub delta: Vec3,

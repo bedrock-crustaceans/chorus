@@ -1,19 +1,20 @@
+mod aim;
 pub mod decode;
+
+pub use aim::AttackAim;
 
 use crate::actor::physics::Physics;
 use crate::entity::components::actor_id::ActorIndex;
 use crate::entity::components::transform::Transform;
 use crate::interaction::profile::vanilla;
-use crate::interaction::{AttackContext, AttackReject, AttackRules, BlockReach, validate_attack};
-use crate::level::DimensionId;
+use crate::interaction::{AttackReject, AttackRules, BlockReach, RewindRules};
 use crate::math::Aabb;
 use crate::movement::ActorSize;
-use crate::player::Player;
-use crate::player::gamemode::Gamemode;
 use crate::player::movement::AuthoritativeMovement;
 use crate::player::server_auth::ServerAuthConfig;
 use crate::protocol::{BedrockProtocol, PacketRoutingAppExt};
 use crate::schedule::{PlayerStage, Players};
+use aim::AimParams;
 use bedrock::protocol::v2193::packets::InventoryTransactionPacket;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
@@ -45,19 +46,22 @@ pub struct AttackAttempt {
     pub click_position: Option<Vec3>,
     /// The packet that asked for the attack. The server starts spin attacks itself.
     pub sequence: Option<u64>,
+    /// A spin attack is not aimed.
+    pub aim: Option<AttackAim>,
     cancelled: Option<Option<String>>,
 }
 
 crate::request::attempt!(AttackAttempt);
 
 impl AttackAttempt {
-    pub fn click(request: &AttackRequest, target: Entity) -> Self {
+    pub fn click(request: &AttackRequest, target: Entity, aim: Option<AttackAim>) -> Self {
         Self {
             attacker: request.entity,
             target,
             spin_attack: false,
             click_position: Some(request.click_position),
             sequence: Some(request.sequence),
+            aim,
             cancelled: None,
         }
     }
@@ -69,6 +73,7 @@ impl AttackAttempt {
             spin_attack: true,
             click_position: None,
             sequence: None,
+            aim: None,
             cancelled: None,
         }
     }
@@ -82,6 +87,7 @@ impl AttackAttempt {
                     attacker: self.attacker,
                     target: self.target,
                     spin_attack: self.spin_attack,
+                    aim: self.aim,
                 });
                 return true;
             }
@@ -119,11 +125,12 @@ impl From<AttackReject> for AttackRejectReason {
     }
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Message, Clone, Copy, Debug, PartialEq)]
 pub struct AttackRejected {
     pub attacker: Entity,
     pub target: Option<Entity>,
     pub reason: AttackRejectReason,
+    pub aim: Option<AttackAim>,
 }
 
 #[derive(Message, Clone, Copy, Debug)]
@@ -131,11 +138,13 @@ pub struct PlayerAttacked {
     pub attacker: Entity,
     pub target: Entity,
     pub spin_attack: bool,
+    pub aim: Option<AttackAim>,
 }
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct InteractionRules {
     pub attack: AttackRules,
+    pub rewind: RewindRules,
     pub block_reach: BlockReach,
 }
 
@@ -143,6 +152,7 @@ impl Default for InteractionRules {
     fn default() -> Self {
         Self {
             attack: vanilla::attack_rules(),
+            rewind: vanilla::rewind_rules(),
             block_reach: vanilla::block_reach(),
         }
     }
@@ -175,7 +185,7 @@ pub fn view_direction(rotation: glam::Vec2) -> Vec3 {
     Vec3::new(-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos())
 }
 
-fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>) -> Option<Aabb> {
+pub(crate) fn target_bounds(transform: &Transform, movement: Option<&AuthoritativeMovement>, physics: Option<&Physics>) -> Option<Aabb> {
     if let Some(movement) = movement {
         let dimensions = movement.state.dimensions;
         let feet = transform.position - Vec3::new(0.0, dimensions.eye_height, 0.0);
@@ -196,107 +206,89 @@ pub(crate) fn body_bounds(transform: &Transform, movement: Option<&Authoritative
     })
 }
 
-fn attempt_attack(commands: &mut Commands, request: &AttackRequest, target: Entity) {
-    let attempt = AttackAttempt::click(request, target);
+fn attempt_attack(commands: &mut Commands, request: &AttackRequest, target: Entity, aim: Option<AttackAim>) {
+    let attempt = AttackAttempt::click(request, target, aim);
     commands.queue(move |world: &mut World| {
         attempt.run(world);
     });
 }
 
-fn accept_attacks(mut requests: MessageReader<AttackRequest>, mut commands: Commands, mut rejected: MessageWriter<AttackRejected>, index: Res<ActorIndex>) {
+fn accept_attacks(mut requests: MessageReader<AttackRequest>, mut commands: Commands, mut rejected: MessageWriter<AttackRejected>, index: Res<ActorIndex>, params: AimParams) {
     for request in requests.read() {
         match index.by_runtime_id(request.target_runtime_id) {
-            Some(target) => attempt_attack(&mut commands, request, target),
+            Some(target) => {
+                let aim = params.judge(request.entity, target, request.click_position).map(|(aim, _)| aim);
+                attempt_attack(&mut commands, request, target, aim);
+            }
             None => {
                 debug!("attack dropped: attacker={:?} unknown target runtime id {}", request.entity, request.target_runtime_id);
                 rejected.write(AttackRejected {
                     attacker: request.entity,
                     target: None,
                     reason: AttackRejectReason::UnknownTarget,
+                    aim: None,
                 });
             }
         }
     }
 }
 
-fn validate_attacks(
-    mut requests: MessageReader<AttackRequest>,
-    mut commands: Commands,
-    mut rejected: MessageWriter<AttackRejected>,
-    rules: Res<InteractionRules>,
-    index: Res<ActorIndex>,
-    attackers: Query<(&Transform, &DimensionId, &Gamemode, &AuthoritativeMovement), With<Player>>,
-    targets: Query<(&Transform, &DimensionId, Option<&AuthoritativeMovement>, Option<&Physics>)>,
-) {
+fn validate_attacks(mut requests: MessageReader<AttackRequest>, mut commands: Commands, mut rejected: MessageWriter<AttackRejected>, index: Res<ActorIndex>, params: AimParams) {
     for request in requests.read() {
-        let mut reject = |target: Option<Entity>, reason: AttackRejectReason| {
+        let mut reject = |target: Option<Entity>, reason: AttackRejectReason, aim: Option<AttackAim>| {
             rejected.write(AttackRejected {
                 attacker: request.entity,
                 target,
                 reason,
+                aim,
             });
         };
-        let Ok((attacker, attacker_dimension, gamemode, _)) = attackers.get(request.entity) else {
+        let Ok((attacker, attacker_dimension, gamemode, ..)) = params.attackers.get(request.entity) else {
             debug!("attack dropped: attacker={:?} is not a player with authoritative movement", request.entity);
-            reject(index.by_runtime_id(request.target_runtime_id), AttackRejectReason::AttackerUnavailable);
+            reject(index.by_runtime_id(request.target_runtime_id), AttackRejectReason::AttackerUnavailable, None);
             continue;
         };
         if !gamemode.allows_interaction() {
             debug!("attack rejected: attacker={:?} gamemode={:?} cannot attack", request.entity, gamemode);
-            reject(index.by_runtime_id(request.target_runtime_id), AttackRejectReason::Gamemode);
+            reject(index.by_runtime_id(request.target_runtime_id), AttackRejectReason::Gamemode, None);
             continue;
         }
         let Some(target) = index.by_runtime_id(request.target_runtime_id) else {
             debug!("attack dropped: attacker={:?} unknown target runtime id {}", request.entity, request.target_runtime_id);
-            reject(None, AttackRejectReason::UnknownTarget);
+            reject(None, AttackRejectReason::UnknownTarget, None);
             continue;
         };
         if target == request.entity {
             debug!("attack dropped: attacker={:?} targeted itself", request.entity);
-            reject(Some(target), AttackRejectReason::SelfTarget);
+            reject(Some(target), AttackRejectReason::SelfTarget, None);
             continue;
         }
-        let Ok((target_transform, target_dimension, target_movement, physics)) = targets.get(target) else {
+        let Ok((_, target_dimension, ..)) = params.targets.get(target) else {
             debug!("attack dropped: attacker={:?} target={:?} has no transform", request.entity, target);
-            reject(Some(target), AttackRejectReason::TargetUnavailable);
+            reject(Some(target), AttackRejectReason::TargetUnavailable, None);
             continue;
         };
         if target_dimension != attacker_dimension {
             debug!("attack rejected: attacker={:?} target={:?} is in another dimension", request.entity, target);
-            reject(Some(target), AttackRejectReason::Dimension);
+            reject(Some(target), AttackRejectReason::Dimension, None);
             continue;
         }
-        let Some(bounds) = target_bounds(target_transform, target_movement, physics) else {
+        let Some((aim, verdict)) = params.judge(request.entity, target, request.click_position) else {
             debug!("attack dropped: attacker={:?} target={:?} has no bounds", request.entity, target);
-            reject(Some(target), AttackRejectReason::TargetUnavailable);
+            reject(Some(target), AttackRejectReason::TargetUnavailable, None);
             continue;
         };
-
-        let context = AttackContext {
-            player_position: attacker.position,
-            camera: attacker.position,
-            view_direction: view_direction(attacker.rotation),
-            click_position: request.click_position,
-            creative: *gamemode == Gamemode::Creative,
-            target_position: target_transform.position,
-            target_bounds: bounds,
-            target_hitboxes: &[],
-            target_pick_radius: 0.0,
-        };
-        match validate_attack(&rules.attack, &context) {
-            Ok(()) => attempt_attack(&mut commands, request, target),
+        match verdict {
+            Ok(()) => attempt_attack(&mut commands, request, target, Some(aim)),
             Err(reason) => {
                 debug!(
-                    "attack rejected ({reason:?}): attacker={:?} target={:?} distance={:.2} range={:.2} click_distance={:.2} click_range={:.2} creative={}",
+                    "attack rejected ({reason:?}): attacker={:?} target={:?} {aim} click_distance={:.2} click_range={:.2} gamemode={gamemode:?}",
                     request.entity,
                     target,
-                    context.player_position.distance(context.target_position),
-                    if context.creative { rules.attack.creative_pick_range } else { rules.attack.survival_pick_range },
-                    request.click_position.distance(context.player_position),
-                    rules.attack.click_range,
-                    context.creative,
+                    request.click_position.distance(attacker.position),
+                    params.rules.attack.click_range,
                 );
-                reject(Some(target), reason.into());
+                reject(Some(target), reason.into(), Some(aim));
             }
         }
     }
@@ -305,10 +297,17 @@ fn validate_attacks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actor::history::BodyHistory;
     use crate::entity::components::actor_id::ActorId;
+    use crate::level::DimensionId;
+    use crate::network::session::SessionLatency;
+    use crate::player::Player;
+    use crate::player::gamemode::Gamemode;
     use crate::player::movement::input_queue::InputQueue;
+    use crate::server::ServerState;
     use bevy_ecs::message::Messages;
     use bevy_ecs::system::RunSystemOnce;
+    use std::time::Duration;
 
     const ATTACKER: u64 = 1;
     const TARGET: u64 = 2;
@@ -325,6 +324,8 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<ActorIndex>();
         world.init_resource::<InteractionRules>();
+        world.init_resource::<ServerAuthConfig>();
+        world.init_resource::<ServerState>();
         world.init_resource::<Attempts>();
         world.init_resource::<Messages<AttackRequest>>();
         world.init_resource::<Messages<PlayerAttacked>>();
@@ -396,12 +397,11 @@ mod tests {
     }
 
     fn assert_rejected(world: &mut World, request: AttackRequest, target: Option<Entity>, reason: AttackRejectReason) {
-        let rejection = AttackRejected {
-            attacker: request.entity,
-            target,
-            reason,
-        };
-        assert_eq!(outcome(world, request, true), (Vec::new(), vec![rejection]));
+        let attacker = request.entity;
+        let (attacked, rejected) = outcome(world, request, true);
+        assert!(attacked.is_empty());
+        let rejected: Vec<_> = rejected.iter().map(|rejection| (rejection.attacker, rejection.target, rejection.reason)).collect();
+        assert_eq!(rejected, vec![(attacker, target, reason)]);
         assert!(world.resource::<Attempts>().0.is_empty());
     }
 
@@ -445,7 +445,65 @@ mod tests {
             attacker,
             target: None,
             reason: AttackRejectReason::UnknownTarget,
+            aim: None,
         };
         assert_eq!(outcome(&mut world, request(attacker, 99), false), (Vec::new(), vec![rejection]));
+    }
+
+    fn aim(world: &mut World, attacker: Entity, round_trip: Option<Duration>) -> AttackAim {
+        world.entity_mut(attacker).insert(SessionLatency { round_trip });
+        world.write_message(request(attacker, TARGET));
+        world.run_system_once(accept_attacks).expect("accepts");
+        world.resource_mut::<Messages<AttackRequest>>().clear();
+        let attack = world.resource_mut::<Messages<PlayerAttacked>>().drain().next().expect("an attack");
+        attack.aim.expect("an aimed attack")
+    }
+
+    fn receding_target(world: &mut World) -> Entity {
+        let target = actor(world, TARGET, AHEAD);
+        let mut history = BodyHistory::default();
+        for tick in 1..=10 {
+            let position = Vec3::new(0.0, 1.62, 2.0 + tick as f32 * 0.25);
+            world.get_mut::<Transform>(target).unwrap().position = position;
+            history.record(tick, DimensionId(0), Aabb::from_feet(position - Vec3::Y * 1.62, 0.3, 1.8));
+        }
+        world.entity_mut(target).insert(history);
+        for _ in 0..11 {
+            world.resource_mut::<ServerState>().advance_tick();
+        }
+        target
+    }
+
+    #[test]
+    fn the_aim_is_judged_where_the_attacker_saw_the_target() {
+        let mut world = world();
+        let attacker = attacker(&mut world);
+        receding_target(&mut world);
+        let seen = aim(&mut world, attacker, Some(Duration::from_millis(200)));
+        assert_eq!(seen.rewind_ticks, 7);
+        assert!((seen.distance - 2.45).abs() < 1e-3, "{seen}");
+        assert!((seen.current_distance - 4.2).abs() < 1e-3, "{seen}");
+        assert_eq!(seen.miss, 0.0);
+    }
+
+    #[test]
+    fn without_a_ping_or_history_the_current_box_is_used() {
+        let mut world = world();
+        let attacker = attacker(&mut world);
+        let target = receding_target(&mut world);
+        let ping = Some(Duration::from_millis(200));
+        assert_eq!(aim(&mut world, attacker, None).rewind_ticks, 0);
+        world.get_mut::<BodyHistory>(target).unwrap().clear();
+        let seen = aim(&mut world, attacker, ping);
+        assert_eq!((seen.rewind_ticks, seen.distance), (0, seen.current_distance));
+    }
+
+    #[test]
+    fn a_rewind_limit_of_zero_turns_it_off() {
+        let mut world = world();
+        world.resource_mut::<ServerAuthConfig>().max_rewind_ticks = 0;
+        let attacker = attacker(&mut world);
+        receding_target(&mut world);
+        assert_eq!(aim(&mut world, attacker, Some(Duration::from_millis(200))).rewind_ticks, 0);
     }
 }

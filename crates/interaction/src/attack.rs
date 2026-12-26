@@ -11,7 +11,8 @@ pub struct AttackRules {
     pub creative_pick_range: f32,
     pub ray_margin: f32,
     pub ray_extension: f32,
-    pub min_view_alignment: f32,
+    /// Accepts a ray that misses when the view points this closely at the target. None requires the ray to hit.
+    pub min_view_alignment: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -34,6 +35,21 @@ pub enum AttackReject {
     OutOfView,
 }
 
+impl AttackContext<'_> {
+    fn ray_end(&self, rules: &AttackRules) -> Vec3 {
+        self.camera + self.view_direction.normalize_or_zero() * (self.pick_range(rules) + rules.ray_extension)
+    }
+
+    fn pick_range(&self, rules: &AttackRules) -> f32 {
+        if self.creative { rules.creative_pick_range } else { rules.survival_pick_range }
+    }
+}
+
+/// Blocks between the view ray and the target's bounds.
+pub fn aim_miss(rules: &AttackRules, context: &AttackContext) -> f32 {
+    context.target_bounds.distance_to_segment(context.camera, context.ray_end(rules))
+}
+
 pub fn validate_attack(rules: &AttackRules, context: &AttackContext) -> Result<(), AttackReject> {
     let click_distance = context.player_position.distance(context.click_position);
     if !click_distance.is_finite() || click_distance > rules.click_range {
@@ -48,14 +64,13 @@ pub fn validate_attack(rules: &AttackRules, context: &AttackContext) -> Result<(
         }
     }
 
-    let pick_range = if context.creative { rules.creative_pick_range } else { rules.survival_pick_range };
     let actor_distance = context.player_position.distance(context.target_position);
-    if !actor_distance.is_finite() || actor_distance > pick_range {
+    if !actor_distance.is_finite() || actor_distance > context.pick_range(rules) {
         return Err(AttackReject::OutOfRange);
     }
 
     let direction = context.view_direction.normalize_or_zero();
-    let ray_end = context.camera + direction * (pick_range + rules.ray_extension);
+    let ray_end = context.ray_end(rules);
     let margin = context.target_pick_radius + rules.ray_margin;
 
     let hitbox_union = context.target_hitboxes.iter().copied().reduce(Aabb::union);
@@ -65,7 +80,7 @@ pub fn validate_attack(rules: &AttackRules, context: &AttackContext) -> Result<(
     }
 
     let to_target = (context.target_position - context.player_position).normalize_or_zero();
-    if to_target.dot(direction) > rules.min_view_alignment {
+    if rules.min_view_alignment.is_some_and(|alignment| to_target.dot(direction) > alignment) {
         return Ok(());
     }
     Err(AttackReject::OutOfView)
@@ -157,6 +172,39 @@ mod tests {
         let mut offset = context(2.0, &wide);
         offset.view_direction = Vec3::new(0.7, 0.0, 1.0);
         assert_eq!(validate_attack(&crate::profile::vanilla::attack_rules(), &offset), Ok(()));
+    }
+
+    fn aimed_beside(distance: f32, offset: f32) -> AttackContext<'static> {
+        let mut context = context(distance, &[]);
+        context.view_direction = Vec3::new(offset, 0.0, distance);
+        context
+    }
+
+    #[test]
+    fn aiming_well_beside_the_target_is_rejected() {
+        let rules = crate::profile::vanilla::attack_rules();
+        assert_eq!(validate_attack(&rules, &aimed_beside(3.0, 1.7)), Ok(()));
+        assert_eq!(validate_attack(&rules, &aimed_beside(3.0, 2.0)), Err(AttackReject::OutOfView));
+        assert_eq!(validate_attack(&rules, &aimed_beside(2.0, 1.5)), Err(AttackReject::OutOfView));
+    }
+
+    #[test]
+    fn without_a_view_alignment_only_the_margin_forgives_a_miss() {
+        let rules = AttackRules {
+            min_view_alignment: None,
+            ray_margin: 0.2,
+            ..crate::profile::vanilla::attack_rules()
+        };
+        assert_eq!(validate_attack(&rules, &aimed_beside(3.0, 0.4)), Ok(()));
+        assert_eq!(validate_attack(&rules, &aimed_beside(3.0, 0.8)), Err(AttackReject::OutOfView));
+    }
+
+    #[test]
+    fn the_miss_is_measured_to_the_bounds() {
+        let rules = crate::profile::vanilla::attack_rules();
+        assert_eq!(aim_miss(&rules, &aimed_beside(3.0, 0.2)), 0.0);
+        let miss = aim_miss(&rules, &aimed_beside(3.0, 1.3));
+        assert!((miss - 0.798).abs() < 1e-3, "{miss}");
     }
 
     #[test]

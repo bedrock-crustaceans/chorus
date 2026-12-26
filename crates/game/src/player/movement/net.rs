@@ -83,6 +83,7 @@ pub fn decode_input(packet: &PlayerAuthInputPacket<BedrockProtocol>) -> Movement
     MovementInput {
         eye_position: Vec3::new(packet.player_position.0, packet.player_position.1, packet.player_position.2),
         rotation: Vec2::new(packet.player_rotation.0, packet.player_rotation.1),
+        interact_rotation: Vec2::new(packet.interact_rotation.0, packet.interact_rotation.1),
         move_vector: Vec2::new(packet.move_vector.0, packet.move_vector.1),
         analog_move_vector: Vec2::new(packet.analog_move_vector.0, packet.analog_move_vector.1),
         delta: Vec3::new(packet.pos_delta.0, packet.pos_delta.1, packet.pos_delta.2),

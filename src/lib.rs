@@ -299,8 +299,9 @@ mod startup_tests {
         names
     }
 
-    const DEFAULT_PLAYER_COMPONENTS: [&str; 37] = [
+    const DEFAULT_PLAYER_COMPONENTS: [&str; 38] = [
         "chorus_core::dimension::DimensionId",
+        "chorus_game::actor::history::BodyHistory",
         "chorus_game::actor::locomotion::ArmorKnockbackResistance",
         "chorus_game::block_edit::breaking::BlockBreaking",
         "chorus_game::debug::hud::DebugHud",

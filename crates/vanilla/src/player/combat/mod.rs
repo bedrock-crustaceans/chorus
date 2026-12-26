@@ -97,6 +97,10 @@ impl AttackCooldown {
         self.0.is_none_or(|last| tick - last >= ATTACK_COOLDOWN_TICKS)
     }
 
+    pub fn elapsed(&self, tick: i64) -> Option<i64> {
+        self.0.map(|last| tick - last)
+    }
+
     pub fn start(&mut self, tick: i64) {
         self.0 = Some(tick);
     }
@@ -415,21 +419,22 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
             continue;
         }
 
-        let bounds = victim.aabb().unwrap_or_else(|| {
+        let bounds = attack.aim.map(|aim| aim.target_bounds).or_else(|| victim.aabb()).unwrap_or_else(|| {
             let standing = ActorSize::default();
             Aabb::from_feet(victim.position(), standing.half_width, standing.height)
         });
         let distance = distance_to_box(transform.position, bounds.min, bounds.max);
         if attack_gated(attack.spin_attack, cooldown.ready(tick), distance, reach_limit(*gamemode)) {
             debug!(
-                "attack ignored: attacker={:?} target={:?} cooldown ready {} distance {:.2} reach {:.2} ({:?}) tick {}",
+                "attack ignored: attacker={:?} target={:?} ticks since last attack {:?} distance {:.2} reach {:.2} ({:?}) tick {} aim {:?}",
                 attack.attacker,
                 target,
-                cooldown.ready(tick),
+                cooldown.elapsed(tick),
                 distance,
                 reach_limit(*gamemode),
                 gamemode,
-                tick
+                tick,
+                attack.aim
             );
             let reason = if distance > reach_limit(*gamemode) {
                 AttackRejectReason::OutOfReach
@@ -440,6 +445,7 @@ pub fn resolve_attacks(params: ResolveAttacksParams) {
                 attacker: attack.attacker,
                 target: Some(target),
                 reason,
+                aim: attack.aim,
             });
             continue;
         }

@@ -269,6 +269,7 @@ mod fireball {
             attacker: player,
             target: fireball,
             spin_attack: false,
+            aim: None,
         });
         client.step(1);
         let velocity = client.app.world().get::<Transform>(fireball).expect("deflected").velocity;

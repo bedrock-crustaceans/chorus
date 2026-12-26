@@ -47,7 +47,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::observer::On;
 use bevy_ecs::prelude::*;
 use bevy_ecs::schedule::IntoScheduleConfigs;
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use strategy::MovementSubjectItem;
 use tracing::{debug, info};
 
@@ -78,6 +78,8 @@ pub struct AuthoritativeMovement {
     pub riding: bool,
     pub rider_input: Option<MovementInput>,
     pub input_tick: u64,
+    /// Where the client pointed when it last interacted, which on touch screens is not where it looks.
+    pub interact_rotation: Option<Vec2>,
     pub motion: UnsentMotion,
     pub claimed_velocity: claimed_velocity::ClaimedVelocity,
 }
@@ -122,6 +124,7 @@ impl AuthoritativeMovement {
             riding: false,
             rider_input: None,
             input_tick: 0,
+            interact_rotation: None,
             motion: UnsentMotion::default(),
             claimed_velocity: claimed_velocity::ClaimedVelocity::default(),
         }
@@ -130,6 +133,7 @@ impl AuthoritativeMovement {
     pub fn halt_at(&mut self, eye: Vec3) {
         self.queue.clear();
         self.reported.clear();
+        self.interact_rotation = None;
         self.state.position = self.state.feet_from_eye(eye);
         self.state.velocity = Vec3::ZERO;
         self.state.on_ground = false;
