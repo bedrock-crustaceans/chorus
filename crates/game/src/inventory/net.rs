@@ -703,26 +703,48 @@ pub fn send_grid(session: &mut Session, inventory: &PlayerInventory, large: bool
     }
 }
 
+/// The client keeps the old stack id of worn items and the offhand when the new item looks the same,
+/// so these are emptied before they are filled.
+fn keeps_old_stack_ids(container: &ContainerID) -> bool {
+    matches!(*container, ContainerID::ARMOR | ContainerID::OFFHAND)
+}
+
+/// The client ignores slot packets for the offhand, it only takes whole contents.
 pub fn send_slot(session: &mut Session, inventory: &PlayerInventory, container: ContainerID, slot: usize) {
+    if matches!(container, ContainerID::OFFHAND) {
+        send_content(session, inventory, container);
+        return;
+    }
     let source = container_of(inventory, &container);
     let item = source.get(slot).cloned().unwrap_or_else(ItemStack::air);
-    session.send(BedrockProtocol::InventorySlotPacket(
+    if keeps_old_stack_ids(&container) && !item.is_empty() {
+        session.send(slot_packet(&container, slot, &ItemStack::air(), 0));
+    }
+    session.send(slot_packet(&container, slot, &item, source.stack_id(slot)));
+}
+
+fn slot_packet(container: &ContainerID, slot: usize, item: &ItemStack, stack_id: i32) -> BedrockProtocol {
+    BedrockProtocol::InventorySlotPacket(
         InventorySlotPacket {
             container_id: container.0 as u32,
             slot: slot as u32,
             container_name_data: Some(FullContainerName {
-                container: container_name(&container),
+                container: container_name(container),
                 dynamic_id: None,
             }),
             storage_item: Some(ItemStack::air().to_descriptor(None)),
-            item: item.to_descriptor((!item.is_empty()).then(|| source.stack_id(slot))),
+            item: item.to_descriptor((!item.is_empty()).then_some(stack_id)),
         }
         .into(),
-    ));
+    )
 }
 
 pub fn send_content(session: &mut Session, inventory: &PlayerInventory, container: ContainerID) {
-    send_inventory(session, container_of(inventory, &container), container, container_name(&container));
+    let source = container_of(inventory, &container);
+    if keeps_old_stack_ids(&container) && !source.slots().iter().all(ItemStack::is_empty) {
+        send_inventory(session, &Inventory::new(source.size()), container, container_name(&container));
+    }
+    send_inventory(session, source, container, container_name(&container));
 }
 
 pub fn send_inventory(session: &mut Session, inventory: &Inventory, container: ContainerID, name: ContainerEnumName) {
@@ -1246,12 +1268,49 @@ mod tests {
                     slot: 1
                 },
                 Sent::Slot {
+                    container: ContainerID::ARMOR.0 as u32,
+                    slot: 1
+                },
+                Sent::Slot {
                     container: ContainerID::PLAYER_ONLY_UI.0 as u32,
                     slot: UI_CURSOR as u32
                 },
             ]
         );
         assert!(fixture.sync().is_empty());
+    }
+
+    #[test]
+    fn a_worn_item_is_emptied_before_its_new_stack_id_is_sent() {
+        let mut fixture = sync_fixture();
+        fixture.inventory().armor_mut().set(1, stack(5, 1));
+        let stack_id = fixture.inventory().armor().stack_id(1);
+        fixture.sync.run(&mut fixture.harness.world);
+        let session = fixture.harness.world.get::<Session>(fixture.viewer).unwrap();
+        let counts: Vec<(u16, Option<i32>)> = session
+            .queued()
+            .iter()
+            .filter_map(|packet| match packet {
+                BedrockProtocol::InventorySlotPacket(packet) => Some((packet.item.stack_size, packet.item.net_id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts, vec![(0, None), (1, Some(stack_id))]);
+    }
+
+    #[test]
+    fn the_offhand_is_always_sent_as_whole_contents() {
+        let mut fixture = sync_fixture();
+        let content = || Sent::Content {
+            container: ContainerID::OFFHAND.0 as u32,
+        };
+        let held = u32::from(fixture.inventory().held_slot());
+        fixture.inventory().offhand_mut().set(0, stack(5, 1));
+        let sent = fixture.sync();
+        assert_eq!(sent.iter().filter(|sent| **sent == content()).count(), 2);
+        assert_eq!(sent.last(), Some(&Sent::Hotbar(held)));
+        fixture.inventory().offhand_mut().set(0, ItemStack::air());
+        assert_eq!(fixture.sync().iter().filter(|sent| **sent == content()).count(), 1);
     }
 
     #[test]
