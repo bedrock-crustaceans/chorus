@@ -13,6 +13,7 @@ use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
+use chorus_block::component::random_offset_component::RandomOffsetComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::survival_component::{SurvivalComponent, Unmet};
@@ -36,7 +37,8 @@ pub static BAMBOO: BlockDefinition = const_block! {
         LightDampeningComponent { dampening: 0 },
         MineableComponent::hardness(2.0),
         MoveableComponent { movement: Movement::Break, sticky: false },
-        CollisionBoxComponent::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.25, 1.0, 0.25)),
+        CollisionBoxComponent::new(Vec3::new(0.5, 0.0, 0.5), Vec3::new(0.125, 1.0, 0.125)),
+        RandomOffsetComponent::horizontal(0.25),
         SurvivalComponent::new(survival::BAMBOO, Unmet::Break),
         TagsComponent::new(&[CowArc::Static("minecraft:is_axe_item_destructible")]),
         SupportComponent::NONE,

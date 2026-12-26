@@ -58,6 +58,7 @@ pub mod placement_component;
 pub mod porous_component;
 pub mod powered_rail_component;
 pub mod pressure_plate_component;
+pub mod random_offset_component;
 pub mod record_player_component;
 pub mod repeater_component;
 pub mod replaceable_component;

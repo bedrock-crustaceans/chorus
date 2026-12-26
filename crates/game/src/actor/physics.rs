@@ -4,6 +4,7 @@ use crate::block::BlockId;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
 use crate::block::component::collision_boxes_component::CollisionBoxesComponent;
 use crate::block::component::friction_component::FrictionComponent;
+use crate::block::component::random_offset_component::RandomOffsetComponent;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::{DimensionAccess, Dimensions};
@@ -95,7 +96,10 @@ pub fn collision_box_of(blocks: &BlockRegistry, id: BlockId, air: Option<BlockId
         return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
     }
     match blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
-        Some(collision) => collision.shape(position, None).map(|shape| (origin + shape.min, origin + shape.max)),
+        Some(collision) => {
+            let offset = blocks.component::<RandomOffsetComponent>(id).map_or(Vec3::ZERO, |random| random.offset(position));
+            collision.shape(position, None).map(|shape| (origin + shape.min + offset, origin + shape.max + offset))
+        }
         None => Some((origin, origin + Vec3::ONE)),
     }
 }

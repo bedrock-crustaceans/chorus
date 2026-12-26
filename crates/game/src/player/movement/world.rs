@@ -1,4 +1,4 @@
-use crate::actor::physics::MovingShapes;
+use crate::actor::physics::{MovingShapes, collision_box_of, collision_volumes_of};
 use crate::block::BlockId;
 use crate::block::component::bounce_component::BounceComponent;
 use crate::block::component::climbable_component::ClimbableComponent;
@@ -64,17 +64,7 @@ impl CollisionWorld for LevelCollision<'_> {
         let Some(id) = self.level.get_block(self.dimension, block.into(), 0) else {
             return self.is_unloaded(block).then(|| (block.as_vec3(), block.as_vec3() + Vec3::ONE));
         };
-        if Some(id) == self.air {
-            return None;
-        }
-        let origin = block.as_vec3();
-        if let Some(volumes) = self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxesComponent>()) {
-            return volumes.bounds().map(|(min, max)| (origin + min, origin + max));
-        }
-        match self.blocks.get_components(id).and_then(|components| components.get::<CollisionBoxComponent>()) {
-            Some(collision) => collision.shape(block, None).map(|shape| (origin + shape.min, origin + shape.max)),
-            None => Some((origin, origin + Vec3::ONE)),
-        }
+        collision_box_of(self.blocks, id, self.air, block)
     }
 
     fn collision_boxes(&self, block: IVec3, visit: &mut dyn FnMut(Vec3, Vec3)) {
@@ -84,18 +74,8 @@ impl CollisionWorld for LevelCollision<'_> {
             }
             return;
         }
-        let volumes = self
-            .level
-            .get_block(self.dimension, block.into(), 0)
-            .and_then(|id| self.blocks.get_components(id))
-            .and_then(|components| components.get::<CollisionBoxesComponent>());
-        match volumes {
-            Some(volumes) => {
-                let origin = block.as_vec3();
-                for volume in volumes.volumes.iter() {
-                    visit(origin + volume.origin, origin + volume.origin + volume.size);
-                }
-            }
+        match self.level.get_block(self.dimension, block.into(), 0) {
+            Some(id) => collision_volumes_of(self.blocks, id, self.air, block, visit),
             None => {
                 if let Some((min, max)) = self.collision_box(block) {
                     visit(min, max);
@@ -242,6 +222,57 @@ mod tests {
         world.collision_boxes(cell, &mut |min, max| shapes.push((min - cell.as_vec3(), max - cell.as_vec3())));
         assert_eq!(shapes, vec![(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)), (Vec3::new(0.0, 0.5, 0.5), Vec3::ONE)]);
         assert_eq!(world.collision_box(cell), Some((cell.as_vec3(), cell.as_vec3() + Vec3::ONE)));
+    }
+
+    fn vanilla_world() -> (Dimension, BlockRegistry) {
+        let mut blocks = BlockRegistry::new();
+        blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
+        (crate::block_edit::tests::flat_dimension(&blocks), blocks)
+    }
+
+    fn assert_collides_as((level, blocks): &mut (Dimension, BlockRegistry), (name, states): (&str, &[(&str, BlockState)]), (x, z): (i32, i32), min: Vec3, max: Vec3) {
+        let block = blocks.get_block_id_with_states(name, states).expect("block");
+        let cell = IVec3::new(x, 4, z);
+        assert!(level.set_block(cell.into(), 0, block));
+        let world = LevelCollision {
+            level: &*level,
+            blocks,
+            dimension: DimensionId(0),
+            air: Some(blocks.air()),
+            moving: None,
+            collidables: &[],
+        };
+        let mut shapes = Vec::new();
+        world.collision_boxes(cell, &mut |min, max| shapes.push((min - cell.as_vec3(), max - cell.as_vec3())));
+        let [(actual_min, actual_max)] = shapes[..] else { panic!("{name}: {shapes:?}") };
+        assert!(actual_min.abs_diff_eq(min, 1e-5) && actual_max.abs_diff_eq(max, 1e-5), "{name}: {actual_min} {actual_max}");
+    }
+
+    #[test]
+    fn spikes_collide_at_the_offset_of_their_column() {
+        let mut world = vanilla_world();
+        let base = [("dripstone_thickness", "base".into()), ("hanging", false.into())];
+        for name in ["minecraft:pointed_dripstone", "minecraft:sulfur_spike"] {
+            assert_collides_as(&mut world, (name, &base), (0, 0), Vec3::new(0.033333, 0.0, 0.066667), Vec3::new(0.783333, 1.0, 0.816667));
+            assert_collides_as(&mut world, (name, &base), (1, 0), Vec3::new(0.25, 0.0, 0.116667), Vec3::new(1.0, 1.0, 0.866667));
+            assert_collides_as(&mut world, (name, &base), (0, 1), Vec3::new(0.233333, 0.0, 0.15), Vec3::new(0.983333, 1.0, 0.9));
+        }
+        assert_collides_as(&mut world, ("minecraft:icicle", &base), (1, 0), Vec3::new(0.125, 0.0, 0.125), Vec3::new(0.875, 1.0, 0.875));
+    }
+
+    #[test]
+    fn bamboo_collides_as_its_stalk_at_the_offset_of_its_column() {
+        let mut world = vanilla_world();
+        for (thickness, width) in [("thin", 0.125), ("thick", 0.1875)] {
+            let min = Vec3::new(0.316667, 0.0, 0.383333);
+            assert_collides_as(
+                &mut world,
+                ("minecraft:bamboo", &[("bamboo_stalk_thickness", thickness.into())]),
+                (0, 0),
+                min,
+                min + Vec3::new(width, 1.0, width),
+            );
+        }
     }
 
     fn scaffolding_world(stability: i32, bottom: bool) -> (Dimension, BlockRegistry, IVec3) {
