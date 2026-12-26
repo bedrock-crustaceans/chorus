@@ -156,7 +156,7 @@ impl Store {
 
 pub(super) struct Driver {
     store: Store,
-    folder: PathBuf,
+    folder: Option<PathBuf>,
     held_level_data: Option<LevelData>,
     codec: Arc<ChunkCodec>,
     queued_writes: Arc<AtomicUsize>,
@@ -214,7 +214,7 @@ impl Drop for Driver {
 }
 
 impl Driver {
-    pub(super) fn new(db: LevelDb, folder: PathBuf, codec: Arc<ChunkCodec>, queued_writes: Arc<AtomicUsize>, requests: Receiver<Request>, reports: Receiver<Unresolved>) -> Self {
+    pub(super) fn new(db: LevelDb, folder: Option<PathBuf>, codec: Arc<ChunkCodec>, queued_writes: Arc<AtomicUsize>, requests: Receiver<Request>, reports: Receiver<Unresolved>) -> Self {
         Self {
             store: Store { db, overlay: Overlay::default() },
             folder,
@@ -285,7 +285,7 @@ impl Driver {
         self.submit();
         match &self.held_level_data {
             Some(data) => Ok(Some(data.clone())),
-            None => read_level_data(&self.folder),
+            None => self.folder.as_deref().map_or(Ok(None), read_level_data),
         }
     }
 
@@ -294,12 +294,12 @@ impl Driver {
             self.held_level_data = Some(data.clone());
             return Ok(());
         }
-        write_level_data(&self.folder, data)
+        self.folder.as_deref().map_or(Ok(()), |folder| write_level_data(folder, data))
     }
 
     fn save_level_data(&mut self, data: &LevelData) {
         if let Err(err) = self.write_level_data(data) {
-            error!("failed to write the level data of {}: {err}", self.folder.display());
+            error!("failed to write the level data of \"{}\": {err}", data.name);
         }
     }
 

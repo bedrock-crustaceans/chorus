@@ -4,7 +4,7 @@ use crate::dimension_type::DimensionType;
 use crate::player_data::PlayerData;
 use crate::tick::PendingTick;
 use bevy_leveldb::compressor::{RawDeflateCompressor, ZlibCompressor};
-use bevy_leveldb::{Drive, LevelDb, Options, Property, WriteBatch};
+use bevy_leveldb::{Drive, LevelDb, MemFiles, Options, Property, WriteBatch};
 use bevy_tasks::AsyncComputeTaskPool;
 use chorus_block::block_registry::BlockRegistry;
 use crossbeam_channel::{Sender, unbounded};
@@ -97,8 +97,19 @@ fn parallel_parts() -> usize {
     AsyncComputeTaskPool::try_get().map_or(1, |pool| pool.thread_num().clamp(1, MAX_PARALLEL_PARTS))
 }
 
+fn options(compression_level: u8) -> Options {
+    Options::default()
+        .block_size(BLOCK_SIZE)
+        .bloom_filter(BLOOM_BITS_PER_KEY)
+        .flush_parts(parallel_parts())
+        .compaction_parts(parallel_parts())
+        .register_compressor(ZlibCompressor::new(compression_level))
+        .compressor(RawDeflateCompressor::new(compression_level))
+}
+
 pub struct StorageHandle {
     path: PathBuf,
+    in_memory: bool,
     codec: Arc<ChunkCodec>,
     requests: Sender<Request>,
     queued_writes: Arc<AtomicUsize>,
@@ -186,6 +197,9 @@ impl StorageHandle {
 
     pub fn files(&self) -> std::io::Result<Vec<(PathBuf, u64)>> {
         let mut files = Vec::new();
+        if self.in_memory {
+            return Ok(files);
+        }
         for entry in std::fs::read_dir(self.path.join("db"))? {
             let path = entry?.path();
             let metadata = std::fs::metadata(&path)?;
@@ -206,6 +220,9 @@ impl StorageHandle {
     }
 
     pub fn disk_size(&self) -> u64 {
+        if self.in_memory {
+            return 0;
+        }
         std::fs::read_dir(self.path.join("db"))
             .map(|entries| {
                 entries
@@ -240,15 +257,21 @@ impl LevelStorage {
         let path = path.as_ref().to_path_buf();
         let db_path = path.join("db");
         std::fs::create_dir_all(&db_path)?;
-        let options = Options::default()
-            .create_if_missing(true)
-            .block_size(BLOCK_SIZE)
-            .bloom_filter(BLOOM_BITS_PER_KEY)
-            .flush_parts(parallel_parts())
-            .compaction_parts(parallel_parts())
-            .register_compressor(ZlibCompressor::new(compression_level))
-            .compressor(RawDeflateCompressor::new(compression_level));
-        let mut db = LevelDb::open(&db_path, options).map_err(database_error)?;
+        let options = options(compression_level).create_if_missing(true);
+        let db = LevelDb::open(&db_path, options).map_err(database_error)?;
+        Self::with_database(db, path, false, registry)
+    }
+
+    /// Opens a copy of the given database files, named as in a world's `db` folder. Nothing is read from or written to disk, and there is no level data.
+    pub fn open_in_memory<N: AsRef<Path>>(name: impl Into<PathBuf>, files: impl IntoIterator<Item = (N, Vec<u8>)>, registry: &BlockRegistry, compression_level: u8) -> StorageResult<Self> {
+        let files = MemFiles::from_named(files).map_err(database_error)?;
+        let name = name.into();
+        let options = options(compression_level).label(name.display().to_string());
+        let db = LevelDb::open_with(files, options).map_err(database_error)?;
+        Self::with_database(db, name, true, registry)
+    }
+
+    fn with_database(mut db: LevelDb, path: PathBuf, in_memory: bool, registry: &BlockRegistry) -> StorageResult<Self> {
         db.set_queue_writes(true);
         let opened = db.property(Property::NumFilesAtLevel(0));
         db.wait(opened).map_err(database_error)?;
@@ -257,9 +280,10 @@ impl LevelStorage {
         let (sender, requests) = unbounded();
         let codec = Arc::new(ChunkCodec::new(registry, sink));
         let queued_writes = Arc::new(AtomicUsize::new(0));
-        let driver = Driver::new(db, path.clone(), codec.clone(), queued_writes.clone(), requests, reports);
+        let driver = Driver::new(db, (!in_memory).then(|| path.clone()), codec.clone(), queued_writes.clone(), requests, reports);
         let handle = Arc::new(StorageHandle {
             path,
+            in_memory,
             codec,
             requests: sender,
             queued_writes,
@@ -643,6 +667,40 @@ mod tests {
         }
         settle_briefly(&mut storage);
         assert_eq!(storage.files().unwrap(), files);
+    }
+
+    #[test]
+    fn a_storage_opens_from_file_contents_without_touching_the_disk() {
+        let registry = registry();
+        let world = TempWorld::new("in-memory");
+        let overworld = DimensionType::Overworld;
+        let mut stored = LevelStorage::open(&world.0, &registry, 6).unwrap();
+        stored.save_chunk(overworld, &stone_chunk(&registry, 3), 0).unwrap();
+        stored.close().unwrap();
+        drop(stored);
+        let files: Vec<_> = std::fs::read_dir(world.0.join("db"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.file_name().unwrap().to_owned(), std::fs::read(&path).unwrap()))
+            .collect();
+        std::fs::remove_dir_all(&world.0).unwrap();
+
+        let mut opened = LevelStorage::open_in_memory(&world.0, files, &registry, 6).unwrap();
+        let read = opened.load_chunk(overworld, overworld.definition(), 3, 0).unwrap().expect("the chunk");
+        assert_same(&read, &stone_chunk(&registry, 3));
+        opened.save_chunk(overworld, &stone_chunk(&registry, 4), 0).unwrap();
+        opened.write_level_data(&level_data("memory")).unwrap();
+        opened.flush_blocking().unwrap();
+        let mut positions = opened.chunk_positions(overworld).unwrap();
+        positions.sort_unstable();
+        assert_eq!(positions, [(3, 0), (4, 0)]);
+        assert!(opened.read_level_data().unwrap().is_none());
+        assert!(opened.files().unwrap().is_empty());
+        drop(opened);
+        assert!(!world.0.exists());
+
+        let empty: [(&str, Vec<u8>); 0] = [];
+        assert!(LevelStorage::open_in_memory("empty", empty, &registry, 6).is_err());
     }
 
     #[test]
