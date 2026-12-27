@@ -11,7 +11,7 @@ use crate::network::session::state::SessionState;
 use crate::player::PLAYER_EYE_HEIGHT;
 use crate::player::combat::{AttackOutcome, Attacked, MagicCriticalEnchantments};
 use crate::player::gamemode::Gamemode;
-use crate::player::health::{DamageDealt, DamageSource, Dead, DeathAnnounced, Health, HealthChanged, PlayerRespawned, PlayerVanished, RespawnPointFound};
+use crate::player::health::{DamageDealt, DamageSource, Dead, DeathAnnounced, Health, HealthChanged, MAX_ABSORPTION, PlayerRespawned, PlayerVanished, RespawnPointFound};
 use crate::player::spawn::SpawnPointChanged;
 use crate::protocol::BedrockProtocol;
 use crate::world::announce::{player_spawn_changed, player_spawn_cleared};
@@ -50,10 +50,10 @@ pub fn health_attribute_packet(actor: &ActorId, health: &Health) -> BedrockProto
                 },
                 AttributeData {
                     min_value: 0.0,
-                    max_value: f32::MAX,
+                    max_value: MAX_ABSORPTION,
                     current_value: health.absorption(),
                     default_min: 0.0,
-                    default_max: f32::MAX,
+                    default_max: MAX_ABSORPTION,
                     default_value: 0.0,
                     attribute_name: ABSORPTION_ATTRIBUTE.to_string(),
                     attribute_modifiers: vec![],

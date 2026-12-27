@@ -30,6 +30,7 @@ use glam::Vec3;
 use std::collections::{HashMap, HashSet};
 
 pub const PLAYER_MAX_HEALTH: f32 = 20.0;
+pub const MAX_ABSORPTION: f32 = 16.0;
 pub const VOID_DAMAGE: f32 = 4.0;
 pub const VOID_DAMAGE_INTERVAL_TICKS: i64 = 10;
 pub const HURT_TICKS: i64 = 10;
@@ -255,7 +256,7 @@ impl Health {
     }
 
     pub fn set_absorption(&mut self, absorption: f32) {
-        self.absorption = absorption.max(0.0);
+        self.absorption = absorption.clamp(0.0, MAX_ABSORPTION);
     }
 
     pub fn with_current(current: f32) -> Self {

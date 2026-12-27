@@ -408,17 +408,24 @@ impl Effects {
         }
         let change = if self.active.insert(kind, effect).is_some() { EffectChange::Updated } else { EffectChange::Added };
         if kind == EffectKind::Absorption {
-            let amount = effect.level() as f32 * ABSORPTION_PER_LEVEL;
-            self.absorption_change = Some(match (change, self.absorption_change) {
-                (EffectChange::Updated, Some(AbsorptionChange::Set(current))) => AbsorptionChange::Set(current + amount),
-                (EffectChange::Updated, Some(AbsorptionChange::Add(pending))) => AbsorptionChange::Add(pending + amount),
-                (EffectChange::Updated, None) => AbsorptionChange::Add(amount),
-                _ => AbsorptionChange::Set(amount),
-            });
+            match change {
+                EffectChange::Updated => self.refill_absorption(),
+                _ => self.absorption_change = Some(AbsorptionChange::Set(self.absorption())),
+            }
         }
         self.changes.push((kind, change));
         self.movement_dirty |= kind.touches_movement();
         self.health_dirty |= kind.touches_health();
+    }
+
+    fn refill_absorption(&mut self) {
+        let amount = self.absorption();
+        self.absorption_change = Some(match self.absorption_change {
+            Some(AbsorptionChange::Set(pending)) => AbsorptionChange::Set(pending + amount),
+            Some(AbsorptionChange::Add(pending)) => AbsorptionChange::Add(pending + amount),
+            None => AbsorptionChange::Add(amount),
+        });
+        self.health_dirty = true;
     }
 
     pub fn apply_instant(&mut self, kind: EffectKind, amplifier: u8, scale: f32, owner: Option<Entity>) {
@@ -441,7 +448,7 @@ impl Effects {
             self.set(kind, effect);
             return true;
         };
-        match effect.amplifier.cmp(&current.amplifier) {
+        let replaced = match effect.amplifier.cmp(&current.amplifier) {
             Ordering::Greater => {
                 if effect.lasting() < current.lasting() {
                     self.hide(kind, current);
@@ -460,7 +467,11 @@ impl Effects {
                 }
                 false
             }
+        };
+        if !replaced && kind == EffectKind::Absorption {
+            self.refill_absorption();
         }
+        replaced
     }
 
     fn hide(&mut self, kind: EffectKind, effect: ActiveEffect) {
@@ -1210,6 +1221,38 @@ mod tests {
         assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Add(4.0)));
         effects.remove(EffectKind::Absorption);
         assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Set(0.0)));
+    }
+
+    #[test]
+    fn weaker_or_shorter_absorption_refills_the_active_level() {
+        let mut effects = Effects::default();
+        effects.set(EffectKind::Absorption, ActiveEffect::new(3, 2400));
+        effects.take_absorption_change();
+        effects.take_health_dirty();
+        for (amplifier, duration) in [(0, 2400), (0, 100), (3, 100)] {
+            assert!(!effects.apply(EffectKind::Absorption, ActiveEffect::new(amplifier, duration)));
+            assert!(effects.take_health_dirty());
+            assert_eq!(effects.take_absorption_change(), Some(AbsorptionChange::Add(16.0)));
+            assert_eq!(effects.level(EffectKind::Absorption), 4);
+        }
+    }
+
+    #[test]
+    fn absorption_stacks_up_to_its_maximum() {
+        let mut app = App::new();
+        app.add_message::<HealthChanged>().add_systems(bevy_app::Update, apply_health_effects);
+        let target = app.world_mut().spawn((Effects::default(), Health::default())).id();
+        let mut eat = |amplifier| {
+            app.world_mut().get_mut::<Effects>(target).unwrap().apply(EffectKind::Absorption, ActiveEffect::new(amplifier, 2400));
+            app.update();
+            app.world().get::<Health>(target).unwrap().absorption()
+        };
+        assert_eq!([eat(0), eat(0), eat(0), eat(0), eat(0)], [4.0, 8.0, 12.0, 16.0, 16.0]);
+        assert_eq!(eat(3), 16.0);
+        app.world_mut().get_mut::<Health>(target).unwrap().set_absorption(1.0);
+        app.world_mut().get_mut::<Effects>(target).unwrap().apply(EffectKind::Absorption, ActiveEffect::new(0, 2400));
+        app.update();
+        assert_eq!(app.world().get::<Health>(target).unwrap().absorption(), 16.0);
     }
 
     #[test]
