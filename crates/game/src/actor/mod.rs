@@ -8,6 +8,7 @@ use bedrock::protocol::v898::packets::InteractPacket;
 use bedrock::protocol::v975::packets::ActorEventPacket;
 use bedrock::protocol::v2225::packets::AnimatePacket;
 use bevy_app::{App, Plugin};
+use bevy_ecs::prelude::IntoSystem;
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 
 pub mod ai;
@@ -82,7 +83,7 @@ impl Plugin for ActorPlugin {
                 Dimensions,
                 (
                     viewers::forget_actors_after_dimension_switch,
-                    viewers::update_viewers,
+                    viewers::update_viewers.pipe(viewers::admit_viewers),
                     item::renew_client_item_lifespans,
                     player::track_joined_players,
                     kind::sync_summon_enum,

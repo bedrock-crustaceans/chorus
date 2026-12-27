@@ -9,12 +9,56 @@ use crate::server::ServerState;
 use crate::world::chunks::DimensionSwitched;
 use crate::world::chunks::net::ClientWorldState;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Local, Query, Res, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, EntityCommands, EntityEvent, EntityWorldMut, Has, In, Local, Query, Res, With, Without, World};
 use bevy_ecs::query::QueryData;
 use std::collections::HashSet;
 
 #[derive(Component, Default, Debug)]
 pub struct Viewers(pub HashSet<Entity>);
+
+/// Asked before `viewer` is shown the actor, and again every tick for as long as that is refused.
+#[derive(EntityEvent, Clone, Debug)]
+pub struct ViewAttempt {
+    #[event_target]
+    pub entity: Entity,
+    pub viewer: Entity,
+    cancelled: bool,
+}
+
+impl ViewAttempt {
+    pub fn new(actor: Entity, viewer: Entity) -> Self {
+        Self {
+            entity: actor,
+            viewer,
+            cancelled: false,
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+}
+
+pub trait ViewerCommandsExt {
+    /// Removes the actor from the client of `viewer`. A `ViewAttempt` brings it back unless that is refused.
+    fn hide_from(&mut self, viewer: Entity) -> &mut Self;
+}
+
+impl ViewerCommandsExt for EntityCommands<'_> {
+    fn hide_from(&mut self, viewer: Entity) -> &mut Self {
+        self.queue_silenced(move |mut actor: EntityWorldMut| {
+            let unique_id = actor.get::<ActorId>().map(|actor| actor.unique_id);
+            let seen = actor.get_mut::<Viewers>().is_some_and(|mut viewers| viewers.0.remove(&viewer));
+            if let Some(unique_id) = unique_id.filter(|_| seen) {
+                actor.world_scope(|world| world.write_message(ActorHidden { viewer, unique_id }));
+            }
+        })
+    }
+}
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Hidden;
@@ -103,10 +147,10 @@ pub fn update_viewers(
     server: Res<ServerState>,
     loading: Query<&ClientWorldState>,
     views: Query<(Entity, &ChunkView, &Gamemode, Has<SeesHidden>)>,
-    mut shown: MessageWriter<ActorShown>,
     mut hidden: MessageWriter<ActorHidden>,
     mut wanted: Local<Vec<Entity>>,
-) {
+) -> Vec<ViewAttempt> {
+    let mut attempts = Vec::new();
     let watchers: Vec<Watcher> = views
         .iter()
         .filter(|(entity, ..)| sessions.get(*entity).is_ok_and(|session| session.get_state() == SessionState::Play))
@@ -150,10 +194,21 @@ pub fn update_viewers(
                 unique_id: actor.unique_id,
             });
         }
-        for &viewer in wanted.iter() {
-            if viewers.0.insert(viewer) {
-                shown.write(ActorShown { actor: actor_entity, viewer });
-            }
+        let new = wanted.iter().filter(|viewer| !viewers.0.contains(viewer));
+        attempts.extend(new.map(|&viewer| ViewAttempt::new(actor_entity, viewer)));
+    }
+    attempts
+}
+
+pub fn admit_viewers(In(attempts): In<Vec<ViewAttempt>>, world: &mut World) {
+    for mut attempt in attempts {
+        world.trigger_ref(&mut attempt);
+        let ViewAttempt { entity: actor, viewer, cancelled } = attempt;
+        if !cancelled
+            && let Some(mut viewers) = world.get_mut::<Viewers>(actor)
+            && viewers.0.insert(viewer)
+        {
+            world.write_message(ActorShown { actor, viewer });
         }
     }
 }
@@ -175,6 +230,7 @@ mod tests {
     use super::*;
     use bevy_app::App;
     use bevy_ecs::message::Messages;
+    use bevy_ecs::prelude::{IntoSystem, On, Resource};
     use bevy_ecs::system::RunSystemOnce;
     use glam::Vec3;
 
@@ -272,7 +328,7 @@ mod tests {
     }
 
     fn update(app: &mut App) -> (Vec<(Entity, Entity)>, Vec<(Entity, i64)>) {
-        app.world_mut().run_system_once(update_viewers).unwrap();
+        app.world_mut().run_system_once(update_viewers.pipe(admit_viewers)).unwrap();
         let shown = app.world_mut().resource_mut::<Messages<ActorShown>>().drain().map(|shown| (shown.actor, shown.viewer)).collect();
         let hidden = app
             .world_mut()
@@ -339,5 +395,31 @@ mod tests {
         assert!(shown.contains(&(player, hidden)));
         assert!(!shown.contains(&(hidden, player)));
         assert!(!app.world().get::<Viewers>(hidden).unwrap().0.contains(&player));
+    }
+
+    #[test]
+    fn a_refused_viewer_is_shown_the_actor_once_that_is_over() {
+        #[derive(Resource)]
+        struct Refused(Option<Entity>);
+
+        let mut app = viewing_app();
+        app.insert_resource(Refused(None));
+        app.add_observer(|mut attempt: On<ViewAttempt>, refused: Res<Refused>| {
+            if refused.0 == Some(attempt.viewer) {
+                attempt.cancel();
+            }
+        });
+        let player = spawn_player(&mut app, 1, Gamemode::Adventure);
+        let refused = spawn_player(&mut app, 2, Gamemode::Adventure);
+        let other = spawn_player(&mut app, 3, Gamemode::Adventure);
+        update(&mut app);
+        app.insert_resource(Refused(Some(refused)));
+        app.world_mut().commands().entity(player).hide_from(refused).hide_from(refused);
+        app.world_mut().flush();
+        assert_eq!(update(&mut app), (vec![], vec![(refused, 1)]));
+        assert_eq!(update(&mut app), (vec![], vec![]));
+        assert_eq!(app.world().get::<Viewers>(player).unwrap().0, HashSet::from([other]));
+        app.insert_resource(Refused(None));
+        assert_eq!(update(&mut app), (vec![(player, refused)], vec![]));
     }
 }
