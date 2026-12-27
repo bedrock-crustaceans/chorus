@@ -178,10 +178,6 @@ impl LightEngine {
         }
     }
 
-    pub fn table(&self) -> &Arc<LightTable> {
-        &self.table
-    }
-
     pub fn queue_chunk(&mut self, position: ChunkPos) {
         if self.queued.insert(position) {
             self.unlit.push_back(position);

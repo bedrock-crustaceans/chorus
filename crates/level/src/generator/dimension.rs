@@ -104,8 +104,25 @@ pub trait WorldGenerator: Send + Sync {
     }
 }
 
+/// Without it, no brightness is known in the dimension and block changes cost less.
+#[derive(Component, Clone, Copy, Debug, Default)]
+#[component(on_insert = start_lighting, on_remove = stop_lighting)]
+pub struct Lighting;
+
+fn start_lighting(mut world: DeferredWorld, context: HookContext) {
+    if let Some(mut dimension) = world.get_mut::<Dimension>(context.entity) {
+        dimension.set_lighting(true);
+    }
+}
+
+fn stop_lighting(mut world: DeferredWorld, context: HookContext) {
+    if let Some(mut dimension) = world.get_mut::<Dimension>(context.entity) {
+        dimension.set_lighting(false);
+    }
+}
+
 #[derive(Component)]
-#[require(BlockEntityIndex)]
+#[require(BlockEntityIndex, Lighting)]
 #[component(on_insert = join_level, on_discard = unindex_dimension, on_despawn = save_on_despawn)]
 pub struct Dimension {
     pub dimension_type: DimensionType,
@@ -140,6 +157,8 @@ pub struct Dimension {
     events_base: u64,
     failed_saves: HashSet<(i32, i32)>,
     light: Option<LightEngine>,
+    light_table: Option<Arc<LightTable>>,
+    lighting: bool,
     sky_darken: u8,
 }
 
@@ -219,6 +238,8 @@ impl Dimension {
             events_base: 0,
             failed_saves: HashSet::new(),
             light: None,
+            light_table: None,
+            lighting: true,
             sky_darken: 0,
         }
     }
@@ -241,16 +262,31 @@ impl Dimension {
     }
 
     pub fn set_light_table(&mut self, table: Arc<LightTable>) {
-        let definition = self.definition;
-        let mut engine = LightEngine::new(table, definition.sky_light, definition.min_y, definition.height);
-        for &position in self.chunks.keys() {
-            engine.queue_chunk(position);
+        self.light_table = Some(table);
+        self.relight();
+    }
+
+    fn set_lighting(&mut self, lighting: bool) {
+        if self.lighting != lighting {
+            self.lighting = lighting;
+            self.relight();
         }
-        self.light = Some(engine);
+    }
+
+    fn relight(&mut self) {
+        let table = self.light_table.as_ref().filter(|_| self.lighting);
+        self.light = table.map(|table| {
+            let definition = self.definition;
+            let mut engine = LightEngine::new(table.clone(), definition.sky_light, definition.min_y, definition.height);
+            for &position in self.chunks.keys() {
+                engine.queue_chunk(position);
+            }
+            engine
+        });
     }
 
     pub fn light_table(&self) -> Option<&Arc<LightTable>> {
-        self.light.as_ref().map(LightEngine::table)
+        self.light_table.as_ref()
     }
 
     pub fn light(&self, pos: glam::IVec3) -> Option<Light> {

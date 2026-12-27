@@ -3,7 +3,7 @@ use crate::block::state::block_state::BlockState;
 use crate::core::config::LevelConfig;
 use crate::level::block_tick::{BlockTicks, TickLimits};
 use crate::level::dimension_type::DimensionType;
-use crate::level::generator::dimension::Dimension;
+use crate::level::generator::dimension::{Dimension, Lighting};
 use crate::level::generator::stock::void::VoidGenerator;
 use crate::level::tick_world::TickChange;
 use crate::level::{InLevel, Level};
@@ -201,6 +201,23 @@ fn grass_survives_dark_water_and_needs_light_to_spread() {
     world.reset(SOURCE + IVec3::Y * 2, block_id::AIR);
     world.relight();
     assert!(world.spreads_within(200, SOURCE + IVec3::X + IVec3::NEG_Y), "spreads in daylight");
+}
+
+#[test]
+fn a_world_without_lighting_knows_no_brightness_until_it_is_back() {
+    let mut world = TickWorld::overworld().lit();
+    let above = SOURCE + IVec3::Y;
+    let lit = world.level_mut().raw_brightness(above);
+    assert!(lit.is_some());
+    let dimension = world.dimension;
+    world.app.world_mut().entity_mut(dimension).remove::<Lighting>();
+    world.reset(SOURCE, block_id::STONE);
+    assert!(!world.level_mut().has_light_work());
+    assert_eq!(world.level_mut().raw_brightness(above), None);
+    assert!(world.level_mut().light_table().is_some());
+    world.app.world_mut().entity_mut(dimension).insert(Lighting);
+    world.relight();
+    assert_eq!(world.level_mut().raw_brightness(above), lit);
 }
 
 #[test]
