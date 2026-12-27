@@ -415,10 +415,7 @@ impl Plugin for FireworkPlugin {
             .add_systems(crate::schedule::Actors, burst_rockets.in_set(DamageStage::Request).after(tick_rockets))
             .add_systems(
                 crate::schedule::Dimensions,
-                sync::send_rocket_spawns
-                    .in_set(crate::schedule::ReplicateStage::Spawn)
-                    .after(crate::actor::SpawnSystems::Actors)
-                    .before(crate::actor::SpawnSystems::PlayerLists),
+                sync::send_rocket_spawns.in_set(crate::schedule::ReplicateStage::Spawn).after(crate::actor::SpawnSystems::Actors),
             )
             .add_systems(crate::schedule::Actors, sync::send_rocket_bursts.in_set(crate::schedule::SyncStage::State));
     }

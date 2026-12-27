@@ -1,4 +1,4 @@
-use crate::actor::viewers::Hidden;
+use crate::actor::viewers::{Hidden, SeesHidden};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
@@ -141,7 +141,7 @@ pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
 pub fn handle_skin_changes(
     mut reader: MessageReader<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>,
     mut appearances: Query<(Entity, &PlayerIdentity, &mut PlayerAppearance, &mut RequestedSkin, Has<Hidden>)>,
-    mut sessions: Query<(Entity, &mut Session)>,
+    mut sessions: Query<(Entity, &mut Session, Has<SeesHidden>)>,
     mut changed: MessageWriter<PlayerSkinChanged>,
     server: Res<ServerState>,
 ) {
@@ -171,8 +171,8 @@ pub fn handle_skin_changes(
             }
             .into(),
         );
-        for (entity, mut session) in &mut sessions {
-            if session.get_state() == SessionState::Play && (!hidden || entity == player) {
+        for (entity, mut session, sees_hidden) in &mut sessions {
+            if session.get_state() == SessionState::Play && (!hidden || sees_hidden || entity == player) {
                 session.send(update.clone());
             }
         }
@@ -582,38 +582,53 @@ mod tests {
         app.world_mut().resource_mut::<bevy_ecs::message::Messages<PlayerSkinChanged>>().drain().count()
     }
 
-    #[test]
-    fn a_skin_change_reaches_its_player_under_the_login_uuid() {
+    fn connect(app: &mut bevy_app::App, entity: Entity, key: &str) {
         use crate::network::session::state::SessionStateChanged;
         use bevy_ecs::system::RunSystemOnce;
-        const LOGIN_UUID: &str = "2535f2a0-0000-3000-8000-000000000001";
-        let (mut app, entity) = skin_app();
         app.add_message::<SessionStateChanged>();
-        app.world_mut().entity_mut(entity).insert((
-            PlayerIdentity::new("Steve".into(), "1".into(), Some(LOGIN_UUID)),
-            Session::new(
-                entity,
-                crate::network::transport::SessionId {
-                    transport: "test",
-                    key: "steve".into(),
-                    encryption: false,
-                },
-                crate::network::session::login::LoginConfig {
-                    options: bedrock::network::login::LoginOptions::default(),
-                    settings: bedrock::network::login::NetworkSettings::default(),
-                    encryption: false,
-                },
-                &crate::core::config::NetworkLimitsConfig::default(),
-            ),
+        app.world_mut().entity_mut(entity).insert(Session::new(
+            entity,
+            crate::network::transport::SessionId {
+                transport: "test",
+                key: key.into(),
+                encryption: false,
+            },
+            crate::network::session::login::LoginConfig {
+                options: bedrock::network::login::LoginOptions::default(),
+                settings: bedrock::network::login::NetworkSettings::default(),
+                encryption: false,
+            },
+            &crate::core::config::NetworkLimitsConfig::default(),
         ));
         app.world_mut()
             .run_system_once(move |mut sessions: Query<&mut Session>, mut writer: MessageWriter<SessionStateChanged>| {
                 sessions.get_mut(entity).unwrap().set_state(SessionState::Play, &mut writer);
             })
             .unwrap();
+    }
+
+    #[test]
+    fn a_skin_change_reaches_its_player_under_the_login_uuid() {
+        const LOGIN_UUID: &str = "2535f2a0-0000-3000-8000-000000000001";
+        let (mut app, entity) = skin_app();
+        app.world_mut().entity_mut(entity).insert(PlayerIdentity::new("Steve".into(), "1".into(), Some(LOGIN_UUID)));
+        connect(&mut app, entity, "steve");
         request_skin(&mut app, entity, SerializedSkin { skin_id: "new".into(), ..steve() });
         let queued = app.world().get::<Session>(entity).unwrap().queued();
         assert!(matches!(queued, [BedrockProtocol::PlayerSkinPacket(packet)] if packet.uuid.to_string() == LOGIN_UUID && packet.new_skin_name == "new"));
+    }
+
+    #[test]
+    fn a_hidden_skin_change_reaches_only_those_who_see_hidden_players() {
+        let (mut app, entity) = skin_app();
+        app.world_mut().entity_mut(entity).insert(Hidden);
+        let seer = app.world_mut().spawn(SeesHidden).id();
+        let other = app.world_mut().spawn_empty().id();
+        connect(&mut app, seer, "seer");
+        connect(&mut app, other, "other");
+        request_skin(&mut app, entity, SerializedSkin { skin_id: "new".into(), ..steve() });
+        assert!(matches!(app.world().get::<Session>(seer).unwrap().queued(), [BedrockProtocol::PlayerSkinPacket(_)]));
+        assert!(app.world().get::<Session>(other).unwrap().queued().is_empty());
     }
 
     fn worn(app: &bevy_app::App, entity: Entity) -> SerializedSkin<BedrockProtocol> {

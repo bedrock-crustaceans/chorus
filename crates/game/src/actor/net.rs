@@ -3,7 +3,7 @@ use crate::actor::kind::{ActorFlag, ActorKind, ActorRegistry};
 use crate::actor::orb::{ExperienceCollected, ExperienceOrb, ExperienceOrbChanged};
 use crate::actor::properties::ActorProperties;
 use crate::actor::storage::ActorIdentifier;
-use crate::actor::viewers::{ActorBurningChanged, ActorHidden, ActorRemoved, ActorShown, ActorSwung, Audience, Hidden, NetworkOffset, Viewers};
+use crate::actor::viewers::{ActorBurningChanged, ActorHidden, ActorRemoved, ActorShown, ActorSwung, Audience, Hidden, NetworkOffset, SeesHidden, Viewers};
 use crate::command::permission::CommandPermission;
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
@@ -60,7 +60,7 @@ use bedrock::protocol::v2225::packets::AddPlayerPacket;
 use bedrock::protocol::v2225::packets::AnimatePacket;
 use bedrock::protocol::v2225::packets::PlayerListEntry;
 use bedrock::protocol::v2225::packets::PlayerListPacket;
-use bevy_ecs::change_detection::DetectChanges;
+use bevy_ecs::change_detection::{DetectChanges, Ref};
 use bevy_ecs::message::{MessageReader, MessageWriter};
 use bevy_ecs::prelude::{Added, Changed, Entity, EntityRef, Has, Query, RemovedComponents, Res, With, Without};
 use bevy_ecs::schedule::{IntoScheduleConfigs, ScheduleConfigs};
@@ -176,6 +176,7 @@ pub fn player_list_systems() -> ScheduleConfigs<ScheduleSystem> {
 pub fn send_player_lists_on_join(
     mut joins: MessageReader<PlayerConnectionChanged>,
     players: Query<(Entity, &PlayerIdentity, &ActorId, &PlayerAppearance, Has<Hidden>)>,
+    seers: Query<(), With<SeesHidden>>,
     mut sessions: Query<&mut Session>,
 ) {
     for message in joins.read() {
@@ -184,17 +185,16 @@ pub fn send_player_lists_on_join(
         if !is_open(&sessions, *entity) {
             continue;
         }
-        if !hidden {
-            send_to_playing(
-                players.iter().map(|(other, ..)| other),
-                *entity,
-                &mut sessions,
-                &list_packet(vec![list_entry(identity, actor, appearance)]),
-            );
-        }
+        send_to_playing(
+            players.iter().map(|(other, ..)| other).filter(|other| !hidden || seers.contains(*other)),
+            *entity,
+            &mut sessions,
+            &list_packet(vec![list_entry(identity, actor, appearance)]),
+        );
+        let sees_hidden = seers.contains(*entity);
         let listed = players
             .iter()
-            .filter(|(other, .., hidden)| (*other == *entity || !hidden) && is_open(&sessions, *other))
+            .filter(|(other, .., hidden)| (*other == *entity || !hidden || sees_hidden) && is_open(&sessions, *other))
             .map(|(_, identity, actor, appearance, _)| list_entry(identity, actor, appearance))
             .collect();
         if let Ok(mut session) = sessions.get_mut(*entity) {
@@ -532,7 +532,7 @@ pub fn broadcast_gamemode_changes(changed: Query<(&ActorId, &Gamemode, &Viewers)
 pub fn send_player_lists_on_quit(
     mut quits: MessageReader<PlayerConnectionChanged>,
     leaving: Query<(&ActorId, &PlayerIdentity, Option<&Viewers>, Has<Hidden>)>,
-    players: Query<Entity, With<PlayerIdentity>>,
+    players: Query<(Entity, Has<SeesHidden>), With<PlayerIdentity>>,
     mut sessions: Query<&mut Session>,
 ) {
     for message in quits.read() {
@@ -541,26 +541,60 @@ pub fn send_player_lists_on_quit(
         if let Some(viewers) = viewers {
             send_to_viewers(viewers, &mut sessions, &remove_packet(actor.unique_id));
         }
-        if hidden {
-            continue;
-        }
-        send_to_playing(players.iter(), *entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
+        let listing = players.iter().filter(|(_, sees_hidden)| !hidden || *sees_hidden).map(|(other, _)| other);
+        send_to_playing(listing, *entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
     }
 }
 
+type Listed = (Entity, &'static PlayerIdentity, &'static ActorId, &'static PlayerAppearance, Option<Ref<'static, Hidden>>);
+
+/// Keeps hidden players only on the lists of those who see them, because clients take skins from the list.
 pub fn send_hidden_player_lists(
-    hidden: Query<(Entity, &PlayerIdentity), Added<Hidden>>,
-    mut shown: RemovedComponents<Hidden>,
-    listed: Query<(&PlayerIdentity, &ActorId, &PlayerAppearance), Without<Hidden>>,
-    players: Query<Entity, With<PlayerIdentity>>,
+    listed: Query<Listed>,
+    newly_hidden: Query<(Entity, &PlayerIdentity), Added<Hidden>>,
+    mut revealed: RemovedComponents<Hidden>,
+    players: Query<(Entity, Option<Ref<SeesHidden>>), With<PlayerIdentity>>,
+    newly_seeing: Query<Entity, (Added<SeesHidden>, With<PlayerIdentity>)>,
+    mut blinded: RemovedComponents<SeesHidden>,
     mut sessions: Query<&mut Session>,
 ) {
-    for (entity, identity) in &hidden {
-        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
+    for (entity, identity) in &newly_hidden {
+        let blind = players.iter().filter(|(_, sees)| sees.is_none()).map(|(other, _)| other);
+        send_to_playing(blind, entity, &mut sessions, &list_packet(vec![PlayerListEntry::Remove { uuid: identity.uuid() }]));
     }
-    for entity in shown.read() {
-        let Ok((identity, actor, appearance)) = listed.get(entity) else { continue };
-        send_to_playing(players.iter(), entity, &mut sessions, &list_packet(vec![list_entry(identity, actor, appearance)]));
+    let revealed: Vec<Entity> = revealed.read().collect();
+    for &entity in &revealed {
+        let Ok((_, identity, actor, appearance, None)) = listed.get(entity) else { continue };
+        let unaware = players.iter().filter(|(_, sees)| sees.as_ref().is_none_or(|sees| sees.is_added())).map(|(other, _)| other);
+        send_to_playing(unaware, entity, &mut sessions, &list_packet(vec![list_entry(identity, actor, appearance)]));
+    }
+    for viewer in &newly_seeing {
+        let entries: Vec<_> = listed
+            .iter()
+            .filter(|(entity, .., hidden)| *entity != viewer && hidden.as_ref().is_some_and(|hidden| !hidden.is_added() || revealed.contains(entity)))
+            .map(|(_, identity, actor, appearance, _)| list_entry(identity, actor, appearance))
+            .collect();
+        send_list(viewer, entries, &mut sessions);
+    }
+    for viewer in blinded.read() {
+        if !players.get(viewer).is_ok_and(|(_, sees)| sees.is_none()) {
+            continue;
+        }
+        let entries = listed
+            .iter()
+            .filter(|(entity, .., hidden)| *entity != viewer && hidden.is_some())
+            .map(|(_, identity, ..)| PlayerListEntry::Remove { uuid: identity.uuid() })
+            .collect();
+        send_list(viewer, entries, &mut sessions);
+    }
+}
+
+fn send_list(viewer: Entity, entries: Vec<PlayerListEntry<BedrockProtocol>>, sessions: &mut Query<&mut Session>) {
+    if !entries.is_empty()
+        && let Ok(mut session) = sessions.get_mut(viewer)
+        && session.get_state() == SessionState::Play
+    {
+        session.send(list_packet(entries));
     }
 }
 
@@ -1118,6 +1152,82 @@ mod tests {
         world.run_system_once(send_hidden_player_lists).unwrap();
         assert_eq!(list_changes(&world, other), vec![(false, 1), (true, 1)]);
         assert!(list_changes(&world, player).is_empty());
+    }
+
+    fn hidden_list_world() -> (bevy_ecs::world::World, bevy_ecs::schedule::Schedule) {
+        let mut schedule = bevy_ecs::schedule::Schedule::default();
+        schedule.add_systems(send_hidden_player_lists);
+        (list_world(), schedule)
+    }
+
+    #[test]
+    fn a_later_spectator_lists_those_hidden_before_it() {
+        let (mut world, mut schedule) = hidden_list_world();
+        let first = listed_player(&mut world, "first", 1);
+        let second = listed_player(&mut world, "second", 2);
+        let living = listed_player(&mut world, "living", 3);
+        world.entity_mut(first).insert((Hidden, SeesHidden));
+        schedule.run(&mut world);
+        world.entity_mut(second).insert((Hidden, SeesHidden));
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        assert!(list_changes(&world, first).is_empty());
+        assert_eq!(list_changes(&world, second), vec![(false, 1), (true, 1)]);
+        assert_eq!(list_changes(&world, living), vec![(false, 1), (false, 2)]);
+        world.entity_mut(second).remove::<(Hidden, SeesHidden)>();
+        schedule.run(&mut world);
+        assert!(list_changes(&world, first).is_empty());
+        assert_eq!(list_changes(&world, second), vec![(false, 1), (true, 1), (false, 1)]);
+        assert_eq!(list_changes(&world, living), vec![(false, 1), (false, 2), (true, 2)]);
+    }
+
+    #[test]
+    fn players_hidden_together_stay_listed_for_each_other() {
+        let (mut world, mut schedule) = hidden_list_world();
+        let players = [listed_player(&mut world, "first", 1), listed_player(&mut world, "second", 2)];
+        for player in players {
+            world.entity_mut(player).insert((Hidden, SeesHidden));
+        }
+        schedule.run(&mut world);
+        for player in players {
+            assert!(list_changes(&world, player).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_player_revealed_as_another_starts_seeing_hidden_is_listed() {
+        let (mut world, mut schedule) = hidden_list_world();
+        let player = listed_player(&mut world, "player", 1);
+        let other = listed_player(&mut world, "other", 2);
+        world.entity_mut(player).insert(Hidden);
+        schedule.run(&mut world);
+        world.entity_mut(player).remove::<Hidden>();
+        world.entity_mut(other).insert(SeesHidden);
+        schedule.run(&mut world);
+        assert_eq!(list_changes(&world, other), vec![(false, 1), (true, 1)]);
+    }
+
+    #[test]
+    fn hidden_players_join_and_quit_on_the_lists_of_those_who_see_them() {
+        use bevy_ecs::system::RunSystemOnce;
+        let mut world = list_world();
+        let hidden = listed_player(&mut world, "hidden", 1);
+        world.entity_mut(hidden).insert(Hidden);
+        let seer = listed_player(&mut world, "seer", 2);
+        world.entity_mut(seer).insert(SeesHidden);
+        let other = listed_player(&mut world, "other", 3);
+        world.write_message(PlayerConnectionChanged::Joined {
+            entity: hidden,
+            name: "hidden".into(),
+        });
+        world.write_message(PlayerConnectionChanged::Quit {
+            entity: hidden,
+            name: "hidden".into(),
+        });
+        world.run_system_once(send_player_lists_on_join).unwrap();
+        world.run_system_once(send_player_lists_on_quit).unwrap();
+        assert_eq!(list_changes(&world, seer), vec![(true, 1), (false, 1)]);
+        assert!(list_changes(&world, other).is_empty());
     }
 
     fn playing_session(world: &mut bevy_ecs::world::World, entity: Entity, state: SessionState) {

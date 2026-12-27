@@ -273,8 +273,7 @@ impl Plugin for DisplayActorPlugin {
             (send_display_actor_spawns, send_display_actor_changes)
                 .chain()
                 .in_set(crate::schedule::ReplicateStage::Spawn)
-                .after(crate::actor::SpawnSystems::Actors)
-                .before(crate::actor::SpawnSystems::PlayerLists),
+                .after(crate::actor::SpawnSystems::Actors),
         );
     }
 }

@@ -39,8 +39,8 @@ pub struct ActorPlugin;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpawnSystems {
-    Actors,
     PlayerLists,
+    Actors,
 }
 
 impl Plugin for ActorPlugin {
@@ -136,7 +136,7 @@ impl Plugin for ActorPlugin {
                 Receive,
                 (net::decode_reported_actor_events, net::handle_emote_lists, riding::net::decode_stop_riding).in_set(ReceiveStage::Decode),
             )
-            .configure_sets(Dimensions, (SpawnSystems::Actors, SpawnSystems::PlayerLists).chain().in_set(ReplicateStage::Spawn))
+            .configure_sets(Dimensions, (SpawnSystems::PlayerLists, SpawnSystems::Actors).chain().in_set(ReplicateStage::Spawn))
             .add_systems(Dimensions, (net::send_actor_removed, net::send_actor_hidden).chain().in_set(ReplicateStage::Despawn))
             .add_systems(
                 Dimensions,

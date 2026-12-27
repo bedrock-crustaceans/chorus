@@ -1387,10 +1387,7 @@ impl Plugin for ProjectilePlugin {
             .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(
                 crate::schedule::Dimensions,
-                sync::send_projectile_spawns
-                    .in_set(crate::schedule::ReplicateStage::Spawn)
-                    .after(crate::actor::SpawnSystems::Actors)
-                    .before(crate::actor::SpawnSystems::PlayerLists),
+                sync::send_projectile_spawns.in_set(crate::schedule::ReplicateStage::Spawn).after(crate::actor::SpawnSystems::Actors),
             )
             .add_systems(crate::schedule::Actors, (sync::send_return_flags, sync::send_extinguished).in_set(crate::schedule::SyncStage::State));
     }

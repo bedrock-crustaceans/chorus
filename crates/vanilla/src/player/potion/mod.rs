@@ -499,10 +499,7 @@ impl Plugin for PotionPlugin {
             )
             .add_systems(
                 crate::schedule::Dimensions,
-                sync::send_cloud_spawns
-                    .in_set(crate::schedule::ReplicateStage::Spawn)
-                    .after(crate::actor::SpawnSystems::Actors)
-                    .before(crate::actor::SpawnSystems::PlayerLists),
+                sync::send_cloud_spawns.in_set(crate::schedule::ReplicateStage::Spawn).after(crate::actor::SpawnSystems::Actors),
             )
             .add_systems(crate::schedule::Finish, sync::send_cloud_radius.in_set(crate::schedule::FinishStage::Send));
     }
