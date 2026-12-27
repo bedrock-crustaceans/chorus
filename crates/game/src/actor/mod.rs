@@ -30,6 +30,7 @@ pub mod query;
 pub mod riding;
 pub mod spawning;
 pub mod storage;
+pub mod targeting;
 pub mod ticking;
 pub mod viewers;
 pub mod wetness;
@@ -106,7 +107,13 @@ impl Plugin for ActorPlugin {
                         .chain(),
                     item::tick_item_entities,
                     (orb::tick_orbs, orb::attract_orbs).chain(),
-                    (crowding::push_crowds, locomotion::move_mobs, ai::run_brains, locomotion::control_mobs)
+                    (
+                        crowding::push_crowds,
+                        locomotion::move_mobs,
+                        ai::reach_of_mobs.pipe(targeting::ask_targets),
+                        ai::run_brains,
+                        locomotion::control_mobs,
+                    )
                         .chain()
                         .before(DamageStage::Request),
                     physics::apply_physics,

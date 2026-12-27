@@ -3,6 +3,7 @@ pub mod sync;
 use crate::actor::item::spawn_item;
 use crate::actor::projectile::{ProjectileHit, ProjectileTarget};
 use crate::actor::query::ActorView;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting, ask_targets};
 use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
@@ -12,6 +13,7 @@ use crate::inventory::PlayerInventory;
 use crate::item::item_entity::ItemEntity;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionId, LevelEventRequest, LevelSoundRequest};
+use crate::math::Aabb;
 use crate::player::Player;
 use crate::player::effect::{ActiveEffect, EffectDose, EffectGiven, EffectKind, EffectRequest, EffectSystems, Effects};
 use crate::player::gamemode::Gamemode;
@@ -22,7 +24,7 @@ use crate::server::ServerState;
 use crate::world::presentation::{Audience, PlaySoundRequest};
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoSystem, Query, Res, ResMut, Resource, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
@@ -349,11 +351,36 @@ pub fn tick_drinking(
 type Splashed = (Entity, ActorView, &'static DimensionId, Presence);
 type SplashedFilter = (With<Effects>, Without<Dead>, Without<PotionCloud>);
 
+pub fn reach_of_splashes(mut hits: MessageReader<ProjectileHit>, potions: Res<Potions>) -> Reaches {
+    let reaches = hits.read().filter_map(|hit| {
+        let shattering = potions.shattering.get(&hit.identifier)?;
+        Some(Reach {
+            by: Some(hit.projectile),
+            owner: hit.owner,
+            dimension: hit.dimension,
+            area: Aabb::new(hit.position, hit.position).grow(shattering.radius + shattering.inflate(hit.age)),
+        })
+    });
+    Reaches::new(Means::Potion, reaches)
+}
+
+#[allow(clippy::type_complexity)]
+pub fn reach_of_clouds(clouds: Query<(Entity, &PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Active>)>) -> Reaches {
+    let reaches = clouds.iter().map(|(entity, cloud, transform, dimension)| Reach {
+        by: Some(entity),
+        owner: cloud.owner,
+        dimension: *dimension,
+        area: Aabb::new(transform.position, transform.position).grow(cloud.radius),
+    });
+    Reaches::new(Means::PotionCloud, reaches)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn shatter_potions(
     mut hits: MessageReader<ProjectileHit>,
     potions: Res<Potions>,
     targets: Query<Splashed, SplashedFilter>,
+    targeting: Targeting,
     mut requests: MessageWriter<EffectRequest>,
     mut events: MessageWriter<LevelEventRequest>,
     mut sounds: MessageWriter<PlaySoundRequest>,
@@ -401,7 +428,7 @@ pub fn shatter_potions(
             _ => None,
         };
         for (entity, target, dimension, presence) in &targets {
-            if *dimension != hit.dimension || !presence.is_present() {
+            if *dimension != hit.dimension || !presence.is_present() || !targeting.allows(Means::Potion, hit.projectile, entity) {
                 continue;
             }
             let Some(area) = target.aabb() else { continue };
@@ -422,6 +449,7 @@ pub fn shatter_potions(
 pub fn tick_potion_clouds(
     mut clouds: Query<(Entity, &mut PotionCloud, &Transform, &DimensionId), (Without<Despawn>, With<Active>)>,
     targets: Query<Splashed, SplashedFilter>,
+    targeting: Targeting,
     mut requests: MessageWriter<EffectRequest>,
     potions: Res<Potions>,
     mut resized: MessageWriter<CloudRadiusChanged>,
@@ -451,7 +479,7 @@ pub fn tick_potion_clouds(
             if uses_left == 0 {
                 break;
             }
-            if target_dimension.0 != dimension.0 || !presence.is_present() {
+            if target_dimension.0 != dimension.0 || !presence.is_present() || !targeting.allows(Means::PotionCloud, cloud_entity, entity) {
                 continue;
             }
             if target.dimensions().is_none() || target.position().distance(centre) > cloud.radius || !cloud.may_affect(entity) {
@@ -490,8 +518,9 @@ impl Plugin for PotionPlugin {
             .add_systems(
                 crate::schedule::Actors,
                 (
-                    (shatter_potions.after(crate::actor::projectile::ProjectileSystems), tick_potion_clouds)
+                    (reach_of_splashes.pipe(ask_targets), shatter_potions, reach_of_clouds.pipe(ask_targets), tick_potion_clouds)
                         .chain()
+                        .after(crate::actor::projectile::ProjectileSystems)
                         .before(EffectSystems::Requests),
                     use_up_clouds.after(EffectSystems::Requests),
                 )

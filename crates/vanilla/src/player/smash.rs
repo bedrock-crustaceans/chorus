@@ -1,6 +1,7 @@
 use crate::actor::locomotion::MobMovement;
-use crate::actor::query::Actor;
+use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting, ask_targets};
 use crate::actor::viewers::Presence;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
@@ -16,7 +17,7 @@ use crate::registry::block_registry::BlockRegistry;
 use crate::registry::item_registry::ItemRegistry;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Commands, IntoSystem, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
 
@@ -129,6 +130,21 @@ fn grounded(movement: Option<&AuthoritativeMovement>, mob: Option<&MobMovement>)
     movement.map(|movement| movement.state.on_ground).or_else(|| mob.map(|mob| mob.state.on_ground)).unwrap_or(false)
 }
 
+pub fn reach_of_smashes(mut dealt: MessageReader<DamageDealt>, victims: Query<(ActorView, &DimensionId)>) -> Reaches {
+    let reaches = dealt.read().filter_map(|message| {
+        let DamageSource::MaceSmash(attacker) = message.source else { return None };
+        let (victim, dimension) = victims.get(message.entity).ok()?;
+        let area = victim.aabb().unwrap_or_else(|| Aabb::from_feet(victim.feet(), 0.3, 1.8));
+        Some(Reach {
+            by: Some(attacker),
+            owner: Some(attacker),
+            dimension: *dimension,
+            area: area.grow(KNOCKBACK_RADIUS),
+        })
+    });
+    Reaches::new(Means::Smash, reaches)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn smash_effects(
     mut dealt: MessageReader<DamageDealt>,
@@ -137,6 +153,7 @@ pub fn smash_effects(
     blocks: Res<BlockRegistry>,
     smashers: Query<Smasher, With<Player>>,
     mut bodies: Query<Target, (With<Health>, Without<Dead>)>,
+    targeting: Targeting,
     mut sounds: MessageWriter<LevelSoundRequest>,
     mut events: MessageWriter<LevelEventRequest>,
     mut commands: Commands,
@@ -199,7 +216,7 @@ pub fn smash_effects(
             if entity == attacker || entity == message.entity || *other_dimension != dimension {
                 continue;
             }
-            if !presence.is_present() || identifier.is_some_and(|identifier| SPARED_KINDS.contains(&identifier.0)) {
+            if !presence.is_present() || !targeting.allows(Means::Smash, attacker, entity) || identifier.is_some_and(|identifier| SPARED_KINDS.contains(&identifier.0)) {
                 continue;
             }
             let Some(bounds) = body.view().aabb() else {
@@ -232,7 +249,7 @@ impl Plugin for MacePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MeleeModifiers>();
         app.world_mut().resource_mut::<MeleeModifiers>().add(smash_attack);
-        app.add_systems(crate::schedule::Actors, smash_effects.in_set(DamageStage::Done))
+        app.add_systems(crate::schedule::Actors, (reach_of_smashes.pipe(ask_targets), smash_effects).chain().in_set(DamageStage::Done))
             .add_systems(bevy_app::Startup, attach_mace_damage);
     }
 }

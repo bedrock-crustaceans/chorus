@@ -8,6 +8,7 @@ use bedrock::protocol::v712::packets::ServerBoundLoadingScreenPacket;
 use bedrock::protocol::v1001::packets::ClientCacheBlobStatusPacket;
 use bedrock::protocol::v1001::packets::SubChunkRequestPacket;
 use bevy_app::{App, Plugin};
+use bevy_ecs::prelude::IntoSystem;
 use bevy_ecs::schedule::IntoScheduleConfigs;
 
 pub mod announce;
@@ -93,6 +94,7 @@ impl Plugin for WorldPlugin {
                 crate::schedule::Actors,
                 (
                     explosion::gather_explosion_resistances,
+                    explosion::reach_of_explosions.pipe(crate::actor::targeting::ask_targets),
                     explosion::plan_explosions,
                     explosion::review_explosions,
                     explosion::apply_explosions,

@@ -1,6 +1,7 @@
 use crate::actor::ai::AiRng;
 use crate::actor::item::{block_drop, spawn_item};
 use crate::actor::query::{Actor, ActorView};
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting};
 use crate::actor::viewers::{Despawn, Presence};
 use crate::block::BlockId;
 use crate::block::component::collision_box_component::CollisionBoxComponent;
@@ -435,7 +436,21 @@ pub fn gather_explosion_resistances(world: &mut World, requests: &mut SystemStat
     }
 }
 
-pub fn plan_explosions(level: Option<Dimensions>, blocks: Res<BlockRegistry>, mut rng: ResMut<AiRng>, targets: Query<Target, With<ActorId>>, mut queue: ResMut<ExplosionQueue>) {
+pub fn reach_of_explosions(queue: Res<ExplosionQueue>) -> Reaches {
+    let reaches = queue.requested.iter().map(|resistances| {
+        let request = &resistances.request;
+        let moved = request.source.map_or(0.0, |source| source.velocity.length());
+        Reach {
+            by: request.source.map(|source| source.entity),
+            owner: request.source.and_then(|source| source.owner),
+            dimension: request.dimension,
+            area: Aabb::new(request.center, request.center).grow(request.radius.max(0.0) * 2.0 + moved + 2.0),
+        }
+    });
+    Reaches::new(Means::Explosion, reaches)
+}
+
+pub fn plan_explosions(level: Option<Dimensions>, blocks: Res<BlockRegistry>, mut rng: ResMut<AiRng>, targets: Query<Target, With<ActorId>>, targeting: Targeting, mut queue: ResMut<ExplosionQueue>) {
     let requested = std::mem::take(&mut queue.requested);
     let Some(level) = level else {
         return;
@@ -478,6 +493,9 @@ pub fn plan_explosions(level: Option<Dimensions>, blocks: Res<BlockRegistry>, mu
         let mut victims = Vec::new();
         for (view, target_dimension, presence, is_tnt) in &targets {
             if *target_dimension != dimension || request.source.is_some_and(|source| source.entity == view.entity) || !presence.is_present() {
+                continue;
+            }
+            if !targeting.allows(Means::Explosion, request.source.map(|source| source.entity), view.entity) {
                 continue;
             }
             let feet = view.feet();

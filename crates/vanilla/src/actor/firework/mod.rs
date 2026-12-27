@@ -4,6 +4,7 @@ use crate::actor::ai::AiRng;
 use crate::actor::physics::{BlockCollision, Physics};
 use crate::actor::projectile::{Projectile, Projectiles, SoundName, rotation_for_velocity};
 use crate::actor::query::ActorView;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting, ask_targets};
 use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{Despawn, Viewers};
@@ -12,6 +13,7 @@ use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelSoundRequest};
+use crate::math::Aabb;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
 use crate::player::item_use::{ItemUseKind, ItemUsed, ItemUsedOnBlock};
@@ -23,7 +25,7 @@ use crate::server::ServerState;
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoSystem, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use glam::Vec3;
 use serde::Deserialize;
@@ -257,12 +259,23 @@ pub fn tick_rockets(
 
 type Victim = (Entity, ActorView, &'static DimensionId, Presence);
 
+pub fn reach_of_rockets(mut bursts: MessageReader<RocketExploded>) -> Reaches {
+    let reaches = bursts.read().map(|burst| Reach {
+        by: Some(burst.rocket),
+        owner: None,
+        dimension: burst.dimension,
+        area: Aabb::new(burst.position, burst.position).grow(burst.burst.radius),
+    });
+    Reaches::new(Means::Firework, reaches)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn burst_rockets(
     mut bursts: MessageReader<RocketExploded>,
     victims: Query<Victim, (With<Health>, Without<Dead>, Without<Projectile>, Without<Rocket>)>,
     level: Option<Dimensions>,
     blocks: Option<Res<BlockRegistry>>,
+    targeting: Targeting,
     mut ids: ResMut<DamageIds>,
     mut requests: MessageWriter<DamageRequest>,
 ) {
@@ -279,7 +292,7 @@ pub fn burst_rockets(
             ));
         }
         for (entity, actor, dimension, presence) in &victims {
-            if Some(entity) == burst.attached || *dimension != burst.dimension || !presence.is_present() {
+            if Some(entity) == burst.attached || *dimension != burst.dimension || !presence.is_present() || !targeting.allows(Means::Firework, burst.rocket, entity) {
                 continue;
             }
             let Some(dimensions) = actor.dimensions() else { continue };
@@ -412,7 +425,10 @@ impl Plugin for FireworkPlugin {
         app.add_message::<RocketExploded>()
             .add_message::<ItemUsedOnBlock>()
             .add_systems(crate::schedule::Actors, (use_rockets, tick_rockets).chain().in_set(crate::schedule::ActorStage::Tick))
-            .add_systems(crate::schedule::Actors, burst_rockets.in_set(DamageStage::Request).after(tick_rockets))
+            .add_systems(
+                crate::schedule::Actors,
+                (reach_of_rockets.pipe(ask_targets), burst_rockets).chain().in_set(DamageStage::Request).after(tick_rockets),
+            )
             .add_systems(
                 crate::schedule::Dimensions,
                 sync::send_rocket_spawns.in_set(crate::schedule::ReplicateStage::Spawn).after(crate::actor::SpawnSystems::Actors),

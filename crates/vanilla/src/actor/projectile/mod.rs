@@ -8,6 +8,7 @@ use crate::actor::orb::spawn_orbs;
 use crate::actor::physics::{BlockCollision, OwnMotion, Physics};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::retrieval::Retrievable;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting, ask_targets};
 use crate::actor::ticking::{Active, Persistent};
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
@@ -22,7 +23,7 @@ use crate::item::item_data::enchantment;
 use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionAccess, DimensionId, Dimensions};
 use crate::level::{LevelEventRequest, LevelSoundRequest, SoundSource};
-use crate::math::BlockPos;
+use crate::math::{Aabb, BlockPos};
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
 use crate::player::health::{DamageIds, DamageRequest, DamageSource, DamageStage, Dead, Health};
@@ -41,7 +42,7 @@ use crate::world::strike::BlockStruck;
 use crate::world::tnt::seen_fraction;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, Resource, With, Without, World};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoSystem, Query, Res, ResMut, Resource, With, Without, World};
 use bevy_ecs::schedule::{IntoScheduleConfigs, SystemSet};
 use bevy_ecs::system::{Command, SystemParam};
 use chorus_vanilla_data::tick::liquid;
@@ -1025,10 +1026,12 @@ pub fn launch_projectiles(
     }
 }
 
+const REACH_MARGIN: f32 = 0.5;
+
 type Target = (Entity, ActorView, &'static DimensionId, Presence);
 type TargetFilter = (With<Health>, Without<Dead>, Without<Projectile>);
 
-fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimension: DimensionId, from: Vec3, to: Vec3) -> Option<(f32, Entity)> {
+fn actor_hit(targets: &Query<Target, TargetFilter>, reachable: impl Fn(Entity) -> bool, owner: Option<Entity>, dimension: DimensionId, from: Vec3, to: Vec3) -> Option<(f32, Entity)> {
     targets
         .iter()
         .filter(|(entity, _, target_dimension, presence)| Some(*entity) != owner && **target_dimension == dimension && presence.is_present())
@@ -1036,7 +1039,19 @@ fn actor_hit(targets: &Query<Target, TargetFilter>, owner: Option<Entity>, dimen
             let area = actor.aabb()?;
             segment_aabb(from, to, area.min, area.max).map(|t| (t, entity))
         })
+        .filter(|(_, entity)| reachable(*entity))
         .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+#[allow(clippy::type_complexity)]
+pub fn reach_of_projectiles(projectiles: Query<(Entity, &Projectile, &Transform, &DimensionId), (Without<Despawn>, Without<Spent>, With<Active>)>) -> Reaches {
+    let reaches = projectiles.iter().map(|(entity, projectile, transform, dimension)| Reach {
+        by: Some(entity),
+        owner: projectile.owner,
+        dimension: *dimension,
+        area: Aabb::new(transform.position, transform.position).expand_towards(transform.velocity).grow(REACH_MARGIN),
+    });
+    Reaches::new(Means::Projectile, reaches)
 }
 
 #[allow(clippy::type_complexity)]
@@ -1049,6 +1064,7 @@ pub fn tick_projectiles(
     definitions: Res<Projectiles>,
     level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
+    targeting: Targeting,
     mut hits: MessageWriter<ProjectileHit>,
     mut commands: Commands,
 ) {
@@ -1094,7 +1110,12 @@ pub fn tick_projectiles(
         let velocity = transform.velocity;
         let to = from + velocity;
         let block = raycast_blocks(&collision, from, to);
-        let actor = if spent { None } else { actor_hit(&targets, projectile.owner, *dimension, from, to) };
+        let actor = if spent {
+            None
+        } else {
+            let reachable = |target| targeting.allows(Means::Projectile, entity, target);
+            actor_hit(&targets, reachable, projectile.owner, *dimension, from, to)
+        };
         let hit = match (block, actor) {
             (Some((block_t, position, id)), Some((actor_t, _))) if block_t <= actor_t => Some((block_t, ProjectileTarget::Block { position, block: id })),
             (_, Some((t, target))) => Some((t, ProjectileTarget::Actor(target))),
@@ -1204,6 +1225,19 @@ pub fn damage_on_hit(
 
 type Pushed = (Actor, &'static DimensionId, Presence, Option<&'static mut FallTracker>);
 
+pub fn reach_of_bursts(mut hits: MessageReader<ProjectileHit>, definitions: Res<Projectiles>) -> Reaches {
+    let reaches = hits.read().filter_map(|hit| {
+        let burst = definitions.definitions.get(&hit.identifier)?.burst.as_ref()?;
+        Some(Reach {
+            by: Some(hit.projectile),
+            owner: hit.owner,
+            dimension: hit.dimension,
+            area: Aabb::new(hit.position, hit.position).grow(burst.power * 2.0 + REACH_MARGIN),
+        })
+    });
+    Reaches::new(Means::WindBurst, reaches)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn burst_on_hit(
     mut hits: MessageReader<ProjectileHit>,
@@ -1211,6 +1245,7 @@ pub fn burst_on_hit(
     level: Option<Dimensions>,
     blocks: Res<BlockRegistry>,
     mut pushed: Query<Pushed, (Without<Dead>, Without<Projectile>)>,
+    targeting: Targeting,
     mut events: MessageWriter<LevelEventRequest>,
     mut sounds: MessageWriter<PlaySoundRequest>,
 ) {
@@ -1238,7 +1273,7 @@ pub fn burst_on_hit(
         }
         let center = hit.position;
         for (mut body, dimension, presence, fall) in &mut pushed {
-            if *dimension != hit.dimension || !presence.is_present() {
+            if *dimension != hit.dimension || !presence.is_present() || !targeting.allows(Means::WindBurst, hit.projectile, body.entity) {
                 continue;
             }
             let position = body.view().position();
@@ -1376,7 +1411,10 @@ impl Plugin for ProjectilePlugin {
             .add_message::<ProjectileHit>()
             .add_message::<ProjectileLaunched>()
             .configure_sets(crate::schedule::Actors, ProjectileSystems.in_set(crate::schedule::ActorStage::Tick).before(DamageStage::Request))
-            .add_systems(crate::schedule::Actors, (launch_projectiles, tick_projectiles).chain().in_set(ProjectileSystems))
+            .add_systems(
+                crate::schedule::Actors,
+                (launch_projectiles, reach_of_projectiles.pipe(ask_targets), tick_projectiles).chain().in_set(ProjectileSystems),
+            )
             .add_systems(crate::schedule::Actors, damage_on_hit.in_set(DamageStage::Request))
             .add_systems(crate::schedule::Actors, explode_on_hit.after(ProjectileSystems).before(DamageStage::Request))
             .add_systems(crate::schedule::Actors, strike_blocks.after(ProjectileSystems).before(DamageStage::Request))
@@ -1384,7 +1422,13 @@ impl Plugin for ProjectilePlugin {
             .add_systems(crate::schedule::Actors, play_hit_sounds.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Actors, grant_experience_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
             .add_systems(crate::schedule::Players, reflect_on_hurt.after(crate::player::interaction::InteractionStage::Validate))
-            .add_systems(crate::schedule::Actors, burst_on_hit.after(ProjectileSystems).in_set(crate::schedule::ActorStage::Tick))
+            .add_systems(
+                crate::schedule::Actors,
+                (reach_of_bursts.pipe(ask_targets), burst_on_hit)
+                    .chain()
+                    .after(ProjectileSystems)
+                    .in_set(crate::schedule::ActorStage::Tick),
+            )
             .add_systems(
                 crate::schedule::Dimensions,
                 sync::send_projectile_spawns.in_set(crate::schedule::ReplicateStage::Spawn).after(crate::actor::SpawnSystems::Actors),
@@ -1464,12 +1508,12 @@ mod tests {
 
     fn tick_at(level: &mut World, times: usize) {
         for _ in 0..times {
+            level.run_system_once(reach_of_projectiles.pipe(ask_targets)).unwrap();
             level.run_system_once(tick_projectiles).unwrap();
         }
     }
 
-    #[test]
-    fn a_stuck_arrow_falls_once_its_block_is_gone() {
+    fn arrow_range() -> (World, Entity, BlockPos) {
         let mut blocks = BlockRegistry::new();
         blocks.register_all(chorus_vanilla_data::DEFINITIONS.iter().copied());
         let mut dimension = crate::tests::flat_dimension(&blocks);
@@ -1478,10 +1522,9 @@ mod tests {
             dimension.tick();
             std::thread::yield_now();
         }
-        let (stone, air) = (blocks.get_block_id("minecraft:stone").unwrap(), blocks.get_block_id("minecraft:air").unwrap());
+        let stone = blocks.get_block_id("minecraft:stone").unwrap();
         let wall = BlockPos::new(8, 20, 8);
         assert!(dimension.set_block(wall, 0, stone));
-        let id = dimension.id();
         let mut world = World::new();
         world.insert_resource(blocks);
         world.insert_resource(Projectiles {
@@ -1492,6 +1535,11 @@ mod tests {
         world.init_resource::<bevy_ecs::message::Messages<ProjectileHit>>();
         let owner = world.spawn(crate::level::Level::in_memory("test", 0)).id();
         let level = world.spawn((dimension, crate::level::InLevel(owner))).id();
+        (world, level, wall)
+    }
+
+    fn shoot(world: &mut World, level: Entity) -> Entity {
+        let id = world.get::<crate::level::generator::dimension::Dimension>(level).unwrap().id();
         let shot = Projectile {
             identifier: "minecraft:arrow".to_owned(),
             owner: None,
@@ -1504,7 +1552,40 @@ mod tests {
             velocity: Vec3::X,
             ..Transform::default()
         };
-        let projectile = world.spawn((shot, start, id, Active)).id();
+        world.spawn((shot, start, id, Active)).id()
+    }
+
+    #[test]
+    fn an_arrow_passes_through_who_refuses_it_and_hits_who_is_behind() {
+        let (mut world, level, _) = arrow_range();
+        let mut stand = |x: f32| {
+            world
+                .spawn((
+                    Transform::at(Vec3::new(x, 20.0, 8.5)),
+                    DimensionId(0),
+                    Health::default(),
+                    crate::actor::physics::Physics::new(0.2, 1.8, 0.0, 0.0),
+                ))
+                .id()
+        };
+        let (refusing, behind) = (stand(7.0), stand(7.7));
+        world.add_observer(move |mut attempt: bevy_ecs::prelude::On<crate::actor::targeting::TargetAttempt>| {
+            if attempt.entity == refusing {
+                attempt.cancel();
+            }
+        });
+        shoot(&mut world, level);
+        tick_at(&mut world, 3);
+        let hits: Vec<ProjectileHit> = world.resource_mut::<bevy_ecs::message::Messages<ProjectileHit>>().drain().collect();
+        assert_eq!(hits.len(), 1);
+        assert!(matches!(hits[0].target, ProjectileTarget::Actor(hit) if hit == behind));
+    }
+
+    #[test]
+    fn a_stuck_arrow_falls_once_its_block_is_gone() {
+        let (mut world, level, wall) = arrow_range();
+        let air = world.resource::<BlockRegistry>().get_block_id("minecraft:air").unwrap();
+        let projectile = shoot(&mut world, level);
         tick_at(&mut world, 5);
         let stuck_at = world.get::<Transform>(projectile).unwrap().position;
         assert!(world.get::<Projectile>(projectile).unwrap().stuck.is_some());
@@ -1816,7 +1897,7 @@ mod tests {
         world.spawn((body(4.0), Gamemode::Spectator));
         let target = world.spawn(body(6.0)).id();
         let hit = world
-            .run_system_once(|targets: Query<Target, TargetFilter>| actor_hit(&targets, None, DimensionId(0), Vec3::new(0.5, 65.0, 0.0), Vec3::new(0.5, 65.0, 10.0)))
+            .run_system_once(|targets: Query<Target, TargetFilter>| actor_hit(&targets, |_| true, None, DimensionId(0), Vec3::new(0.5, 65.0, 0.0), Vec3::new(0.5, 65.0, 10.0)))
             .unwrap();
         assert_eq!(hit.map(|(_, entity)| entity), Some(target));
     }

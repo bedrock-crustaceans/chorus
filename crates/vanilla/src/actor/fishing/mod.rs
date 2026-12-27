@@ -11,6 +11,7 @@ use crate::actor::projectile::{
 };
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::storage::ActorIdentifier;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting, ask_targets};
 use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::actor::viewers::{ActorSwung, Despawn, Viewers};
@@ -24,6 +25,7 @@ use crate::item::item_stack::ItemStack;
 use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelSoundRequest, LevelStates, SoundSource};
 use crate::loot::enchanting::ThreadRandom;
 use crate::loot::{LootDrop, LootTables};
+use crate::math::Aabb;
 use crate::player::Player;
 use crate::player::fall::FallTracker;
 use crate::player::gamemode::Gamemode;
@@ -35,7 +37,7 @@ use crate::registry::item_registry::ItemRegistry;
 use crate::server::ServerState;
 use bevy_app::{App, Plugin};
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Commands, Component, Entity, Has, Query, Res, ResMut, With, Without};
+use bevy_ecs::prelude::{Commands, Component, Entity, Has, IntoSystem, Query, Res, ResMut, With, Without};
 use bevy_ecs::schedule::IntoScheduleConfigs;
 use chorus_vanilla_data::tick::liquid;
 use glam::{IVec3, Vec3};
@@ -494,6 +496,9 @@ impl Sea<'_> {
     }
 }
 
+/// Water and bobbing move a hook a bit further than its velocity.
+const REACH_MARGIN: f32 = 2.0;
+
 type Victim = (Entity, ActorView, &'static DimensionId, Presence, Has<Dead>);
 type VictimFilter = (With<Health>, Without<Projectile>);
 type OwnerState = (ActorView, &'static DimensionId, &'static PlayerInventory, Has<Dead>);
@@ -605,6 +610,17 @@ pub fn use_rod(
     }
 }
 
+#[allow(clippy::type_complexity)]
+pub fn reach_of_hooks(hooks: Query<(Entity, &Projectile, &Transform, &DimensionId), (With<FishingHook>, Without<Despawn>, With<Active>)>) -> Reaches {
+    let reaches = hooks.iter().map(|(entity, projectile, transform, dimension)| Reach {
+        by: Some(entity),
+        owner: projectile.owner,
+        dimension: *dimension,
+        area: Aabb::new(transform.position, transform.position).grow(transform.velocity.length() + REACH_MARGIN),
+    });
+    Reaches::new(Means::Hook, reaches)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn tick_hooks(
     mut hooks: Query<(Entity, &mut FishingHook, &mut Projectile, &mut Transform, &DimensionId), (Without<Despawn>, With<Active>)>,
@@ -621,6 +637,7 @@ pub fn tick_hooks(
     mut hits: MessageWriter<ProjectileHit>,
     mut retrievals: MessageWriter<HookRetrieval>,
     mut events: MessageWriter<HookEventOccurred>,
+    targeting: Targeting,
     mut commands: Commands,
 ) {
     let Some(level) = level else { return };
@@ -649,12 +666,12 @@ pub fn tick_hooks(
         if hook.target.is_some() && targeted.is_none() {
             hook.target = None;
         }
-        if let Some((_, target, _, presence, dead)) = targeted.take() {
+        if let Some((victim, target, _, presence, dead)) = targeted.take() {
             let Some(dimensions) = target.dimensions() else {
                 commands.entity(entity).insert(Despawn);
                 continue;
             };
-            if dead || !presence.is_present() {
+            if dead || !presence.is_present() || !targeting.allows(Means::Hook, entity, victim) {
                 commands.entity(entity).insert(Despawn);
                 continue;
             }
@@ -677,7 +694,9 @@ pub fn tick_hooks(
                 let block = raycast_blocks(&collision, from, to);
                 let actor = victims
                     .iter()
-                    .filter(|(candidate, _, target_dimension, presence, dead)| Some(*candidate) != projectile.owner && target_dimension.0 == dimension.0 && !dead && presence.is_present())
+                    .filter(|(candidate, _, target_dimension, presence, dead)| {
+                        Some(*candidate) != projectile.owner && target_dimension.0 == dimension.0 && !dead && presence.is_present() && targeting.allows(Means::Hook, entity, *candidate)
+                    })
                     .filter_map(|(candidate, target, _, _, _)| {
                         let area = target.aabb()?;
                         segment_aabb(from, to, area.min - Vec3::splat(bobber.hit_margin), area.max + Vec3::splat(bobber.hit_margin)).map(|t| (t, candidate))
@@ -935,7 +954,7 @@ impl Plugin for FishingPlugin {
             .add_message::<HookEventOccurred>()
             .add_systems(
                 crate::schedule::Actors,
-                (use_rod, tick_hooks, retrieve_hooks, clear_owner_links)
+                (use_rod, reach_of_hooks.pipe(ask_targets), tick_hooks, retrieve_hooks, clear_owner_links)
                     .chain()
                     .after(crate::actor::projectile::ProjectileSystems)
                     .in_set(crate::schedule::ActorStage::Tick),

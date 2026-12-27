@@ -1,6 +1,7 @@
 use crate::actor::projectile::{Projectiles, SoundName, look_direction};
 use crate::actor::query::{Actor, ActorView};
 use crate::actor::riding::Riding;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting};
 use crate::actor::viewers::Presence;
 use crate::actor::wetness::Climate;
 use crate::inventory::PlayerInventory;
@@ -142,7 +143,26 @@ type Spinning = (
     Has<Dead>,
 );
 
-pub fn tick_spin(mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dead>)>, Query<Spinning>)>, projectiles: Res<Projectiles>, items: Res<ItemRegistry>, mut commands: Commands) {
+pub fn reach_of_spins(spinning: Query<(ActorView, &DimensionId, &PlayerInventory), With<SpinAttack>>, projectiles: Res<Projectiles>, items: Res<ItemRegistry>) -> Reaches {
+    let reaches = spinning.iter().filter_map(|(spinner, dimension, inventory)| {
+        let riptide = projectiles.launcher(&items, inventory.held_item().id)?.riptide?;
+        Some(Reach {
+            by: Some(spinner.entity),
+            owner: Some(spinner.entity),
+            dimension: *dimension,
+            area: spinner.aabb()?.grow(riptide.reach),
+        })
+    });
+    Reaches::new(Means::Spin, reaches)
+}
+
+pub fn tick_spin(
+    mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dead>)>, Query<Spinning>)>,
+    projectiles: Res<Projectiles>,
+    items: Res<ItemRegistry>,
+    targeting: Targeting,
+    mut commands: Commands,
+) {
     let spinning: Vec<Entity> = queries.p1().iter().map(|spinner| spinner.0).collect();
     for entity in spinning {
         let (riptide, area, dimension) = {
@@ -164,7 +184,7 @@ pub fn tick_spin(mut queries: ParamSet<(Query<Victim, (With<Health>, Without<Dea
         let (low, high) = (area.min - Vec3::splat(riptide.reach), area.max + Vec3::splat(riptide.reach));
         let mut victims = Vec::new();
         for (victim, victim_actor, victim_dimension, presence) in &queries.p0() {
-            if victim == entity || victim_dimension.0 != dimension || !presence.is_present() {
+            if victim == entity || victim_dimension.0 != dimension || !presence.is_present() || !targeting.allows(Means::Spin, entity, victim) {
                 continue;
             }
             let Some(victim_area) = victim_actor.aabb() else { continue };

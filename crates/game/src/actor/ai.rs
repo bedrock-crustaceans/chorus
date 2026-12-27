@@ -2,6 +2,7 @@ use crate::actor::hostile::{AttackDamage, MobAttacked, Target, TargetCandidate};
 use crate::actor::locomotion::{DEFAULT_MAX_TURN, MobMovement, clamp_rotate};
 use crate::actor::physics::BlockCollision;
 use crate::actor::query::ActorView;
+use crate::actor::targeting::{Means, Reach, Reaches, Targeting};
 use crate::actor::ticking::Active;
 use crate::actor::viewers::Presence;
 use crate::block::component::liquid_component::LiquidComponent;
@@ -9,6 +10,7 @@ use crate::block::tick::splitmix64;
 use crate::entity::components::transform::Transform;
 use crate::level::world_state::Difficulty;
 use crate::level::{DimensionAccess, DimensionId, Dimensions, LevelStates};
+use crate::math::Aabb;
 use crate::network::session::Session;
 use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
@@ -373,6 +375,19 @@ type Mob = (
 type Observer = (&'static ChunkView, ActorView, &'static DimensionId, Presence, Entity, Has<Dead>);
 type ObserverFilter = (With<Player>, With<Session>, Without<Brain>);
 
+/// No goal looks for targets further away.
+const LONGEST_SIGHT: f32 = 64.0;
+
+pub fn reach_of_mobs(mobs: Query<(Entity, &Transform, &DimensionId), (With<Brain>, With<Target>, Without<Dead>, With<Active>)>) -> Reaches {
+    let reaches = mobs.iter().map(|(entity, transform, dimension)| Reach {
+        by: Some(entity),
+        owner: None,
+        dimension: *dimension,
+        area: Aabb::new(transform.position, transform.position).grow(LONGEST_SIGHT),
+    });
+    Reaches::new(Means::Mob, reaches).of_players()
+}
+
 #[derive(SystemParam)]
 pub struct BrainEnvironment<'w, 's> {
     budget: Res<'w, BrainBudget>,
@@ -382,6 +397,7 @@ pub struct BrainEnvironment<'w, 's> {
     states: LevelStates<'w, 's>,
     rng: ResMut<'w, AiRng>,
     attacks: MessageWriter<'w, MobAttacked>,
+    targeting: Targeting<'w>,
 }
 
 pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, ObserverFilter>, mut mobs: Query<Mob, (Without<Dead>, With<Active>)>, mut cursor: Local<usize>) {
@@ -393,6 +409,7 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         states,
         mut rng,
         mut attacks,
+        targeting,
     } = environment;
     let Some(level) = level else { return };
     let eligible: Vec<Entity> = mobs
@@ -439,12 +456,20 @@ pub fn run_brains(environment: BrainEnvironment, views: Query<Observer, Observer
         };
         let solid = |block: IVec3| collision.collision_box(block).is_some();
         let nearby = players.iter().filter(|(player_dimension, _)| *player_dimension == dimension.0).map(|(_, position)| *position);
+        let candidates = candidates.get(&dimension.0).map_or(&[][..], Vec::as_slice);
+        let allowed: Vec<TargetCandidate>;
+        let candidates = if targeting.refuses_any(Means::Mob) {
+            allowed = candidates.iter().filter(|candidate| targeting.allows(Means::Mob, entity, candidate.entity)).copied().collect();
+            allowed.as_slice()
+        } else {
+            candidates
+        };
         let input = BrainInput {
             position,
             rotation: transform.rotation,
             tick,
             nearest_player: nearest_position(position, nearby),
-            candidates: candidates.get(&dimension.0).map_or(&[], Vec::as_slice),
+            candidates,
             target: target.as_ref().and_then(|target| target.0),
             difficulty,
             solid: &solid,
