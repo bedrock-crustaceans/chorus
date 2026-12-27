@@ -1,4 +1,4 @@
-use crate::actor::viewers::Hidden;
+use crate::actor::viewers::Absent;
 use crate::core::config::{AppConfigExt, ConfigSection, LevelConfig, NetworkConfig, ServerConfig};
 use crate::network::session::{Session, state::SessionState};
 use crate::player::identity::PlayerIdentity;
@@ -128,7 +128,7 @@ impl Challenges {
     }
 }
 
-fn poll(mut listener: ResMut<Listener>, server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<LevelConfig>, players: Query<(&Session, &PlayerIdentity), Without<Hidden>>) {
+fn poll(mut listener: ResMut<Listener>, server: Res<ServerConfig>, network: Res<NetworkConfig>, level: Res<LevelConfig>, players: Query<(&Session, &PlayerIdentity), Without<Absent>>) {
     let mut cache = [None, None];
     listener.receive(|full| {
         cache[usize::from(full)]

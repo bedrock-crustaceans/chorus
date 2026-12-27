@@ -75,6 +75,7 @@ impl Plugin for ActorPlugin {
             .add_message::<riding::DismountRequest>()
             .add_message::<riding::RideLinked>()
             .add_message::<viewers::ActorSwung>()
+            .add_message::<viewers::ViewsChanged>()
             .add_message::<viewers::ActorBurningChanged>()
             .add_message::<fire::SetOnFireRequest>()
             .add_message::<crate::player::ArmorChanged>()

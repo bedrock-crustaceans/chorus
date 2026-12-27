@@ -1,4 +1,4 @@
-use crate::actor::viewers::{Despawn, Hidden, SeesHidden, Viewers};
+use crate::actor::viewers::{Despawn, UnlistedFor, Viewers, is_listed_for};
 use crate::entity::components::actor_id::ActorId;
 use crate::entity::components::transform::Transform;
 use crate::inventory::PlayerInventory;
@@ -59,8 +59,6 @@ struct PlayerSnapshot {
     network_dimension: i32,
     view_radius_blocks: f32,
     gamemode: Gamemode,
-    hidden: bool,
-    sees_hidden: bool,
     concealed: bool,
     is_loading: bool,
     color: WaypointColor,
@@ -93,8 +91,6 @@ pub struct SyncPlayer {
     color_override: Option<&'static PlayerWaypointColor>,
     chunk_view: Option<&'static ChunkView>,
     client_state: Option<&'static ClientWorldState>,
-    hidden: Has<Hidden>,
-    sees_hidden: Has<SeesHidden>,
     dead: Has<Dead>,
 }
 
@@ -273,17 +269,17 @@ fn diff_update(viewer_pos: Vec3, sent: &mut SentWaypoint, desired: &DesiredWaypo
     })
 }
 
-fn can_viewer_see_player(viewer: &PlayerSnapshot, target: &PlayerSnapshot) -> bool {
+fn can_viewer_see_player(viewer: &PlayerSnapshot, target: &PlayerSnapshot, unlisted: Option<&UnlistedFor>) -> bool {
     if viewer.entity == target.entity || viewer.dimension != target.dimension {
         return false;
     }
     if target.concealed {
         return false;
     }
-    if target.hidden && !viewer.sees_hidden {
+    if !is_listed_for(unlisted, viewer.entity) {
         return false;
     }
-    if !target.gamemode.visible() && !viewer.sees_hidden && viewer.gamemode.visible() {
+    if !target.gamemode.visible() && viewer.gamemode.visible() {
         return false;
     }
     true
@@ -315,6 +311,7 @@ pub fn sync_locator_bar(
     mut sync: ResMut<LocatorBarSync>,
     world: LocatorWorld,
     viewers_query: Query<&Viewers>,
+    unlisted: Query<&UnlistedFor>,
     players: SyncPlayerQuery,
     mut sessions: Query<&mut Session>,
     mut scratch: Local<SyncScratch>,
@@ -375,8 +372,6 @@ pub fn sync_locator_bar(
             network_dimension,
             view_radius_blocks,
             gamemode: player.gamemode.copied().unwrap_or_default(),
-            hidden: player.hidden,
-            sees_hidden: player.sees_hidden,
             concealed: player.dead || sneaking || invisible || policy_concealed,
             is_loading,
             color,
@@ -405,7 +400,7 @@ pub fn sync_locator_bar(
             if rules.player_waypoints && viewer.rule_enabled {
                 let authority_range = viewer.view_radius_blocks * rules.client_authority_factor;
                 for target in snapshots.iter() {
-                    if !can_viewer_see_player(viewer, target) {
+                    if !can_viewer_see_player(viewer, target, unlisted.get(target.entity).ok()) {
                         continue;
                     }
                     let distance = viewer.position.distance(target.position);
@@ -667,12 +662,11 @@ mod tests {
     }
 
     #[test]
-    fn sneaking_invisible_dead_hidden_and_spectator_players_do_not_leak_positions() {
+    fn sneaking_invisible_dead_unlisted_and_spectator_players_do_not_leak_positions() {
         let mut app = locator_app();
         let viewer = spawn_player(&mut app, 1, DimensionId(0), Vec3::ZERO, Gamemode::Survival);
         let spectator_viewer = spawn_player(&mut app, 2, DimensionId(0), Vec3::ZERO, Gamemode::Spectator);
-        let sees_hidden_viewer = spawn_player(&mut app, 3, DimensionId(0), Vec3::ZERO, Gamemode::Survival);
-        app.world_mut().entity_mut(sees_hidden_viewer).insert(SeesHidden);
+        let still_listed_viewer = spawn_player(&mut app, 3, DimensionId(0), Vec3::ZERO, Gamemode::Survival);
         let target = spawn_player(&mut app, 4, DimensionId(0), Vec3::new(150.0, 64.0, 0.0), Gamemode::Survival);
 
         app.world_mut().run_system_once(sync_locator_bar).unwrap();
@@ -684,7 +678,7 @@ mod tests {
         );
         assert!(!initial.iter().any(|p| p.group_handle == WaypointId::for_player(2).0));
         let _ = take_locator_payloads(&mut app, spectator_viewer);
-        let _ = take_locator_payloads(&mut app, sees_hidden_viewer);
+        let _ = take_locator_payloads(&mut app, still_listed_viewer);
 
         // Sneaking hides target from everyone.
         app.world_mut().get_mut::<PlayerFlags>(target).unwrap().sneaking = true;
@@ -716,26 +710,26 @@ mod tests {
         app.world_mut().entity_mut(target).remove::<Dead>();
         assert!(matches!(sync_and_take(&mut app, viewer)[0].action, LocatorBarPayloadAction::Add));
 
-        // Hidden hides from normal and spectator viewers, but not SeesHidden.
+        // Only viewers the target is unlisted for lose it.
         let _ = take_locator_payloads(&mut app, spectator_viewer);
-        let _ = take_locator_payloads(&mut app, sees_hidden_viewer);
-        app.world_mut().entity_mut(target).insert(Hidden);
+        let _ = take_locator_payloads(&mut app, still_listed_viewer);
+        app.world_mut().entity_mut(target).insert(UnlistedFor([viewer, spectator_viewer].into()));
         app.world_mut().run_system_once(sync_locator_bar).unwrap();
         assert!(matches!(take_locator_payloads(&mut app, viewer)[0].action, LocatorBarPayloadAction::Remove));
         assert!(matches!(take_locator_payloads(&mut app, spectator_viewer)[0].action, LocatorBarPayloadAction::Remove));
-        assert!(take_locator_payloads(&mut app, sees_hidden_viewer).is_empty());
-        app.world_mut().entity_mut(target).remove::<Hidden>();
+        assert!(take_locator_payloads(&mut app, still_listed_viewer).is_empty());
+        app.world_mut().entity_mut(target).remove::<UnlistedFor>();
         app.world_mut().run_system_once(sync_locator_bar).unwrap();
         let _ = take_locator_payloads(&mut app, viewer);
         let _ = take_locator_payloads(&mut app, spectator_viewer);
-        let _ = take_locator_payloads(&mut app, sees_hidden_viewer);
+        let _ = take_locator_payloads(&mut app, still_listed_viewer);
 
-        // Spectator target is hidden from Survival, still visible to Spectator and SeesHidden.
+        // Spectator target is hidden from Survival, still visible to Spectator.
         *app.world_mut().get_mut::<Gamemode>(target).unwrap() = Gamemode::Spectator;
         app.world_mut().run_system_once(sync_locator_bar).unwrap();
         assert!(matches!(take_locator_payloads(&mut app, viewer)[0].action, LocatorBarPayloadAction::Remove));
         assert!(take_locator_payloads(&mut app, spectator_viewer).is_empty());
-        assert!(take_locator_payloads(&mut app, sees_hidden_viewer).is_empty());
+        assert!(matches!(take_locator_payloads(&mut app, still_listed_viewer)[0].action, LocatorBarPayloadAction::Remove));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::actor::viewers::{Hidden, SeesHidden};
+use crate::actor::viewers::{UnlistedFor, is_listed_for};
 use crate::network::session::Session;
 use crate::network::session::state::SessionState;
 use crate::player::identity::PlayerIdentity;
@@ -19,7 +19,7 @@ use bedrock::protocol::v2225::types::PieceTintColorsEntry;
 use bedrock::protocol::v2225::types::SerializedSkin;
 use bedrock::protocol::v2225::types::SerializedSkinAnimationFrame;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter};
-use bevy_ecs::prelude::{Component, Entity, Has, Query, Res};
+use bevy_ecs::prelude::{Component, Entity, Query, Res};
 use uuid::Uuid;
 
 #[derive(Component, Clone, Debug)]
@@ -140,8 +140,8 @@ pub fn is_trusted(skin: &SerializedSkin<BedrockProtocol>) -> bool {
 
 pub fn handle_skin_changes(
     mut reader: MessageReader<PacketReceived<PlayerSkinPacket<BedrockProtocol>>>,
-    mut appearances: Query<(Entity, &PlayerIdentity, &mut PlayerAppearance, &mut RequestedSkin, Has<Hidden>)>,
-    mut sessions: Query<(Entity, &mut Session, Has<SeesHidden>)>,
+    mut appearances: Query<(Entity, &PlayerIdentity, &mut PlayerAppearance, &mut RequestedSkin, Option<&UnlistedFor>)>,
+    mut sessions: Query<(Entity, &mut Session)>,
     mut changed: MessageWriter<PlayerSkinChanged>,
     server: Res<ServerState>,
 ) {
@@ -151,7 +151,7 @@ pub fn handle_skin_changes(
         }
     }
     let tick = server.tick();
-    for (player, identity, mut appearance, mut requested, hidden) in &mut appearances {
+    for (player, identity, mut appearance, mut requested, unlisted) in &mut appearances {
         if requested.skin.is_none() || tick < requested.locked_until {
             continue;
         }
@@ -171,8 +171,8 @@ pub fn handle_skin_changes(
             }
             .into(),
         );
-        for (entity, mut session, sees_hidden) in &mut sessions {
-            if session.get_state() == SessionState::Play && (!hidden || sees_hidden || entity == player) {
+        for (entity, mut session) in &mut sessions {
+            if session.get_state() == SessionState::Play && is_listed_for(unlisted, entity) {
                 session.send(update.clone());
             }
         }
@@ -619,11 +619,11 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_skin_change_reaches_only_those_who_see_hidden_players() {
+    fn a_skin_change_reaches_only_those_who_have_the_player_listed() {
         let (mut app, entity) = skin_app();
-        app.world_mut().entity_mut(entity).insert(Hidden);
-        let seer = app.world_mut().spawn(SeesHidden).id();
+        let seer = app.world_mut().spawn_empty().id();
         let other = app.world_mut().spawn_empty().id();
+        app.world_mut().entity_mut(entity).insert(UnlistedFor([other].into()));
         connect(&mut app, seer, "seer");
         connect(&mut app, other, "other");
         request_skin(&mut app, entity, SerializedSkin { skin_id: "new".into(), ..steve() });

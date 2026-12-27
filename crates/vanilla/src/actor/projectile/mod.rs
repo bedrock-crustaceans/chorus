@@ -1888,12 +1888,12 @@ mod tests {
     }
 
     #[test]
-    fn projectiles_pass_through_hidden_actors_and_spectators() {
+    fn projectiles_pass_through_absent_actors_and_spectators() {
         use crate::actor::locomotion::MobMovement;
-        use crate::actor::viewers::Hidden;
+        use crate::actor::viewers::Absent;
         let mut world = bevy_ecs::world::World::new();
         let body = |z: f32| (Transform::at(Vec3::new(0.5, 64.0, z)), MobMovement::new(0.6, 1.8, 0.2, 0.0), Health::default(), DimensionId(0));
-        world.spawn((body(2.0), Hidden));
+        world.spawn((body(2.0), Absent));
         world.spawn((body(4.0), Gamemode::Spectator));
         let target = world.spawn(body(6.0)).id();
         let hit = world
