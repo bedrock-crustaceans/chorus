@@ -745,8 +745,12 @@ pub fn reduced_damage(request: &DamageRequest, items: &ItemRegistry, effects: Op
     effects.map_or(amount, |effects| effects.reduce_damage(request.source, amount))
 }
 
-fn harmable(health: &Health, gamemode: Gamemode, source: DamageSource, amount: f32) -> bool {
-    let usable = source.ignores_hurt_time() || (amount.is_finite() && amount > 0.0);
+fn only_pushes(incoming: f32, push: Option<Vec3>) -> bool {
+    incoming == 0.0 && push.is_some()
+}
+
+fn harmable(health: &Health, gamemode: Gamemode, source: DamageSource, amount: f32, only_pushes: bool) -> bool {
+    let usable = source.ignores_hurt_time() || only_pushes || (amount.is_finite() && amount > 0.0);
     !health.is_dead() && (!gamemode.invulnerable() || source.bypasses_invulnerability()) && usable
 }
 
@@ -788,7 +792,7 @@ pub fn resolve_damage(params: ResolveDamageParams) {
         };
         let gamemode = gamemode.copied().unwrap_or_default();
         let (health, hurt) = projected.entry(request.entity).or_insert((*health, *hurt));
-        if !harmable(health, gamemode, request.source, reduced) {
+        if !harmable(health, gamemode, request.source, reduced, only_pushes(request.amount, request.push)) {
             continue;
         }
         let Some(amount) = hurt.admit(request.source, reduced, state.tick()) else {
@@ -845,7 +849,8 @@ pub fn apply_damage(params: ApplyDamageParams) {
             continue;
         }
         let gamemode = gamemode.copied().unwrap_or_default();
-        if !harmable(&health, gamemode, hit.source, hit.reduced) {
+        let only_pushes = only_pushes(hit.incoming, hit.push);
+        if !harmable(&health, gamemode, hit.source, hit.reduced, only_pushes) {
             continue;
         }
         let Some(amount) = hurt.admit(hit.source, hit.reduced, state.tick()) else {
@@ -864,6 +869,9 @@ pub fn apply_damage(params: ApplyDamageParams) {
 
         let mut projected = *health;
         match projected.apply(hit.source, amount, gamemode) {
+            DamageOutcome::Ignored if only_pushes => {
+                dealt.write(message(0.0, false));
+            }
             DamageOutcome::Ignored => {}
             DamageOutcome::Hurt { dealt: amount } => {
                 *health = projected;
@@ -1423,6 +1431,26 @@ mod tests {
         for hit in resolved.read().filter(|hit| hit.lethal) {
             cancel.write(CancelDamage { id: hit.id });
         }
+    }
+
+    #[test]
+    fn a_harmless_hit_that_pushes_is_dealt_without_costing_health() {
+        let mut app = test_app();
+        app.add_message::<BroadcastRequest>();
+        let pushed = spawn_player(&mut app, Gamemode::Survival);
+        let creative = spawn_player(&mut app, Gamemode::Creative);
+        let untouched = spawn_player(&mut app, Gamemode::Survival);
+        for player in [pushed, creative] {
+            let id = app.world_mut().resource_mut::<DamageIds>().allocate();
+            app.world_mut().write_message(DamageRequest::new(id, player, 0.0, DamageSource::Projectile(None)).pushed_along(Vec3::X));
+        }
+        request(&mut app, untouched, 0.0, DamageSource::Projectile(None));
+        app.world_mut().run_schedule(Actors);
+
+        let dealt: Vec<_> = app.world_mut().resource_mut::<Messages<DamageDealt>>().drain().collect();
+        assert_eq!(dealt.len(), 1);
+        assert_eq!((dealt[0].entity, dealt[0].amount, dealt[0].push), (pushed, 0.0, Some(Vec3::X)));
+        assert_eq!(app.world().get::<Health>(pushed).unwrap().current(), PLAYER_MAX_HEALTH);
     }
 
     #[test]
