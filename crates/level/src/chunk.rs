@@ -257,13 +257,13 @@ impl Chunk {
     }
 
     pub fn serialize(&self) -> Vec<u8> {
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(self.sub_chunks.iter().map(SubChunk::network_size_hint).sum::<usize>() + 1);
         for (i, sc) in self.sub_chunks.iter().enumerate() {
-            buf.extend(sc.serialize_network(self.min_sub_chunk_y.wrapping_add(i as i8)))
+            sc.write_network(self.min_sub_chunk_y.wrapping_add(i as i8), &mut buf);
         }
 
         for sc in &self.sub_chunks {
-            buf.extend(sc.serialize_biomes())
+            sc.write_biomes(&mut buf);
         }
 
         buf.push(0u8);

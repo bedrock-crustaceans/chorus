@@ -76,20 +76,32 @@ impl SubChunk {
     }
 
     pub fn serialize_network(&self, sub_chunk_y: i8) -> Vec<u8> {
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(self.blocks.iter().map(Palette::network_size_hint).sum::<usize>() + 3);
+        self.write_network(sub_chunk_y, &mut buf);
+        buf
+    }
+
+    pub fn write_network(&self, sub_chunk_y: i8, buf: &mut Vec<u8>) {
         buf.push(9u8); // version = Limitless
         buf.push(self.blocks.len() as u8);
         buf.push(sub_chunk_y as u8);
         for palette in &self.blocks {
-            palette.serialize(&mut buf).unwrap();
+            palette.serialize(buf).unwrap();
         }
-        buf
     }
 
     pub fn serialize_biomes(&self) -> Vec<u8> {
-        let mut buf = Vec::new();
-        self.biomes.serialize(&mut buf).unwrap();
+        let mut buf = Vec::with_capacity(self.biomes.network_size_hint());
+        self.write_biomes(&mut buf);
         buf
+    }
+
+    pub fn write_biomes(&self, buf: &mut Vec<u8>) {
+        self.biomes.serialize(buf).unwrap();
+    }
+
+    pub(crate) fn network_size_hint(&self) -> usize {
+        3 + self.blocks.iter().chain([&self.biomes]).map(Palette::network_size_hint).sum::<usize>()
     }
 
     pub fn index(x: u8, y: u8, z: u8) -> usize {

@@ -66,7 +66,11 @@ impl VanillaChunkPayload {
             .enumerate()
             .map(|(i, sub_chunk)| sub_chunk.serialize_network(chunk.min_sub_chunk_y().wrapping_add(i as i8)))
             .collect();
-        blobs.push(chunk.sub_chunks().iter().flat_map(|sub_chunk| sub_chunk.serialize_biomes()).collect());
+        let mut biomes = Vec::new();
+        for sub_chunk in chunk.sub_chunks() {
+            sub_chunk.write_biomes(&mut biomes);
+        }
+        blobs.push(biomes);
 
         let mut border_and_block_entities = vec![NO_BORDER_BLOCKS];
         border_and_block_entities.extend(chunk.serialize_block_entities(None));

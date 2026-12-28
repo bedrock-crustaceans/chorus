@@ -1,3 +1,5 @@
+use std::io::Write;
+
 #[derive(Clone)]
 pub struct BitArray<const N: usize> {
     bits: u8,
@@ -47,6 +49,19 @@ impl<const N: usize> BitArray<N> {
 
     pub fn get_blocks(&self) -> &[u32] {
         &self.blocks
+    }
+
+    pub fn write_words<W: Write>(&self, stream: &mut W) -> std::io::Result<()> {
+        const WORDS: usize = 256;
+        let mut bytes = [0u8; WORDS * 4];
+        for words in self.blocks.chunks(WORDS) {
+            let bytes = &mut bytes[..words.len() * 4];
+            for (bytes, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words) {
+                *bytes = word.to_le_bytes();
+            }
+            stream.write_all(bytes)?;
+        }
+        Ok(())
     }
 
     pub fn get_bits(&self) -> u8 {

@@ -1,5 +1,5 @@
 use crate::bit_array::BitArray;
-use bedrock::protocol::codec::{ProtoCodec, ProtoCodecLE, ProtoCodecVAR};
+use bedrock::protocol::codec::{ProtoCodec, ProtoCodecVAR};
 use bedrock::protocol::error::ProtoCodecError;
 use indexmap::IndexMap;
 use indexmap::map::Entry;
@@ -37,6 +37,14 @@ impl Palette {
         match self {
             Self::Uniform { .. } => &[],
             Self::Indexed { indices, .. } => indices.get_blocks(),
+        }
+    }
+
+    pub(crate) fn network_size_hint(&self) -> usize {
+        const MAX_VARINT: usize = 5;
+        match self {
+            Self::Uniform { .. } => 1 + MAX_VARINT,
+            Self::Indexed { values, indices } => 1 + size_of_val(indices.get_blocks()) + (values.len() + 1) * MAX_VARINT,
         }
     }
 
@@ -234,9 +242,7 @@ fn trim_dead_tail_entries(values: &mut PaletteMap, from: usize) {
 
 fn write_indices(buf: &mut Vec<u8>, indices: &BitArray<4096>) {
     buf.push(indices.get_bits() << 1);
-    for word in indices.get_blocks() {
-        buf.extend(word.to_le_bytes());
-    }
+    indices.write_words(buf).expect("a Vec takes every write");
 }
 
 impl ProtoCodec for Palette {
@@ -248,9 +254,7 @@ impl ProtoCodec for Palette {
             }
             Self::Indexed { values, indices } => {
                 u8::serialize(&((indices.get_bits() << 1) | 1), stream)?;
-                for block in indices.get_blocks() {
-                    <u32 as ProtoCodecLE>::serialize(block, stream)?;
-                }
+                indices.write_words(stream)?;
 
                 <i32 as ProtoCodecVAR>::serialize(&(values.len() as i32), stream)?;
                 for (id, _) in values {
