@@ -1,4 +1,4 @@
-use super::codec::{ChunkCodec, Unresolved, UnresolvedBlocks, actor_key, chunk_keys, chunk_position, decode_entities, digp_key, player_key};
+use super::codec::{ChunkCodec, Unresolved, UnresolvedBlocks, actor_key, chunk_keys, chunk_position, decode_entities, decode_stored_actors, digp_key, player_key};
 use super::level_data::{LevelData, read_level_data, write_level_data};
 use super::{EntitiesResult, HoldState, LoadResult, PlayerRead, StorageResult, StoredActors, database_error};
 use crate::dimension_definition::DimensionDefinition;
@@ -489,9 +489,8 @@ impl Driver {
                 },
                 EntityStage::Actors(read) => match read.take(&mut store.db) {
                     None => return true,
-                    Some(values) => values.and_then(decode_entities).map(|entities| StoredActors {
-                        ids: std::mem::take(&mut load.ids),
-                        entities,
+                    Some(values) => values.map(|values| StoredActors {
+                        actors: decode_stored_actors(&load.ids, values),
                     }),
                 },
             };

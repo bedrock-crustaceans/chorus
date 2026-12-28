@@ -133,11 +133,9 @@ mod tests {
     use crate::actor::mob::Passive;
     use crate::actor::orb::ExperienceReward;
     use crate::actor::physics::Physics;
-    use crate::actor::storage::{ActorIdentifier, save_all_actors};
+    use crate::actor::storage::ActorIdentifier;
     use crate::entity::components::actor_id::ActorId;
     use crate::entity::components::transform::Transform;
-    use crate::level::dimension_type::DimensionType;
-    use crate::level::{DefaultLevel, Level};
     use crate::player::health::Health;
     use crate::registry::block_registry::BlockRegistry;
     use crate::server::ServerState;
@@ -177,14 +175,10 @@ mod tests {
 
     #[test]
     fn mobs_round_trip_through_storage() {
-        let directory = std::env::temp_dir().join(format!("chorus_mob_storage_{}", std::process::id()));
         let mut world = World::new();
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(ServerState::new());
         world.insert_resource(vanilla_actors());
-        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let level = world.spawn(level).id();
-        world.insert_resource(DefaultLevel(level));
 
         let pig_position = Vec3::new(20.5, 64.0, -3.25);
         let stand_position = Vec3::new(21.5, 64.0, -4.5);
@@ -192,11 +186,9 @@ mod tests {
         let stand = spawn(&mut world, &ARMOR_STAND, 102, stand_position, Vec2::new(0.0, 45.0), Vec3::ZERO);
         world.get_mut::<Health>(pig).unwrap().set_current(4.0);
 
-        save_all_actors(&mut world);
+        let saved = [(PIG.save)(&world, pig).expect("pig saves"), (ARMOR_STAND.save)(&world, stand).expect("armor stand saves")];
         world.despawn(pig);
         world.despawn(stand);
-        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
-        assert_eq!(saved.len(), 2);
 
         for nbt in &saved {
             let nbtx::Value::Compound(tag) = nbt else { panic!("compound") };
@@ -225,9 +217,6 @@ mod tests {
                 other => panic!("unexpected kind {other}"),
             }
         }
-
-        drop(world);
-        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

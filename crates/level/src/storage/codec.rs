@@ -462,6 +462,10 @@ pub(super) fn decode_entities(values: Vec<Option<Vec<u8>>>) -> StorageResult<Vec
     Ok(entities)
 }
 
+pub(super) fn decode_stored_actors(ids: &[i64], values: Vec<Option<Vec<u8>>>) -> Vec<(i64, Option<nbtx::Value>)> {
+    ids.iter().zip(values).filter_map(|(&id, data)| Some((id, nbtx::from_le_bytes(&mut data?.as_slice()).ok()))).collect()
+}
+
 pub(super) fn digp_key(dimension: i32, x: i32, z: i32) -> Vec<u8> {
     let mut key = b"digp".to_vec();
     key.extend(x.to_le_bytes());

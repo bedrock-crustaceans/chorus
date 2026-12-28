@@ -9,7 +9,7 @@ use bevy_tasks::AsyncComputeTaskPool;
 use chorus_block::block_registry::BlockRegistry;
 use crossbeam_channel::{Sender, unbounded};
 use driver::{Driver, Request};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt::{Display, Formatter};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -81,8 +81,48 @@ pub type EntitiesResult = (DimensionType, i32, i32, StorageResult<StoredActors>)
 
 #[derive(Debug, Default)]
 pub struct StoredActors {
-    pub ids: Vec<i64>,
-    pub entities: Vec<nbtx::Value>,
+    pub actors: Vec<(i64, Option<nbtx::Value>)>,
+}
+
+#[derive(Debug, Default)]
+pub struct ActorBatch {
+    actors: HashMap<i64, Option<Vec<u8>>>,
+    chunks: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl ActorBatch {
+    pub fn put_actor(&mut self, id: i64, nbt: &nbtx::Value) -> StorageResult<()> {
+        self.actors.insert(id, Some(nbtx::to_le_bytes(nbt)?));
+        Ok(())
+    }
+
+    pub fn delete_actor(&mut self, id: i64) {
+        self.actors.entry(id).or_insert(None);
+    }
+
+    pub fn put_chunk(&mut self, dimension: DimensionType, x: i32, z: i32, ids: &[i64]) {
+        let ids = ids.iter().flat_map(|id| id.to_le_bytes()).collect();
+        self.chunks.push((digp_key(dimension.id(), x, z), ids));
+    }
+
+    fn into_writes(self) -> WriteBatch {
+        let mut batch = WriteBatch::new();
+        for (id, nbt) in self.actors {
+            let key = actor_key(&id.to_le_bytes());
+            match nbt {
+                Some(nbt) => batch.put(key, &nbt),
+                None => batch.delete(key),
+            };
+        }
+        for (key, ids) in self.chunks {
+            if ids.is_empty() {
+                batch.delete(&key);
+            } else {
+                batch.put(&key, &ids);
+            }
+        }
+        batch
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,25 +176,8 @@ impl StorageHandle {
         let _ = self.requests.send(Request::Entities { dimension, x, z, reply });
     }
 
-    pub fn save_entities(&self, dimension: DimensionType, x: i32, z: i32, entities: &[(i64, nbtx::Value)], saved_elsewhere: &HashSet<i64>, previous_ids: &[i64]) -> StorageResult<()> {
-        let digp = digp_key(dimension.id(), x, z);
-        let mut batch = WriteBatch::new();
-        for old_id in previous_ids {
-            if !entities.iter().any(|(id, _)| id == old_id) && !saved_elsewhere.contains(old_id) {
-                batch.delete(actor_key(&old_id.to_le_bytes()));
-            }
-        }
-        for (id, nbt) in entities {
-            batch.put(actor_key(&id.to_le_bytes()), &nbtx::to_le_bytes(nbt)?);
-        }
-        if entities.is_empty() {
-            batch.delete(&digp);
-        } else {
-            let ids: Vec<u8> = entities.iter().flat_map(|(id, _)| id.to_le_bytes()).collect();
-            batch.put(&digp, &ids);
-        }
-        self.write(batch);
-        Ok(())
+    pub fn write_actors(&self, batch: ActorBatch) {
+        self.write(batch.into_writes());
     }
 
     pub fn save_player(&self, uuid: &str, data: &PlayerData) -> StorageResult<()> {
@@ -420,7 +443,13 @@ mod tests {
             nbtx::Value::Compound(tag)
         };
         let entities = [(7, actor(7)), (9, actor(9))];
-        storage.save_entities(DimensionType::Overworld, 1, -1, &entities, &HashSet::new(), &[]).unwrap();
+        let mut batch = ActorBatch::default();
+        for (id, nbt) in &entities {
+            batch.put_actor(*id, nbt).unwrap();
+            batch.delete_actor(*id);
+        }
+        batch.put_chunk(DimensionType::Overworld, 1, -1, &[7, 9, 11]);
+        storage.write_actors(batch);
         let (reply, replies) = unbounded();
         storage.request_entities(DimensionType::Overworld, 1, -1, reply.clone());
         storage.request_entities(DimensionType::Overworld, 5, 5, reply);
@@ -431,10 +460,11 @@ mod tests {
             panic!("unexpected chunks");
         };
         assert_eq!((first, second), (DimensionType::Overworld, DimensionType::Overworld));
-        let loaded = loaded.unwrap();
-        assert_eq!(loaded.ids, [7, 9]);
-        assert_eq!(loaded.entities, storage.load_entities(DimensionType::Overworld, 1, -1).unwrap());
-        assert!(empty.unwrap().entities.is_empty());
+        let loaded = loaded.unwrap().actors;
+        assert_eq!(loaded, entities.map(|(id, nbt)| (id, Some(nbt))), "an actor without data is left out");
+        let blocking = storage.load_entities(DimensionType::Overworld, 1, -1).unwrap();
+        assert_eq!(loaded.into_iter().filter_map(|(_, nbt)| nbt).collect::<Vec<_>>(), blocking);
+        assert!(empty.unwrap().actors.is_empty());
     }
 
     #[test]

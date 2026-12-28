@@ -1,3 +1,4 @@
+use crate::chunk_actors::ChunkActors;
 use crate::heightmap::{COLUMNS, HeightCache, Heights};
 use crate::light::LightTable;
 use crate::sub_chunk::SubChunk;
@@ -14,6 +15,7 @@ pub struct Chunk {
     dirty: bool,
     stored: bool,
     height_cache: HeightCache,
+    actors: ChunkActors,
 }
 
 #[derive(Clone)]
@@ -43,6 +45,7 @@ impl Chunk {
             dirty: false,
             stored: false,
             height_cache: HeightCache::new(),
+            actors: ChunkActors::default(),
         }
     }
 
@@ -57,7 +60,16 @@ impl Chunk {
             dirty: false,
             stored: false,
             height_cache: HeightCache::new(),
+            actors: ChunkActors::default(),
         }
+    }
+
+    pub fn actors(&self) -> &ChunkActors {
+        &self.actors
+    }
+
+    pub fn actors_mut(&mut self) -> &mut ChunkActors {
+        &mut self.actors
     }
 
     pub fn min_y(&self) -> i32 {

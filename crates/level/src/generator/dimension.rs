@@ -9,6 +9,7 @@ use crate::block_entity::{BlockEntityIndex, StoredBlockEntities};
 use crate::block_tick::WriteLog;
 use crate::chunk::BlockEntity;
 use crate::chunk::Chunk;
+use crate::chunk_actors::ChunkActors;
 use crate::dimension_definition::DimensionDefinition;
 use crate::dimension_type::DimensionType;
 use crate::generator::engine::{Engine, Immediate, LocateJob, Located};
@@ -144,7 +145,7 @@ pub struct Dimension {
     chunk_saving: ChunkSaving,
     persist: HashSet<(i32, i32)>,
     available: Vec<(i32, i32)>,
-    unloaded: Vec<(i32, i32)>,
+    unloaded: Vec<((i32, i32), ChunkActors)>,
     current_tick: i64,
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
@@ -455,8 +456,12 @@ impl Dimension {
         std::mem::take(&mut self.available)
     }
 
-    pub fn take_unloaded(&mut self) -> Vec<(i32, i32)> {
+    pub fn take_unloaded(&mut self) -> Vec<((i32, i32), ChunkActors)> {
         std::mem::take(&mut self.unloaded)
+    }
+
+    pub fn chunk_actors_mut(&mut self, x: i32, z: i32) -> Option<&mut ChunkActors> {
+        self.chunks.get_mut(&(x, z)).map(Chunk::actors_mut)
     }
 
     pub fn is_persistent(&self) -> bool {
@@ -673,7 +678,8 @@ impl Dimension {
                 }
             }
             candidates.remove(&position);
-            if let Some(chunk) = self.chunks.remove(&position) {
+            if let Some(mut chunk) = self.chunks.remove(&position) {
+                self.unloaded.push((position, std::mem::take(chunk.actors_mut())));
                 self.keep_cold(position, chunk, ticks);
             }
             self.ticks.drop_chunk(position);
@@ -682,7 +688,6 @@ impl Dimension {
                 light.drop_chunk(position);
             }
             self.failed_saves.remove(&position);
-            self.unloaded.push(position);
             self.record(ChunkEvent::Unloaded(position.0, position.1));
             report.unloaded += 1;
         }
@@ -966,11 +971,13 @@ impl Dimension {
             .map(BlockId)
     }
 
-    pub fn insert_chunk(&mut self, x: i32, z: i32, chunk: Chunk) {
+    pub fn insert_chunk(&mut self, x: i32, z: i32, mut chunk: Chunk) {
         self.cancelled.remove(&(x, z));
-        if self.chunks.insert((x, z), chunk).is_none() {
-            self.available.push((x, z));
+        match self.chunks.get_mut(&(x, z)) {
+            Some(replaced) => *chunk.actors_mut() = std::mem::take(replaced.actors_mut()),
+            None => self.available.push((x, z)),
         }
+        self.chunks.insert((x, z), chunk);
         self.record(ChunkEvent::Loaded(x, z));
         if let Some(light) = &mut self.light {
             light.drop_chunk((x, z));
@@ -1057,7 +1064,7 @@ mod tests {
 
         assert_eq!(dimension.unload_chunks(|_, _| false, &mut StoredBlockEntities::default()), 1);
         assert_eq!((dimension.chunk_count(), dimension.cached_count()), (0, 1));
-        assert_eq!(dimension.take_unloaded(), vec![(WATCHED, 0)]);
+        assert_eq!(dimension.take_unloaded().into_iter().map(|(position, _)| position).collect::<Vec<_>>(), vec![(WATCHED, 0)]);
 
         load(&mut dimension, WATCHED, 0);
         assert_eq!(GENERATED.load(Ordering::Relaxed), generated, "it came from the cache");

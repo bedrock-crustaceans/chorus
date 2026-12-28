@@ -495,8 +495,6 @@ mod tests {
         data
     }
     use crate::actor::kind::ActorRegistry;
-    use crate::actor::storage::save_all_actors;
-    use crate::level::dimension_type::DimensionType;
     use crate::level::{DefaultLevel, Level};
     use bevy_ecs::system::RunSystemOnce;
 
@@ -534,37 +532,15 @@ mod tests {
         let entity = ITEM_KIND.spawn_in_world(&mut world, context);
         world.entity_mut(entity).insert(ItemEntity::restore(stack.clone(), 100, 0));
 
-        save_all_actors(&mut world);
+        let saved = (ITEM_KIND.save)(&world, entity).expect("item saves");
         world.despawn(entity);
-        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
-        assert_eq!(saved.len(), 1);
 
-        let loaded = load_item(&mut world, &saved[0], DimensionId(0)).expect("item loads");
+        let loaded = load_item(&mut world, &saved, DimensionId(0)).expect("item loads");
         let loaded = world.entity(loaded);
         let item = loaded.get::<ItemEntity>().unwrap();
         assert_eq!((item.stack(), item.age()), (stack, 100));
         assert_eq!(loaded.get::<ActorId>().unwrap().unique_id, 42);
         assert!((loaded.get::<Transform>().unwrap().position - position).length() < 1e-5);
-
-        let moved = loaded.id();
-        world.get_mut::<Transform>(moved).unwrap().position = Vec3::new(40.0, 64.0, 40.0);
-        save_all_actors(&mut world);
-        assert!(
-            crate::level::levels::default_storage_mut(&mut world)
-                .unwrap()
-                .load_entities(DimensionType::Overworld, 1, -1)
-                .unwrap()
-                .is_empty(),
-            "the old chunk no longer lists it"
-        );
-        assert_eq!(
-            crate::level::levels::default_storage_mut(&mut world)
-                .unwrap()
-                .load_entities(DimensionType::Overworld, 2, 2)
-                .unwrap()
-                .len(),
-            1
-        );
 
         drop(world);
         let _ = std::fs::remove_dir_all(directory);

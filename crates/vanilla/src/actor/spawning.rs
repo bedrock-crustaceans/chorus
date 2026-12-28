@@ -2,7 +2,7 @@ use crate::actor::ai::AiRng;
 use crate::actor::hostile::Hostile;
 use crate::actor::kind::{ActorRegistry, SpawnContext};
 use crate::actor::mob::Passive;
-use crate::actor::storage::ActorLoadQueue;
+use crate::actor::storage::ActorLoading;
 use crate::actor::vanilla::{PIG_IDENTIFIER, ZOMBIE_IDENTIFIER};
 use crate::actor::viewers::Despawn;
 use crate::core::config::LevelConfig;
@@ -205,7 +205,7 @@ pub fn spawn_passives(
     environment: SpawnEnvironment,
     views: Query<Observer, ObserverFilter>,
     passives: Query<(&Transform, &DimensionId), LivePassive>,
-    pending: Res<ActorLoadQueue>,
+    pending: Res<ActorLoading>,
     mut spawned: ResMut<PassiveSpawned>,
     mut commands: Commands,
     mut clock: Local<i64>,

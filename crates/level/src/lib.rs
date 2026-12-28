@@ -3,6 +3,7 @@ mod bit_array;
 pub mod block_entity;
 pub mod block_tick;
 pub mod chunk;
+pub mod chunk_actors;
 pub mod chunk_state;
 pub mod dimension_definition;
 pub mod dimension_type;

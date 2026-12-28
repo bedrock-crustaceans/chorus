@@ -1,5 +1,5 @@
 use super::{MAX_NEW_REQUESTS_PER_TICK, MAX_OUTSTANDING_REQUESTS, SCAN_WINDOW};
-use crate::actor::storage::ActorLoadQueue;
+use crate::actor::storage::ActorLoading;
 use crate::level::block_entity::BlockEntityIndex;
 use crate::level::generator::dimension::Dimension;
 use crate::level::tick::{TickRegion, tick_offsets};
@@ -260,7 +260,7 @@ pub struct ChunksLoaded;
 pub fn mark_loaded_loaders(
     dimensions: Query<(&Dimension, &BlockEntityIndex, &ChunkLoaders)>,
     loaders: Query<(&ChunkLoader, Has<Ticking>, Has<ChunksLoaded>)>,
-    actors: Option<Res<ActorLoadQueue>>,
+    actors: Option<Res<ActorLoading>>,
     mut commands: Commands,
 ) {
     for (dimension, index, members) in &dimensions {

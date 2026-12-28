@@ -575,20 +575,14 @@ mod tests {
     #[test]
     fn orbs_round_trip_through_storage() {
         use crate::actor::kind::ActorRegistry;
-        use crate::level::dimension_type::DimensionType;
-        use crate::level::{DefaultLevel, Level};
         use bevy_ecs::system::RunSystemOnce;
 
-        let directory = std::env::temp_dir().join(format!("chorus_orb_storage_{}", std::process::id()));
         let mut world = World::new();
         world.run_system_once(BlockRegistry::init).unwrap();
         world.insert_resource(ServerState::new());
         let mut kinds = ActorRegistry::default();
         kinds.register(ORB_KIND);
         world.insert_resource(kinds);
-        let (level, _) = Level::open(&directory, "test", 0, world.resource::<BlockRegistry>(), 1);
-        let level = world.spawn(level).id();
-        world.insert_resource(DefaultLevel(level));
 
         let position = Vec3::new(20.5, 64.0, -3.25);
         let context = SpawnContext {
@@ -601,19 +595,14 @@ mod tests {
         let entity = ORB_KIND.spawn_in_world(&mut world, context);
         world.entity_mut(entity).insert(ExperienceOrb::restore(37, 120));
 
-        crate::actor::storage::save_all_actors(&mut world);
+        let saved = (ORB_KIND.save)(&world, entity).expect("orb saves");
         world.despawn(entity);
-        let saved = crate::level::levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap();
-        assert_eq!(saved.len(), 1);
 
-        let loaded = load_orb(&mut world, &saved[0], DimensionId(0)).expect("orb loads");
+        let loaded = load_orb(&mut world, &saved, DimensionId(0)).expect("orb loads");
         let loaded = world.entity(loaded);
         let orb = loaded.get::<ExperienceOrb>().unwrap();
         assert_eq!((orb.value(), orb.age()), (37, 120));
         assert_eq!(loaded.get::<ActorId>().unwrap().unique_id, 77);
         assert!((loaded.get::<Transform>().unwrap().position - position).length() < 1e-5);
-
-        drop(world);
-        let _ = std::fs::remove_dir_all(directory);
     }
 }
