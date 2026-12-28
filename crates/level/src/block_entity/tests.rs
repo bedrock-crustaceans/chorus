@@ -14,7 +14,6 @@ use chorus_core::math::BlockPos;
 use glam::IVec3;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 #[derive(Component, Clone, Debug, PartialEq)]
 struct Marker(i32);
@@ -89,7 +88,7 @@ fn app_with(dimension: impl FnOnce(&BlockRegistry) -> Dimension) -> (App, Entity
 fn app() -> (App, Entity) {
     app_with(|registry| {
         let mut dimension = dimension(registry);
-        dimension.insert_chunk(0, 0, Arc::new(empty_chunk(registry, 0, 0)));
+        dimension.insert_chunk(0, 0, empty_chunk(registry, 0, 0));
         dimension
     })
 }
@@ -169,7 +168,7 @@ fn a_loaded_chunk_hands_its_nbt_to_the_entities_and_stores_it_back_unchanged() {
         chunk.set_block(5, 12, 6, 0, registry.get_block_id("minecraft:chest").unwrap().raw());
         chunk.set_block_entity(pos.x, pos.y, pos.z, nbtx::Value::Compound(stored_original));
         let mut dimension = dimension(registry);
-        dimension.insert_chunk(0, 0, Arc::new(chunk));
+        dimension.insert_chunk(0, 0, chunk);
         dimension
     });
     let entity = at(&app, dimension, pos).expect("the stored chest has an entity");
@@ -193,7 +192,7 @@ fn a_block_without_stored_nbt_still_gets_an_entity_when_its_chunk_loads() {
         let mut chunk = empty_chunk(registry, 0, 0);
         chunk.set_block(9, -30, 2, 0, registry.get_block_id("minecraft:barrel").unwrap().raw());
         let mut dimension = dimension(registry);
-        dimension.insert_chunk(0, 0, Arc::new(chunk));
+        dimension.insert_chunk(0, 0, chunk);
         dimension
     });
     let entity = at(&app, dimension, pos).expect("the barrel has an entity");
@@ -224,7 +223,7 @@ fn an_unloaded_chunk_keeps_its_entities_as_nbt_and_brings_them_back() {
         let mut dimension = dimension(registry);
         dimension.set_chunk_cache(1.0);
         dimension.set_focus(&[(0, 0)], 4, 50);
-        dimension.insert_chunk(0, 0, Arc::new(chunk));
+        dimension.insert_chunk(0, 0, chunk);
         dimension
     });
     let entity = at(&app, dimension, pos).unwrap();
@@ -253,7 +252,7 @@ fn a_despawned_dimension_saves_its_live_block_entities() {
     let pos = IVec3::new(3, 10, 4);
     let (mut app, dimension) = app_with(|registry| {
         let mut dimension = dimension(registry).with_storage(storage.handle().clone());
-        dimension.insert_chunk(0, 0, Arc::new(empty_chunk(registry, 0, 0)));
+        dimension.insert_chunk(0, 0, empty_chunk(registry, 0, 0));
         dimension
     });
     set(&mut app, dimension, pos, "minecraft:chest");
@@ -284,7 +283,7 @@ fn the_index_matches_the_entities_after_random_edits_moves_and_reloads() {
                 }
             }
             1 if step % 50 == 1 => {
-                let chunk = Arc::new(empty_chunk(app.world().resource::<BlockRegistry>(), 0, 0));
+                let chunk = empty_chunk(app.world().resource::<BlockRegistry>(), 0, 0);
                 app.world_mut().get_mut::<Dimension>(dimension).unwrap().insert_chunk(0, 0, chunk);
                 track_block_entity_chunks(app.world_mut());
             }
@@ -360,7 +359,7 @@ mod ticks {
         let mut dimension = dimension(&registry);
         for x in -1..=1 {
             for z in -1..=1 {
-                dimension.insert_chunk(x, z, Arc::new(empty_chunk(&registry, x, z)));
+                dimension.insert_chunk(x, z, empty_chunk(&registry, x, z));
             }
         }
         app.insert_resource(registry).init_resource::<Seen>().add_plugins((
@@ -429,7 +428,6 @@ fn a_chunk_inserted_twice_before_tracking_keeps_its_stored_nbt() {
             tag.insert(key.into(), nbtx::Value::Int(value));
         }
         chunk.set_block_entity(pos.x, pos.y, pos.z, nbtx::Value::Compound(tag));
-        let chunk = Arc::new(chunk);
         let mut dimension = dimension(registry);
         dimension.insert_chunk(0, 0, chunk.clone());
         dimension.insert_chunk(0, 0, chunk);

@@ -50,7 +50,7 @@ pub(crate) fn set_block_in(chunks: &mut Chunks, changes: &mut Vec<TickChange>, s
     if old == Some(block) {
         return false;
     }
-    let changed = Arc::make_mut(chunk).set_block(x, pos.y, z, layer, block);
+    let changed = chunk.set_block(x, pos.y, z, layer, block);
     if changed {
         swaps.record(pos, layer, old, block);
         changes.push(TickChange { pos, layer, block, notify });

@@ -299,7 +299,6 @@ mod tests {
 
     use crate::level::chunk::Chunk;
     use bevy_tasks::{AsyncComputeTaskPool, TaskPool};
-    use std::sync::Arc;
 
     #[test]
     fn take_ready_only_looks_at_the_scan_window() {
@@ -375,7 +374,7 @@ mod tests {
         );
         let dimension_id = dimension.id();
         for x in 0..12 {
-            dimension.insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
+            dimension.insert_chunk(x, 0, Chunk::new(x, 0, 0, 1, 0, 1));
         }
         let mut world = World::new();
         let level = {
@@ -401,7 +400,7 @@ mod tests {
         assert_eq!(loaded(&world), vec![0, 1, 2, 3]);
 
         for x in 0..12 {
-            levels::dimension_mut(&mut world, dimension_id).unwrap().insert_chunk(x, 0, Arc::new(Chunk::new(x, 0, 0, 1, 0, 1)));
+            levels::dimension_mut(&mut world, dimension_id).unwrap().insert_chunk(x, 0, Chunk::new(x, 0, 0, 1, 0, 1));
         }
         world.entity_mut(loader).insert(ChunkLoader(ChunkArea::circle(IVec2::new(8, 0), 2)));
         run_interval(&mut world);

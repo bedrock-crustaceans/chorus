@@ -90,7 +90,6 @@ mod tests {
     use bevy_ecs::prelude::{IntoScheduleConfigs, Schedule, World};
     use glam::IVec2;
     use glam::Vec3;
-    use std::sync::Arc;
 
     #[test]
     fn a_ticking_loader_ticks_its_area_with_no_player_near() {
@@ -106,7 +105,7 @@ mod tests {
         let id = dimension.id();
         for x in 97..=103 {
             for z in -3..=3 {
-                dimension.insert_chunk(x, z, Arc::new(Chunk::new(x, z, 0, 1, 0, 1)));
+                dimension.insert_chunk(x, z, Chunk::new(x, z, 0, 1, 0, 1));
             }
         }
         let mut world = World::new();

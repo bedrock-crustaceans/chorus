@@ -24,21 +24,19 @@ pub const FIRST_INSTANCE_ID: DimensionId = DimensionId(1000);
 
 #[derive(Clone, Default)]
 pub struct WorldTemplate {
-    chunks: Vec<(i32, i32, Arc<Chunk>)>,
+    chunks: Arc<[(i32, i32, Chunk)]>,
 }
 
 impl WorldTemplate {
     pub fn from_chunks(chunks: impl IntoIterator<Item = (i32, i32, Chunk)>) -> Self {
-        Self {
-            chunks: chunks.into_iter().map(|(x, z, chunk)| (x, z, Arc::new(chunk))).collect(),
-        }
+        Self { chunks: chunks.into_iter().collect() }
     }
 
     pub fn read(storage: &mut LevelStorage, dimension: DimensionType, chunks: impl IntoIterator<Item = (i32, i32)>) -> Self {
         let chunks = chunks
             .into_iter()
             .filter_map(|(x, z)| match storage.load_chunk(dimension, dimension.definition(), x, z) {
-                Ok(chunk) => chunk.map(|chunk| (x, z, Arc::new(chunk))),
+                Ok(chunk) => chunk.map(|chunk| (x, z, chunk)),
                 Err(error) => {
                     warn!(x, z, %error, "could not read a chunk for a world template");
                     None
@@ -183,8 +181,8 @@ impl Worlds<'_, '_> {
             None => Dimension::new(builder.dimension_type, builder.generator),
         }
         .with_world_id(id);
-        for (x, z, chunk) in builder.template.into_iter().flat_map(|template| template.chunks) {
-            dimension.insert_chunk(x, z, chunk);
+        for (x, z, chunk) in builder.template.iter().flat_map(|template| template.chunks.iter()) {
+            dimension.insert_chunk(*x, *z, chunk.clone());
         }
         let level = self.commands.spawn((level, state, related!(LevelDimensions[dimension]))).id();
         self.instances.live.push((id, level));
@@ -346,7 +344,7 @@ mod tests {
         {
             let mut dimension = levels::dimension_mut(&mut world, id).unwrap();
             let chunk = Chunk::new(0, -1, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
-            dimension.insert_chunk(0, -1, Arc::new(chunk));
+            dimension.insert_chunk(0, -1, chunk);
             assert!(dimension.set_block(position, 0, stone));
             assert_eq!(dimension.unsaved_count(), 1);
         }
@@ -383,7 +381,7 @@ mod tests {
         {
             let mut dimension = levels::dimension_mut(&mut world, id).unwrap();
             let chunk = Chunk::new(2, 2, DimensionType::Overworld.min_sub_chunk_y(), DimensionType::Overworld.sub_chunk_count(), air.raw(), 1);
-            dimension.insert_chunk(2, 2, Arc::new(chunk));
+            dimension.insert_chunk(2, 2, chunk);
             dimension.set_block(BlockPos::new(33, 70, 33), 0, stone);
         }
         assert!(world.run_system_once(move |mut worlds: Worlds| worlds.unload(id)).unwrap());

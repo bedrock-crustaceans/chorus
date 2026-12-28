@@ -9,13 +9,13 @@ pub type Heights = [i16; COLUMNS];
 const STALE: u32 = u32::MAX;
 
 pub struct HeightCache {
-    columns: [AtomicU32; COLUMNS],
+    columns: Box<[AtomicU32; COLUMNS]>,
 }
 
 impl HeightCache {
     pub fn new() -> Self {
         Self {
-            columns: std::array::from_fn(|_| AtomicU32::new(STALE)),
+            columns: Box::new(std::array::from_fn(|_| AtomicU32::new(STALE))),
         }
     }
 
@@ -52,7 +52,7 @@ impl Default for HeightCache {
 impl Clone for HeightCache {
     fn clone(&self) -> Self {
         Self {
-            columns: std::array::from_fn(|index| AtomicU32::new(self.columns[index].load(Ordering::Relaxed))),
+            columns: Box::new(std::array::from_fn(|index| AtomicU32::new(self.columns[index].load(Ordering::Relaxed)))),
         }
     }
 }

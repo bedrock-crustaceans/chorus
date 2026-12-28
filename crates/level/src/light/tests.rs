@@ -61,7 +61,7 @@ fn random_chunk(rng: &mut Lcg, x: i32, z: i32) -> Chunk {
 
 fn world(seed: u64, positions: &[(i32, i32)]) -> Chunks {
     let mut rng = Lcg::new(seed);
-    positions.iter().map(|&(x, z)| ((x, z), Arc::new(random_chunk(&mut rng, x, z)))).collect()
+    positions.iter().map(|&(x, z)| ((x, z), random_chunk(&mut rng, x, z))).collect()
 }
 
 fn reference(chunks: &Chunks, table: &LightTable, lit: &[(i32, i32)]) -> std::collections::HashMap<IVec3, Light> {
@@ -161,7 +161,7 @@ fn block_changes_match_a_full_relaxation() {
             let pos = IVec3::new(rng.below(32) as i32, rng.below(HEIGHT as u32) as i32, rng.below(16) as i32);
             let block = palette[rng.below(palette.len() as u32) as usize];
             let chunk = chunks.get_mut(&(pos.x >> 4, pos.z >> 4)).unwrap();
-            Arc::make_mut(chunk).set_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, 0, block);
+            chunk.set_block((pos.x & 15) as u8, pos.y, (pos.z & 15) as u8, 0, block);
             engine.block_changed(pos);
         }
         engine.apply_changes(&chunks);
@@ -184,19 +184,19 @@ fn opening_and_closing_a_shaft_relights_the_column() {
         chunk.set_block(8, y, 8, 0, AIR);
     }
     chunk.set_block(8, 29, 8, 0, STONE);
-    let mut chunks: Chunks = [((0, 0), Arc::new(chunk))].into_iter().collect();
+    let mut chunks: Chunks = [((0, 0), chunk)].into_iter().collect();
     let mut engine = engine();
     engine.queue_chunk((0, 0));
     engine.light_pending(&chunks, None);
     assert_eq!(engine.light(IVec3::new(8, 5, 8)).unwrap().sky, 0);
 
-    Arc::make_mut(chunks.get_mut(&(0, 0)).unwrap()).set_block(8, 29, 8, 0, AIR);
+    chunks.get_mut(&(0, 0)).unwrap().set_block(8, 29, 8, 0, AIR);
     engine.block_changed(IVec3::new(8, 29, 8));
     engine.apply_changes(&chunks);
     assert_eq!(engine.light(IVec3::new(8, 5, 8)).unwrap().sky, MAX_LIGHT);
     assert_matches(&engine, &chunks, &table(), &positions, "opened");
 
-    Arc::make_mut(chunks.get_mut(&(0, 0)).unwrap()).set_block(8, 29, 8, 0, STONE);
+    chunks.get_mut(&(0, 0)).unwrap().set_block(8, 29, 8, 0, STONE);
     engine.block_changed(IVec3::new(8, 29, 8));
     engine.apply_changes(&chunks);
     assert_eq!(engine.light(IVec3::new(8, 5, 8)).unwrap().sky, 0);
@@ -213,7 +213,7 @@ fn open_sky_and_solid_rock_stay_unallocated() {
             }
         }
     }
-    let chunks: Chunks = [((0, 0), Arc::new(chunk))].into_iter().collect();
+    let chunks: Chunks = [((0, 0), chunk)].into_iter().collect();
     let mut engine = engine();
     engine.queue_chunk((0, 0));
     engine.light_pending(&chunks, None);

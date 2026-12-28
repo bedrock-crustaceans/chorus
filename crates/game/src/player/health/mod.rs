@@ -1233,7 +1233,7 @@ mod tests {
         let mut dimension = crate::level::levels::dimension_mut(app.world_mut(), id).unwrap();
         for x in (BED.x >> 4) - 1..=(BED.x >> 4) + 1 {
             for z in (BED.z >> 4) - 1..=(BED.z >> 4) + 1 {
-                dimension.insert_chunk(x, z, std::sync::Arc::new(crate::level::chunk::Chunk::new(x, z, -4, 24, 0, 1)));
+                dimension.insert_chunk(x, z, crate::level::chunk::Chunk::new(x, z, -4, 24, 0, 1));
             }
         }
     }

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub type ChunkPos = (i32, i32);
-pub type Chunks = FxHashMap<ChunkPos, Arc<Chunk>>;
+pub type Chunks = FxHashMap<ChunkPos, Chunk>;
 
 const DIRECTIONS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z];
 const HORIZONTAL: [IVec3; 4] = [IVec3::NEG_X, IVec3::X, IVec3::NEG_Z, IVec3::Z];

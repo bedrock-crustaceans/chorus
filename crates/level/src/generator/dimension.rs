@@ -149,7 +149,7 @@ pub struct Dimension {
     loading: HashSet<(i32, i32)>,
     cancelled: HashSet<(i32, i32)>,
     loads: (Sender<LoadResult>, Receiver<LoadResult>),
-    cold: HashMap<(i32, i32), (Arc<Chunk>, Vec<PendingTick>)>,
+    cold: HashMap<(i32, i32), (Chunk, Vec<PendingTick>)>,
     cold_order: VecDeque<(i32, i32)>,
     cold_capacity: usize,
     chunk_cache: f64,
@@ -418,7 +418,7 @@ impl Dimension {
         self.cold.len()
     }
 
-    fn keep_cold(&mut self, position: (i32, i32), chunk: Arc<Chunk>, ticks: Vec<PendingTick>) {
+    fn keep_cold(&mut self, position: (i32, i32), chunk: Chunk, ticks: Vec<PendingTick>) {
         if self.cold.insert(position, (chunk, ticks)).is_none() {
             self.cold_order.push_back(position);
         }
@@ -435,7 +435,7 @@ impl Dimension {
     pub fn persist_chunk(&mut self, x: i32, z: i32) {
         if self.storage.is_some() {
             if let Some(chunk) = self.chunks.get_mut(&(x, z)) {
-                Arc::make_mut(chunk).mark_dirty();
+                chunk.mark_dirty();
             } else {
                 self.persist.insert((x, z));
             }
@@ -505,7 +505,6 @@ impl Dimension {
         };
         match storage.save_chunk_with_ticks(self.dimension_type, chunk, entities, ticks, self.current_tick) {
             Ok(()) => {
-                let chunk = Arc::make_mut(chunk);
                 chunk.mark_saved();
                 chunk.mark_stored();
                 self.failed_saves.remove(&position);
@@ -544,10 +543,9 @@ impl Dimension {
         if self.chunks.contains_key(&(x, z)) {
             return;
         }
-        if let Some((chunk, ticks)) = self.cold.remove(&(x, z)) {
+        if let Some((mut chunk, ticks)) = self.cold.remove(&(x, z)) {
             self.cold_order.retain(|&position| position != (x, z));
             if self.loading.insert((x, z)) {
-                let mut chunk = Arc::unwrap_or_clone(chunk);
                 chunk.set_pending_ticks(ticks);
                 let _ = self.loads.0.send((x, z, Ok(Some(chunk))));
             }
@@ -596,7 +594,7 @@ impl Dimension {
                     if let std::collections::hash_map::Entry::Vacant(entry) = self.chunks.entry((x, z)) {
                         attach_ticks(&mut self.ticks, &mut self.random_ticks, chunk.take_pending_ticks());
                         chunk.mark_stored();
-                        entry.insert(Arc::new(chunk));
+                        entry.insert(chunk);
                         self.record(ChunkEvent::Loaded(x, z));
                         self.queue_light((x, z));
                     }
@@ -624,7 +622,7 @@ impl Dimension {
                     if self.persist.remove(&(x, z)) || self.chunk_saving == ChunkSaving::All {
                         chunk.mark_dirty();
                     }
-                    self.chunks.insert((x, z), Arc::new(chunk));
+                    self.chunks.insert((x, z), chunk);
                     self.record(ChunkEvent::Loaded(x, z));
                     self.queue_light((x, z));
                     generated.push((x, z));
@@ -665,7 +663,7 @@ impl Dimension {
             if let Some(entities) = stored.remove(&position)
                 && let Some(chunk) = self.chunks.get_mut(&position)
             {
-                Arc::make_mut(chunk).put_block_entities(entities);
+                chunk.put_block_entities(entities);
             }
             if self.chunks[&position].is_dirty() {
                 report.saved += 1;
@@ -831,7 +829,7 @@ impl Dimension {
             return;
         }
         if let Some(chunk) = self.chunks.get_mut(&position) {
-            Arc::make_mut(chunk).take_block_entities(taken);
+            chunk.take_block_entities(taken);
         }
     }
 
@@ -840,7 +838,7 @@ impl Dimension {
             && let Some(chunk) = self.chunks.get_mut(&position)
             && !chunk.is_dirty()
         {
-            Arc::make_mut(chunk).mark_dirty();
+            chunk.mark_dirty();
         }
     }
 
@@ -871,7 +869,7 @@ impl Dimension {
             && let Some(chunk) = self.chunks.get_mut(&(pos.x >> 4, pos.z >> 4))
             && !chunk.is_dirty()
         {
-            Arc::make_mut(chunk).mark_dirty();
+            chunk.mark_dirty();
         }
     }
 
@@ -884,7 +882,7 @@ impl Dimension {
                 && chunk.is_stored()
                 && !chunk.is_dirty()
             {
-                Arc::make_mut(chunk).mark_dirty();
+                chunk.mark_dirty();
             }
         }
     }
@@ -953,19 +951,11 @@ impl Dimension {
     }
 
     pub fn loaded_chunks(&self) -> impl Iterator<Item = ((i32, i32), &Chunk)> {
-        self.chunks.iter().map(|(&position, chunk)| (position, &**chunk))
+        self.chunks.iter().map(|(&position, chunk)| (position, chunk))
     }
 
     pub fn get_chunk(&self, x: i32, z: i32) -> Option<&Chunk> {
-        self.chunks.get(&(x, z)).map(|chunk| &**chunk)
-    }
-
-    pub fn chunk_handle(&self, x: i32, z: i32) -> Option<Arc<Chunk>> {
-        self.chunks.get(&(x, z)).cloned()
-    }
-
-    pub fn holds_chunk(&self, x: i32, z: i32, chunk: &Arc<Chunk>) -> bool {
-        self.chunks.get(&(x, z)).is_some_and(|held| Arc::ptr_eq(held, chunk))
+        self.chunks.get(&(x, z))
     }
 
     pub fn get_block(&self, pos: BlockPos, layer: usize) -> Option<BlockId> {
@@ -976,7 +966,7 @@ impl Dimension {
             .map(BlockId)
     }
 
-    pub fn insert_chunk(&mut self, x: i32, z: i32, chunk: Arc<Chunk>) {
+    pub fn insert_chunk(&mut self, x: i32, z: i32, chunk: Chunk) {
         self.cancelled.remove(&(x, z));
         if self.chunks.insert((x, z), chunk).is_none() {
             self.available.push((x, z));
@@ -994,7 +984,7 @@ impl Dimension {
         let Some(chunk) = self.chunks.get_mut(&position) else { return false };
         let (local_x, local_z) = ((x & 0xF) as u8, (z & 0xF) as u8);
         let old = chunk.get_block(local_x, y, local_z, layer);
-        let changed = Arc::make_mut(chunk).set_block(local_x, y, local_z, layer, block_id.0);
+        let changed = chunk.set_block(local_x, y, local_z, layer, block_id.0);
         if changed {
             self.block_swaps.record(pos.into(), layer, old, block_id.0);
             if let Some(light) = &mut self.light {

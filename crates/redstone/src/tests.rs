@@ -2094,7 +2094,7 @@ pub(crate) fn store_block_entity(dimension: &mut Dimension, position: glam::IVec
     let (x, z) = (position.x >> 4, position.z >> 4);
     let mut chunk = dimension.get_chunk(x, z).expect("the chunk is loaded").clone();
     chunk.set_block_entity(position.x, position.y, position.z, nbtx::Value::Compound(tag));
-    dimension.insert_chunk(x, z, std::sync::Arc::new(chunk));
+    dimension.insert_chunk(x, z, chunk);
 }
 
 pub(crate) fn flat_dimension(blocks: &BlockRegistry) -> Dimension {
