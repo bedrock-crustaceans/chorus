@@ -530,6 +530,8 @@ impl LaunchCooldowns {
     }
 }
 
+const HIT_CLEARANCE: f32 = 0.01;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ProjectileTarget {
     Block { position: IVec3, block: BlockId },
@@ -547,6 +549,16 @@ pub struct ProjectileHit {
     pub velocity: Vec3,
     pub age: u32,
     pub target: ProjectileTarget,
+}
+
+impl ProjectileHit {
+    /// Rounding can put the position of a hit just inside the block.
+    fn seen_from(&self) -> Vec3 {
+        match self.target {
+            ProjectileTarget::Block { .. } => self.position - self.velocity.normalize_or_zero() * HIT_CLEARANCE,
+            ProjectileTarget::Actor(_) => self.position,
+        }
+    }
 }
 
 #[derive(Message, Clone, Debug)]
@@ -1282,7 +1294,7 @@ pub fn burst_on_hit(
             let (width, height) = (dimensions.width(), dimensions.height);
             let reach = Vec3::new(position.x, feet.y, position.z).distance(center);
             let distance = if body.view().is_player() { reach } else { (reach - width * 0.5).max(0.0) };
-            let exposure = level.as_ref().map_or(1.0, |level| seen_fraction(level, &blocks, hit.dimension, center, feet, width, height));
+            let exposure = level.as_ref().map_or(1.0, |level| seen_fraction(level, &blocks, hit.dimension, hit.seen_from(), feet, width, height));
             let Some(impact) = burst.impact(distance, exposure) else { continue };
             let resistance = body.view().resistance();
             if resistance >= 1.0 {
@@ -1579,6 +1591,50 @@ mod tests {
         let hits: Vec<ProjectileHit> = world.resource_mut::<bevy_ecs::message::Messages<ProjectileHit>>().drain().collect();
         assert_eq!(hits.len(), 1);
         assert!(matches!(hits[0].target, ProjectileTarget::Actor(hit) if hit == behind));
+    }
+
+    #[test]
+    fn a_burst_on_the_floor_pushes_even_when_the_hit_is_rounded_into_the_block() {
+        let (mut world, _, wall) = arrow_range();
+        let charge = "minecraft:wind_charge_projectile";
+        let burst = ProjectileBurst {
+            power: 1.2,
+            knockback_scaling: 1.22,
+            level_event: None,
+            sound: None,
+            sound_range: 0.0,
+        };
+        let definition = ProjectileDefinition { burst: Some(burst), ..arrow() };
+        world.resource_mut::<Projectiles>().definitions.insert(charge.to_owned(), definition);
+        world.init_resource::<bevy_ecs::message::Messages<LevelEventRequest>>();
+        world.init_resource::<bevy_ecs::message::Messages<PlaySoundRequest>>();
+        let block = world.resource::<BlockRegistry>().get_block_id("minecraft:stone").unwrap();
+        let stander = world
+            .spawn((
+                Transform::at(Vec3::new(8.5, 21.0, 8.5)),
+                DimensionId(0),
+                Health::default(),
+                crate::actor::physics::Physics::new(0.6, 1.8, 0.0, 0.0),
+            ))
+            .id();
+        let projectile = world.spawn_empty().id();
+        world.write_message(ProjectileHit {
+            projectile,
+            identifier: charge.to_owned(),
+            owner: None,
+            item: ItemStack::default(),
+            dimension: DimensionId(0),
+            position: Vec3::new(8.5, 20.99999, 8.5),
+            velocity: Vec3::NEG_Y,
+            age: 1,
+            target: ProjectileTarget::Block {
+                position: IVec3::new(wall.x, wall.y, wall.z),
+                block,
+            },
+        });
+        world.run_system_once(reach_of_bursts.pipe(ask_targets)).unwrap();
+        world.run_system_once(burst_on_hit).unwrap();
+        assert!(world.get::<Transform>(stander).unwrap().velocity.y > 0.5);
     }
 
     #[test]
