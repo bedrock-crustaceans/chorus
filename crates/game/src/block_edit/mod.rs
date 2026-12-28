@@ -19,6 +19,7 @@ use crate::level::DimensionId;
 use crate::level::block_entity::{BlockEntityAt, DropsWithheld};
 use crate::level::{BlockUpdated, LevelSoundRequest};
 use crate::level::{DimensionAccess, DimensionAccessMut, Dimensions, DimensionsMut, levels};
+use crate::math::Aabb;
 use crate::network::session::Session;
 use crate::player::chunk_view::ChunkView;
 use crate::player::effect::Effects;
@@ -57,6 +58,7 @@ pub use breaking::{BlockBreakHandler, BlockBreaking, BreakTick, BreakTiming, bre
 
 const SOUND_HIT: &str = "hit";
 const SOUND_PLACE: &str = "place";
+const TOUCH_TOLERANCE: f32 = 1e-3;
 
 /// Block edit steps inside [`crate::schedule::PlayerStage::Edit`], in order: games review requested edits, the edits are applied, then plugins react to them.
 #[derive(bevy_ecs::schedule::SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1001,9 +1003,13 @@ fn obstructing_entity(registry: &BlockRegistry, block_id: BlockId, air: Option<B
         .iter()
         .filter(|(_, _, entity_dimension, _, _, gamemode, _, dead)| **entity_dimension == dimension && !dead && gamemode.is_none_or(Gamemode::has_collision))
         .find(|(_, transform, _, movement, physics, _, player, _)| {
-            body_bounds(transform, *movement, *physics, *player).is_some_and(|body| volumes.iter().any(|&(min, max)| body.min.cmplt(max).all() && min.cmplt(body.max).all()))
+            body_bounds(transform, *movement, *physics, *player).is_some_and(|body| volumes.iter().any(|&(min, max)| is_inside(&body, min, max)))
         })
         .map(|(entity, ..)| entity)
+}
+
+fn is_inside(body: &Aabb, min: Vec3, max: Vec3) -> bool {
+    (body.min + TOUCH_TOLERANCE).cmplt(max).all() && (min + TOUCH_TOLERANCE).cmplt(body.max).all()
 }
 
 fn attack_block(
@@ -1402,6 +1408,7 @@ pub(crate) mod tests {
     use crate::level::block_entity::{BlockEntity, BlockEntityOf};
     use crate::level::dimension_type::DimensionType;
     use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
+    use crate::movement::ActorSize;
     use crate::worldgen::flat::{FlatGenerator, FlatLayer};
     use bevy_ecs::message::Messages;
     use bevy_ecs::observer::On;
@@ -1755,6 +1762,19 @@ pub(crate) mod tests {
         submit(&mut setup, BlockActionKind::Place, IVec3::new(8, 2, 8), dirt);
         assert_eq!(rejections(&mut setup), vec![RejectReason::Occupied]);
         assert_eq!(block_at(&setup, IVec3::new(8, 2, 8)), Some(stone));
+    }
+
+    #[test]
+    fn whoever_stands_on_a_block_is_not_inside_it() {
+        let size = ActorSize::default();
+        for block in -64..320 {
+            let eyes = Vec3::new(0.5, block as f32 + 1.0 + size.eye_height, 0.5);
+            let feet = eyes - Vec3::Y * size.eye_height;
+            let min = Vec3::new(0.0, block as f32, 0.0);
+            let is_in_the_way = |feet: Vec3| is_inside(&Aabb::from_feet(feet, size.half_width, size.height), min, min + 1.0);
+            assert!(!is_in_the_way(feet), "feet at {}", feet.y);
+            assert!(is_in_the_way(feet - Vec3::Y * 0.1));
+        }
     }
 
     #[test]
