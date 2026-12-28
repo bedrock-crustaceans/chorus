@@ -51,7 +51,6 @@ impl Plugin for WorldPlugin {
             .route_packet::<ServerBoundLoadingScreenPacket>()
             .route_packet::<ClientCacheBlobStatusPacket>()
             .route_packet::<SubChunkRequestPacket<BedrockProtocol>>()
-            .insert_resource(chunks::ChunkPipeline::new(chunks::net::build_payload))
             .add_observer(chunks::net::track_world_state)
             .add_observer(block_edit::orientation::orient_placement)
             .add_systems(Receive, chunks::blob_cache::handle_cache_status.in_set(ReceiveStage::Connect))

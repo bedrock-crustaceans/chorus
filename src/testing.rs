@@ -18,7 +18,6 @@ use crate::protocol::BedrockProtocol;
 use crate::registry::block_registry::BlockRegistry;
 use crate::resource::PackConfig;
 use crate::world::behavior::RandomTickRng;
-use crate::world::chunks::ChunkPipeline;
 use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 use crate::{DefaultPlugins, RunMode, RunnerPlugin};
 use bedrock::network::login::{LoginOptions, NetworkSettings};
@@ -151,9 +150,6 @@ fn settle(world: &mut World) {
         std::thread::yield_now();
         world.resource_mut::<Scheduler>().wake::<crate::level::level::PollGenerationTask>();
         run_tasks_until_idle(world);
-    }
-    while world.resource::<ChunkPipeline>().is_building() {
-        std::thread::yield_now();
     }
 }
 

@@ -7,37 +7,18 @@ use crate::core::config::LevelConfig;
 use crate::entity::components::transform::Transform;
 use crate::level::DimensionId;
 use crate::level::block_entity::{StoredBlockEntities, stored_block_entities};
-use crate::level::chunk::Chunk;
 use crate::level::generator::dimension::{ChunkEvent, Dimension};
 use crate::level::{DimensionAccessMut, Dimensions, DimensionsMut};
 use crate::player::chunk_view::{ChunkView, ViewLoader};
-use crate::protocol::version::CANONICAL_PALETTE_VERSION;
 use bevy_ecs::change_detection::{Res, ResMut};
 use bevy_ecs::message::{Message, MessageWriter};
-use bevy_ecs::prelude::{ChildOf, Children, Commands, Entity, Has, Local, Query, Resource, SystemSet, With, World};
+use bevy_ecs::prelude::{ChildOf, Children, Commands, Entity, Has, Local, Query, SystemSet, With, World};
 use bevy_ecs::system::SystemState;
-use bevy_tasks::AsyncComputeTaskPool;
 use chorus_core::schedule::Scheduler;
-use crossbeam_channel::{Receiver, Sender, unbounded};
 use glam::IVec2;
 use loader::{ChunkArea, ChunkLoader, ChunkLoaders, LoaderOf, Ticking, kept_areas};
-use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Weak};
 use tracing::debug;
-
-pub trait ChunkPayload: Any + Send + Sync {
-    fn source(&self) -> &Arc<Chunk>;
-    fn byte_len(&self) -> usize;
-    fn as_any(&self) -> &dyn Any;
-}
-
-pub type SharedPayload = Arc<dyn ChunkPayload>;
-pub type ChunkBuilder = fn(Arc<Chunk>) -> SharedPayload;
-
-pub type ChunkKey = (DimensionId, i32, i32);
-
-type PayloadKey = (ChunkKey, u32);
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChunkStage {
@@ -66,92 +47,15 @@ pub struct ViewStats {
     pub sent_radius: f32,
     pub wanted: usize,
     pub generated: usize,
-    pub in_flight: usize,
     pub ready: usize,
     pub queued: usize,
     pub sent: usize,
 }
 
-#[derive(Resource)]
-pub struct ChunkPipeline {
-    build: ChunkBuilder,
-    sender: Sender<(PayloadKey, SharedPayload)>,
-    receiver: Receiver<(PayloadKey, SharedPayload)>,
-    in_flight: HashSet<PayloadKey>,
-    ready: HashMap<PayloadKey, SharedPayload>,
-    by_source: HashMap<usize, Weak<dyn ChunkPayload>>,
-}
-
-impl ChunkPipeline {
-    pub fn new(build: ChunkBuilder) -> Self {
-        let (sender, receiver) = unbounded();
-        Self {
-            build,
-            sender,
-            receiver,
-            in_flight: HashSet::new(),
-            ready: HashMap::new(),
-            by_source: HashMap::new(),
-        }
-    }
-
-    fn store(&mut self, key: PayloadKey, payload: SharedPayload) {
-        self.by_source.insert(Arc::as_ptr(payload.source()) as usize, Arc::downgrade(&payload));
-        self.ready.insert(key, payload);
-    }
-
-    fn built_from(&self, chunk: &Arc<Chunk>) -> Option<SharedPayload> {
-        self.by_source
-            .get(&(Arc::as_ptr(chunk) as usize))
-            .and_then(Weak::upgrade)
-            .filter(|payload| Arc::ptr_eq(payload.source(), chunk))
-    }
-
-    pub fn collect(&mut self) {
-        while let Ok((key, payload)) = self.receiver.try_recv() {
-            self.in_flight.remove(&key);
-            self.store(key, payload);
-        }
-    }
-
-    pub fn is_building(&self) -> bool {
-        self.receiver.len() < self.in_flight.len()
-    }
-
-    pub fn request(&mut self, chunk_key: ChunkKey, chunk: Arc<Chunk>) {
-        let key = (chunk_key, CANONICAL_PALETTE_VERSION);
-        if self.ready.contains_key(&key) || self.in_flight.contains(&key) {
-            return;
-        }
-        if let Some(payload) = self.built_from(&chunk) {
-            self.ready.insert(key, payload);
-            return;
-        }
-        let build = self.build;
-        let pool = AsyncComputeTaskPool::get();
-        if pool.thread_num() == 0 {
-            self.store(key, build(chunk));
-            return;
-        }
-        self.in_flight.insert(key);
-        let sender = self.sender.clone();
-        pool.spawn(async move {
-            let _ = sender.send((key, build(chunk)));
-        })
-        .detach();
-    }
-
-    pub fn payload(&self, key: ChunkKey, palette_version: u32) -> Option<SharedPayload> {
-        self.ready.get(&(key, palette_version)).cloned()
-    }
-
-    pub fn has_ready(&self) -> bool {
-        !self.ready.is_empty()
-    }
-
-    pub fn view_stats(&self, view: &ChunkView, dimension: Option<&Dimension>) -> ViewStats {
-        let Some(center) = view.center else { return ViewStats::default() };
-        let mut stats = ViewStats::default();
+impl ViewStats {
+    pub fn of(view: &ChunkView, dimension: Option<&Dimension>) -> Self {
+        let Some(center) = view.center else { return Self::default() };
+        let mut stats = Self::default();
         let (mut nearest_ungenerated, mut nearest_unsent) = (i32::MAX, i32::MAX);
         let load_radius = view.load_radius();
         for dx in -load_radius..=load_radius {
@@ -178,47 +82,9 @@ impl ChunkPipeline {
         stats.radius = load_radius as f32;
         stats.generated_radius = covered(nearest_ungenerated);
         stats.sent_radius = covered(nearest_unsent);
-        for &(x, z) in &view.pending {
-            let key = ((view.dimension, x, z), CANONICAL_PALETTE_VERSION);
-            stats.in_flight += self.in_flight.contains(&key) as usize;
-            stats.ready += self.ready.contains_key(&key) as usize;
-        }
+        stats.ready = dimension.map_or(0, |dimension| view.pending.iter().filter(|&&(x, z)| dimension.get_chunk(x, z).is_some()).count());
         stats.queued = view.pending.len();
         stats
-    }
-
-    fn current(&self, key: &ChunkKey, dimension: &Dimension) -> bool {
-        self.ready
-            .get(&(*key, CANONICAL_PALETTE_VERSION))
-            .is_some_and(|payload| dimension.holds_chunk(key.1, key.2, payload.source()))
-    }
-
-    fn retain_wanted(&mut self, wanted: &HashSet<ChunkKey>) {
-        self.ready.retain(|(key, _), _| wanted.contains(key));
-        self.by_source.retain(|_, payload| payload.strong_count() > 0);
-    }
-
-    pub fn plan_delivery(&mut self, view: &ChunkView, dimension: &Dimension, limit: usize) -> Vec<(i32, i32)> {
-        let dimension_id = view.dimension;
-        let selection = take_ready(&view.pending, limit, |(x, z)| self.current(&(dimension_id, x, z), dimension));
-
-        let mut lookahead = limit;
-        for &(x, z) in view.pending.iter().take(SCAN_WINDOW) {
-            if lookahead == 0 {
-                break;
-            }
-            let key = (dimension_id, x, z);
-            if self.current(&key, dimension) || self.in_flight.contains(&(key, CANONICAL_PALETTE_VERSION)) {
-                lookahead -= 1;
-                continue;
-            }
-            self.ready.remove(&(key, CANONICAL_PALETTE_VERSION));
-            if let Some(chunk) = dimension.chunk_handle(x, z) {
-                self.request(key, chunk);
-                lookahead -= 1;
-            }
-        }
-        selection
     }
 }
 
@@ -407,18 +273,7 @@ pub fn unload_distant_chunks(world: &mut World, params: &mut SystemState<UnloadP
     }
 }
 
-pub fn queue_chunk_sends(views: Query<&ChunkView>, mut pipeline: ResMut<ChunkPipeline>, mut scheduler: ResMut<Scheduler>) {
-    if pipeline.has_ready() {
-        let wanted: HashSet<ChunkKey> = views
-            .iter()
-            .flat_map(|view| {
-                let dimension_id = view.dimension;
-                view.pending.iter().map(move |&(x, z)| (dimension_id, x, z))
-            })
-            .collect();
-        pipeline.retain_wanted(&wanted);
-    }
-
+pub fn queue_chunk_sends(mut scheduler: ResMut<Scheduler>) {
     scheduler.wake::<ChunkSendTask>();
 }
 
@@ -442,105 +297,15 @@ mod tests {
     use super::*;
     use crate::level::{DefaultLevel, Dimension, InLevel, Level, levels};
 
-    use bevy_tasks::TaskPool;
-    use std::time::{Duration, Instant};
-
-    struct TestPayload {
-        source: Arc<Chunk>,
-    }
-
-    impl ChunkPayload for TestPayload {
-        fn source(&self) -> &Arc<Chunk> {
-            &self.source
-        }
-
-        fn byte_len(&self) -> usize {
-            1
-        }
-
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-    }
-
-    fn build_test_payload(chunk: Arc<Chunk>) -> SharedPayload {
-        Arc::new(TestPayload { source: chunk })
-    }
-
-    fn pipeline() -> ChunkPipeline {
-        ChunkPipeline::new(build_test_payload)
-    }
-
-    fn small_chunk() -> Arc<Chunk> {
-        Arc::new(Chunk::new(0, 0, -4, 24, 0, 1))
-    }
-
-    fn wait_for_ready(pipeline: &mut ChunkPipeline, key: ChunkKey) {
-        let start = Instant::now();
-        while !pipeline.ready.contains_key(&(key, CANONICAL_PALETTE_VERSION)) {
-            pipeline.collect();
-            assert!(start.elapsed() < Duration::from_secs(20), "the payload never arrived");
-            std::thread::yield_now();
-        }
-    }
+    use crate::level::chunk::Chunk;
+    use bevy_tasks::{AsyncComputeTaskPool, TaskPool};
+    use std::sync::Arc;
 
     #[test]
     fn take_ready_only_looks_at_the_scan_window() {
         let pending: VecDeque<(i32, i32)> = (0..SCAN_WINDOW as i32 + 10).map(|x| (x, 0)).collect();
         let ready = take_ready(&pending, usize::MAX, |_| true);
         assert_eq!(ready.len(), SCAN_WINDOW);
-    }
-
-    #[test]
-    fn a_requested_chunk_is_built_on_the_pool_and_collected() {
-        AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        let mut pipeline = pipeline();
-        let chunk = small_chunk();
-        pipeline.request((DimensionId(0), 0, 0), chunk.clone());
-        assert!(pipeline.in_flight.contains(&((DimensionId(0), 0, 0), CANONICAL_PALETTE_VERSION)) || pipeline.ready.contains_key(&((DimensionId(0), 0, 0), CANONICAL_PALETTE_VERSION)));
-        wait_for_ready(&mut pipeline, (DimensionId(0), 0, 0));
-        assert!(pipeline.in_flight.is_empty());
-        assert!(Arc::ptr_eq(pipeline.ready[&((DimensionId(0), 0, 0), CANONICAL_PALETTE_VERSION)].source(), &chunk));
-    }
-
-    #[test]
-    fn worlds_holding_the_same_chunk_share_its_payload() {
-        AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        let mut pipeline = pipeline();
-        let chunk = small_chunk();
-        pipeline.request((DimensionId(1000), 2, 2), chunk.clone());
-        wait_for_ready(&mut pipeline, (DimensionId(1000), 2, 2));
-        pipeline.request((DimensionId(1001), 2, 2), chunk);
-        let payload = |world| pipeline.ready[&((DimensionId(world), 2, 2), CANONICAL_PALETTE_VERSION)].clone();
-        assert!(Arc::ptr_eq(&payload(1000), &payload(1001)));
-    }
-
-    #[test]
-    fn requesting_a_chunk_twice_builds_one_payload() {
-        AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        let mut pipeline = pipeline();
-        let chunk = small_chunk();
-        pipeline.request((DimensionId(0), 1, 1), chunk.clone());
-        pipeline.request((DimensionId(0), 1, 1), chunk.clone());
-        assert!(pipeline.in_flight.len() <= 1);
-        wait_for_ready(&mut pipeline, (DimensionId(0), 1, 1));
-        let first = pipeline.ready[&((DimensionId(0), 1, 1), CANONICAL_PALETTE_VERSION)].clone();
-        pipeline.request((DimensionId(0), 1, 1), chunk);
-        assert!(Arc::ptr_eq(&first, &pipeline.ready[&((DimensionId(0), 1, 1), CANONICAL_PALETTE_VERSION)]));
-        assert!(pipeline.in_flight.is_empty());
-    }
-
-    #[test]
-    fn payloads_nobody_wants_any_more_are_dropped() {
-        AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        let mut pipeline = pipeline();
-        for key in [(DimensionId(0), 2, 2), (DimensionId(0), 3, 3)] {
-            pipeline.request(key, small_chunk());
-            wait_for_ready(&mut pipeline, key);
-        }
-        pipeline.retain_wanted(&HashSet::from([(DimensionId(0), 3, 3)]));
-        assert!(!pipeline.ready.contains_key(&((DimensionId(0), 2, 2), CANONICAL_PALETTE_VERSION)));
-        assert!(pipeline.ready.contains_key(&((DimensionId(0), 3, 3), CANONICAL_PALETTE_VERSION)));
     }
 
     #[test]
@@ -557,12 +322,12 @@ mod tests {
                 }
             }
         }
-        let stats = pipeline().view_stats(&view, None);
+        let stats = ViewStats::of(&view, None);
         assert_eq!(stats.radius, 7.0);
         assert_eq!(stats.sent_radius, 5.0);
         assert_eq!(stats.generated_radius, 0.0);
         view.sent.insert((3, 4));
-        assert_eq!(pipeline().view_stats(&view, None).sent_radius, 7.0);
+        assert_eq!(ViewStats::of(&view, None).sent_radius, 7.0);
     }
 
     #[test]
@@ -644,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_chunk_is_planned_once_its_payload_is_ready() {
+    fn a_waiting_chunk_is_ready_to_send_once_it_is_generated() {
         use crate::level::dimension_type::DimensionType;
         use crate::worldgen::flat::{FlatGenerator, FlatLayer};
 
@@ -659,10 +424,6 @@ mod tests {
                 sub_chunk_count: DimensionType::Overworld.sub_chunk_count(),
             },
         );
-        dimension.request_chunk(0, 0);
-        while dimension.tick().is_empty() {
-            std::thread::yield_now();
-        }
         let dimension_id = dimension.id();
 
         let mut view = ChunkView {
@@ -672,12 +433,15 @@ mod tests {
             pending: VecDeque::from([(0, 0)]),
             ..Default::default()
         };
-        let mut pipeline = pipeline();
-        assert!(pipeline.plan_delivery(&view, &dimension, 4).is_empty());
-        wait_for_ready(&mut pipeline, (dimension_id, 0, 0));
-        let planned = pipeline.plan_delivery(&view, &dimension, 4);
-        assert_eq!(planned, vec![(0, 0)]);
-        view.commit_sent(&planned);
+        assert_eq!(ViewStats::of(&view, Some(&dimension)).ready, 0);
+        dimension.request_chunk(0, 0);
+        while dimension.tick().is_empty() {
+            std::thread::yield_now();
+        }
+        assert_eq!(ViewStats::of(&view, Some(&dimension)).ready, 1);
+        let ready = take_ready(&view.pending, 4, |(x, z)| dimension.get_chunk(x, z).is_some());
+        assert_eq!(ready, vec![(0, 0)]);
+        view.commit_sent(&ready);
         assert!(view.pending.is_empty());
         assert!(view.sent.contains(&(0, 0)));
     }

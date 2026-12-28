@@ -16,7 +16,7 @@ use crate::server::pregen::Pregen;
 use crate::server::{ServerMetrics, ServerState};
 use crate::core::utils::process::process_stats;
 use crate::values;
-use crate::world::chunks::ChunkPipeline;
+use crate::world::chunks::ViewStats;
 use bevy_tasks::{AsyncComputeTaskPool, ComputeTaskPool, IoTaskPool};
 use chorus_core::permission::PermissionLevel;
 
@@ -168,20 +168,19 @@ fn worlds(context: &CommandContext, report: &mut Report) {
 }
 
 fn chunks(context: &CommandContext, report: &mut Report) {
-    let serializer = context.resource::<ChunkPipeline>();
     report.section("Chunks", |report| {
         let Some(view) = context.get::<ChunkView>() else {
             report.hint("run this as a player to see the chunk view");
             return;
         };
-        let stats = serializer.view_stats(view, levels::dimension(context.world(), view.dimension));
+        let stats = ViewStats::of(view, levels::dimension(context.world(), view.dimension));
         report.row("View", Value::new(view.radius).unit("radius").note(format!("{} chunks", thousands(stats.wanted))));
         report.row(
             "Generated",
             Value::ratio(stats.generated, stats.wanted).note(format!("{}, radius {} of {}", percent(stats.generated, stats.wanted), decimal(stats.generated_radius as f64, 1), stats.radius)),
         );
         report.row("Sent", Value::ratio(stats.sent, stats.wanted).note(format!("{}, radius {} of {}", percent(stats.sent, stats.wanted), decimal(stats.sent_radius as f64, 1), stats.radius)));
-        report.row("Waiting", Value::count(stats.queued).note(format!("{} serialized, {} serializing", stats.ready, stats.in_flight)));
+        report.row("Waiting", Value::count(stats.queued).note(format!("{} ready to send", stats.ready)));
     });
 }
 

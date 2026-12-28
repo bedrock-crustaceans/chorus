@@ -12,7 +12,7 @@ use crate::player::Player;
 use crate::player::chunk_view::ChunkView;
 use crate::schedule::{Finish, FinishStage};
 use crate::server::{ServerMetrics, ServerState};
-use crate::world::chunks::ChunkPipeline;
+use crate::world::chunks::ViewStats;
 use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
 use chorus_core::schedule::TICK_RATE;
@@ -183,7 +183,6 @@ fn update_huds(
     state: Res<ServerState>,
     metrics: Res<ServerMetrics>,
     level: Dimensions,
-    serializer: Res<ChunkPipeline>,
     players: Query<(), With<Player>>,
     mut huds: Query<(&mut DebugHud, &mut Session, ActorView, &ChunkView, &ActorId)>,
     mut memory_cache: Local<MemoryCache>,
@@ -231,7 +230,7 @@ fn update_huds(
             player: PlayerSample {
                 position: body.feet(),
                 rotation: body.transform.rotation,
-                view: serializer.view_stats(view, dimension),
+                view: ViewStats::of(view, dimension),
                 loaded_chunks: dimension.map_or(0, Dimension::chunk_count),
             },
         };
