@@ -291,12 +291,12 @@ fn save_actors(world: &mut World, scan: &mut ActorScan, only: Option<&HashSet<Ac
         let previous = stored.remove(chunk).unwrap_or_default();
         if let Err(err) = storage.save_entities(dimension_type, *x, *z, entities, &saved_ids, &previous) {
             error!("failed to save the actors of chunk ({x}, {z}) in {}: {err}", dimension_type.name());
-            if !previous.is_empty() {
+            if !previous.is_empty() && !despawn {
                 stored.insert(*chunk, previous);
             }
             continue;
         }
-        if !entities.is_empty() {
+        if !entities.is_empty() && !despawn {
             stored.insert(*chunk, entities.iter().map(|(id, _)| *id).collect());
         }
     }
@@ -349,6 +349,7 @@ mod tests {
     use crate::registry::block_registry::BlockRegistry;
     use crate::server::ServerState;
     use crate::worldgen::void::VoidGenerator;
+    use bevy_ecs::prelude::With;
     use bevy_ecs::schedule::Schedule;
     use bevy_ecs::system::RunSystemOnce;
     use chorus_vanilla_data::VanillaBlocks;
@@ -382,6 +383,19 @@ mod tests {
                 dimension: DimensionId(0),
             },
         )
+    }
+
+    fn unload(world: &mut World, x: i32, z: i32) {
+        overworld(world).unload_candidates(&mut HashSet::from([(x, z)]), |_, _| false, 8, &mut Default::default());
+        world.run_system_once(save_unloaded_chunk_actors).unwrap();
+        let despawned: Vec<Entity> = world.query_filtered::<Entity, With<Despawn>>().iter(world).collect();
+        for entity in despawned {
+            world.despawn(entity);
+        }
+    }
+
+    fn stored(world: &mut World, x: i32, z: i32) -> Vec<nbtx::Value> {
+        levels::default_storage_mut(world).unwrap().load_entities(DimensionType::Overworld, x, z).unwrap()
     }
 
     fn world_with_level(name: &str) -> (World, PathBuf) {
@@ -476,6 +490,20 @@ mod tests {
 
         assert_eq!(world.query::<&ActorId>().iter(&world).count(), 0);
         assert_eq!(levels::default_storage_mut(&mut world).unwrap().load_entities(DimensionType::Overworld, 1, -1).unwrap().len(), 1);
+        drop(world);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_full_save_keeps_the_actors_of_unloaded_chunks() {
+        let (mut world, directory) = world_with_level("unloaded");
+        pig(&mut world, 7);
+        unload(&mut world, 1, -1);
+        assert_eq!(stored(&mut world, 1, -1).len(), 1);
+
+        save_all_actors(&mut world);
+
+        assert_eq!(stored(&mut world, 1, -1).len(), 1);
         drop(world);
         let _ = std::fs::remove_dir_all(directory);
     }
