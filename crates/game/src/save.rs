@@ -18,8 +18,7 @@ pub fn save_world(world: &mut World, mode: SaveMode) -> Option<usize> {
     world.trigger(LevelSaving);
     world.get_resource::<DefaultLevel>()?;
     match mode {
-        SaveMode::Background if levels::unsaved_chunks(world) == 0 => None,
-        SaveMode::Background => Some(levels::save_levels(world)),
+        SaveMode::Background => Some(levels::save_levels(world)).filter(|saved| *saved > 0),
         SaveMode::Blocking => Some(levels::save_levels_blocking(world)),
     }
 }
@@ -192,6 +191,25 @@ mod tests {
             storage.drive_requests(Instant::now() + Duration::from_millis(1));
             storage.drive_jobs(Instant::now() + Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn a_background_save_writes_the_level_data_without_unsaved_chunks() {
+        let folder = std::env::temp_dir().join(format!("chorus_save_state_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut world = World::new();
+        world.insert_resource(BlockRegistry::vanilla());
+        let (level, state) = Level::open(&folder, "state", 0, world.resource::<BlockRegistry>(), 1);
+        let level = world.spawn((level, state)).id();
+        world.insert_resource(DefaultLevel(level));
+        levels::default_state_mut(&mut world).time = 6000;
+
+        assert_eq!(save_world(&mut world, SaveMode::Background), None, "no chunk was saved");
+        let saved = levels::default_storage_mut(&mut world).unwrap().read_level_data().unwrap().expect("the level data was written");
+        assert_eq!(saved.state.time, 6000);
+
+        drop(world);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
