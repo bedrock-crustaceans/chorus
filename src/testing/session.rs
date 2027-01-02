@@ -6,7 +6,7 @@ use crate::level::{DimensionId, levels};
 use crate::network::session::state::SessionState;
 use crate::protocol::{BedrockProtocol, ProtoVersionEnums, ProtoVersionTypes};
 use crate::registry::item_registry::ItemRegistry;
-use bedrock::protocol::v662::enums::{ContainerID, ItemUseInventoryTransactionType, PlayerRespawnState, TextProcessingEventOrigin};
+use bedrock::protocol::v662::enums::{ContainerID, ItemUseInventoryTransactionType, PlayStatus, PlayerRespawnState, TextProcessingEventOrigin};
 use bedrock::protocol::v662::packets::{ItemStackRequestPacket, RequestChunkRadiusPacket, RequestsEntry, RespawnPacket, SetLocalPlayerAsInitializedPacket};
 use bedrock::protocol::v662::types::{ActorRuntimeID, InventoryTransactionData};
 use bedrock::protocol::v685::packets::ContainerClosePacket;
@@ -506,6 +506,10 @@ fn the_scripted_session_runs_under_server_plugins_alone() {
     assert_eq!(kinds.client("minecraft:xp_orb").and_then(|actor| actor.numeric_id), Some(69));
 }
 
+fn told_to_spawn(packet: &BedrockProtocol) -> bool {
+    matches!(packet, BedrockProtocol::PlayStatusPacket(packet) if matches!(packet.status, PlayStatus::PlayerSpawn))
+}
+
 macro_rules! session_without {
     ($($name:ident: $plugin:ty),* $(,)?) => {
         $(
@@ -513,6 +517,7 @@ macro_rules! session_without {
             fn $name() {
                 let app = run_session(TestApp::without::<$plugin>());
                 assert_eq!(app.session_state(), Some(SessionState::Play));
+                assert!(app.sent.iter().any(|sent| told_to_spawn(&sent.packet)), "the client is never told to spawn");
             }
         )*
     };

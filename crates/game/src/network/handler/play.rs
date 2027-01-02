@@ -54,7 +54,7 @@ type Entering = (
     &'static Gamemode,
     &'static FlySpeed,
     &'static Health,
-    &'static Hunger,
+    Option<&'static Hunger>,
     &'static Experience,
     &'static RecipeBook,
     Option<&'static MayFly>,
@@ -104,6 +104,7 @@ pub fn on_enter_play(
         session.send(gamemode.abilities_packet(actor, permission, flight, Some(flight.held), *fly_speed));
 
         let movement = crate::movement::MovementAttributes::default();
+        let hunger = hunger.copied().unwrap_or_default();
         let attribute = |name: &str, min: f32, max: f32, value: f32, default: f32| AttributeData {
             min_value: min,
             max_value: max,
