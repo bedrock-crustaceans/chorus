@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::window_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -19,6 +20,7 @@ pub static BLAST_FURNACE: BlockDefinition = const_block! {
     identifier: block_id::BLAST_FURNACE,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         ExplosionResistanceComponent { resistance: 3.5 },
         BlockEntityComponent::movable("BlastFurnace"),
         InventoryComponent::furnace(),

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -22,6 +23,7 @@ pub static DECORATED_POT: BlockDefinition = const_block! {
     identifier: block_id::DECORATED_POT,
     states: [DIRECTION],
     components: [
+        placement::DIRECTION_FACING_PLAYER,
         BlockEntityComponent::movable("DecoratedPot"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

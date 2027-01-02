@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -17,6 +18,7 @@ pub static HAY_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::HAY_BLOCK,
     states: [DEPRECATED, PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 0.5 },
         FallDamageComponent { multiplier: 0.2 },
         NoteInstrumentComponent { instrument: Instrument::Banjo },

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static PURPUR_PILLAR: BlockDefinition = const_block! {
     identifier: block_id::PURPUR_PILLAR,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 178, g: 76, b: 216, a: 255 },
         MineableComponent::hardness(1.5),

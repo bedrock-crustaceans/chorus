@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::support_kind;
 use atomicow::CowArc;
@@ -25,6 +26,7 @@ pub static WAXED_COPPER_TRAPDOOR: BlockDefinition = const_block! {
     identifier: block_id::WAXED_COPPER_TRAPDOOR,
     states: [DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT],
     components: [
+        placement::TRAPDOOR,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -31,6 +32,7 @@ pub static TALL_GRASS: BlockDefinition = const_block! {
     identifier: block_id::TALL_GRASS,
     states: [UPPER_BLOCK_BIT],
     components: [
+        placement::TWO_TALL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

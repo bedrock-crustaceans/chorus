@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static INFESTED_DEEPSLATE: BlockDefinition = const_block! {
     identifier: block_id::INFESTED_DEEPSLATE,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 0.75 },
         MapColorComponent { r: 100, g: 100, b: 100, a: 255 },
         MineableComponent::hardness(1.5),

@@ -6,6 +6,7 @@ use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::placement_component::PlacementComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
 use crate::block::shape;
+use crate::block::stacking::{stacked, upper_half};
 use crate::block::support;
 use crate::block_edit::block_use::{BlockInteractAttempt, BlockUsed, Interaction, interact_command};
 use crate::core::math::enums::block_face::BlockFace;
@@ -350,6 +351,7 @@ pub struct BlockEdit {
     pub click_position: Vec3,
     pub sequence: Option<u64>,
     pub timing: Option<BreakTiming>,
+    pub onto: Option<BlockId>,
     rejection: Option<RejectReason>,
 }
 
@@ -368,8 +370,14 @@ impl BlockEdit {
             click_position: Vec3::ZERO,
             sequence: None,
             timing: None,
+            onto: None,
             rejection: None,
         }
+    }
+
+    pub fn stacking_onto(mut self, block: Option<BlockId>) -> Self {
+        self.onto = block;
+        self
     }
 
     pub fn timed(mut self, timing: BreakTiming) -> Self {
@@ -533,7 +541,11 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             if current == edit.block_id {
                 return;
             }
-            if current != air_id && !is_replaceable(registry, current) {
+            let free = match edit.onto {
+                Some(onto) => current == onto,
+                None => current == air_id || is_replaceable(registry, current),
+            };
+            if !free {
                 refuse(rejected, level, RejectReason::Occupied);
                 return;
             }
@@ -545,12 +557,23 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 refuse(rejected, level, RejectReason::Unsupported);
                 return;
             }
+            let upper = upper_half(registry, edit.block_id);
+            if upper.is_some() && !placement_free(level, registry, edit.dimension, position + IVec3::Y) {
+                refuse(rejected, level, RejectReason::Obstructed);
+                return;
+            }
             let shaped = shape::resolve(registry, edit.block_id, position, |cell| level.get_block(edit.dimension, cell.into(), 0));
             if !level.set_block(edit.dimension, position.into(), 0, shaped, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }
+            if let Some(upper) = upper {
+                level.set_block(edit.dimension, (position + IVec3::Y).into(), 0, upper, blocks);
+            }
             updates.notify(edit.dimension, position);
+            if upper.is_some() {
+                updates.notify(edit.dimension, position + IVec3::Y);
+            }
             sounds.write(LevelSoundRequest {
                 dimension: edit.dimension,
                 name: SOUND_PLACE.into(),
@@ -897,7 +920,12 @@ fn place_block(
         reject(rejected, player_entity, action.position, action.position, BlockActionKind::Place, RejectReason::Stale, action.predicted);
         return;
     };
-    let position = placement_position(level, queued, registry, dimension, action.position, face);
+    let placeable = placeable_block(inventory.held_item(), registry, items);
+    let stack = placeable.and_then(|block| stacked(registry, block, action.position, face, |cell| queued.block(level, dimension, cell)));
+    let position = match stack {
+        Some(stack) => stack.position,
+        None => placement_position(level, queued, registry, dimension, action.position, face),
+    };
     let trace = EditTrace {
         level,
         registry,
@@ -911,7 +939,7 @@ fn place_block(
         held: items.identifier(inventory.held_item().id).filter(|_| !inventory.held_item().is_empty()),
     };
 
-    let Some(mut block_id) = placeable_block(inventory.held_item(), registry, items) else {
+    let Some(mut block_id) = stack.map(|stack| stack.block).or(placeable) else {
         trace.reject(rejected, RejectReason::NotPlaceable);
         return;
     };
@@ -942,7 +970,7 @@ fn place_block(
         return;
     }
     let needs_empty_cell = registry.component::<PlacementComponent>(block_id).is_some_and(|placement| placement.needs_empty_cell);
-    let occupied = current.is_none_or(|current| current != air_id && (needs_empty_cell || !is_replaceable(registry, current)));
+    let occupied = stack.is_none() && current.is_none_or(|current| current != air_id && (needs_empty_cell || !is_replaceable(registry, current)));
     if occupied {
         trace.reject(rejected, RejectReason::Occupied);
         return;
@@ -984,6 +1012,7 @@ fn place_block(
     let mut edit = BlockEdit::new(player_entity, BlockActionKind::Place, dimension, position, block_id, action.face)
         .targeting(action.position)
         .clicking(action.click_position)
+        .stacking_onto(stack.map(|stack| stack.onto))
         .sequenced(action.sequence)
         .holding(inventory.held_item().clone());
     if consumes {

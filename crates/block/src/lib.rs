@@ -11,6 +11,7 @@ pub mod hash;
 pub mod orientation;
 pub mod placement;
 pub mod shape;
+pub mod stacking;
 pub mod state;
 pub mod support;
 pub mod survival;

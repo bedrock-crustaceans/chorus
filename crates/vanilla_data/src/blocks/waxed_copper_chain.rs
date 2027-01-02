@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -19,6 +20,7 @@ pub static WAXED_COPPER_CHAIN: BlockDefinition = const_block! {
     identifier: block_id::WAXED_COPPER_CHAIN,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -15,6 +16,7 @@ pub static MUDDY_MANGROVE_ROOTS: BlockDefinition = const_block! {
     identifier: block_id::MUDDY_MANGROVE_ROOTS,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 0.7 },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         LightDampeningComponent { dampening: 15 },

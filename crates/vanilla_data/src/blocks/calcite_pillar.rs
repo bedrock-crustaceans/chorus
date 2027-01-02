@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::map_color_component::MapColorComponent;
@@ -13,6 +14,7 @@ pub static CALCITE_PILLAR: BlockDefinition = const_block! {
     identifier: block_id::CALCITE_PILLAR,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },
         MineableComponent::hardness(0.75),
         TagsComponent::new(&[CowArc::Static("minecraft:is_pickaxe_item_destructible")]),

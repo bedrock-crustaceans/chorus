@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -27,6 +28,7 @@ pub static RAIL: BlockDefinition = const_block! {
     identifier: block_id::RAIL,
     states: [RAIL_DIRECTION_10],
     components: [
+        placement::RAIL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

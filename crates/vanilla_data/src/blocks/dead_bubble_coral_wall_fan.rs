@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -21,6 +22,7 @@ pub static DEAD_BUBBLE_CORAL_WALL_FAN: BlockDefinition = const_block! {
     identifier: block_id::DEAD_BUBBLE_CORAL_WALL_FAN,
     states: [CORAL_DIRECTION],
     components: [
+        placement::CORAL_WALL_FAN,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.0 },

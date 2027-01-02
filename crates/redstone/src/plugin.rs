@@ -559,6 +559,7 @@ mod tests {
             let placer = Placer {
                 position: IVec3::ZERO,
                 clicked: face,
+                click_height: 0.0,
                 yaw: looking(player),
                 pitch: 0.0,
                 elevation: Elevation::Level,

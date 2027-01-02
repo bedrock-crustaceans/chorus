@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -22,6 +23,7 @@ pub static SKELETON_SKULL: BlockDefinition = const_block! {
     identifier: block_id::SKELETON_SKULL,
     states: [FACING_DIRECTION],
     components: [
+        placement::HEAD,
         BlockEntityComponent::movable("Skull"),
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

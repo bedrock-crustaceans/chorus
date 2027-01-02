@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -9,6 +10,7 @@ use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::stacking_component::StackingComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -20,6 +22,8 @@ pub static CUT_COPPER_SLAB: BlockDefinition = const_block! {
     identifier: block_id::CUT_COPPER_SLAB,
     states: [MINECRAFT_VERTICAL_HALF],
     components: [
+        placement::SLAB,
+        StackingComponent::doubled(block_id::DOUBLE_CUT_COPPER_SLAB),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

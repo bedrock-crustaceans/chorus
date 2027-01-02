@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::support_kind;
 use atomicow::CowArc;
@@ -25,6 +26,7 @@ pub static BAMBOO_TRAPDOOR: BlockDefinition = const_block! {
     identifier: block_id::BAMBOO_TRAPDOOR,
     states: [DIRECTION, OPEN_BIT, UPSIDE_DOWN_BIT],
     components: [
+        placement::TRAPDOOR,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },

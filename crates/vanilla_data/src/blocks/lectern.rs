@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::tick::liquid;
 use crate::window_kind;
@@ -27,6 +28,7 @@ pub static LECTERN: BlockDefinition = const_block! {
     identifier: block_id::LECTERN,
     states: [MINECRAFT_CARDINAL_DIRECTION, POWERED_BIT],
     components: [
+        placement::FACING_PLAYER,
         signal::LECTERN,
         LecternComponent,
         InteractableComponent::always(),

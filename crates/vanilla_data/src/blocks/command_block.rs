@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -13,6 +14,7 @@ pub static COMMAND_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::COMMAND_BLOCK,
     states: [CONDITIONAL_BIT, FACING_DIRECTION],
     components: [
+        placement::LAUNCHER,
         BlockEntityComponent::movable("CommandBlock"),
         ExplosionResistanceComponent { resistance: 3600000.0 },
         MapColorComponent { r: 102, g: 76, b: 51, a: 255 },

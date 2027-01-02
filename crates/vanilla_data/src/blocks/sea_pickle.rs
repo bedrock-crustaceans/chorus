@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::stacking;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -26,6 +27,7 @@ pub static SEA_PICKLE: BlockDefinition = const_block! {
     identifier: block_id::SEA_PICKLE,
     states: [CLUSTER_COUNT, DEAD_BIT],
     components: [
+        stacking::SEA_PICKLES,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

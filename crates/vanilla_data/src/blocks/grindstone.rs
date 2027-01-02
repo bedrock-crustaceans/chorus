@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -22,6 +23,7 @@ pub static GRINDSTONE: BlockDefinition = const_block! {
     identifier: block_id::GRINDSTONE,
     states: [ATTACHMENT, DIRECTION],
     components: [
+        placement::GRINDSTONE,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

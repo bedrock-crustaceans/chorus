@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -20,6 +21,7 @@ pub static OXIDIZED_LIGHTNING_ROD: BlockDefinition = const_block! {
     identifier: block_id::OXIDIZED_LIGHTNING_ROD,
     states: [FACING_DIRECTION, POWERED_BIT],
     components: [
+        placement::ROD,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

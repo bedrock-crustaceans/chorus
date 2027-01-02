@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::signal;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -23,6 +24,7 @@ pub static BELL: BlockDefinition = const_block! {
     identifier: block_id::BELL,
     states: [ATTACHMENT, DIRECTION, TOGGLE_BIT],
     components: [
+        placement::BELL,
         BlockEntityComponent::movable("Bell"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

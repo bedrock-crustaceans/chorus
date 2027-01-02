@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::survival;
 use crate::tick::liquid;
@@ -28,6 +29,7 @@ pub static ACTIVATOR_RAIL: BlockDefinition = const_block! {
     identifier: block_id::ACTIVATOR_RAIL,
     states: [RAIL_DATA_BIT, RAIL_DIRECTION_6],
     components: [
+        placement::RAIL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

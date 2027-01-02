@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -16,6 +17,7 @@ pub static CHERRY_LOG: BlockDefinition = const_block! {
     identifier: block_id::CHERRY_LOG,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 2.0 },
         NoteInstrumentComponent { instrument: Instrument::Bass },
         MapColorComponent { r: 209, g: 177, b: 161, a: 255 },

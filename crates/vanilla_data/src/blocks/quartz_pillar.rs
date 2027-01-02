@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static QUARTZ_PILLAR: BlockDefinition = const_block! {
     identifier: block_id::QUARTZ_PILLAR,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 0.8 },
         MapColorComponent { r: 255, g: 252, b: 245, a: 255 },
         MineableComponent::hardness(0.8),

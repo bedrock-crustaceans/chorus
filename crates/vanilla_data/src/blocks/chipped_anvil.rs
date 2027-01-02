@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::{FALL_UPDATE, GRAVITY};
 use crate::window_kind;
 use atomicow::CowArc;
@@ -24,6 +25,7 @@ pub static CHIPPED_ANVIL: BlockDefinition = const_block! {
     identifier: block_id::CHIPPED_ANVIL,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::ANVIL,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         GRAVITY,

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -15,6 +16,7 @@ pub static WARPED_HYPHAE: BlockDefinition = const_block! {
     identifier: block_id::WARPED_HYPHAE,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 2.0 },
         MapColorComponent { r: 86, g: 44, b: 62, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 10 },

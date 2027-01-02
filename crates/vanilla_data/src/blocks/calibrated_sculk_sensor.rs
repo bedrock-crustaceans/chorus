@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -23,6 +24,7 @@ pub static CALIBRATED_SCULK_SENSOR: BlockDefinition = const_block! {
     identifier: block_id::CALIBRATED_SCULK_SENSOR,
     states: [MINECRAFT_CARDINAL_DIRECTION, SCULK_SENSOR_PHASE],
     components: [
+        placement::FACING_PLAYER,
         BlockEntityComponent::movable("CalibratedSculkSensor"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

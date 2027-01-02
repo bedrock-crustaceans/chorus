@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::stacking;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -24,6 +25,7 @@ pub static WHITE_CANDLE: BlockDefinition = const_block! {
     identifier: block_id::WHITE_CANDLE,
     states: [CANDLES, LIT],
     components: [
+        stacking::CANDLES,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

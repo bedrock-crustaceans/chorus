@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -23,6 +24,7 @@ pub static FIRE_CORAL_WALL_FAN: BlockDefinition = const_block! {
     identifier: block_id::FIRE_CORAL_WALL_FAN,
     states: [CORAL_DIRECTION],
     components: [
+        placement::CORAL_WALL_FAN,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.0 },

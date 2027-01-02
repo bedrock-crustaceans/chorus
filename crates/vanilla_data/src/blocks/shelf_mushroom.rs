@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -23,6 +24,7 @@ pub static SHELF_MUSHROOM: BlockDefinition = const_block! {
     identifier: block_id::SHELF_MUSHROOM,
     states: [GROWTH_2, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::SHELF_MUSHROOM,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         PorousComponent,

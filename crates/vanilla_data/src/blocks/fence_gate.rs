@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -27,6 +28,7 @@ pub static FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },

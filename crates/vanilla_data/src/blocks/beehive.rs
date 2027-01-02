@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -16,6 +17,7 @@ pub static BEEHIVE: BlockDefinition = const_block! {
     identifier: block_id::BEEHIVE,
     states: [DIRECTION, HONEY_LEVEL],
     components: [
+        placement::DIRECTION_FACING_PLAYER,
         BlockEntityComponent::movable("Beehive"),
         ExplosionResistanceComponent { resistance: 0.6 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },

@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::stacking;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -23,6 +24,7 @@ pub static RESIN_CLUMP: BlockDefinition = const_block! {
     identifier: block_id::RESIN_CLUMP,
     states: [MULTI_FACE_DIRECTION_BITS],
     components: [
+        stacking::FACES,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

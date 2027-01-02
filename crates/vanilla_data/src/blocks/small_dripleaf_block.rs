@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -25,6 +26,8 @@ pub static SMALL_DRIPLEAF_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::SMALL_DRIPLEAF_BLOCK,
     states: [MINECRAFT_CARDINAL_DIRECTION, UPPER_BLOCK_BIT],
     components: [
+        placement::FACING_PLAYER,
+        placement::TWO_TALL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

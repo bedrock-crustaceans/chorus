@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -20,6 +21,7 @@ pub static IRON_CHAIN: BlockDefinition = const_block! {
     identifier: block_id::IRON_CHAIN,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 6.0 },

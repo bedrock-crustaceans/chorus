@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -14,6 +15,7 @@ pub static CRAFTER: BlockDefinition = const_block! {
     identifier: block_id::CRAFTER,
     states: [CRAFTING, ORIENTATION, TRIGGERED_BIT],
     components: [
+        placement::CRAFTER,
         BlockEntityComponent::movable("Crafter"),
         ExplosionResistanceComponent { resistance: 3.5 },
         MapColorComponent { r: 112, g: 112, b: 112, a: 255 },

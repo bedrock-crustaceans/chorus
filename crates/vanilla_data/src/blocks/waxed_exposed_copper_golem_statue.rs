@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -21,6 +22,7 @@ pub static WAXED_EXPOSED_COPPER_GOLEM_STATUE: BlockDefinition = const_block! {
     identifier: block_id::WAXED_EXPOSED_COPPER_GOLEM_STATUE,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         BlockEntityComponent::movable("CopperGolemStatue"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

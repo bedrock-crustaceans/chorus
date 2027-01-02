@@ -1,4 +1,6 @@
 use crate::block_id;
+use crate::placement;
+use crate::stacking;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -25,6 +27,8 @@ pub static PINK_PETALS: BlockDefinition = const_block! {
     identifier: block_id::PINK_PETALS,
     states: [GROWTH_8, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
+        stacking::FLOWER_BED,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

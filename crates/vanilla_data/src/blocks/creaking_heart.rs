@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
@@ -16,6 +17,7 @@ pub static CREAKING_HEART: BlockDefinition = const_block! {
     identifier: block_id::CREAKING_HEART,
     states: [CREAKING_HEART_STATE, NATURAL, PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         BlockEntityComponent::movable("CreakingHeart"),
         ExplosionResistanceComponent { resistance: 10.0 },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },

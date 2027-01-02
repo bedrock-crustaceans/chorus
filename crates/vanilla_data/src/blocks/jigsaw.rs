@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::block_entity_component::BlockEntityComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -16,6 +17,7 @@ pub static JIGSAW: BlockDefinition = const_block! {
     identifier: block_id::JIGSAW,
     states: [FACING_DIRECTION, ROTATION],
     components: [
+        placement::LAUNCHER,
         BlockEntityComponent::movable("JigsawBlock"),
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3600000.0 },

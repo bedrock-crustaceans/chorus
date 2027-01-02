@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -15,6 +16,7 @@ pub static STRIPPED_SPRUCE_WOOD: BlockDefinition = const_block! {
     identifier: block_id::STRIPPED_SPRUCE_WOOD,
     states: [PILLAR_AXIS],
     components: [
+        placement::PILLAR,
         ExplosionResistanceComponent { resistance: 2.0 },
         MapColorComponent { r: 129, g: 86, b: 49, a: 255 },
         FlammableComponent { catch_chance: 5, destroy_chance: 10 },

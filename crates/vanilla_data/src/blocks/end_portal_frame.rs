@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -22,6 +23,7 @@ pub static END_PORTAL_FRAME: BlockDefinition = const_block! {
     identifier: block_id::END_PORTAL_FRAME,
     states: [END_PORTAL_EYE_BIT, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3600000.0 },

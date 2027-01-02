@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::support_kind;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -22,6 +23,7 @@ pub static AZALEA_LEAVES_FLOWERED: BlockDefinition = const_block! {
     identifier: block_id::AZALEA_LEAVES_FLOWERED,
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
+        placement::KEPT_LEAVES,
         TransparentComponent { transparent: true },
         ExplosionResistanceComponent { resistance: 0.2 },
         MapColorComponent { r: 0, g: 124, b: 0, a: 255 },

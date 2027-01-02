@@ -2,6 +2,7 @@ use crate::block::BlockId;
 use crate::block::component::connection_component::ConnectionComponent;
 use crate::block::component::gravity_component::GravityComponent;
 use crate::block::component::liquid_component::LiquidComponent;
+use crate::block::component::spike_component::SpikeComponent;
 use crate::block::component::stair_corner_component::StairCornerComponent;
 use crate::block::component::survival_component::{SurvivalComponent, Unmet};
 use crate::block::shape;
@@ -226,6 +227,7 @@ impl Plugin for BlockBehaviorPlugin {
                 ScheduledTickPlugin::<FeedsBubbleColumn>::new(super::fluid::feed_bubble_column).keep_generated(),
                 ScheduledTickPlugin::<SurvivalComponent>::new(survive),
                 ScheduledTickPlugin::<StairCornerComponent>::new(reshape::<StairCornerComponent>),
+                ScheduledTickPlugin::<SpikeComponent>::new(reshape::<SpikeComponent>),
                 ScheduledTickPlugin::<ConnectionComponent>::new(reshape::<ConnectionComponent>),
                 RandomTickPlugin::<SpreadsOnto>::new(super::grass::spread).when::<RandomTicks>(),
                 RandomTickPlugin::<FeedsBubbleColumn>::new(super::fluid::warm_bubble_column).when::<RandomTicks>(),

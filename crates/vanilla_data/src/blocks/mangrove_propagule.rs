@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
@@ -27,6 +28,7 @@ pub static MANGROVE_PROPAGULE: BlockDefinition = const_block! {
     identifier: block_id::MANGROVE_PROPAGULE,
     states: [HANGING, PROPAGULE_STAGE],
     components: [
+        placement::LANTERN,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

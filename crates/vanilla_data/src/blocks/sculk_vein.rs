@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::stacking;
 use crate::survival;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -27,6 +28,7 @@ pub static SCULK_VEIN: BlockDefinition = const_block! {
     identifier: block_id::SCULK_VEIN,
     states: [MULTI_FACE_DIRECTION_BITS],
     components: [
+        stacking::FACES,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

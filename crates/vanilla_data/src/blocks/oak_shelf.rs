@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::connection;
 use crate::permutation_tables;
+use crate::placement;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -25,6 +26,7 @@ pub static OAK_SHELF: BlockDefinition = const_block! {
     identifier: block_id::OAK_SHELF,
     states: [MINECRAFT_CARDINAL_DIRECTION, POWERED_BIT, POWERED_SHELF_TYPE],
     components: [
+        placement::FACING_PLAYER,
         BlockEntityComponent::movable("Shelf"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

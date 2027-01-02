@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::connection;
 use crate::permutation_tables;
+use crate::placement;
 use crate::shape;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -24,6 +25,7 @@ pub static POLISHED_DIORITE_STAIRS: BlockDefinition = const_block! {
     identifier: block_id::POLISHED_DIORITE_STAIRS,
     states: [UPSIDE_DOWN_BIT, WEIRDO_DIRECTION, MINECRAFT_CORNER],
     components: [
+        placement::STAIRS,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         shape::STAIRCASE,

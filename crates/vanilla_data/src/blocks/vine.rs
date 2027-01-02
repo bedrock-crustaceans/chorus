@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::stacking;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -29,6 +30,7 @@ pub static VINE: BlockDefinition = const_block! {
     identifier: block_id::VINE,
     states: [VINE_DIRECTION_BITS],
     components: [
+        stacking::FACES,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

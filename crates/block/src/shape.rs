@@ -2,6 +2,7 @@ use crate::BlockId;
 use crate::block_registry::BlockRegistry;
 use crate::component::connection_component::ConnectionComponent;
 use crate::component::connection_rule_component::ConnectionRuleComponent;
+use crate::component::spike_component::{SPIKE_BASE, SPIKE_FRUSTUM, SPIKE_MERGE, SPIKE_MIDDLE, SPIKE_TIP, SpikeComponent};
 use crate::component::stair_corner_component::{CORNER_INNER_LEFT, CORNER_INNER_RIGHT, CORNER_NONE, CORNER_OUTER_LEFT, CORNER_OUTER_RIGHT, StairCornerComponent};
 use crate::connection::ConnectionContext;
 use crate::state::block_state::BlockState;
@@ -15,6 +16,9 @@ pub fn derives_shape(registry: &BlockRegistry, block: BlockId) -> bool {
 pub fn resolve(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
     if let Some(component) = registry.component::<StairCornerComponent>(block) {
         return resolve_corner(registry, block, position, component, &block_at);
+    }
+    if let Some(component) = registry.component::<SpikeComponent>(block) {
+        return resolve_spike(registry, block, position, component, &block_at);
     }
     let Some(connection) = registry.component::<ConnectionComponent>(block) else {
         return block;
@@ -34,6 +38,24 @@ pub fn connects(registry: &BlockRegistry, neighbour: BlockId, face: BlockFace, c
         Some(rule) => rule.can_connect(face, &connection.id),
         None => connection.joins_plain_blocks,
     }
+}
+
+fn resolve_spike(registry: &BlockRegistry, block: BlockId, position: IVec3, component: &SpikeComponent, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
+    let anchor_of = |block: BlockId| component.anchor.facing(registry.get_permutation(block)?);
+    let Some(anchor) = anchor_of(block) else {
+        return block;
+    };
+    let pointing = anchor.get_opposite();
+    let spike_at = |cell: IVec3| block_at(cell).filter(|&other| registry.same_block_type(block, other)).and_then(anchor_of);
+    let ahead = pointing.step(position);
+    let thickness = match spike_at(ahead) {
+        None => SPIKE_TIP,
+        Some(other) if other != anchor => SPIKE_MERGE,
+        Some(_) if spike_at(pointing.step(ahead)) != Some(anchor) => SPIKE_FRUSTUM,
+        Some(_) if spike_at(anchor.step(position)) != Some(anchor) => SPIKE_BASE,
+        Some(_) => SPIKE_MIDDLE,
+    };
+    with_states(registry, block, &[(component.thickness.as_ref(), BlockState::from(thickness))]).unwrap_or(block)
 }
 
 fn resolve_corner(registry: &BlockRegistry, block: BlockId, position: IVec3, component: &StairCornerComponent, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> BlockId {

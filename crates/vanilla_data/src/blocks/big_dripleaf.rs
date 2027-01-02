@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -29,6 +30,8 @@ pub static BIG_DRIPLEAF: BlockDefinition = const_block! {
     identifier: block_id::BIG_DRIPLEAF,
     states: [BIG_DRIPLEAF_HEAD, BIG_DRIPLEAF_TILT, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
+        placement::DRIPLEAF_HEAD,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

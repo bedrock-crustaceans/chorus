@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -12,6 +13,7 @@ use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::wall_variant_component::WallVariantComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::CORAL_FAN_DIRECTION;
 use glam::Vec3;
@@ -20,6 +22,8 @@ pub static DEAD_FIRE_CORAL_FAN: BlockDefinition = const_block! {
     identifier: block_id::DEAD_FIRE_CORAL_FAN,
     states: [CORAL_FAN_DIRECTION],
     components: [
+        placement::CORAL_FAN,
+        WallVariantComponent::new(block_id::DEAD_FIRE_CORAL_WALL_FAN),
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.0 },

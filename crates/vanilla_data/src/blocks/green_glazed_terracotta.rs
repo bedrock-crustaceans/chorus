@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -15,6 +16,7 @@ pub static GREEN_GLAZED_TERRACOTTA: BlockDefinition = const_block! {
     identifier: block_id::GREEN_GLAZED_TERRACOTTA,
     states: [FACING_DIRECTION],
     components: [
+        placement::GLAZED_TERRACOTTA,
         ExplosionResistanceComponent { resistance: 1.4 },
         MapColorComponent { r: 102, g: 127, b: 51, a: 255 },
         MineableComponent::hardness(1.4),

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -16,6 +17,7 @@ pub static COMPOUND_CREATOR: BlockDefinition = const_block! {
     identifier: block_id::COMPOUND_CREATOR,
     states: [DIRECTION],
     components: [
+        placement::CHEMISTRY_TABLE,
         TransparentComponent { transparent: true },
         ExplosionResistanceComponent { resistance: 2.5 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },

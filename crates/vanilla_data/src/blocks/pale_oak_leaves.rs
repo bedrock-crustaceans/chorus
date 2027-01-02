@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::support_kind;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -21,6 +22,7 @@ pub static PALE_OAK_LEAVES: BlockDefinition = const_block! {
     identifier: block_id::PALE_OAK_LEAVES,
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
+        placement::KEPT_LEAVES,
         TransparentComponent { transparent: true },
         ExplosionResistanceComponent { resistance: 0.2 },
         MapColorComponent { r: 167, g: 167, b: 167, a: 255 },

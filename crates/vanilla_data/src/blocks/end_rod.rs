@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::tick::liquid;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -21,6 +22,7 @@ pub static END_ROD: BlockDefinition = const_block! {
     identifier: block_id::END_ROD,
     states: [FACING_DIRECTION],
     components: [
+        placement::END_ROD,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

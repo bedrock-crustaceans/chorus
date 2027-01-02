@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::stacking;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -20,6 +21,7 @@ pub static TURTLE_EGG: BlockDefinition = const_block! {
     identifier: block_id::TURTLE_EGG,
     states: [CRACKED_STATE, TURTLE_EGG_COUNT],
     components: [
+        stacking::TURTLE_EGGS,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 0.5 },

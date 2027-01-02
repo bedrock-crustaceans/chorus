@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -16,6 +17,7 @@ pub static CARVED_PUMPKIN: BlockDefinition = const_block! {
     identifier: block_id::CARVED_PUMPKIN,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         ExplosionResistanceComponent { resistance: 1.0 },
         MapColorComponent { r: 216, g: 127, b: 51, a: 255 },
         MineableComponent::hardness(1.0),

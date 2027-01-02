@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -21,6 +22,7 @@ pub static STONECUTTER_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::STONECUTTER_BLOCK,
     states: [MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.5 },

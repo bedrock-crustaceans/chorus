@@ -29,6 +29,8 @@ pub use reaction::{AnalogOutputPlugin, EmissionOutputPlugin, SignalChangedPlugin
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
+mod building_tests;
+#[cfg(test)]
 mod entity_bench;
 #[cfg(test)]
 mod inventory_sync_tests;

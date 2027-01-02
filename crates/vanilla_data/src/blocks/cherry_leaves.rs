@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::support_kind;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -22,6 +23,7 @@ pub static CHERRY_LEAVES: BlockDefinition = const_block! {
     identifier: block_id::CHERRY_LEAVES,
     states: [PERSISTENT_BIT, UPDATE_BIT],
     components: [
+        placement::KEPT_LEAVES,
         TransparentComponent { transparent: true },
         ExplosionResistanceComponent { resistance: 0.2 },
         MapColorComponent { r: 242, g: 127, b: 165, a: 255 },

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use crate::tick::liquid;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -25,6 +26,7 @@ pub static CAMPFIRE: BlockDefinition = const_block! {
     identifier: block_id::CAMPFIRE,
     states: [EXTINGUISHED, MINECRAFT_CARDINAL_DIRECTION],
     components: [
+        placement::FACING_PLAYER,
         BlockEntityComponent::movable("Campfire"),
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
@@ -19,6 +20,7 @@ pub static ICE_CRYSTAL: BlockDefinition = const_block! {
     identifier: block_id::ICE_CRYSTAL,
     states: [MINECRAFT_BLOCK_FACE],
     components: [
+        placement::CRYSTAL_CLUSTER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         MapColorComponent { r: 160, g: 160, b: 255, a: 255 },

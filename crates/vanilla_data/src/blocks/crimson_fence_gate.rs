@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::signal;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
@@ -25,6 +26,7 @@ pub static CRIMSON_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::CRIMSON_FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3.0 },

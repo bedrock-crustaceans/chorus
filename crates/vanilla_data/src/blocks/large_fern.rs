@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::permutation_tables;
+use crate::placement;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -30,6 +31,7 @@ pub static LARGE_FERN: BlockDefinition = const_block! {
     identifier: block_id::LARGE_FERN,
     states: [UPPER_BLOCK_BIT],
     components: [
+        placement::TWO_TALL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
         ObstacleComponent::PASSABLE,

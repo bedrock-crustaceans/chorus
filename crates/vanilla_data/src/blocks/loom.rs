@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
@@ -14,6 +15,7 @@ pub static LOOM: BlockDefinition = const_block! {
     identifier: block_id::LOOM,
     states: [DIRECTION],
     components: [
+        placement::DIRECTION_FACING_PLAYER,
         ExplosionResistanceComponent { resistance: 2.5 },
         MapColorComponent { r: 143, g: 119, b: 72, a: 255 },
         MineableComponent::hardness(2.5),

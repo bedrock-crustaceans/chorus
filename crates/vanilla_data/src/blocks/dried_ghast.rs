@@ -1,4 +1,5 @@
 use crate::block_id;
+use crate::placement;
 use chorus_block::block_definition::BlockDefinition;
 use chorus_block::component::collision_box_component::CollisionBoxComponent;
 use chorus_block::component::connection_rule_component::{Accepts, ConnectionFaces, ConnectionRuleComponent};
@@ -17,6 +18,7 @@ pub static DRIED_GHAST: BlockDefinition = const_block! {
     identifier: block_id::DRIED_GHAST,
     states: [MINECRAFT_CARDINAL_DIRECTION, REHYDRATION_LEVEL],
     components: [
+        placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 1.0 },

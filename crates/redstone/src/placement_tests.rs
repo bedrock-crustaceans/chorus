@@ -209,6 +209,7 @@ impl Harness {
             sequence: 0,
         });
         self.world.run_system_once(handle_block_actions).expect("block actions run");
+        self.world.resource_mut::<Messages<BlockActionRequest>>().clear();
         self.world.flush();
         self.world.run_system_once(run_redstone).expect("redstone runs");
         self.world.flush();

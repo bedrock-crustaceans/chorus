@@ -1,5 +1,6 @@
 use crate::block_id;
 use crate::connection;
+use crate::stacking;
 use crate::support_kind;
 use crate::survival;
 use crate::tick::liquid;
@@ -33,6 +34,7 @@ pub static SNOW_LAYER: BlockDefinition = const_block! {
     identifier: block_id::SNOW_LAYER,
     states: [COVERED_BIT, HEIGHT],
     components: [
+        stacking::SNOW,
         Melts::Layer { state: CowArc::Static(&HEIGHT) },
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },
