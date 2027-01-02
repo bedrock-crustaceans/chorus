@@ -248,6 +248,64 @@ fn sand_falls_two_ticks_after_a_side_neighbour_changes() {
 }
 
 #[test]
+fn coral_dies_out_of_water_and_lives_beside_it() {
+    for (identifier, dead) in [
+        ("minecraft:tube_coral", "minecraft:dead_tube_coral"),
+        ("minecraft:tube_coral_block", "minecraft:dead_tube_coral_block"),
+        ("minecraft:tube_coral_fan", "minecraft:dead_tube_coral_fan"),
+    ] {
+        let mut dry = Fixture::new();
+        dry.put(IVec3::new(0, 5, 0), "minecraft:stone");
+        dry.place(IVec3::new(0, 6, 0), identifier);
+        let dead = dry.blocks().get_block_id(dead).unwrap();
+        assert!(
+            steps_until(&mut dry, 210, |fixture| fixture.blocks().same_block_type(fixture.at(0, 6, 0).unwrap(), dead)).is_some(),
+            "{identifier}"
+        );
+
+        let mut wet = Fixture::new();
+        wet.put(IVec3::new(0, 5, 0), "minecraft:stone");
+        let water = wet.id("minecraft:water");
+        wet.put(IVec3::new(0, 6, 0), identifier);
+        assert!(wet.level_mut().set_block(BlockPos::new(0, 6, 0), 1, water));
+        wet.place(IVec3::new(0, 6, 1), "minecraft:stone");
+        let alive = wet.id(identifier);
+        for _ in 0..210 {
+            wet.step();
+        }
+        assert!(wet.blocks().same_block_type(wet.at(0, 6, 0).unwrap(), alive), "{identifier}");
+    }
+}
+
+#[test]
+fn coral_stays_alive_where_drying_is_switched_off() {
+    let mut fixture = Fixture::new();
+    let dimension = fixture.dimension;
+    fixture.app.world_mut().entity_mut(dimension).remove::<CoralDrying>();
+    fixture.put(IVec3::new(0, 5, 0), "minecraft:stone");
+    fixture.place(IVec3::new(0, 6, 0), "minecraft:tube_coral_block");
+    let placed = fixture.at(0, 6, 0);
+    for _ in 0..210 {
+        fixture.step();
+    }
+    assert_eq!(fixture.at(0, 6, 0), placed);
+}
+
+#[test]
+fn a_dripleaf_stem_breaks_with_its_head() {
+    let mut fixture = Fixture::new();
+    let head = fixture.id("minecraft:big_dripleaf");
+    let head = fixture.blocks().with_state(head, "big_dripleaf_head", BlockState::Bool(true)).unwrap();
+    let stem = fixture.blocks().with_state(head, "big_dripleaf_head", BlockState::Bool(false)).unwrap();
+    fixture.put(IVec3::new(0, 5, 0), "minecraft:clay");
+    fixture.level_mut().set_block(BlockPos::new(0, 6, 0), 0, stem);
+    fixture.level_mut().set_block(BlockPos::new(0, 7, 0), 0, head);
+    fixture.place(IVec3::new(0, 7, 0), "minecraft:air");
+    let air = fixture.blocks().air();
+    assert!(steps_until(&mut fixture, 5, |fixture| fixture.at(0, 6, 0) == Some(air)).is_some());
+}
+
+#[test]
 fn a_redstone_torch_breaks_in_the_same_update_that_removes_its_floor() {
     let mut fixture = Fixture::new();
     let air = fixture.id("minecraft:air");

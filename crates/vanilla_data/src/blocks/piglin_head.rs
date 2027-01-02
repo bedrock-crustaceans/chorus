@@ -12,6 +12,7 @@ use chorus_block::component::moveable_component::{MoveableComponent, Movement};
 use chorus_block::component::obstacle_component::ObstacleComponent;
 use chorus_block::component::porous_component::PorousComponent;
 use chorus_block::component::selection_box_component::SelectionBoxComponent;
+use chorus_block::component::skull_component::SkullComponent;
 use chorus_block::component::solid_component::SolidComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
@@ -23,6 +24,7 @@ pub static PIGLIN_HEAD: BlockDefinition = const_block! {
     identifier: block_id::PIGLIN_HEAD,
     states: [FACING_DIRECTION],
     components: [
+        SkullComponent { kind: 6 },
         placement::HEAD,
         BlockEntityComponent::movable("Skull"),
         SolidComponent { solid: false },

@@ -2,11 +2,12 @@ use crate::actor::item::NoBlockDrops;
 use crate::actor::physics::{BlocksBuilding, Physics, collision_volumes_of};
 use crate::block::BlockId;
 use crate::block::component::interactable_component::InteractableComponent;
+use crate::block::component::liquid_component::{can_hold_liquid, liquid_of};
 use crate::block::component::mineable_component::MineableComponent;
 use crate::block::component::placement_component::PlacementComponent;
 use crate::block::component::replaceable_component::ReplaceableComponent;
-use crate::block::shape;
-use crate::block::stacking::{stacked, upper_half};
+use crate::block::placed::placed_cells;
+use crate::block::stacking::{other_half, stacked, upper_half};
 use crate::block::support;
 use crate::block_edit::block_use::{BlockInteractAttempt, BlockUsed, Interaction, interact_command};
 use crate::core::math::enums::block_face::BlockFace;
@@ -496,6 +497,33 @@ pub fn reviewed_edit_command(mut edit: BlockEdit, apply: impl FnOnce(&mut World,
     }
 }
 
+const LIQUID_LAYER: usize = 1;
+
+fn fill_cell(level: &mut DimensionsMut, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, block: BlockId, blocks: &mut MessageWriter<BlockUpdated>) -> bool {
+    let layers = [0, LIQUID_LAYER].map(|layer| level.get_block(dimension, position.into(), layer));
+    let liquid = layers.into_iter().flatten().find(|&held| liquid_of(registry, held).is_some());
+    let kept = liquid.filter(|&liquid| can_hold_liquid(registry, block, liquid)).unwrap_or(registry.air());
+    if !level.set_block(dimension, position.into(), 0, block, blocks) {
+        return false;
+    }
+    if layers[LIQUID_LAYER].unwrap_or(registry.air()) != kept {
+        level.set_block(dimension, position.into(), LIQUID_LAYER, kept, blocks);
+    }
+    true
+}
+
+fn empty_cell(level: &mut DimensionsMut, registry: &BlockRegistry, dimension: DimensionId, position: IVec3, blocks: &mut MessageWriter<BlockUpdated>) -> bool {
+    let air = registry.air();
+    let liquid = level.get_block(dimension, position.into(), LIQUID_LAYER).filter(|&held| liquid_of(registry, held).is_some());
+    if !level.set_block(dimension, position.into(), 0, liquid.unwrap_or(air), blocks) {
+        return false;
+    }
+    if liquid.is_some() {
+        level.set_block(dimension, position.into(), LIQUID_LAYER, air, blocks);
+    }
+    true
+}
+
 fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
     let EditParams {
         level,
@@ -557,22 +585,22 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 refuse(rejected, level, RejectReason::Unsupported);
                 return;
             }
-            let upper = upper_half(registry, edit.block_id);
-            if upper.is_some() && !placement_free(level, registry, edit.dimension, position + IVec3::Y) {
+            if upper_half(registry, edit.block_id).is_some() && !placement_free(level, registry, edit.dimension, position + IVec3::Y) {
                 refuse(rejected, level, RejectReason::Obstructed);
                 return;
             }
-            let shaped = shape::resolve(registry, edit.block_id, position, |cell| level.get_block(edit.dimension, cell.into(), 0));
-            if !level.set_block(edit.dimension, position.into(), 0, shaped, blocks) {
+            let cells = placed_cells(registry, edit.block_id, position, rand::random(), |cell| level.get_block(edit.dimension, cell.into(), 0));
+            let filled: Vec<IVec3> = cells
+                .into_iter()
+                .filter(|&(cell, block)| fill_cell(level, registry, edit.dimension, cell, block, blocks))
+                .map(|(cell, _)| cell)
+                .collect();
+            if !filled.contains(&position) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }
-            if let Some(upper) = upper {
-                level.set_block(edit.dimension, (position + IVec3::Y).into(), 0, upper, blocks);
-            }
-            updates.notify(edit.dimension, position);
-            if upper.is_some() {
-                updates.notify(edit.dimension, position + IVec3::Y);
+            for cell in filled {
+                updates.notify(edit.dimension, cell);
             }
             sounds.write(LevelSoundRequest {
                 dimension: edit.dimension,
@@ -595,13 +623,16 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }
-            events.write(BlockEffectRequest {
-                dimension_id: edit.dimension,
-                effect: BlockEffect::Destroyed,
-                position: position.as_vec3() + Vec3::splat(0.5),
-                data: edit.block_id.raw(),
-            });
-            if !level.set_block(edit.dimension, position.into(), 0, air_id, blocks) {
+            let other = other_half(registry, current, position, |cell| level.get_block(edit.dimension, cell.into(), 0));
+            for cell in [Some(position), other].into_iter().flatten() {
+                events.write(BlockEffectRequest {
+                    dimension_id: edit.dimension,
+                    effect: BlockEffect::Destroyed,
+                    position: cell.as_vec3() + Vec3::splat(0.5),
+                    data: edit.block_id.raw(),
+                });
+            }
+            if !empty_cell(level, registry, edit.dimension, position, blocks) {
                 refuse(rejected, level, RejectReason::Stale);
                 return;
             }
@@ -611,7 +642,12 @@ fn resolve_block_edit(params: &mut EditParams, edit: BlockEdit) {
             {
                 commands.entity(entity).insert(DropsWithheld);
             }
-            updates.notify(edit.dimension, position);
+            if let Some(other) = other {
+                empty_cell(level, registry, edit.dimension, other, blocks);
+            }
+            for cell in [Some(position), other].into_iter().flatten() {
+                updates.notify(edit.dimension, cell);
+            }
             broken.write(BlockBroken {
                 entity: edit.entity,
                 dimension: edit.dimension,

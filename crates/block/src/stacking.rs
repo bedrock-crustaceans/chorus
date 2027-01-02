@@ -36,6 +36,19 @@ pub fn upper_half(registry: &BlockRegistry, block: BlockId) -> Option<BlockId> {
     is_lower.then(|| registry.with_state(block, &half.state, BlockState::Bool(true))).flatten()
 }
 
+pub fn other_half(registry: &BlockRegistry, block: BlockId, position: IVec3, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<IVec3> {
+    let half = registry.component::<UpperHalfComponent>(block)?;
+    let is_upper = |block: BlockId| match registry.get_permutation(block)?.get_state_value(&half.state) {
+        Some(BlockState::Bool(upper)) => Some(*upper),
+        _ => None,
+    };
+    let upper = is_upper(block)?;
+    let other = if upper { position - IVec3::Y } else { position + IVec3::Y };
+    block_at(other)
+        .filter(|&found| registry.same_block_type(found, block) && is_upper(found) == Some(!upper))
+        .map(|_| other)
+}
+
 pub(crate) fn first_face(registry: &BlockRegistry, block: BlockId, position: IVec3, clicked: BlockFace, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> Option<BlockId> {
     let (state, _) = faces(registry, block)?;
     let bare = registry.with_state(block, state, BlockState::Int(0))?;

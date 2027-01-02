@@ -2,6 +2,7 @@ use crate::BlockId;
 use crate::block_registry::BlockRegistry;
 use crate::component::connection_component::ConnectionComponent;
 use crate::component::connection_rule_component::ConnectionRuleComponent;
+use crate::component::gate_component::GateComponent;
 use crate::component::spike_component::{SPIKE_BASE, SPIKE_FRUSTUM, SPIKE_MERGE, SPIKE_MIDDLE, SPIKE_TIP, SpikeComponent};
 use crate::component::stair_corner_component::{CORNER_INNER_LEFT, CORNER_INNER_RIGHT, CORNER_NONE, CORNER_OUTER_LEFT, CORNER_OUTER_RIGHT, StairCornerComponent};
 use crate::connection::ConnectionContext;
@@ -19,6 +20,9 @@ pub fn resolve(registry: &BlockRegistry, block: BlockId, position: IVec3, block_
     }
     if let Some(component) = registry.component::<SpikeComponent>(block) {
         return resolve_spike(registry, block, position, component, &block_at);
+    }
+    if let Some(component) = registry.component::<GateComponent>(block) {
+        return resolve_gate(registry, block, position, component, &block_at);
     }
     let Some(connection) = registry.component::<ConnectionComponent>(block) else {
         return block;
@@ -40,17 +44,32 @@ pub fn connects(registry: &BlockRegistry, neighbour: BlockId, face: BlockFace, c
     }
 }
 
+fn resolve_gate(registry: &BlockRegistry, block: BlockId, position: IVec3, component: &GateComponent, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
+    let Some(front) = registry.get_permutation(block).and_then(|permutation| component.facing.facing(permutation)) else {
+        return block;
+    };
+    let left = front.rotate_y_ccw();
+    let lowered = [left, left.get_opposite()].into_iter().any(|side| {
+        let neighbour = block_at(side.step(position)).and_then(|neighbour| registry.component::<ConnectionComponent>(neighbour));
+        neighbour.is_some_and(|connection| connection.id == component.beside)
+    });
+    registry.with_state(block, &component.lowered, BlockState::Bool(lowered)).unwrap_or(block)
+}
+
 fn resolve_spike(registry: &BlockRegistry, block: BlockId, position: IVec3, component: &SpikeComponent, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> BlockId {
     let anchor_of = |block: BlockId| component.anchor.facing(registry.get_permutation(block)?);
     let Some(anchor) = anchor_of(block) else {
         return block;
     };
     let pointing = anchor.get_opposite();
-    let spike_at = |cell: IVec3| block_at(cell).filter(|&other| registry.same_block_type(block, other)).and_then(anchor_of);
+    let same_at = |cell: IVec3| block_at(cell).filter(|&other| registry.same_block_type(block, other));
+    let spike_at = |cell: IVec3| same_at(cell).and_then(anchor_of);
+    let merged = |block: BlockId| registry.get_permutation(block).and_then(|permutation| permutation.get_state_value(&component.thickness)) == Some(&BlockState::from(SPIKE_MERGE));
     let ahead = pointing.step(position);
     let thickness = match spike_at(ahead) {
         None => SPIKE_TIP,
-        Some(other) if other != anchor => SPIKE_MERGE,
+        Some(other) if other != anchor && (merged(block) || same_at(ahead).is_some_and(merged)) => SPIKE_MERGE,
+        Some(other) if other != anchor => SPIKE_TIP,
         Some(_) if spike_at(pointing.step(ahead)) != Some(anchor) => SPIKE_FRUSTUM,
         Some(_) if spike_at(anchor.step(position)) != Some(anchor) => SPIKE_BASE,
         Some(_) => SPIKE_MIDDLE,

@@ -26,6 +26,7 @@ use crate::block::component::observer_component::ObserverComponent;
 use crate::block::component::openable_component::OpenableComponent;
 use crate::block::component::powered_rail_component::PoweredRailComponent;
 use crate::block::component::pressure_plate_component::PressurePlateComponent;
+use crate::block::component::rail_component::RailComponent;
 use crate::block::component::record_player_component::RecordPlayerComponent;
 use crate::block::component::repeater_component::RepeaterComponent;
 use crate::block::component::target_component::TargetComponent;
@@ -103,6 +104,7 @@ impl Plugin for VanillaSignalPlugin {
             SignalChangedPlugin::<ExplosiveComponent>::new(devices::explosive_changed),
             SignalChangedPlugin::<NoteBlockComponent>::new(notes::note_block_changed),
             SignalUsedPlugin::<NoteBlockComponent>::new(notes::note_block_used),
+            SignalChangedPlugin::<RailComponent>::new(rails::rail_changed),
             SignalChangedPlugin::<PoweredRailComponent>::new(rails::powered_rail_changed),
             SignalChangedPlugin::<HopperComponent>::new(hopper::hopper_changed),
             SignalChangedPlugin::<DispenserComponent>::new(launcher::dispenser_changed),

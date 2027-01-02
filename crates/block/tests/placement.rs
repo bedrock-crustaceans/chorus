@@ -144,6 +144,7 @@ mod turning {
     use chorus_block::component::stacking_component::StackingComponent;
     use chorus_block::component::upper_half_component::UpperHalfComponent;
     use chorus_block::component::wall_variant_component::WallVariantComponent;
+    use chorus_block::placed::placed_cells;
     use chorus_block::placement::{Placer, orient};
     use chorus_block::shape;
     use chorus_block::stacking::{stacked, upper_half};
@@ -158,14 +159,25 @@ mod turning {
         face: BlockFace,
         height: f32,
         yaw: f32,
+        sneaking: bool,
     }
 
     fn floor(yaw: f32) -> Click {
-        Click { face: Up, height: 1.0, yaw }
+        Click {
+            face: Up,
+            height: 1.0,
+            yaw,
+            sneaking: false,
+        }
     }
 
     fn side(face: BlockFace, height: f32) -> Click {
-        Click { face, height, yaw: 0.0 }
+        Click {
+            face,
+            height,
+            yaw: 0.0,
+            sneaking: false,
+        }
     }
 
     fn block(registry: &BlockRegistry, identifier: &str) -> BlockId {
@@ -173,7 +185,9 @@ mod turning {
     }
 
     fn placed_among(registry: &BlockRegistry, identifier: &str, click: Click, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<BlockId> {
-        let placer = Placer::new(click.face, IVec3::ZERO, Vec3::new(0.5, 0.0, 9.5), 1.8, click.yaw, 0.0).clicking_at(Vec3::new(0.5, click.height, 0.5));
+        let placer = Placer::new(click.face, IVec3::ZERO, Vec3::new(0.5, 0.0, 9.5), 1.8, click.yaw, 0.0)
+            .clicking_at(Vec3::new(0.5, click.height, 0.5))
+            .sneaking(click.sneaking);
         orient(registry, block(registry, identifier), &placer, block_at)
     }
 
@@ -413,5 +427,162 @@ mod turning {
         }
         assert_eq!(thickness(standing, 0, &[standing, hanging]), named("merge"));
         assert_eq!(thickness(hanging, 1, &[standing, hanging]), named("merge"));
+        let sneaking = placed(&registry, block_id::POINTED_DRIPSTONE, Click { sneaking: true, ..floor(0.0) });
+        let resting = placed(&registry, block_id::POINTED_DRIPSTONE, Click { sneaking: true, ..side(Down, 0.0) });
+        assert_eq!(thickness(sneaking, 0, &[sneaking, resting]), named("tip"));
+        assert_eq!(thickness(resting, 1, &[sneaking, resting]), named("tip"));
+    }
+
+    fn cells(registry: &BlockRegistry, block: BlockId, roll: u32, world: &[(IVec3, BlockId)]) -> Vec<(IVec3, BlockId)> {
+        placed_cells(registry, block, IVec3::ZERO, roll, |at| {
+            world.iter().find(|(cell, _)| *cell == at).map(|(_, block)| *block).or(Some(registry.air()))
+        })
+    }
+
+    fn rail(registry: &BlockRegistry, identifier: &str, direction: i32) -> BlockId {
+        registry.with_state(block(registry, identifier), "rail_direction", BlockState::Int(direction)).unwrap()
+    }
+
+    fn directions(registry: &BlockRegistry, identifier: &str, world: &[(IVec3, i32)]) -> Vec<(IVec3, i32)> {
+        let world: Vec<_> = world.iter().map(|(cell, direction)| (*cell, rail(registry, block_id::RAIL, *direction))).collect();
+        let mut laid: Vec<_> = cells(registry, rail(registry, identifier, 0), 0, &world)
+            .into_iter()
+            .map(|(cell, block)| match state(registry, block, "rail_direction") {
+                BlockState::Int(direction) => (cell, direction),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        laid[1..].sort_by_key(|(cell, _)| cell.to_array());
+        laid
+    }
+
+    #[test]
+    fn rails_curve_toward_the_two_rails_beside_them() {
+        let registry = registry();
+        let (north, south, west, east) = (IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X);
+        for (along, across, curve) in [(south, east, 6), (south, west, 7), (north, west, 8), (north, east, 9)] {
+            let laid = directions(&registry, block_id::RAIL, &[(along, 0), (across, 1)]);
+            assert_eq!(laid[0], (IVec3::ZERO, curve));
+            assert!(laid.contains(&(along, 0)) && laid.contains(&(across, 1)), "{laid:?}");
+            assert_eq!(directions(&registry, block_id::GOLDEN_RAIL, &[(along, 0), (across, 1)])[0], (IVec3::ZERO, 1));
+        }
+        assert_eq!(directions(&registry, block_id::RAIL, &[]), vec![(IVec3::ZERO, 0)]);
+        assert_eq!(directions(&registry, block_id::RAIL, &[(west, 0)]), vec![(IVec3::ZERO, 1), (west, 1)]);
+    }
+
+    #[test]
+    fn rails_climb_to_a_rail_one_block_higher_or_lower() {
+        let registry = registry();
+        for (side, raised) in [(IVec3::X, 2), (IVec3::NEG_X, 3), (IVec3::NEG_Z, 4), (IVec3::Z, 5)] {
+            let flat = i32::from(side.z == 0);
+            assert_eq!(directions(&registry, block_id::RAIL, &[(side + IVec3::Y, flat)])[0], (IVec3::ZERO, raised));
+            let below = side - IVec3::Y;
+            let laid = directions(&registry, block_id::RAIL, &[(below, flat)]);
+            let opposite = [(2, 3), (3, 2), (4, 5), (5, 4)].into_iter().find(|(from, _)| *from == raised).unwrap().1;
+            assert_eq!(laid, vec![(IVec3::ZERO, flat), (below, opposite)]);
+        }
+    }
+
+    #[test]
+    fn a_rail_leaves_a_finished_track_alone() {
+        let registry = registry();
+        let track = [(IVec3::new(1, 0, -1), 0), (IVec3::X, 0), (IVec3::new(1, 0, 1), 0)];
+        assert_eq!(directions(&registry, block_id::RAIL, &track), vec![(IVec3::ZERO, 0)]);
+    }
+
+    #[test]
+    fn power_turns_a_junction_the_other_way() {
+        let registry = registry();
+        let world = [(IVec3::NEG_Z, 0), (IVec3::Z, 0), (IVec3::X, 1)].map(|(cell, direction)| (cell, rail(&registry, block_id::RAIL, direction)));
+        let block_at = |at: IVec3| world.iter().find(|(cell, _)| *cell == at).map(|(_, block)| *block);
+        for (powered, curve) in [(false, 6), (true, 9)] {
+            let laid = chorus_block::rail::lay(&registry, rail(&registry, block_id::RAIL, 0), IVec3::ZERO, powered, block_at);
+            assert_eq!(state(&registry, laid[0].1, "rail_direction"), BlockState::Int(curve), "{powered}");
+        }
+    }
+
+    #[test]
+    fn a_gate_sits_lower_beside_a_wall() {
+        let registry = registry();
+        let wall = block(&registry, block_id::COBBLESTONE_WALL);
+        let gate = placed(&registry, block_id::FENCE_GATE, floor(0.0));
+        for (side, lowered) in [(IVec3::X, true), (IVec3::NEG_X, true), (IVec3::Z, false), (IVec3::NEG_Z, false)] {
+            let laid = cells(&registry, gate, 0, &[(side, wall)]);
+            assert_eq!(state(&registry, laid[0].1, "in_wall_bit"), BlockState::Bool(lowered), "{side}");
+        }
+    }
+
+    #[test]
+    fn a_dripleaf_on_a_dripleaf_makes_a_stem_that_faces_the_same_way() {
+        let registry = registry();
+        let lower = placed(&registry, block_id::BIG_DRIPLEAF, floor(0.0));
+        let upper = placed(&registry, block_id::BIG_DRIPLEAF, floor(90.0));
+        let laid = cells(&registry, upper, 0, &[(IVec3::NEG_Y, lower)]);
+        assert_eq!(laid.iter().map(|(cell, _)| *cell).collect::<Vec<_>>(), vec![IVec3::ZERO, IVec3::NEG_Y]);
+        for ((_, block), head) in laid.iter().zip([true, false]) {
+            assert_eq!(state(&registry, *block, "big_dripleaf_head"), BlockState::Bool(head));
+            assert_eq!(state(&registry, *block, "minecraft:cardinal_direction"), state(&registry, lower, "minecraft:cardinal_direction"));
+        }
+    }
+
+    #[test]
+    fn a_moss_carpet_hangs_on_the_walls_beside_it() {
+        let registry = registry();
+        let carpet = block(&registry, block_id::PALE_MOSS_CARPET);
+        let stone = block(&registry, block_id::STONE);
+        let north = "pale_moss_carpet_side_north";
+        let wall = [(IVec3::NEG_Z, stone), (IVec3::new(0, 1, -1), stone)];
+
+        let laid = cells(&registry, carpet, u32::MAX, &wall);
+        assert_eq!(laid.len(), 2);
+        assert_eq!(state(&registry, laid[0].1, north), named("tall"));
+        assert_eq!(state(&registry, laid[0].1, "pale_moss_carpet_side_south"), named("none"));
+        assert_eq!(state(&registry, laid[1].1, north), named("short"));
+        assert_eq!(state(&registry, laid[1].1, "upper_block_bit"), BlockState::Bool(true));
+
+        for (roll, world) in [(0, &wall[..]), (u32::MAX, &wall[..1])] {
+            let laid = cells(&registry, carpet, roll, world);
+            assert_eq!(laid.len(), 1);
+            assert_eq!(state(&registry, laid[0].1, north), named("short"));
+        }
+
+        let rehung = |position: IVec3, hung: BlockId, world: &[(IVec3, BlockId)]| {
+            chorus_block::drape::rehang(&registry, hung, position, |at| {
+                world.iter().find(|(cell, _)| *cell == at).map(|(_, block)| *block).or(Some(registry.air()))
+            })
+        };
+        let whole = [&wall[..], &laid[..]].concat();
+        assert_eq!(rehung(IVec3::ZERO, laid[0].1, &whole), Some(laid[0].1));
+        assert_eq!(rehung(IVec3::Y, laid[1].1, &whole), Some(laid[1].1));
+        assert_eq!(rehung(IVec3::Y, laid[1].1, &whole[1..]), Some(laid[1].1));
+        assert_eq!(rehung(IVec3::Y, laid[1].1, &laid), None);
+        assert_eq!(rehung(IVec3::Y, laid[1].1, &wall), None);
+    }
+
+    #[test]
+    fn an_end_rod_on_an_end_rod_points_back_at_it() {
+        let registry = registry();
+        let upward = placed(&registry, block_id::END_ROD, floor(0.0));
+        let downward = placed(&registry, block_id::END_ROD, side(Down, 0.0));
+        let onto = |below: BlockId| placed_among(&registry, block_id::END_ROD, floor(0.0), |at| if at == IVec3::NEG_Y { Some(below) } else { None }).unwrap();
+        assert_eq!(onto(upward), downward);
+        assert_eq!(onto(downward), upward);
+        assert_eq!(onto(placed(&registry, block_id::END_ROD, side(North, 0.5))), upward);
+    }
+
+    #[test]
+    fn only_a_jigsaw_that_stands_up_turns_with_the_player() {
+        let registry = registry();
+        let rotation = |pitch: f32, yaw: f32| {
+            let placer = Placer::new(Up, IVec3::ZERO, glam::Vec3::new(0.5, if pitch > 0.0 { 3.0 } else { -4.0 }, 0.5), 1.8, yaw, pitch);
+            let jigsaw = orient(&registry, block(&registry, block_id::JIGSAW), &placer, |_| None).unwrap();
+            (state(&registry, jigsaw, "facing_direction"), state(&registry, jigsaw, "rotation"))
+        };
+        for (yaw, up, down) in [(0.0, 0, 0), (90.0, 1, 3), (180.0, 2, 2), (-90.0, 3, 1)] {
+            assert_eq!(rotation(80.0, yaw), (BlockState::Int(1), BlockState::Int(up)), "{yaw}");
+            assert_eq!(rotation(-80.0, yaw), (BlockState::Int(0), BlockState::Int(down)), "{yaw}");
+        }
+        let sideways = placed(&registry, block_id::JIGSAW, floor(90.0));
+        assert_eq!(state(&registry, sideways, "rotation"), BlockState::Int(0));
     }
 }

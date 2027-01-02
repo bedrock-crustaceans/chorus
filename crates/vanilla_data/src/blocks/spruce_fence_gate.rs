@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use crate::placement;
+use crate::shape;
 use crate::signal;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -19,6 +20,7 @@ use chorus_block::component::signal_component::SignalComponent;
 use chorus_block::component::support_component::SupportComponent;
 use chorus_block::component::tags_component::TagsComponent;
 use chorus_block::component::transparent_component::TransparentComponent;
+use chorus_block::component::update_component::UpdateComponent;
 use chorus_block::const_block;
 use chorus_block::state::common::{IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT};
 use chorus_core::math::enums::block_face::BlockFace;
@@ -28,6 +30,8 @@ pub static SPRUCE_FENCE_GATE: BlockDefinition = const_block! {
     identifier: block_id::SPRUCE_FENCE_GATE,
     states: [IN_WALL_BIT, MINECRAFT_CARDINAL_DIRECTION, OPEN_BIT],
     components: [
+        shape::GATE,
+        UpdateComponent::Delayed(1),
         placement::FACING_PLAYER,
         TransparentComponent { transparent: true },
         ObstacleComponent::PARTIAL,

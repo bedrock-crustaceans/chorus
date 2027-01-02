@@ -13,6 +13,7 @@ pub enum Tilt {
 pub enum Facing {
     ClickedFace,
     ClickedFaceOrSpan,
+    ClickedFaceOrAgainstItself,
     ClickedFaceExceptDown,
     ClickedHalf,
     ClickedSide,
@@ -27,6 +28,7 @@ pub enum Facing {
     AwayFromPlayer,
     AlongPlayer,
     LeftOfPlayer,
+    SpunWithPlayer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

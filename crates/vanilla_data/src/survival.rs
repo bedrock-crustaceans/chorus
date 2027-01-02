@@ -7,7 +7,7 @@ use chorus_block::component::support_component::SupportFace;
 use chorus_block::component::survival_component::{At, Rule};
 use chorus_block::orientation::Orientation;
 use chorus_block::state::block_state::BlockState;
-use chorus_block::state::common::{self, HANGING, MULTI_FACE_DIRECTION_BITS, RAIL_DIRECTION_10, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
+use chorus_block::state::common::{self, BIG_DRIPLEAF_HEAD, HANGING, MULTI_FACE_DIRECTION_BITS, RAIL_DIRECTION_10, UPPER_BLOCK_BIT, VINE_DIRECTION_BITS};
 use chorus_core::math::enums::block_face::BlockFace;
 
 macro_rules! raised_side {
@@ -259,7 +259,16 @@ pub const SMALL_DRIPLEAF: Rule = Rule::Any(CowArc::Static(&[
     Rule::All(CowArc::Static(&[UPPER, STACKED])),
     Rule::All(CowArc::Static(&[Rule::Not(CowArc::Static(&UPPER)), Rule::on(SMALL_DRIPLEAF_GROUND)])),
 ]));
-pub const BIG_DRIPLEAF: Rule = Rule::Any(CowArc::Static(&[STACKED, Rule::on(BIG_DRIPLEAF_GROUND)]));
+pub const BIG_DRIPLEAF: Rule = Rule::All(CowArc::Static(&[
+    Rule::Any(CowArc::Static(&[STACKED, Rule::on(BIG_DRIPLEAF_GROUND)])),
+    Rule::Any(CowArc::Static(&[
+        Rule::State {
+            state: CowArc::Static(&BIG_DRIPLEAF_HEAD),
+            value: BlockState::Bool(true),
+        },
+        Rule::Itself { at: ABOVE },
+    ])),
+]));
 pub const WATERLILY: Rule = Rule::All(CowArc::Static(&[Rule::on(WATERLILY_GROUND), DRY]));
 pub const MANGROVE_PROPAGULE: Rule = Rule::Any(CowArc::Static(&[
     Rule::All(CowArc::Static(&[
@@ -318,6 +327,7 @@ pub const SEA_PICKLE: Rule = Rule::needs(BELOW, SupportFace::Inner);
 pub const STURDY_FLOOR: Rule = Rule::needs(BELOW, SupportFace::All);
 pub const STURDY_CEILING: Rule = Rule::needs(ABOVE, SupportFace::All);
 pub const ANY_FLOOR: Rule = Rule::Not(CowArc::Static(&Rule::Empty { at: BELOW }));
+pub const PALE_MOSS_CARPET: Rule = Rule::Any(CowArc::Static(&[UPPER, ANY_FLOOR]));
 pub const SPORE_BLOSSOM: Rule = Rule::All(CowArc::Static(&[STURDY_CEILING, DRY]));
 pub const PALE_HANGING_MOSS: Rule = Rule::Any(CowArc::Static(&[
     STURDY_CEILING,

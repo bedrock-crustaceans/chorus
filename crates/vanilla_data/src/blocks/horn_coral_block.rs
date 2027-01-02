@@ -1,6 +1,8 @@
 use crate::block_id;
+use crate::tick;
 use atomicow::CowArc;
 use chorus_block::block_definition::BlockDefinition;
+use chorus_block::component::drying_component::{DryingComponent, Wetness};
 use chorus_block::component::explosion_resistance_component::ExplosionResistanceComponent;
 use chorus_block::component::map_color_component::MapColorComponent;
 use chorus_block::component::mineable_component::MineableComponent;
@@ -13,6 +15,8 @@ pub static HORN_CORAL_BLOCK: BlockDefinition = const_block! {
     identifier: block_id::HORN_CORAL_BLOCK,
     states: [],
     components: [
+        DryingComponent::into_block(Wetness::TouchingOrBuried, block_id::DEAD_HORN_CORAL_BLOCK),
+        tick::CORAL_BLOCK_UPDATE,
         ExplosionResistanceComponent { resistance: 6.0 },
         MapColorComponent { r: 229, g: 229, b: 51, a: 255 },
         MineableComponent::hardness(1.5),

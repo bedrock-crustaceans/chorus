@@ -5,6 +5,7 @@ use chorus_block::component::gravity_component::GravityComponent;
 use chorus_block::component::liquid_component::{DepthModel, FlowContext, FlowRate, FlowSpeed, Hardening, LiquidComponent};
 use chorus_block::component::liquid_detection_component::LiquidTouch;
 use chorus_block::component::update_component::{UpdateComponent, UpdateContext, UpdateReaction};
+use chorus_block::support::is_supported;
 use chorus_block::tick::QueuedTick;
 use glam::IVec3;
 
@@ -84,6 +85,32 @@ fn soul_sand_reaction(context: &UpdateContext) -> UpdateReaction {
     }
 }
 
+fn coral_delay(context: &UpdateContext, placed: u64) -> UpdateReaction {
+    let delay = if !is_supported(context.registry, context.block, context.position, |cell| context.world.block(cell, 0)) {
+        1
+    } else if context.source == context.position {
+        placed
+    } else {
+        40 + u64::from(context.random_below(160))
+    };
+    UpdateReaction::Queue(QueuedTick::scheduled(delay))
+}
+
+fn coral_reaction(context: &UpdateContext) -> UpdateReaction {
+    coral_delay(context, 40 + u64::from(context.random_below(160)))
+}
+
+fn coral_fan_reaction(context: &UpdateContext) -> UpdateReaction {
+    coral_delay(context, 1)
+}
+
+fn coral_block_reaction(context: &UpdateContext) -> UpdateReaction {
+    coral_delay(context, 45)
+}
+
+pub const CORAL_UPDATE: UpdateComponent = UpdateComponent::Dynamic(coral_reaction);
+pub const CORAL_FAN_UPDATE: UpdateComponent = UpdateComponent::Dynamic(coral_fan_reaction);
+pub const CORAL_BLOCK_UPDATE: UpdateComponent = UpdateComponent::Dynamic(coral_block_reaction);
 pub const FALL_UPDATE: UpdateComponent = UpdateComponent::Dynamic(fall_delay);
 pub const FLOW_UPDATE: UpdateComponent = UpdateComponent::Dynamic(flow_delay);
 fn column_reaction(context: &UpdateContext) -> UpdateReaction {

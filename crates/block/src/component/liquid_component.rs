@@ -96,6 +96,14 @@ pub fn liquid_of(registry: &BlockRegistry, block: BlockId) -> Option<Liquid<'_>>
     Some(Liquid { depth, component })
 }
 
+pub fn can_hold_liquid(registry: &BlockRegistry, block: BlockId, liquid: BlockId) -> bool {
+    liquid_of(registry, liquid).is_some_and(|liquid| {
+        registry
+            .component::<LiquidDetectionComponent>(block)
+            .is_some_and(|detection| detection.can_contain(&liquid.component.liquid_type))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

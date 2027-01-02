@@ -62,6 +62,7 @@ pub mod world {
     pub mod locator;
     pub mod scaffolding;
     pub mod sign;
+    pub mod skull;
     pub mod structure;
     pub mod tnt;
     pub mod workbench;

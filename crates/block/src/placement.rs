@@ -2,9 +2,11 @@ use crate::BlockId;
 use crate::block_registry::BlockRegistry;
 use crate::component::placed_state_component::PlacedStateComponent;
 use crate::component::placement_component::{Facing, PlacementComponent, Tilt, Turn};
+use crate::component::spike_component::{SPIKE_MERGE, SPIKE_TIP, SpikeComponent};
 use crate::component::stacking_component::StackingComponent;
 use crate::component::wall_variant_component::WallVariantComponent;
 use crate::stacking::first_face;
+use crate::state::block_state::BlockState;
 use crate::support::{holds, is_supported};
 use chorus_core::math::enums::block_face::BlockFace;
 use glam::{IVec3, Vec3};
@@ -24,6 +26,7 @@ pub struct Placer {
     pub yaw: f32,
     pub pitch: f32,
     pub elevation: Elevation,
+    pub sneaking: bool,
 }
 
 impl Placer {
@@ -45,7 +48,13 @@ impl Placer {
             yaw,
             pitch,
             elevation,
+            sneaking: false,
         }
+    }
+
+    pub fn sneaking(mut self, sneaking: bool) -> Self {
+        self.sneaking = sneaking;
+        self
     }
 
     pub fn clicking_at(mut self, click_position: Vec3) -> Self {
@@ -75,7 +84,7 @@ impl Placer {
     fn facing(&self, facing: Facing) -> Option<BlockFace> {
         let clicked = self.clicked;
         match facing {
-            Facing::ClickedFace | Facing::ClickedFaceOrSpan => Some(clicked),
+            Facing::ClickedFace | Facing::ClickedFaceOrSpan | Facing::ClickedFaceOrAgainstItself => Some(clicked),
             Facing::ClickedFaceExceptDown => (clicked != BlockFace::Down).then_some(clicked),
             Facing::ClickedHalf => Some(self.clicked_half()),
             Facing::ClickedSide | Facing::ClickedSideOrAnySupportedSide => clicked.is_horizontal().then_some(clicked),
@@ -90,6 +99,11 @@ impl Placer {
             Facing::AlongPlayer if self.looks_north_or_south() => Some(BlockFace::North),
             Facing::AlongPlayer => Some(BlockFace::East),
             Facing::LeftOfPlayer => Some(BlockFace::from_yaw(self.yaw).rotate_y_ccw()),
+            Facing::SpunWithPlayer => Some(match self.elevation {
+                Elevation::Level => BlockFace::South,
+                Elevation::BelowFeet => BlockFace::from_yaw(self.yaw),
+                Elevation::AboveHead => BlockFace::from_yaw(-self.yaw),
+            }),
         }
     }
 
@@ -114,7 +128,7 @@ impl Placer {
 }
 
 pub fn orient(registry: &BlockRegistry, block: BlockId, placer: &Placer, block_at: impl Fn(IVec3) -> Option<BlockId>) -> Option<BlockId> {
-    let block = placed_as(registry, block, placer.clicked);
+    let block = placed_as(registry, block, placer);
     if let Some(StackingComponent::Faces) = registry.component::<StackingComponent>(block) {
         return Some(first_face(registry, block, placer.position, placer.clicked, &block_at).unwrap_or(block));
     }
@@ -128,12 +142,16 @@ pub fn orient(registry: &BlockRegistry, block: BlockId, placer: &Placer, block_a
     }
 }
 
-fn placed_as(registry: &BlockRegistry, block: BlockId, clicked: BlockFace) -> BlockId {
+fn placed_as(registry: &BlockRegistry, block: BlockId, placer: &Placer) -> BlockId {
     let block = registry
         .component::<WallVariantComponent>(block)
-        .filter(|_| clicked.is_horizontal())
+        .filter(|_| placer.clicked.is_horizontal())
         .and_then(|wall| registry.get_block_id(&wall.block))
         .unwrap_or(block);
+    if let Some(spike) = registry.component::<SpikeComponent>(block) {
+        let thickness = if placer.sneaking { SPIKE_TIP } else { SPIKE_MERGE };
+        return registry.with_state(block, &spike.thickness, BlockState::from(thickness)).unwrap_or(block);
+    }
     registry
         .component::<PlacedStateComponent>(block)
         .and_then(|placed| registry.with_state(block, &placed.state, placed.value.clone()))
@@ -141,7 +159,10 @@ fn placed_as(registry: &BlockRegistry, block: BlockId, clicked: BlockFace) -> Bl
 }
 
 fn turn(registry: &BlockRegistry, block: BlockId, turn: &Turn, placer: &Placer, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> Option<BlockId> {
-    let face = placer.facing(turn.facing)?;
+    let face = match turn.facing {
+        Facing::ClickedFaceOrAgainstItself => against_itself(registry, block, turn, placer, block_at).or_else(|| placer.facing(turn.facing))?,
+        facing => placer.facing(facing)?,
+    };
     let preferred = turned(registry, block, turn, face, placer.variant(registry, turn.facing, block_at)).unwrap_or(block);
     let fallback_faces: Vec<BlockFace> = match turn.facing {
         Facing::TowardClickedOrSupported => turn.orientation.faces(),
@@ -156,6 +177,12 @@ fn turn(registry: &BlockRegistry, block: BlockId, turn: &Turn, placer: &Placer, 
         .filter_map(|face| turned(registry, block, turn, face, None))
         .find(|&candidate| is_supported(registry, candidate, placer.position, block_at));
     Some(supported.unwrap_or(preferred))
+}
+
+fn against_itself(registry: &BlockRegistry, block: BlockId, turn: &Turn, placer: &Placer, block_at: &impl Fn(IVec3) -> Option<BlockId>) -> Option<BlockFace> {
+    let onto = block_at(placer.clicked.get_opposite().step(placer.position)).filter(|&onto| registry.same_block_type(onto, block))?;
+    let facing = turn.orientation.facing(registry.get_permutation(onto)?)?;
+    (facing == placer.clicked || facing == placer.clicked.get_opposite()).then(|| facing.get_opposite())
 }
 
 fn turned(registry: &BlockRegistry, block: BlockId, turn: &Turn, face: BlockFace, variant: Option<usize>) -> Option<BlockId> {

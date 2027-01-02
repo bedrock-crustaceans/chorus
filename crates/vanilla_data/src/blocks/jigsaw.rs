@@ -17,7 +17,7 @@ pub static JIGSAW: BlockDefinition = const_block! {
     identifier: block_id::JIGSAW,
     states: [FACING_DIRECTION, ROTATION],
     components: [
-        placement::LAUNCHER,
+        placement::JIGSAW,
         BlockEntityComponent::movable("JigsawBlock"),
         ObstacleComponent::PARTIAL,
         ExplosionResistanceComponent { resistance: 3600000.0 },

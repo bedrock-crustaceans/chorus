@@ -53,6 +53,7 @@ pub const LOOK_DIRECTION: Orientation = Orientation::Named(
     ]),
 );
 pub const DIRECTION: Orientation = Orientation::Indexed(CowArc::Static("direction"), CowArc::Static(HORIZONTAL_FACES));
+pub const ROTATION: Orientation = Orientation::Indexed(CowArc::Static("rotation"), CowArc::Static(HORIZONTAL_FACES));
 pub const HANGING: Orientation = Orientation::Indexed(CowArc::Static("hanging"), CowArc::Static(&[BlockFace::Down, BlockFace::Up]));
 pub const BLOCK_FACE: Orientation = Orientation::Named(
     CowArc::Static("minecraft:block_face"),

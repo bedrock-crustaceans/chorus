@@ -1,6 +1,7 @@
 use crate::block_id;
 use crate::permutation_tables;
 use crate::placement;
+use crate::shape;
 use crate::survival;
 use crate::tick::liquid;
 use atomicow::CowArc;
@@ -28,6 +29,7 @@ pub static DETECTOR_RAIL: BlockDefinition = const_block! {
     identifier: block_id::DETECTOR_RAIL,
     states: [RAIL_DATA_BIT, RAIL_DIRECTION_6],
     components: [
+        shape::STRAIGHT_RAIL,
         placement::RAIL,
         SolidComponent { solid: false },
         TransparentComponent { transparent: true },

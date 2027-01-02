@@ -1470,6 +1470,23 @@ fn a_powered_rail_passes_power_along_the_track_up_to_eight_blocks() {
 }
 
 #[test]
+fn power_switches_a_rail_junction() {
+    use crate::block::state::block_state::BlockState;
+    let mut sim = Sim::new();
+    place_with(&mut sim, at(0, -1), block_id::RAIL, &[("rail_direction", BlockState::Int(0))]);
+    place_with(&mut sim, at(0, 1), block_id::RAIL, &[("rail_direction", BlockState::Int(0))]);
+    place_with(&mut sim, at(1, 0), block_id::RAIL, &[("rail_direction", BlockState::Int(1))]);
+    place_with(&mut sim, at(0, 0), block_id::RAIL, &[("rail_direction", BlockState::Int(6))]);
+    sim.settle();
+    sim.place(at(-1, 0), block_id::REDSTONE_BLOCK);
+    sim.run(4);
+    assert_eq!(sim.blocks.number(sim.block_at(at(0, 0)).unwrap(), "rail_direction"), Some(9));
+    sim.place(at(-1, 0), block_id::AIR);
+    sim.run(4);
+    assert_eq!(sim.blocks.number(sim.block_at(at(0, 0)).unwrap(), "rail_direction"), Some(6));
+}
+
+#[test]
 fn a_tripwire_powers_both_hooks_while_something_stands_in_it() {
     use crate::block::state::block_state::BlockState;
     let mut sim = Sim::new();

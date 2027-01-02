@@ -1,6 +1,6 @@
 use crate::orientation::{
     ATTACHMENT, BLOCK_FACE, CARDINAL, CORAL_FAN_AXIS, DIRECTION, FACING_DIRECTION, FRONT_AND_TOP, HANGING, HINGE_DIRECTION, LEVER_MOUNT, LOOK_DIRECTION, PILLAR_AXIS, PISTON_FACING, RAIL_AXIS,
-    STAIR_FACING, TORCH_MOUNT, UPSIDE_DOWN, VERTICAL_HALF, WALL_CORAL_DIRECTION,
+    ROTATION, STAIR_FACING, TORCH_MOUNT, UPSIDE_DOWN, VERTICAL_HALF, WALL_CORAL_DIRECTION,
 };
 use chorus_block::component::placed_state_component::PlacedStateComponent;
 use chorus_block::component::placement_component::{Facing, PlacementComponent, Tilt, Turn};
@@ -26,6 +26,17 @@ pub const BARREL: PlacementComponent = PlacementComponent::new(FACING_DIRECTION,
 pub const PISTON: PlacementComponent = PlacementComponent::new(PISTON_FACING, Facing::TowardPlayer(Tilt::Height));
 
 pub const LAUNCHER: PlacementComponent = PlacementComponent::new(FACING_DIRECTION, Facing::TowardPlayer(Tilt::Height));
+
+pub const JIGSAW: PlacementComponent = PlacementComponent::pair(
+    Turn {
+        orientation: FACING_DIRECTION,
+        facing: Facing::TowardPlayer(Tilt::Height),
+    },
+    Turn {
+        orientation: ROTATION,
+        facing: Facing::SpunWithPlayer,
+    },
+);
 
 pub const OBSERVER: PlacementComponent = PlacementComponent::new(LOOK_DIRECTION, Facing::TowardPlayer(Tilt::InvertedHeight));
 
@@ -77,7 +88,7 @@ pub const TRAPDOOR: PlacementComponent = PlacementComponent::pair(
 
 pub const ROD: PlacementComponent = PlacementComponent::new(FACING_DIRECTION, Facing::ClickedFace);
 
-pub const END_ROD: PlacementComponent = PlacementComponent::new(PISTON_FACING, Facing::ClickedFace);
+pub const END_ROD: PlacementComponent = PlacementComponent::new(PISTON_FACING, Facing::ClickedFaceOrAgainstItself);
 
 pub const HEAD: PlacementComponent = PlacementComponent::new(FACING_DIRECTION, Facing::ClickedFaceExceptDown);
 

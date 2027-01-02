@@ -1,6 +1,8 @@
 use super::power::Grid;
 use super::reaction::SignalContext;
 use crate::block::component::powered_rail_component::PoweredRailComponent;
+use crate::block::component::rail_component::RailComponent;
+use crate::block::rail::{is_junction, lay};
 use crate::core::math::enums::block_face::BlockFace;
 use glam::IVec3;
 
@@ -30,6 +32,18 @@ fn chain(cx: &SignalContext, rail: &PoweredRailComponent, from: IVec3, direction
         };
         axis(other as u8) == axis(direction) && (fed_directly(cx.grid, candidate) || chain(cx, rail, candidate, other as u8, forward, distance + 1))
     })
+}
+
+pub fn rail_changed(cx: &mut SignalContext, rail: &RailComponent) {
+    let (grid, registry) = (cx.grid, &cx.grid.registries.blocks);
+    if !rail.curves || !is_junction(registry, cx.block, cx.position, |cell| grid.block(cell)) {
+        return;
+    }
+    for (cell, block) in lay(registry, cx.block, cx.position, cx.is_powered(), |cell| grid.block(cell)) {
+        if grid.block(cell) != Some(block) {
+            cx.fx.set_block(cell, block);
+        }
+    }
 }
 
 pub fn powered_rail_changed(cx: &mut SignalContext, rail: &PoweredRailComponent) {

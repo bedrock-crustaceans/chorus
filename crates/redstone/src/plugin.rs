@@ -563,6 +563,7 @@ mod tests {
                 yaw: looking(player),
                 pitch: 0.0,
                 elevation: Elevation::Level,
+                sneaking: false,
             };
             direction(orient(&vanilla.registry, lever, &placer, |_| None).unwrap())
         };

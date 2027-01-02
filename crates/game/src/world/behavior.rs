@@ -1,11 +1,17 @@
 use crate::block::BlockId;
 use crate::block::component::connection_component::ConnectionComponent;
+use crate::block::component::drape_component::DrapeComponent;
+use crate::block::component::drying_component::DryingComponent;
+use crate::block::component::gate_component::GateComponent;
 use crate::block::component::gravity_component::GravityComponent;
-use crate::block::component::liquid_component::LiquidComponent;
+use crate::block::component::liquid_component::{LiquidComponent, liquid_of};
 use crate::block::component::spike_component::SpikeComponent;
 use crate::block::component::stair_corner_component::StairCornerComponent;
 use crate::block::component::survival_component::{SurvivalComponent, Unmet};
+use crate::block::drape::rehang;
+use crate::block::drying::dried;
 use crate::block::shape;
+use crate::block::stacking::other_half;
 use crate::block::state::block_state::BlockState;
 use crate::block::support;
 use crate::block::tick::{FeedsBubbleColumn, SpreadsOnto};
@@ -93,16 +99,55 @@ fn trim_unsupported(tick: &mut TickCtx) {
 }
 
 fn destroy(tick: &mut TickCtx) {
-    let (pos, block, air) = (tick.pos(), tick.id(), tick.air());
+    let (pos, block) = (tick.pos(), tick.id());
     let Some(dimension) = tick.world().get::<Dimension>(tick.dimension_entity()).map(Dimension::id) else {
         return;
     };
-    if tick.set(pos, 0, air) {
+    let other = other_half(tick.registry(), block, pos, |cell| tick.at(cell, 0));
+    if empty_cell(tick, pos) {
+        if let Some(other) = other {
+            empty_cell(tick, other);
+        }
         tick.write(BlockDestroyed {
             dimension,
             position: pos,
             block_id: block,
         });
+    }
+}
+
+fn empty_cell(tick: &mut TickCtx, pos: IVec3) -> bool {
+    let air = tick.air();
+    let liquid = tick.at(pos, 1).filter(|&held| liquid_of(tick.registry(), held).is_some());
+    if liquid.is_some() {
+        tick.set_quiet(pos, 1, air);
+    }
+    tick.set(pos, 0, liquid.unwrap_or(air))
+}
+
+pub fn dry_out(tick: &mut TickCtx, _: &DryingComponent) {
+    let (pos, block) = (tick.pos(), tick.id());
+    if tick.at(pos, 0) != Some(block) {
+        return;
+    }
+    if let Some(dried) = dried(tick.registry(), block, pos, |cell, layer| tick.at(cell, layer)).filter(|&dried| dried != block) {
+        tick.set(pos, 0, dried);
+    }
+}
+
+pub fn drape(tick: &mut TickCtx, _: &DrapeComponent) {
+    let (pos, block) = (tick.pos(), tick.id());
+    if tick.at(pos, 0) != Some(block) {
+        return;
+    }
+    match rehang(tick.registry(), block, pos, |cell| tick.at(cell, 0)) {
+        Some(hung) if hung != block => {
+            tick.set(pos, 0, hung);
+        }
+        Some(_) => {}
+        None => {
+            empty_cell(tick, pos);
+        }
     }
 }
 
@@ -134,6 +179,9 @@ pub struct FallingBlocks;
 
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct RandomTicks;
+
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct CoralDrying;
 
 fn dimensions_by_id(world: &mut World, dimensions: &mut QueryState<(Entity, &Dimension)>) -> Vec<(DimensionId, Entity)> {
     let mut order: Vec<(DimensionId, Entity)> = dimensions.iter(world).map(|(entity, dimension)| (dimension.id(), entity)).collect();
@@ -216,6 +264,7 @@ impl Plugin for BlockBehaviorPlugin {
         app.register_required_components::<Dimension, FluidFlow>()
             .register_required_components::<Dimension, FallingBlocks>()
             .register_required_components::<Dimension, RandomTicks>()
+            .register_required_components::<Dimension, CoralDrying>()
             .add_message::<LevelEventRequest>()
             .add_message::<LevelSoundRequest>()
             .init_resource::<BlockUpdates>()
@@ -228,6 +277,9 @@ impl Plugin for BlockBehaviorPlugin {
                 ScheduledTickPlugin::<SurvivalComponent>::new(survive),
                 ScheduledTickPlugin::<StairCornerComponent>::new(reshape::<StairCornerComponent>),
                 ScheduledTickPlugin::<SpikeComponent>::new(reshape::<SpikeComponent>),
+                ScheduledTickPlugin::<GateComponent>::new(reshape::<GateComponent>),
+                ScheduledTickPlugin::<DrapeComponent>::new(drape),
+                ScheduledTickPlugin::<DryingComponent>::new(dry_out).when::<CoralDrying>(),
                 ScheduledTickPlugin::<ConnectionComponent>::new(reshape::<ConnectionComponent>),
                 RandomTickPlugin::<SpreadsOnto>::new(super::grass::spread).when::<RandomTicks>(),
                 RandomTickPlugin::<FeedsBubbleColumn>::new(super::fluid::warm_bubble_column).when::<RandomTicks>(),
@@ -257,7 +309,7 @@ mod switch_tests {
         };
         let dimension = app.world_mut().spawn((Dimension::new(DimensionType::Overworld, generator), InLevel(level))).id();
         let dimension = app.world().entity(dimension);
-        assert!(dimension.contains::<FluidFlow>() && dimension.contains::<FallingBlocks>() && dimension.contains::<RandomTicks>());
+        assert!(dimension.contains::<FluidFlow>() && dimension.contains::<FallingBlocks>() && dimension.contains::<RandomTicks>() && dimension.contains::<CoralDrying>());
     }
 
     #[test]

@@ -579,7 +579,7 @@ fn one_item_places_one_block_however_many_placements_arrive_in_a_tick() {
 }
 
 impl Harness {
-    fn act(&mut self, action: BlockAction, position: IVec3) {
+    pub(crate) fn act(&mut self, action: BlockAction, position: IVec3) {
         self.world.resource_mut::<Messages<BlockActionRequest>>().write(BlockActionRequest {
             entity: self.player,
             action,

@@ -69,6 +69,7 @@ use crate::world::lectern::LecternPlugin;
 use crate::world::locator::{LocatorBarPlugin, VanillaLocatorBarPlugin};
 use crate::world::scaffolding::ScaffoldingPlugin;
 use crate::world::sign::SignPlugin;
+use crate::world::skull::SkullPlugin;
 use crate::world::structure::StructurePlugin;
 use crate::world::tnt::TntPlugin;
 use crate::world::workbench::WorkbenchPlugin;
@@ -178,6 +179,7 @@ impl PluginGroup for VanillaGameplayPlugins {
             .add(VanillaLocatorBarPlugin)
             .add(SignPlugin)
             .add(BannerPlugin)
+            .add(SkullPlugin)
             .add(ScaffoldingPlugin)
             .add(StructurePlugin)
             .add(FishingPlugin)

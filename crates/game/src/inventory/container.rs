@@ -653,6 +653,7 @@ mod tests {
             yaw,
             pitch,
             elevation: Elevation::Level,
+            sneaking: false,
         };
         orient(blocks, blocks.get_block_id(name).unwrap(), &placer, |_| None).unwrap()
     }
